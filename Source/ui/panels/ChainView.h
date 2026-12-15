@@ -2,13 +2,16 @@
 
 #include "../BlockStyle.h"
 #include "../components/BlockCard.h"
+#include "../components/Knob.h"
 #include "../components/Meter.h"
 #include "PluginProcessor.h"
 
 namespace ui
 {
 
-/** Faixa da cadeia (DESIGN.md §2): medidor de entrada, cartões ligados pelo cabo, botão ＋ e medidor de saída.
+/** Faixa da cadeia (DESIGN.md §2): medidor de entrada, cartões ligados pelo cabo, botão ＋, o knob de volume
+    de saída (`ParamIDs::outputGain`, TBX-312) e o medidor de saída. O volume fica aqui, sempre visível, porque
+    é o último controle que o sinal passa antes de sair, sem precisar selecionar um bloco.
     Lê a cadeia do processor (refresh, no timer do editor) e manda adicionar/remover/ligar por ele.
     Arrastar o cartão reordena (processor.moveBlock) e soltar um arquivo no amp (.nam) ou no gabinete (IR) o carrega. */
 class ChainView final : public juce::Component,
@@ -90,9 +93,13 @@ private:
     juce::Point<int> grab;
 
     Meter inMeter { "Entrada" }, outMeter { "Saída"_u };
+    Knob outGainKnob { "Volume de saída"_u };   // ParamIDs::outputGain, sempre visível (TBX-312)
     juce::Viewport viewport;
     Strip strip;
     AddButton add;
+
+    // depois do knob: o attachment é destruído antes dele
+    std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> outGainAttachment;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ChainView)
 };

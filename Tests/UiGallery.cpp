@@ -633,6 +633,8 @@ namespace
         return out;
     }
 
+    ui::Knob* knobNamed (juce::Component& root, const juce::String& name);   // definido abaixo; usado já nos shots do editor
+
     void buildEditorShots (const juce::File& dir)
     {
         std::cout << "Editor\n";
@@ -673,15 +675,34 @@ namespace
 
         editor.selectBlock ("delay1");
         settle();
-        const auto knobs = findAll<ui::Knob> (editor);
-        check (knobs.size() == 3, "delay: 3 knobs (" + juce::String ((int) knobs.size()) + ")");
-        check (! knobs.empty() && knobs[0]->getName() == "Tempo", "delay: primeiro knob 'Tempo'");
-        check (ui::decimalComma ("-80.0 dB") == "-80,0 dB" && ui::decimalComma ("v1.2.x") == "v1,2.x", "decimalComma troca só o ponto entre algarismos");
-        if (! knobs.empty())
+
+        // TBX-312: volume de saída sempre na cadeia (fora do painel), ligado a ParamIDs::outputGain
+        auto* outVol = knobNamed (editor, "Volume de saída"_u);
+        check (outVol != nullptr, "volume de saída sempre visível na cadeia");
+        if (outVol != nullptr)
         {
-            knobs[0]->setValue (knobs[0]->valueFromTextFunction ("300,5 ms"), juce::sendNotificationSync);
-            check (std::abs (knobs[0]->getValue() - 300.0) < 1.5, "knob: '300,5 ms' digitado vira ~300 ms (" + juce::String (knobs[0]->getValue()) + ")");
-            knobs[0]->setValue (380.0, juce::sendNotificationSync);
+            auto* param = proc.apvts.getParameter (ParamIDs::outputGain);
+            outVol->setValue (-12.0, juce::sendNotificationSync);
+            check (param != nullptr && std::abs (param->convertFrom0to1 (param->getValue()) + 12.0f) < 0.15f,
+                   "volume UI → APVTS (-12 dB)");
+            param->setValueNotifyingHost (param->convertTo0to1 (0.0f));
+            settle();
+            check (std::abs (outVol->getValue()) < 0.15, "APVTS → volume UI (0 dB)");
+            outVol->setValue (-6.0, juce::sendNotificationSync);   // volta ao padrão
+        }
+
+        std::vector<ui::Knob*> delayKnobs;
+        for (auto* k : findAll<ui::Knob> (editor))
+            if (k->getName() != "Volume de saída"_u)
+                delayKnobs.push_back (k);
+        check (delayKnobs.size() == 3, "delay: 3 knobs (" + juce::String ((int) delayKnobs.size()) + ")");
+        check (! delayKnobs.empty() && delayKnobs[0]->getName() == "Tempo", "delay: primeiro knob 'Tempo'");
+        check (ui::decimalComma ("-80.0 dB") == "-80,0 dB" && ui::decimalComma ("v1.2.x") == "v1,2.x", "decimalComma troca só o ponto entre algarismos");
+        if (! delayKnobs.empty())
+        {
+            delayKnobs[0]->setValue (delayKnobs[0]->valueFromTextFunction ("300,5 ms"), juce::sendNotificationSync);
+            check (std::abs (delayKnobs[0]->getValue() - 300.0) < 1.5, "knob: '300,5 ms' digitado vira ~300 ms (" + juce::String (delayKnobs[0]->getValue()) + ")");
+            delayKnobs[0]->setValue (380.0, juce::sendNotificationSync);
         }
         savePng (editor, dir.getChildFile ("editor-delay.png"), 1.0f);
 
@@ -1688,18 +1709,24 @@ namespace
             }
             check (unnamed == 0, "todo componente focável tem handler e nome acessível ("_u + juce::String ((int) order.size()) + " conferidos; sem nome: " + bad.joinIntoString (", ") + ")");
 
-            // knobs do painel: nome e valor lidos pelo leitor de tela, e o valor acompanha o parâmetro
-            int knobCount = 0, wrong = 0;
+            // knobs do painel (+ volume de saída na cadeia): nome e valor lidos pelo leitor de tela
+            int panelKnobs = 0, wrong = 0;
+            bool outVolOk = false;
             for (auto* k : findAll<ui::Knob> (*editor))
             {
-                ++knobCount;
                 auto* h = k->getAccessibilityHandler();
                 auto* value = h != nullptr ? h->getValueInterface() : nullptr;
-                if (h == nullptr || value == nullptr || h->getTitle() != k->getName() || k->getName().isEmpty()
-                    || value->getCurrentValueAsString() != k->getValueText() || value->getCurrentValueAsString().isEmpty())
+                const bool ok = h != nullptr && value != nullptr && h->getTitle() == k->getName() && k->getName().isNotEmpty()
+                                && value->getCurrentValueAsString() == k->getValueText() && value->getCurrentValueAsString().isNotEmpty();
+                if (! ok)
                     ++wrong;
+                if (k->getName() == "Volume de saída"_u)
+                    outVolOk = ok;
+                else
+                    ++panelKnobs;
             }
-            check (knobCount == 3 && wrong == 0, "delay: 3 knobs com nome e valor acessíveis iguais ao que está na tela");
+            check (panelKnobs == 3 && wrong == 0, "delay: 3 knobs com nome e valor acessíveis iguais ao que está na tela");
+            check (outVolOk, "volume de saída: nome e valor acessíveis iguais ao que está na tela");
             if (auto* time = knobNamed (*editor, "Tempo"))
             {
                 time->setValue (250.0, juce::sendNotificationSync);

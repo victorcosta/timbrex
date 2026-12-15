@@ -149,6 +149,64 @@ namespace
         check (std::equal (dry.begin(), dry.begin() + block, input.begin()), "sem modelo o sinal passa limpo");
     }
 
+    // TBX-108: capturas SlimmableContainer (A2 e variantes) carregam pelo fluxo normal, processam áudio
+    // finito, e uma captura inválida não derruba a captura ativa (preserva o que já tocava).
+    void testSlimmableContainer (const juce::File& dir)
+    {
+        std::cout << "SlimmableContainer (TBX-108)" << std::endl;
+        const auto a2 = dir.getChildFile ("A2.nam");   // architecture: "SlimmableContainer" no arquivo
+
+        {
+            const auto text = a2.loadFileAsString();
+            check (text.contains ("\"architecture\": \"SlimmableContainer\""), "A2.nam declara architecture=SlimmableContainer"_u);
+        }
+
+        constexpr double sr = 48000.0;
+        constexpr int block = 256, total = 48000;
+
+        NamAmp amp;
+        amp.prepare (sr, block);
+        const auto error = amp.loadModel (a2);
+        check (error.isEmpty(), "SlimmableContainer carrega pelo fluxo normal"_u + (error.isEmpty() ? juce::String() : " -> " + error));
+        check (amp.hasModel(), "modelo marcado como carregado"_u);
+
+        auto signal = makeGuitarLikeSignal (total, sr);
+        for (int pos = 0; pos < total; pos += block)
+            amp.process (signal.data() + pos, juce::jmin (block, total - pos));
+        check (allFinite (signal), "SlimmableContainer: saída sem NaN/Inf"_u);
+        check (rms (signal) > 1.0e-5f, "SlimmableContainer: saída não é silêncio"_u);
+
+        // Captura inválida (arquitetura não registrada): não derruba a captura ativa.
+        const auto badArch = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("timbrex_bad_arch.nam");
+        badArch.replaceWithText (a2.loadFileAsString().replace ("SlimmableContainer", "ArquiteturaInexistenteXYZ"));
+        const auto err1 = amp.loadModel (badArch);
+        check (err1.isNotEmpty() && err1.contains ("rquitetura") && amp.hasModel(), "arquitetura não suportada: erro em português e captura ativa preservada: '"_u + err1 + "'");
+        badArch.deleteFile();
+
+        // Arquivo corrompido (JSON inválido): idem.
+        const auto corrupt = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("timbrex_corrupt.nam");
+        corrupt.replaceWithText ("isto nao e json"_u);
+        const auto err2 = amp.loadModel (corrupt);
+        check (err2.isNotEmpty() && err2.contains ("corrompido") && amp.hasModel(), "arquivo corrompido: erro em português e captura ativa preservada: '"_u + err2 + "'");
+        corrupt.deleteFile();
+
+        // Depois dos dois erros o som tem de ser o da captura original: um NamAmp de referência, que nunca viu
+        // erro, processa o mesmo sinal e a saída tem de ser igual bit a bit (hasModel() sozinho não prova isso).
+        NamAmp ref;
+        ref.prepare (sr, block);
+        ref.loadModel (a2);
+        auto refSignal = makeGuitarLikeSignal (total, sr);
+        for (int pos = 0; pos < total; pos += block)
+            ref.process (refSignal.data() + pos, juce::jmin (block, total - pos));
+
+        const auto dry = makeGuitarLikeSignal (block, sr);
+        auto afterErrors = dry, afterRef = dry;
+        amp.process (afterErrors.data(), block);
+        ref.process (afterRef.data(), block);
+        check (afterErrors == afterRef && afterErrors != dry,
+               "depois dos erros: mesma saída (bit a bit) da captura original, e não o sinal seco"_u);
+    }
+
     void testDelay()
     {
         std::cout << "Delay" << std::endl;
@@ -816,14 +874,15 @@ namespace
         }
         for (int pos = 0; pos < total; pos += 256)
         {
+            const int n = juce::jmin (256, total - pos);   // 48000 não é múltiplo de 256: o último bloco é menor
             if (pos == switchAt)
                 for (auto* amp : { &normOn, &normOff })
                 {
                     amp->releaseRetiredModels();
                     amp->loadModel (quieter);
                 }
-            normOn.process (on.data() + pos, 256);
-            normOff.process (off.data() + pos, 256);
+            normOn.process (on.data() + pos, n);
+            normOff.process (off.data() + pos, n);
         }
         quieter.deleteFile();
 
@@ -1653,6 +1712,7 @@ int main (int argc, char** argv)
 
     for (const auto& name : { "wavenet.nam", "lstm.nam", "A2.nam", "wavenet_a1_standard.nam" })
         testNamModel (modelsDir.getChildFile (name));
+    testSlimmableContainer (modelsDir);
 
     testResampler();
     testNamResampling (modelsDir.getChildFile ("wavenet.nam"));

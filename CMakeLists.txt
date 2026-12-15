@@ -157,6 +157,13 @@ target_link_libraries(Timbrex
         juce::juce_recommended_warning_flags
 )
 
+# TBX-108: o juce_add_plugin empacota o código acima numa biblioteca ESTÁTICA (Timbrex_SharedCode), e o
+# linker do app/VST3/AU descarta dela os objetos do NAM que só têm o registro estático da arquitetura
+# (ex.: container.cpp -> SlimmableContainer). Ligar os objetos direto em cada formato garante o ADR-002.
+foreach(format IN LISTS TIMBREX_FORMATS)
+    target_sources(Timbrex_${format} PRIVATE $<TARGET_OBJECTS:nam_core>)
+endforeach()
+
 # ---------------------------------------------------------------------------
 # Testes (cmake -DTIMBREX_BUILD_TESTS=ON)
 # ---------------------------------------------------------------------------
@@ -199,6 +206,15 @@ if(TIMBREX_BUILD_TESTS)
     )
     enable_testing()
     add_test(NAME TimbrexTests COMMAND TimbrexTests)
+
+    # TBX-108: os testes acima ligam o nam_core direto; isto confere os binários que o usuário abre.
+    set(TIMBREX_FORMAT_BINARIES "")
+    foreach(format IN LISTS TIMBREX_FORMATS)
+        list(APPEND TIMBREX_FORMAT_BINARIES "$<TARGET_FILE:Timbrex_${format}>")
+    endforeach()
+    add_test(NAME TimbrexNamArchitectures
+             COMMAND ${CMAKE_COMMAND} "-DBINARIES=${TIMBREX_FORMAT_BINARIES}"
+                     -P ${CMAKE_CURRENT_SOURCE_DIR}/Tests/CheckNamArchitectures.cmake)
 
     # Galeria da UI: checa nome/valor acessíveis e comportamento dos componentes e grava PNGs
     # (offscreen, sem abrir janela) em ${TIMBREX_UI_GALLERY_DIR}.

@@ -84,6 +84,33 @@ Ordem dos marcos: M1 → M2 → M3 → M4 → M5 → M6. O M3 pode começar assi
   - [x] `TimbrexTests --bench` mede tempo médio por bloco de 128 amostras para cada captura de exemplo e imprime % do tempo real
 - **Evidências:** `build/TimbrexTests_artefacts/Release/TimbrexTests --bench` (build Release, Apple M5 arm64; só com a flag, o ctest não roda). 3000 blocos de 128 amostras a 48 kHz depois de 200 de aquecimento, um bloco = 2,667 ms de tempo real. Média por bloco: `wavenet.nam` 0,006 ms = 0,2%; `lstm.nam` 0,006 ms = 0,2%; `A2.nam` 0,070 ms = 2,6 a 2,7%; `wavenet_a1_standard.nam` 0,169 a 0,175 ms = 6,3 a 6,6% (duas execuções). p99: 0,2 a 0,6% / 0,2 a 0,4% / 5,9 a 6,4% / 11,8 a 13,3%. O "pior bloco" oscila entre execuções (até 190% no `wavenet_a1_standard` e 101% no `A2`): são picos isolados do escalonador do macOS, não custo do modelo. `wavenet.nam` e `lstm.nam` de exemplo são redes minúsculas, por isso o custo quase nulo; o `wavenet_a1_standard` é o mais representativo de uma captura padrão.
 
+### TBX-108: Carregar capturas NAM `SlimmableContainer`
+- **Papel:** dsp-engineer + code-reviewer
+- **Prioridade:** investigar antes de retomar TBX-206.
+- **Relato:** ao carregar um `.nam`, o app informa `não foi possivel ler a captura: No config parser registered for architeture: SlimmableContainer` (mensagem relatada). Arquivo e versão do formato a confirmar.
+- **Investigação:** verificar `architecture` e `version` da captura, versão e commit do NAM Core efetivamente compilados, registro do parser e inclusão da implementação no alvo `nam_core`. O [upstream já documenta `SlimmableContainer`](https://github.com/sdatkinson/NeuralAmpModelerCore/releases). Conferir no build local se o suporte está presente e chega aos binários do app, VST3 e AU. Respeitar a decisão de usar `nam_core` como biblioteca OBJECT.
+- **Aceite:**
+  - [x] reproduzir a falha, identificar a causa e registrar o commit do NAM Core utilizado
+  - [x] carregar pelo fluxo normal uma captura `SlimmableContainer` válida de formato suportado e processar áudio com saída finita. Cobrir o caso com um teste de regressão e preservar o carregamento das capturas de exemplo já suportadas
+  - [x] ao selecionar arquivo inválido ou de formato incompatível, exibir mensagem acionável em português e preservar a captura ativa. Manter carregamento e preparação fora da thread de áudio
+  - [x] verificar build e testes e registrar quais pontos de entrada foram exercitados. Confirmar a captura original quando houver acesso ao arquivo
+- **Evidências:** (2026-12-15)
+  - **Captura original:** `Fender 65' Twin Reverb_2x12_WARM_SM57.nam` (TONE3000, `t3k_id` 756221): `"architecture": "SlimmableContainer"`, `"version": "0.7.0"`, dois submodelos `WaveNet` 0.7.0 (`max_value` 0,5 e 1). Formato suportado pelo NAM Core usado.
+  - **NAM Core:** tag `v0.6.2`, commit `c52bc01c510fefeb466b674a6f4441719f690177` (pin do `CMakeLists.txt`, igual ao compilado em `build/_deps`). `NAM/container.cpp` registra `SlimmableContainer` por inicializador estático (`_register_SlimmableContainer`).
+  - **Causa demonstrada:** o `juce_add_plugin` empacota o código compartilhado (incluindo os objetos do `nam_core` OBJECT) na biblioteca **estática** `libTimbrex_SharedCode.a`, e só ela é ligada no app, VST3 e AU. O linker descarta desse arquivo os membros que ninguém referencia, e `container.cpp.o` (SlimmableContainer) e `sequential.cpp.o` (Sequential) só têm o registro estático. Resultado: o ADR-002 (OBJECT) protegia os testes, mas não os binários que o usuário abre.
+    - `ar -t build/Timbrex_artefacts/Release/libTimbrex_SharedCode.a`: `container.cpp.o` está no arquivo.
+    - Binário final do app antes da correção: o texto exclusivo de `container.cpp` (`SlimmableContainer: 'submodels' must be a non-empty array`) e o de `sequential.cpp` aparecem **0** vezes; o de `get_dsp.cpp` aparece 1 vez. Mesmo resultado no VST3 e no AU.
+    - `TimbrexTests` nunca pegou isso: liga o `nam_core` direto no executável (sem a biblioteca estática), então `A2.nam` (também `SlimmableContainer`) sempre carregou ali. A captura original também carrega numa reprodução isolada com `NamAmp` ligado direto (com e sem LTO).
+    - WaveNet e LSTM continuaram funcionando no app porque outros objetos referenciam os seus arquivos, então o linker os mantém.
+  - **Correção (`CMakeLists.txt`):** `target_sources(Timbrex_<formato> PRIVATE $<TARGET_OBJECTS:nam_core>)` para cada formato (Standalone, VST3, AU). Os objetos do NAM entram direto em cada binário final e os registros estáticos ficam. `nam_core` continua OBJECT (ADR-002). Nada muda em threading: `loadModel` e o prewarm continuam fora da thread de áudio.
+  - **Mensagens de erro (`Source/dsp/NamAmp.cpp`, `classifyNamError`):** a exceção do NAM Core vira mensagem em português que distingue arquitetura não suportada, versão do formato não suportada, arquivo ilegível (permissão ou disco) e arquivo corrompido. Em qualquer erro o `NamAmp` não troca `pending`/`active`: a captura em uso continua tocando.
+  - **Testes:**
+    - `TimbrexNamArchitectures` (novo, `Tests/CheckNamArchitectures.cmake`): confere nos binários finais do app, VST3 e AU os textos exclusivos de `container.cpp` e `sequential.cpp`. **Falhou com os binários anteriores à correção** (rodado antes de recompilar) e **passa depois**.
+    - `testSlimmableContainer` (novo, em `TimbrexTests`): `A2.nam` (`SlimmableContainer`) carrega por `NamAmp::loadModel` e processa 48000 amostras finitas e não silenciosas; arquitetura inexistente e JSON corrompido devolvem erro em português e preservam a captura ativa, que continua processando.
+    - `testNamAmpSwap`: corrigido um estouro de buffer no próprio teste (o último bloco não era limitado a 48000 − pos); achado com ASan, não era bug do NAM Core nem do `NamAmp`.
+  - **`sh dev.sh test`:** `TimbrexTests`, `TimbrexNamArchitectures`, `TimbrexEffectsTestsA` e `TimbrexEffectsTestsB` passam (WaveNet, LSTM, A2 e as demais capturas de exemplo continuam carregando). `TimbrexUiGallery` tem 20 falhas **pré-existentes e não relacionadas**, todas do TBX-307 (navegador de presets, A/B, busca, "Localizar…"), ainda em andamento.
+  - **O que foi exercitado:** `NamAmp::loadModel` (testes e reprodução isolada, incluindo a captura original) e a presença do código nos três binários finais (teste novo). **Ainda não exercitado:** abrir a captura original pelo bloco Amp no app rodando (o app foi reaberto com a correção para o usuário conferir) e carregar o VST3/AU num host.
+
 ---
 
 ## M2: Cadeia modular

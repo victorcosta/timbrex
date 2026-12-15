@@ -133,6 +133,28 @@ void NamAmp::prepare (double newSampleRate, int maxBlockSize)
     loudnessGain.setCurrentAndTargetValue (active != nullptr && normalize.load() ? active->normGain : 1.0f);
 }
 
+namespace
+{
+    // TBX-108: o NAM Core lança a mensagem em inglês; aqui só a classificamos (sem reimplementar o parser)
+    // para o usuário distinguir arquitetura não suportada, arquivo corrompido e leitura indisponível.
+    juce::String classifyNamError (const juce::String& what)
+    {
+        if (what.contains ("No config parser registered for architecture"))
+            return "A arquitetura desta captura não é suportada por esta versão do Timbrex ("_u + what + ")."_u;
+        if (what.contains ("unsupported version"))
+            return "A versão do formato desta captura não é suportada por esta versão do Timbrex ("_u + what + ")."_u;
+        if (what.contains ("file does not exist"))
+            return "Arquivo não encontrado."_u;
+        if (what.contains ("could not be read"))
+            return "O arquivo não pôde ser lido (permissão ou disco indisponível)."_u;
+        if (what.contains ("Could not parse") || what.contains ("missing required key") || what.contains ("must be an object")
+            || what.contains ("missing weights") || what.contains ("json.exception") || what.contains ("Invalid version string")
+            || what.contains ("SlimmableContainer:") || what.contains ("ContainerModel:"))
+            return "O arquivo está corrompido ou não é uma captura .nam válida ("_u + what + ")."_u;
+        return juce::String ("Não foi possível ler a captura: "_u) + what;
+    }
+}
+
 juce::String NamAmp::loadModel (const juce::File& file)
 {
     if (! file.existsAsFile())
@@ -146,7 +168,7 @@ juce::String NamAmp::loadModel (const juce::File& file)
     }
     catch (const std::exception& e)
     {
-        return juce::String ("Não foi possível ler a captura: "_u) + e.what();
+        return classifyNamError (juce::String (juce::CharPointer_UTF8 (e.what())));   // o caminho no texto pode ter acento
     }
 
     if (model == nullptr)

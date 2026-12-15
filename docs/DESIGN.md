@@ -43,14 +43,17 @@ Todos os valores vivem em `Source/ui/Theme.h`. Nenhum componente usa cor, fonte 
 
 | Token | Hex | Uso |
 |---|---|---|
-| `bg.sunken` | `#0D0E10` | trilhos de knob, fundo dos medidores |
+| `bg.sunken` | `#0D0E10` | trilhos de knob, fundo dos medidores, campos de texto (como no mockup) |
 | `bg.base` | `#121316` | fundo da janela |
 | `bg.raised` | `#1B1D22` | barra superior, status, cartões |
-| `bg.panel` | `#23262D` | painel do bloco, campos |
+| `bg.panel` | `#23262D` | painel do bloco, botões |
+| `bg.hover` | `#2A2E36` | hover de lista e menu, toast, botão ligado |
 | `line` | `#2E323A` | bordas e divisórias (1 px) |
+| `line.strong` | `#3D424C` | borda em hover, cabo, corpo de knob e footswitch |
 | `text.primary` | `#ECEDEF` | títulos e valores |
 | `text.secondary` | `#A3A8B3` | rótulos |
 | `text.muted` | `#6B717D` | dicas e itens desligados |
+| `text.onAccent` | `#1A1206` | texto sobre fundo `accent` (botão primário) |
 | `accent` | `#F2A93B` | âmbar de válvula: ligado, selecionado, foco principal |
 | `accent.hover` | `#FFBE5C` | hover do acento |
 | `danger` | `#E5534B` | clip, erro |
@@ -84,6 +87,7 @@ Fonte **Inter** (licença OFL), embutida no binário via `juce_add_binary_data`.
 | `type.display` | 28 / 600 | nome do bloco no painel |
 | `type.title` | 18 / 600 | nome do preset |
 | `type.body` | 14 / 400 | texto geral, itens de lista |
+| `type.bodyStrong` | 14 / 600 | nome do bloco no cartão |
 | `type.label` | 12 / 500, caixa alta, espaçamento +6% | rótulos de knob, títulos de seção |
 | `type.value` | 13 / 500, tabular | valores de parâmetro |
 | `type.small` | 11 / 400 | status, dicas |
@@ -102,6 +106,8 @@ Fonte **Inter** (licença OFL), embutida no binário via `juce_add_binary_data`.
 - Rótulo embaixo, em `type.label`. **Enquanto mexe ou com o mouse em cima, o rótulo vira o valor** (`-12,0 dB`, `380 ms`, `35%`).
 - Arrastar na vertical ou horizontal; Shift dá ajuste fino; rolagem funciona; duplo clique volta ao padrão; setas do teclado com foco; clique direito abre um campo para digitar o valor (e, no M5, "Aprender MIDI").
 - Ponto de padrão marcado no trilho com um tique discreto.
+- Desabilitado (parâmetro que não vale no modo atual, ex.: realimentação do chorus): trilho, arco e ponteiro apagados, sem resposta ao mouse.
+- Faixa sem efeito (quando o limite real depende de outro controle, ex.: atraso do chorus 5 a 30 ms e do flanger 0,2 a 10 ms): essa parte do trilho fica tracejada, o arco que a cobre fica apagado e o valor mostra "(limite)" quando é cortado.
 
 ### Footswitch (liga/desliga)
 - Botão redondo com LED. Ligado: LED na cor da categoria com brilho. Desligado: LED apagado, e o cartão inteiro fica com 50% de opacidade.
@@ -110,7 +116,8 @@ Fonte **Inter** (licença OFL), embutida no binário via `juce_add_binary_data`.
 ### Cartão de bloco
 - 132×176 px. Faixa de 4 px no topo na cor da categoria, ícone de linha (24 px), nome, valor-chave (ex.: nome da captura no amp, tempo no delay) e o footswitch.
 - Estados: normal, hover (eleva 1 px e clareia a borda), selecionado (borda e halo da categoria), desligado (50%), arrastando (sombra maior, 3° de rotação, lugar de destino marcado com linha âmbar).
-- Aceita arquivo arrastado: `.nam` no amp, `.wav`/`.aiff` no gabinete. Ao passar com o arquivo, a borda fica tracejada em `accent`.
+- Aceita arquivo arrastado: `.nam` no amp, `.wav`/`.aiff` no gabinete. Ao passar com o arquivo, a borda fica tracejada em `accent` (vale mais que a seleção); sobre um cartão que não aceita aquele arquivo não há borda, e ao soltar o status explica a recusa.
+- Reordenar: o cartão arrastado segue o mouse na horizontal e uma linha âmbar, desenhada por cima, marca o vão de destino; soltar chama `moveBlock`. Sem linha = mesmo lugar. A cadeia rola sozinha perto das bordas.
 
 ### Medidor
 - Vertical, 10 px de largura, em `bg.sunken`. Pico e RMS (RMS mais opaco). Verde-âmbar até -6 dBFS, âmbar até -1 e `danger` a partir daí, com retenção de clip de 2 s (clique zera).

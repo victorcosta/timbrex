@@ -1,4 +1,5 @@
 #include "NamAmp.h"
+#include "Resampler.h"
 #include "Text.h"
 
 #include <NAM/dsp.h>
@@ -7,23 +8,129 @@
 #include <algorithm>
 #include <cstring>
 
+namespace
+{
+    constexpr double targetLoudnessDb = -18.0;   // mesmo alvo do plugin oficial do NAM
+    constexpr double maxNormalizeGainDb = 24.0;  // proteção contra metadado absurdo
+}
+
+/** Uma captura pronta para a thread de áudio. Toda a memória é alocada em configure(). */
+struct NamAmp::Model
+{
+    std::unique_ptr<nam::DSP> dsp;
+    float normGain = 1.0f;          // linear; 1 se a captura não tem loudness
+    int latency = 0;                // amostras do host
+    double hostRate = 0.0;
+    int maxBlock = 0;
+
+    bool resample = false;
+    Resampler down, up;
+    std::vector<float> dspIn, dspOut, upOut, fifo;
+    int dspBlock = 0, fifoCount = 0;
+
+    void configure (double newHostRate, int newMaxBlock)
+    {
+        hostRate = newHostRate;
+        maxBlock = newMaxBlock;
+
+        const double modelRate = dsp->GetExpectedSampleRate();
+        resample = modelRate > 0.0 && std::abs (modelRate - hostRate) > 1.0;
+
+        dspBlock = maxBlock;
+        latency = 0;
+        fifoCount = 0;
+
+        if (resample)
+        {
+            down.prepare (hostRate, modelRate, maxBlock);
+            dspBlock = down.maxOutputFor (maxBlock);
+            up.prepare (modelRate, hostRate, dspBlock);
+
+            // Quanto o fluxo reamostrado atrasa: antecipação dos dois filtros (+2 de folga de arredondamento).
+            // A FIFO começa com `latency` zeros, então a saída nunca fica sem amostras.
+            latency = (int) std::ceil (down.lookahead() + up.lookahead() * hostRate / modelRate) + 2;
+            upOut.assign ((size_t) up.maxOutputFor (dspBlock), 0.0f);
+            fifo.assign ((size_t) latency + upOut.size() + (size_t) maxBlock + 8, 0.0f);
+            fifoCount = latency;
+            dspIn.assign ((size_t) dspBlock, 0.0f);
+        }
+
+        dspOut.assign ((size_t) dspBlock, 0.0f);
+
+        // Reset() também faz o "prewarm" da rede, fora da thread de áudio.
+        dsp->Reset (resample ? modelRate : hostRate, dspBlock);
+    }
+
+    void resetStreams() noexcept
+    {
+        if (! resample)
+            return;
+        down.reset();
+        up.reset();
+        std::fill (fifo.begin(), fifo.end(), 0.0f);
+        fifoCount = latency;
+    }
+
+    void process (float* mono, int numSamples) noexcept
+    {
+        if (! resample)
+        {
+            float* in[]  = { mono };
+            float* out[] = { dspOut.data() };
+            dsp->process (in, out, numSamples);
+            std::memcpy (mono, dspOut.data(), sizeof (float) * (size_t) numSamples);
+            return;
+        }
+
+        const int m = down.process (mono, numSamples, dspIn.data(), dspBlock);
+        if (m > 0)
+        {
+            float* in[]  = { dspIn.data() };
+            float* out[] = { dspOut.data() };
+            dsp->process (in, out, m);
+        }
+
+        const int k = std::min (up.process (dspOut.data(), m, upOut.data(), (int) upOut.size()),
+                                (int) fifo.size() - fifoCount);
+        std::memcpy (fifo.data() + fifoCount, upOut.data(), sizeof (float) * (size_t) k);
+        fifoCount += k;
+
+        const int n = std::min (fifoCount, numSamples);
+        std::memcpy (mono, fifo.data(), sizeof (float) * (size_t) n);
+        std::fill (mono + n, mono + numSamples, 0.0f);
+        std::memmove (fifo.data(), fifo.data() + n, sizeof (float) * (size_t) (fifoCount - n));
+        fifoCount -= n;
+    }
+};
+
 NamAmp::NamAmp() = default;
-NamAmp::~NamAmp() = default;
+
+NamAmp::~NamAmp()
+{
+    delete pending.load();
+    delete retired.load();
+}
 
 void NamAmp::prepare (double newSampleRate, int maxBlockSize)
 {
-    // Chamado pelo host antes do áudio começar; aqui podemos alocar.
-    const juce::SpinLock::ScopedLockType lock (swapLock);
+    // Chamado pelo host antes do áudio começar (nunca junto com process()); aqui podemos alocar.
+    const std::lock_guard<std::mutex> lock (configLock);
 
     sampleRate = newSampleRate;
     maxBlock = std::max (1, maxBlockSize);
-    outBuffer.assign ((size_t) maxBlock, 0.0f);
+
+    if (clearRequested.exchange (false))
+        active.reset();
+    if (auto* next = pending.exchange (nullptr))
+        active.reset (next);
+    delete retired.exchange (nullptr);
 
     if (active != nullptr)
-        active->Reset (sampleRate, maxBlock);
+        active->configure (sampleRate, maxBlock);
+    latency.store (active != nullptr ? active->latency : 0);
 
-    if (pending != nullptr)
-        pending->Reset (sampleRate, maxBlock);
+    loudnessGain.reset (sampleRate, 0.05);
+    loudnessGain.setCurrentAndTargetValue (active != nullptr && normalize.load() ? active->normGain : 1.0f);
 }
 
 juce::String NamAmp::loadModel (const juce::File& file)
@@ -51,25 +158,38 @@ juce::String NamAmp::loadModel (const juce::File& file)
     double sr;
     int block;
     {
-        const juce::SpinLock::ScopedLockType lock (swapLock);
+        const std::lock_guard<std::mutex> lock (configLock);
         sr = sampleRate;
         block = maxBlock;
     }
 
-    // Reset() também faz o "prewarm" da rede, fora da thread de áudio.
-    model->Reset (sr, block);
-    modelSampleRate.store (model->GetExpectedSampleRate());
+    auto m = std::make_unique<Model>();
+    m->dsp = std::move (model);
+    if (m->dsp->HasLoudness())
+    {
+        const double gainDb = juce::jlimit (-maxNormalizeGainDb, maxNormalizeGainDb, targetLoudnessDb - m->dsp->GetLoudness());
+        m->normGain = (float) juce::Decibels::decibelsToGain (gainDb);
+    }
+    m->configure (sr, block);   // aloca e faz o prewarm aqui, fora da trava e da thread de áudio
+    modelSampleRate.store (m->dsp->GetExpectedSampleRate());
 
-    swapIn (std::move (model));
+    const std::lock_guard<std::mutex> lock (configLock);
+
+    // Se o host mudou a taxa ou o bloco enquanto o prewarm rodava, refaz com os valores atuais.
+    if (std::abs (m->hostRate - sampleRate) > 0.5 || m->maxBlock != maxBlock)
+        m->configure (sampleRate, maxBlock);
+
+    clearRequested.store (false);
+    delete pending.exchange (m.release());   // um pendente anterior nunca chegou à thread de áudio
+    modelLoaded.store (true);
     return {};
 }
 
 void NamAmp::clearModel()
 {
-    std::unique_ptr<nam::DSP> toFree;
     {
-        const juce::SpinLock::ScopedLockType lock (swapLock);
-        toFree = std::move (pending);
+        const std::lock_guard<std::mutex> lock (configLock);
+        delete pending.exchange (nullptr);
         clearRequested.store (true);
     }
 
@@ -77,51 +197,49 @@ void NamAmp::clearModel()
     modelSampleRate.store (0.0);
 }
 
-void NamAmp::swapIn (std::unique_ptr<nam::DSP> newModel)
-{
-    const juce::SpinLock::ScopedLockType lock (swapLock);
-    pending = std::move (newModel);  // se já havia um pendente, ele é liberado aqui (thread da interface)
-    clearRequested.store (false);
-    modelLoaded.store (true);
-}
-
 void NamAmp::releaseRetiredModels()
 {
-    std::unique_ptr<nam::DSP> toFree;
-    {
-        const juce::SpinLock::ScopedLockType lock (swapLock);
-        toFree = std::move (retired);
-    }
-    // toFree é destruído aqui, fora da trava e fora da thread de áudio.
+    delete retired.exchange (nullptr);   // fora da thread de áudio
+}
+
+void NamAmp::adopt (Model* next) noexcept
+{
+    const bool first = (active == nullptr);
+    retired.store (active.release());
+    active.reset (next);
+    latency.store (active != nullptr ? active->latency : 0);
+    if (first && active != nullptr)   // sem captura anterior não há degrau a suavizar
+        loudnessGain.setCurrentAndTargetValue (normalize.load() ? active->normGain : 1.0f);
+}
+
+void NamAmp::reset() noexcept
+{
+    if (active != nullptr)
+        active->resetStreams();
+}
+
+void NamAmp::adoptPending() noexcept
+{
+    // Só troca quando a interface já liberou o modelo anterior (o `retired` tem uma vaga).
+    if (retired.load() != nullptr)
+        return;
+
+    if (clearRequested.exchange (false))
+        adopt (nullptr);
+    else if (auto* next = pending.exchange (nullptr))
+        adopt (next);
 }
 
 void NamAmp::process (float* mono, int numSamples) noexcept
 {
-    const juce::SpinLock::ScopedTryLockType lock (swapLock);
+    adoptPending();
 
-    if (! lock.isLocked())
-        return; // a interface está trocando o modelo; deixa este bloco passar limpo
-
-    // Só troca quando o modelo anterior já foi liberado pela interface.
-    if (retired == nullptr)
-    {
-        if (clearRequested.load())
-        {
-            retired = std::move (active);
-            clearRequested.store (false);
-        }
-        else if (pending != nullptr)
-        {
-            retired = std::move (active);
-            active = std::move (pending);
-        }
-    }
-
-    if (active == nullptr || numSamples > maxBlock)
+    if (active == nullptr || numSamples > active->maxBlock)
         return;
 
-    float* in[]  = { mono };
-    float* out[] = { outBuffer.data() };
-    active->process (in, out, numSamples);
-    std::memcpy (mono, outBuffer.data(), sizeof (float) * (size_t) numSamples);
+    active->process (mono, numSamples);
+
+    // Ganho de loudness com rampa de 50 ms: vale na troca de captura e ao ligar/desligar a opção.
+    loudnessGain.setTargetValue (normalize.load() ? active->normGain : 1.0f);
+    loudnessGain.applyGain (mono, numSamples);
 }

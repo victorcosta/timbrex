@@ -1,0 +1,642 @@
+#include "BlockTypes.h"
+
+#include "dsp/Chorus.h"
+#include "dsp/Compressor.h"
+#include "dsp/Delay.h"
+#include "dsp/Drive.h"
+#include "dsp/NamAmp.h"
+#include "dsp/ParametricEq.h"
+#include "dsp/Phaser.h"
+#include "dsp/Tremolo.h"
+#include "dsp/Wah.h"
+#include "Text.h"
+
+#include <juce_audio_formats/juce_audio_formats.h>
+
+#include <array>
+
+namespace
+{
+    using namespace juce;
+    using Float = AudioParameterFloat;
+    using Attr  = AudioParameterFloatAttributes;
+
+    String formatDb (float v, int)  { return String (v, 1) + " dB"; }
+    String formatMs (float v, int)  { return (v < 10.0f ? String (v, 1) : String (roundToInt (v))) + " ms"; }
+    String formatHz (float v, int)  { return (v < 10.0f ? String (v, 2) : v < 100.0f ? String (v, 1) : String (roundToInt (v))) + " Hz"; }
+    String formatRatio (float v, int) { return String (v, 1) + ":1"; }
+    String formatPct (float v, int) { return String (roundToInt (v * 100.0f)) + "%"; }
+
+    ParameterID pid (const String& prefix, const char* param) { return { prefix + "." + param, 2 }; }
+    String pname (const String& prefix, const String& param)  { return prefix + ": " + param; }
+    std::atomic<float>* raw (AudioProcessorValueTreeState& s, const String& prefix, const char* param)
+    {
+        auto* p = s.getRawParameterValue (prefix + "." + param);
+        jassert (p != nullptr);
+        return p;
+    }
+
+    // --- Gate ---------------------------------------------------------------------------------
+    class GateBlock final : public Block
+    {
+    public:
+        GateBlock (AudioProcessorValueTreeState& s, const String& instanceId)
+            : Block (instanceId, raw (s, instanceId, "bypass")), threshold (raw (s, instanceId, "threshold")) {}
+
+        static void addParameters (AudioProcessorParameterGroup& g, const String& prefix, const String& name)
+        {
+            g.addChild (std::make_unique<Float> (pid (prefix, "threshold"), pname (name, "Limiar"),
+                                                 NormalisableRange<float> (-100.0f, 0.0f, 0.1f), -80.0f,
+                                                 Attr().withStringFromValueFunction (formatDb)));
+        }
+
+        void prepare (const dsp::ProcessSpec& spec) override
+        {
+            gate.prepare ({ spec.sampleRate, spec.maximumBlockSize, 1 });
+            gate.setRatio (10.0f);
+            gate.setAttack (1.0f);
+            gate.setRelease (80.0f);
+        }
+
+        void process (dsp::ProcessContextReplacing<float>& ctx, const BlockContext&) noexcept override
+        {
+            gate.setThreshold (threshold->load());
+            gate.process (ctx);
+        }
+
+        void reset() noexcept override { gate.reset(); }
+        bool isMono() const noexcept override { return true; }
+
+    private:
+        std::atomic<float>* threshold;
+        dsp::NoiseGate<float> gate;
+    };
+
+    // --- Amp (NAM) ----------------------------------------------------------------------------
+    class AmpBlock final : public Block
+    {
+    public:
+        AmpBlock (AudioProcessorValueTreeState& s, const String& instanceId)
+            : Block (instanceId, raw (s, instanceId, "bypass")), normalize (raw (s, instanceId, "normalize")) {}
+
+        static void addParameters (AudioProcessorParameterGroup& g, const String& prefix, const String& name)
+        {
+            g.addChild (std::make_unique<AudioParameterBool> (pid (prefix, "normalize"), pname (name, "Normalizar volume"), true));
+        }
+
+        void prepare (const dsp::ProcessSpec& spec) override
+        {
+            nam.prepare (spec.sampleRate, (int) spec.maximumBlockSize);
+            dryDelay.setSize (2, ringSize);
+            dryDelay.clear();
+            writePos = 0;
+        }
+
+        void process (dsp::ProcessContextReplacing<float>& ctx, const BlockContext&) noexcept override
+        {
+            auto& block = ctx.getOutputBlock();
+            nam.setNormalizeLoudness (normalize->load() > 0.5f);
+            nam.process (block.getChannelPointer (0), (int) block.getNumSamples());
+        }
+
+        // Com reamostragem a captura atrasa o sinal; desligado, o seco sai com o mesmo atraso
+        // (a latência informada ao host não muda ao ligar/desligar).
+        void processBypassed (dsp::ProcessContextReplacing<float>& ctx) noexcept override
+        {
+            nam.adoptPending();   // desligado o process() não roda: sem isto a captura nova só entraria ao ligar
+            auto& block = ctx.getOutputBlock();
+            const int n = (int) block.getNumSamples();
+            const int delay = jmin (nam.getLatencySamples(), ringSize - 1);
+            for (int ch = 0; ch < jmin (2, (int) block.getNumChannels()); ++ch)
+            {
+                float* x = block.getChannelPointer ((size_t) ch);
+                float* ring = dryDelay.getWritePointer (ch);
+                for (int i = 0, w = writePos; i < n; ++i, w = (w + 1) & (ringSize - 1))
+                {
+                    ring[w] = x[i];
+                    x[i] = ring[(w - delay) & (ringSize - 1)];
+                }
+            }
+            writePos = (writePos + n) & (ringSize - 1);
+        }
+
+        void reset() noexcept override { nam.reset(); }
+        bool isMono() const noexcept override { return true; }
+        int getLatencySamples() const noexcept override { return nam.getLatencySamples(); }
+
+        bool acceptsFile() const override { return true; }
+        String loadFile (const File& f) override { return nam.loadModel (f); }
+        void clearFile() override { nam.clearModel(); }
+        void releaseRetired() override { nam.releaseRetiredModels(); }
+
+    private:
+        static constexpr int ringSize = 4096;   // potência de 2, > latência da reamostragem (< 200 amostras)
+        std::atomic<float>* normalize;
+        NamAmp nam;
+        AudioBuffer<float> dryDelay;
+        int writePos = 0;
+    };
+
+    // --- Gabinete (IR) ------------------------------------------------------------------------
+    class CabBlock final : public Block
+    {
+    public:
+        CabBlock (AudioProcessorValueTreeState& s, const String& instanceId) : Block (instanceId, raw (s, instanceId, "bypass")) {}
+
+        static void addParameters (AudioProcessorParameterGroup&, const String&, const String&) {}
+
+        void prepare (const dsp::ProcessSpec& spec) override { conv.prepare ({ spec.sampleRate, spec.maximumBlockSize, 1 }); }
+
+        void process (dsp::ProcessContextReplacing<float>& ctx, const BlockContext&) noexcept override
+        {
+            if (irLoaded.load())
+                conv.process (ctx);
+        }
+
+        void reset() noexcept override { conv.reset(); }
+        bool isMono() const noexcept override { return true; }
+
+        bool acceptsFile() const override { return true; }
+
+        String loadFile (const File& file) override
+        {
+            if (! file.existsAsFile())
+                return "Arquivo não encontrado: "_u + file.getFullPathName();
+
+            AudioFormatManager fm;
+            fm.registerBasicFormats();
+            if (std::unique_ptr<AudioFormatReader> reader { fm.createReaderFor (file) }; reader == nullptr)
+                return "Formato de IR não reconhecido (use .wav ou .aiff)."_u;
+
+            conv.loadImpulseResponse (file, dsp::Convolution::Stereo::no, dsp::Convolution::Trim::yes, 0,
+                                      dsp::Convolution::Normalise::yes);
+            irLoaded.store (true);
+            return {};
+        }
+
+        void clearFile() override { irLoaded.store (false); }
+
+    private:
+        dsp::Convolution conv;
+        std::atomic<bool> irLoaded { false };
+    };
+
+    // --- Delay --------------------------------------------------------------------------------
+    class DelayBlock final : public Block
+    {
+    public:
+        DelayBlock (AudioProcessorValueTreeState& s, const String& instanceId)
+            : Block (instanceId, raw (s, instanceId, "bypass")), time (raw (s, instanceId, "time")), feedback (raw (s, instanceId, "feedback")), mix (raw (s, instanceId, "mix")) {}
+
+        static void addParameters (AudioProcessorParameterGroup& g, const String& prefix, const String& name)
+        {
+            const auto ms = Attr().withStringFromValueFunction (formatMs);
+            const auto pct = Attr().withStringFromValueFunction (formatPct);
+            g.addChild (std::make_unique<Float> (pid (prefix, "time"), pname (name, "Tempo"),
+                                                 NormalisableRange<float> (10.0f, 1500.0f, 1.0f, 0.5f), 380.0f, ms),
+                        std::make_unique<Float> (pid (prefix, "feedback"), pname (name, "Repetições"_u),
+                                                 NormalisableRange<float> (0.0f, 0.9f, 0.01f), 0.35f, pct),
+                        std::make_unique<Float> (pid (prefix, "mix"), pname (name, "Mix"),
+                                                 NormalisableRange<float> (0.0f, 1.0f, 0.01f), 0.0f, pct));
+        }
+
+        void prepare (const dsp::ProcessSpec& spec) override { delay.prepare (spec); }
+
+        void process (dsp::ProcessContextReplacing<float>& ctx, const BlockContext&) noexcept override
+        {
+            delay.setParameters (time->load(), feedback->load(), mix->load());
+            delay.process (ctx.getOutputBlock());
+        }
+
+        void reset() noexcept override { delay.reset(); }
+
+    private:
+        std::atomic<float>* time;
+        std::atomic<float>* feedback;
+        std::atomic<float>* mix;
+        Delay delay;
+    };
+
+    // --- Reverb -------------------------------------------------------------------------------
+    class ReverbBlock final : public Block
+    {
+    public:
+        ReverbBlock (AudioProcessorValueTreeState& s, const String& instanceId)
+            : Block (instanceId, raw (s, instanceId, "bypass")), size (raw (s, instanceId, "size")), damping (raw (s, instanceId, "damping")), mix (raw (s, instanceId, "mix")) {}
+
+        static void addParameters (AudioProcessorParameterGroup& g, const String& prefix, const String& name)
+        {
+            const auto pct = Attr().withStringFromValueFunction (formatPct);
+            g.addChild (std::make_unique<Float> (pid (prefix, "size"), pname (name, "Tamanho"),
+                                                 NormalisableRange<float> (0.0f, 1.0f, 0.01f), 0.5f, pct),
+                        std::make_unique<Float> (pid (prefix, "damping"), pname (name, "Abafamento"),
+                                                 NormalisableRange<float> (0.0f, 1.0f, 0.01f), 0.4f, pct),
+                        std::make_unique<Float> (pid (prefix, "mix"), pname (name, "Mix"),
+                                                 NormalisableRange<float> (0.0f, 1.0f, 0.01f), 0.0f, pct));
+        }
+
+        void prepare (const dsp::ProcessSpec& spec) override { reverb.prepare (spec); }
+
+        void process (dsp::ProcessContextReplacing<float>& ctx, const BlockContext&) noexcept override
+        {
+            const float m = mix->load();
+            dsp::Reverb::Parameters rp;
+            rp.roomSize = size->load();
+            rp.damping  = damping->load();
+            rp.wetLevel = m * 0.6f;
+            rp.dryLevel = 1.0f;
+            rp.width    = 1.0f;
+            reverb.setParameters (rp);
+            if (m > 0.0f)
+                reverb.process (ctx);
+        }
+
+        void reset() noexcept override { reverb.reset(); }
+
+    private:
+        std::atomic<float>* size;
+        std::atomic<float>* damping;
+        std::atomic<float>* mix;
+        dsp::Reverb reverb;
+    };
+
+    // --- Efeitos do M4 -------------------------------------------------------------------------
+    // Todos estéreo (isMono() = false) e sem arquivo. process() só lê os atomics e chama os setters do DSP,
+    // que já suavizam. Modos/escolhas chegam como índice em float (AudioParameterChoice/Bool).
+    int choiceIndex (const std::atomic<float>* p, int last) noexcept { return jlimit (0, last, roundToInt (p->load())); }
+
+    // --- Drive (boost, overdrive, fuzz) --------------------------------------------------------
+    class DriveBlock final : public Block
+    {
+    public:
+        DriveBlock (AudioProcessorValueTreeState& s, const String& instanceId)
+            : Block (instanceId, raw (s, instanceId, "bypass")), mode (raw (s, instanceId, "mode")), gain (raw (s, instanceId, "gain")),
+              tone (raw (s, instanceId, "tone")), level (raw (s, instanceId, "level")) {}
+
+        static void addParameters (AudioProcessorParameterGroup& g, const String& prefix, const String& name)
+        {
+            g.addChild (std::make_unique<AudioParameterChoice> (pid (prefix, "mode"), pname (name, "Modo"),
+                                                                StringArray { "Boost", "Overdrive", "Fuzz" }, 1),
+                        std::make_unique<Float> (pid (prefix, "gain"), pname (name, "Ganho"),
+                                                 NormalisableRange<float> (0.0f, 40.0f, 0.1f), 12.0f, Attr().withStringFromValueFunction (formatDb)),
+                        std::make_unique<Float> (pid (prefix, "tone"), pname (name, "Tom"),
+                                                 NormalisableRange<float> (500.0f, 12000.0f, 1.0f, 0.4f), 6000.0f, Attr().withStringFromValueFunction (formatHz)),
+                        std::make_unique<Float> (pid (prefix, "level"), pname (name, "Nível"_u),
+                                                 NormalisableRange<float> (-24.0f, 12.0f, 0.1f), 0.0f, Attr().withStringFromValueFunction (formatDb)));
+        }
+
+        void prepare (const dsp::ProcessSpec& spec) override
+        {
+            drive.prepare (spec);
+            dryDelay.setSize (2, ringSize);
+            dryDelay.clear();
+            writePos = 0;
+        }
+
+        void process (dsp::ProcessContextReplacing<float>& ctx, const BlockContext&) noexcept override
+        {
+            drive.setMode ((Drive::Mode) choiceIndex (mode, 2));
+            drive.setDriveDb (gain->load());
+            drive.setToneHz (tone->load());
+            drive.setLevelDb (level->load());
+            drive.process (ctx);
+        }
+
+        // O oversampling atrasa o sinal; desligado, o seco sai com o mesmo atraso (como o amp).
+        void processBypassed (dsp::ProcessContextReplacing<float>& ctx) noexcept override
+        {
+            auto& block = ctx.getOutputBlock();
+            const int n = (int) block.getNumSamples();
+            const int delay = jmin (drive.getLatencySamples(), ringSize - 1);
+            for (int ch = 0; ch < jmin (2, (int) block.getNumChannels()); ++ch)
+            {
+                float* x = block.getChannelPointer ((size_t) ch);
+                float* ring = dryDelay.getWritePointer (ch);
+                for (int i = 0, w = writePos; i < n; ++i, w = (w + 1) & (ringSize - 1))
+                {
+                    ring[w] = x[i];
+                    x[i] = ring[(w - delay) & (ringSize - 1)];
+                }
+            }
+            writePos = (writePos + n) & (ringSize - 1);
+        }
+
+        void reset() noexcept override { drive.reset(); }
+        int getLatencySamples() const noexcept override { return drive.getLatencySamples(); }
+
+    private:
+        static constexpr int ringSize = 4096;   // potência de 2, > latência (6 amostras)
+        std::atomic<float>*mode, *gain, *tone, *level;
+        Drive drive;
+        AudioBuffer<float> dryDelay;
+        int writePos = 0;
+    };
+
+    // --- Compressor ---------------------------------------------------------------------------
+    class CompressorBlock final : public Block
+    {
+    public:
+        CompressorBlock (AudioProcessorValueTreeState& s, const String& instanceId)
+            : Block (instanceId, raw (s, instanceId, "bypass")), threshold (raw (s, instanceId, "threshold")), ratio (raw (s, instanceId, "ratio")),
+              attack (raw (s, instanceId, "attack")), release (raw (s, instanceId, "release")), makeup (raw (s, instanceId, "makeup")), mix (raw (s, instanceId, "mix")) {}
+
+        static void addParameters (AudioProcessorParameterGroup& g, const String& prefix, const String& name)
+        {
+            g.addChild (std::make_unique<Float> (pid (prefix, "threshold"), pname (name, "Limiar"),
+                                                 NormalisableRange<float> (-60.0f, 0.0f, 0.1f), -20.0f, Attr().withStringFromValueFunction (formatDb)),
+                        std::make_unique<Float> (pid (prefix, "ratio"), pname (name, "Razão"_u),
+                                                 NormalisableRange<float> (1.0f, 20.0f, 0.1f, 0.5f), 4.0f, Attr().withStringFromValueFunction (formatRatio)),
+                        std::make_unique<Float> (pid (prefix, "attack"), pname (name, "Ataque"),
+                                                 NormalisableRange<float> (0.1f, 100.0f, 0.1f, 0.4f), 10.0f, Attr().withStringFromValueFunction (formatMs)),
+                        std::make_unique<Float> (pid (prefix, "release"), pname (name, "Liberação"_u),
+                                                 NormalisableRange<float> (10.0f, 1000.0f, 1.0f, 0.4f), 100.0f, Attr().withStringFromValueFunction (formatMs)),
+                        std::make_unique<Float> (pid (prefix, "makeup"), pname (name, "Ganho de saída"_u),
+                                                 NormalisableRange<float> (0.0f, 24.0f, 0.1f), 0.0f, Attr().withStringFromValueFunction (formatDb)),
+                        std::make_unique<Float> (pid (prefix, "mix"), pname (name, "Mix"),
+                                                 NormalisableRange<float> (0.0f, 1.0f, 0.01f), 1.0f, Attr().withStringFromValueFunction (formatPct)));
+        }
+
+        void prepare (const dsp::ProcessSpec& spec) override { comp.prepare (spec); }
+
+        void process (dsp::ProcessContextReplacing<float>& ctx, const BlockContext&) noexcept override
+        {
+            comp.setThresholdDb (threshold->load());
+            comp.setRatio (ratio->load());
+            comp.setAttackMs (attack->load());
+            comp.setReleaseMs (release->load());
+            comp.setMakeupDb (makeup->load());
+            comp.setMix (mix->load());
+            comp.process (ctx);
+        }
+
+        void reset() noexcept override { comp.reset(); }
+
+    private:
+        std::atomic<float>*threshold, *ratio, *attack, *release, *makeup, *mix;
+        Compressor comp;
+    };
+
+    // --- EQ paramétrico (5 bandas + cortes) ---------------------------------------------------
+    class EqBlock final : public Block
+    {
+    public:
+        static constexpr int numBands = ParametricEq::numBands;
+
+        EqBlock (AudioProcessorValueTreeState& s, const String& instanceId)
+            : Block (instanceId, raw (s, instanceId, "bypass")), lowCut (raw (s, instanceId, "lowcut")), highCut (raw (s, instanceId, "highcut"))
+        {
+            for (int b = 0; b < numBands; ++b)
+            {
+                freq[(size_t) b] = raw (s, instanceId, bandKey (b, "freq").toRawUTF8());
+                gain[(size_t) b] = raw (s, instanceId, bandKey (b, "gain").toRawUTF8());
+                q[(size_t) b]    = raw (s, instanceId, bandKey (b, "q").toRawUTF8());
+            }
+        }
+
+        static void addParameters (AudioProcessorParameterGroup& g, const String& prefix, const String& name)
+        {
+            const auto hz = Attr().withStringFromValueFunction (formatHz);
+            g.addChild (std::make_unique<Float> (pid (prefix, "lowcut"), pname (name, "Corte de graves"),
+                                                 NormalisableRange<float> (20.0f, 500.0f, 1.0f, 0.4f), 20.0f, hz),
+                        std::make_unique<Float> (pid (prefix, "highcut"), pname (name, "Corte de agudos"),
+                                                 NormalisableRange<float> (2000.0f, 20000.0f, 1.0f, 0.4f), 20000.0f, hz));
+
+            // Banda 1 = low shelf, 2 a 4 = peaking, 5 = high shelf (ParametricEq.h)
+            static constexpr float defaultFreq[numBands] = { 100.0f, 400.0f, 1000.0f, 2500.0f, 6000.0f };
+            for (int b = 0; b < numBands; ++b)
+            {
+                const auto label = "Banda " + String (b + 1) + " ";
+                const bool shelf = b == 0 || b == numBands - 1;
+                g.addChild (std::make_unique<Float> (pid (prefix, bandKey (b, "freq").toRawUTF8()), pname (name, label + "Freq."),
+                                                     NormalisableRange<float> (20.0f, 20000.0f, 1.0f, 0.3f), defaultFreq[b], hz),
+                            std::make_unique<Float> (pid (prefix, bandKey (b, "gain").toRawUTF8()), pname (name, label + "Ganho"),
+                                                     NormalisableRange<float> (-18.0f, 18.0f, 0.1f), 0.0f, Attr().withStringFromValueFunction (formatDb)),
+                            std::make_unique<Float> (pid (prefix, bandKey (b, "q").toRawUTF8()), pname (name, label + "Q"),
+                                                     NormalisableRange<float> (0.1f, 10.0f, 0.01f, 0.4f), shelf ? 0.71f : 1.0f,
+                                                     Attr().withStringFromValueFunction ([] (float v, int) { return String (v, 2); })));
+            }
+        }
+
+        void prepare (const dsp::ProcessSpec& spec) override { eq.prepare (spec); }
+
+        void process (dsp::ProcessContextReplacing<float>& ctx, const BlockContext&) noexcept override
+        {
+            for (int b = 0; b < numBands; ++b)
+                eq.setBand (b, freq[(size_t) b]->load(), gain[(size_t) b]->load(), q[(size_t) b]->load());
+            eq.setLowCutHz (lowCut->load());
+            eq.setHighCutHz (highCut->load());
+            eq.process (ctx);
+        }
+
+        void reset() noexcept override { eq.reset(); }
+
+    private:
+        static String bandKey (int band, const char* what) { return "b" + String (band + 1) + what; }
+
+        std::atomic<float>* lowCut;
+        std::atomic<float>* highCut;
+        std::array<std::atomic<float>*, numBands> freq {}, gain {}, q {};
+        ParametricEq eq;
+    };
+
+    // --- Chorus / Flanger ---------------------------------------------------------------------
+    class ChorusBlock final : public Block
+    {
+    public:
+        ChorusBlock (AudioProcessorValueTreeState& s, const String& instanceId)
+            : Block (instanceId, raw (s, instanceId, "bypass")), mode (raw (s, instanceId, "mode")), rate (raw (s, instanceId, "rate")), depth (raw (s, instanceId, "depth")),
+              delay (raw (s, instanceId, "delay")), feedback (raw (s, instanceId, "feedback")), mix (raw (s, instanceId, "mix")) {}
+
+        static void addParameters (AudioProcessorParameterGroup& g, const String& prefix, const String& name)
+        {
+            g.addChild (std::make_unique<AudioParameterChoice> (pid (prefix, "mode"), pname (name, "Modo"),
+                                                                StringArray { "Chorus", "Flanger" }, 0),
+                        std::make_unique<Float> (pid (prefix, "rate"), pname (name, "Taxa"),
+                                                 NormalisableRange<float> (0.05f, 10.0f, 0.01f, 0.4f), 0.8f, Attr().withStringFromValueFunction (formatHz)),
+                        std::make_unique<Float> (pid (prefix, "depth"), pname (name, "Profundidade"),
+                                                 NormalisableRange<float> (0.0f, 10.0f, 0.1f), 2.0f, Attr().withStringFromValueFunction (formatMs)),
+                        // faixa do chorus (5 a 30 ms) e do flanger (0,2 a 10 ms); o DSP limita pelo modo
+                        std::make_unique<Float> (pid (prefix, "delay"), pname (name, "Atraso"),
+                                                 NormalisableRange<float> (0.2f, 30.0f, 0.1f, 0.4f), 12.0f, Attr().withStringFromValueFunction (formatMs)),
+                        std::make_unique<Float> (pid (prefix, "feedback"), pname (name, "Realimentação"_u),
+                                                 NormalisableRange<float> (-0.9f, 0.9f, 0.01f), 0.0f, Attr().withStringFromValueFunction (formatPct)),
+                        std::make_unique<Float> (pid (prefix, "mix"), pname (name, "Mix"),
+                                                 NormalisableRange<float> (0.0f, 1.0f, 0.01f), 0.5f, Attr().withStringFromValueFunction (formatPct)));
+        }
+
+        void prepare (const dsp::ProcessSpec& spec) override { fx.prepare (spec); }
+
+        void process (dsp::ProcessContextReplacing<float>& ctx, const BlockContext&) noexcept override
+        {
+            fx.setMode ((Chorus::Mode) choiceIndex (mode, 1));
+            fx.setRate (rate->load());
+            fx.setDepth (depth->load());
+            fx.setDelay (delay->load());
+            fx.setFeedback (feedback->load());
+            fx.setMix (mix->load());
+            fx.process (ctx);
+        }
+
+        void reset() noexcept override { fx.reset(); }
+
+    private:
+        std::atomic<float>*mode, *rate, *depth, *delay, *feedback, *mix;
+        Chorus fx;
+    };
+
+    // --- Phaser -------------------------------------------------------------------------------
+    class PhaserBlock final : public Block
+    {
+    public:
+        PhaserBlock (AudioProcessorValueTreeState& s, const String& instanceId)
+            : Block (instanceId, raw (s, instanceId, "bypass")), rate (raw (s, instanceId, "rate")), depth (raw (s, instanceId, "depth")), centre (raw (s, instanceId, "centre")),
+              feedback (raw (s, instanceId, "feedback")), mix (raw (s, instanceId, "mix")), stages (raw (s, instanceId, "stages")) {}
+
+        static void addParameters (AudioProcessorParameterGroup& g, const String& prefix, const String& name)
+        {
+            g.addChild (std::make_unique<Float> (pid (prefix, "rate"), pname (name, "Taxa"),
+                                                 NormalisableRange<float> (0.05f, 10.0f, 0.01f, 0.4f), 0.5f, Attr().withStringFromValueFunction (formatHz)),
+                        std::make_unique<Float> (pid (prefix, "depth"), pname (name, "Profundidade"),
+                                                 NormalisableRange<float> (0.0f, 1.0f, 0.01f), 0.6f, Attr().withStringFromValueFunction (formatPct)),
+                        std::make_unique<Float> (pid (prefix, "centre"), pname (name, "Frequência central"_u),
+                                                 NormalisableRange<float> (100.0f, 4000.0f, 1.0f, 0.4f), 800.0f, Attr().withStringFromValueFunction (formatHz)),
+                        std::make_unique<Float> (pid (prefix, "feedback"), pname (name, "Realimentação"_u),
+                                                 NormalisableRange<float> (-0.9f, 0.9f, 0.01f), 0.3f, Attr().withStringFromValueFunction (formatPct)),
+                        std::make_unique<Float> (pid (prefix, "mix"), pname (name, "Mix"),
+                                                 NormalisableRange<float> (0.0f, 1.0f, 0.01f), 0.5f, Attr().withStringFromValueFunction (formatPct)),
+                        std::make_unique<AudioParameterChoice> (pid (prefix, "stages"), pname (name, "Estágios"_u),
+                                                                StringArray { "2", "4", "6", "8", "10", "12" }, 1));
+        }
+
+        void prepare (const dsp::ProcessSpec& spec) override { fx.prepare (spec); }
+
+        void process (dsp::ProcessContextReplacing<float>& ctx, const BlockContext&) noexcept override
+        {
+            fx.setRate (rate->load());
+            fx.setDepth (depth->load());
+            fx.setCentre (centre->load());
+            fx.setFeedback (feedback->load());
+            fx.setMix (mix->load());
+            fx.setStages (2 + 2 * choiceIndex (stages, 5));
+            fx.process (ctx);
+        }
+
+        void reset() noexcept override { fx.reset(); }
+
+    private:
+        std::atomic<float>*rate, *depth, *centre, *feedback, *mix, *stages;
+        Phaser fx;
+    };
+
+    // --- Tremolo ------------------------------------------------------------------------------
+    class TremoloBlock final : public Block
+    {
+    public:
+        TremoloBlock (AudioProcessorValueTreeState& s, const String& instanceId)
+            : Block (instanceId, raw (s, instanceId, "bypass")), rate (raw (s, instanceId, "rate")), depth (raw (s, instanceId, "depth")), wave (raw (s, instanceId, "wave")),
+              sync (raw (s, instanceId, "sync")), division (raw (s, instanceId, "division")) {}
+
+        static void addParameters (AudioProcessorParameterGroup& g, const String& prefix, const String& name)
+        {
+            g.addChild (std::make_unique<Float> (pid (prefix, "rate"), pname (name, "Taxa"),
+                                                 NormalisableRange<float> (0.1f, 20.0f, 0.01f, 0.4f), 4.0f, Attr().withStringFromValueFunction (formatHz)),
+                        std::make_unique<Float> (pid (prefix, "depth"), pname (name, "Profundidade"),
+                                                 NormalisableRange<float> (0.0f, 1.0f, 0.01f), 0.5f, Attr().withStringFromValueFunction (formatPct)),
+                        std::make_unique<AudioParameterChoice> (pid (prefix, "wave"), pname (name, "Onda"),
+                                                                StringArray { "Senoidal", "Triangular" }, 0),
+                        std::make_unique<AudioParameterBool> (pid (prefix, "sync"), pname (name, "Sincronizar"), false),
+                        // mesma ordem de Tremolo::Division
+                        std::make_unique<AudioParameterChoice> (pid (prefix, "division"), pname (name, "Divisão"_u),
+                                                                StringArray { "1/1", "1/2", "1/4", "1/8 pontuada", "1/8", "1/8 tercina", "1/16" }, 4));
+        }
+
+        void prepare (const dsp::ProcessSpec& spec) override { fx.prepare (spec); }
+
+        void process (dsp::ProcessContextReplacing<float>& ctx, const BlockContext& bc) noexcept override
+        {
+            fx.setRate (rate->load());
+            fx.setDepth (depth->load());
+            fx.setWave ((Tremolo::Wave) choiceIndex (wave, 1));
+            fx.setSync (sync->load() > 0.5f);
+            fx.setDivision ((Tremolo::Division) choiceIndex (division, 6));
+            fx.process (ctx, bc.bpm);
+        }
+
+        void reset() noexcept override { fx.reset(); }
+
+    private:
+        std::atomic<float>*rate, *depth, *wave, *sync, *division;
+        Tremolo fx;
+    };
+
+    // --- Wah (pedal e automático) -------------------------------------------------------------
+    class WahBlock final : public Block
+    {
+    public:
+        WahBlock (AudioProcessorValueTreeState& s, const String& instanceId)
+            : Block (instanceId, raw (s, instanceId, "bypass")), mode (raw (s, instanceId, "mode")), pedal (raw (s, instanceId, "pedal")), sensitivity (raw (s, instanceId, "sensitivity")),
+              decay (raw (s, instanceId, "decay")), resonance (raw (s, instanceId, "resonance")) {}
+
+        static void addParameters (AudioProcessorParameterGroup& g, const String& prefix, const String& name)
+        {
+            const auto pct = Attr().withStringFromValueFunction (formatPct);
+            g.addChild (std::make_unique<AudioParameterChoice> (pid (prefix, "mode"), pname (name, "Modo"),
+                                                                StringArray { "Pedal", "Automático"_u }, 0),
+                        std::make_unique<Float> (pid (prefix, "pedal"), pname (name, "Pedal"),
+                                                 NormalisableRange<float> (0.0f, 1.0f, 0.01f), 0.5f, pct),
+                        std::make_unique<Float> (pid (prefix, "sensitivity"), pname (name, "Sensibilidade"),
+                                                 NormalisableRange<float> (0.0f, 1.0f, 0.01f), 0.5f, pct),
+                        std::make_unique<Float> (pid (prefix, "decay"), pname (name, "Decaimento"),
+                                                 NormalisableRange<float> (20.0f, 1000.0f, 1.0f, 0.4f), 150.0f, Attr().withStringFromValueFunction (formatMs)),
+                        std::make_unique<Float> (pid (prefix, "resonance"), pname (name, "Ressonância"_u),
+                                                 NormalisableRange<float> (1.0f, 12.0f, 0.1f), 5.0f,
+                                                 Attr().withStringFromValueFunction ([] (float v, int) { return String (v, 1); })));
+        }
+
+        void prepare (const dsp::ProcessSpec& spec) override { fx.prepare (spec); }
+
+        void process (dsp::ProcessContextReplacing<float>& ctx, const BlockContext&) noexcept override
+        {
+            fx.setMode ((Wah::Mode) choiceIndex (mode, 1));
+            fx.setPedalPosition (pedal->load());
+            fx.setSensitivity (sensitivity->load());
+            fx.setDecay (decay->load());
+            fx.setResonance (resonance->load());
+            fx.process (ctx);
+        }
+
+        void reset() noexcept override { fx.reset(); }
+
+    private:
+        std::atomic<float>*mode, *pedal, *sensitivity, *decay, *resonance;
+        Wah fx;
+    };
+
+    template <typename T>
+    std::unique_ptr<Block> make (AudioProcessorValueTreeState& s, const String& id) { return std::make_unique<T> (s, id); }
+
+    const std::array<BlockTypeInfo, 12> types {{
+        { BlockType::gate,   "gate",   "Gate",     2, GateBlock::addParameters,   make<GateBlock> },
+        { BlockType::amp,    "amp",    "Amp",      2, AmpBlock::addParameters,    make<AmpBlock> },
+        { BlockType::cab,    "cab",    "Gabinete", 2, CabBlock::addParameters,    make<CabBlock> },
+        { BlockType::delay,  "delay",  "Delay",    2, DelayBlock::addParameters,  make<DelayBlock> },
+        { BlockType::reverb, "reverb", "Reverb",   2, ReverbBlock::addParameters, make<ReverbBlock> },
+        { BlockType::drive,      "drive",      "Drive",         2, DriveBlock::addParameters,      make<DriveBlock> },
+        { BlockType::compressor, "compressor", "Compressor",    2, CompressorBlock::addParameters, make<CompressorBlock> },
+        { BlockType::eq,         "eq",         "EQ",            2, EqBlock::addParameters,         make<EqBlock> },
+        { BlockType::chorus,     "chorus",     "Chorus",         2, ChorusBlock::addParameters,    make<ChorusBlock> },
+        { BlockType::phaser,     "phaser",     "Phaser",        2, PhaserBlock::addParameters,     make<PhaserBlock> },
+        { BlockType::tremolo,    "tremolo",    "Tremolo",       2, TremoloBlock::addParameters,    make<TremoloBlock> },
+        { BlockType::wah,        "wah",        "Wah",           2, WahBlock::addParameters,        make<WahBlock> },
+    }};
+}
+
+std::span<const BlockTypeInfo> blockTypes() { return types; }
+
+const BlockTypeInfo* findBlockType (const juce::String& typeId)
+{
+    for (const auto& t : types)
+        if (typeId == t.id)
+            return &t;
+    return nullptr;
+}

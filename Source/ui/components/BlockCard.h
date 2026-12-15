@@ -1,0 +1,67 @@
+#pragma once
+
+#include "../Icons.h"
+#include "Fade.h"
+#include "Footswitch.h"
+
+namespace ui
+{
+
+/** Cartão de bloco da cadeia (DESIGN.md §4): faixa da categoria, ícone, nome, valor-chave e footswitch.
+    Estados: normal, hover, selecionado, desligado (50%), arrastando, destino de reordenação, arquivo
+    arrastado por cima. O cartão só mostra o estado: quem decide (seleção, arraste, soltar arquivo) é o painel
+    da cadeia, via os setters e callbacks abaixo.
+
+    O componente é maior que o cartão: `padding` px de cada lado para a sombra, o halo e a linha de destino. */
+class BlockCard final : public juce::Component
+{
+public:
+    static constexpr int padding = 12;
+
+    BlockCard (const juce::String& name, Theme::Category);
+
+    static juce::Point<int> getPreferredSize()
+    {
+        return { Theme::Size::cardWidth + 2 * padding, Theme::Size::cardHeight + 2 * padding };
+    }
+
+    void setKeyValue (const juce::String&);                 // "JCM800 Crunch", "380 ms"
+    void setSelected (bool);
+    void setDragging (bool);                                // sombra maior, rotação de 3°, 85%
+    void setDropBefore (bool);                              // linha âmbar do lugar de destino
+    void setFileDropHint (bool);                            // borda tracejada em accent (arquivo por cima)
+
+    bool isSelected() const { return selected; }
+    bool isFileDropHint() const { return fileHint; }
+    bool isBlockOn() const { return footswitch.getToggleState(); }
+    Footswitch& getFootswitch() { return footswitch; }
+
+    std::function<void()> onSelect;                         // clique, Enter
+
+    void paint (juce::Graphics&) override;
+    void resized() override;
+    void mouseEnter (const juce::MouseEvent&) override;
+    void mouseExit (const juce::MouseEvent&) override;
+    void mouseUp (const juce::MouseEvent&) override;
+    bool keyPressed (const juce::KeyPress&) override;
+    void focusGained (FocusChangeType) override;
+    void focusLost (FocusChangeType) override;
+    std::unique_ptr<juce::AccessibilityHandler> createAccessibilityHandler() override;
+
+private:
+    void refreshAccessibility();
+    void updateAlpha();
+    juce::Rectangle<float> cardBounds() const;
+
+    const juce::String blockName;
+    const Theme::Category category;
+    juce::String keyValue;
+    bool selected = false, dragging = false, dropBefore = false, fileHint = false, focusVisible = false;
+    Footswitch footswitch;
+    Icons::Cached icon;
+    Fade hover { [this] { repaint(); } };
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (BlockCard)
+};
+
+} // namespace ui

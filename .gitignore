@@ -23,3 +23,6 @@ out/
 # Capturas e IRs pessoais (use a pasta de biblioteca fora do repo)
 *.nam
 !Resources/**/*.nam
+
+# Worktrees temporários dos agentes
+.claude/worktrees/

@@ -1,0 +1,750 @@
+// Testes dos efeitos do M4 (TBX-401 Drive, TBX-402 Compressor, TBX-403 EQ paramétrico).
+// Rodar: cmake -B build -DTIMBREX_BUILD_TESTS=ON && cmake --build build --target TimbrexEffectsTestsA && ctest --test-dir build
+
+#include <juce_core/juce_core.h>
+#include <juce_dsp/juce_dsp.h>
+
+#include "Text.h"
+#include "dsp/Compressor.h"
+#include "dsp/Drive.h"
+#include "dsp/ParametricEq.h"
+
+#include <cmath>
+#include <functional>
+#include <iomanip>
+#include <vector>
+
+namespace
+{
+    double sr = 48000.0;   // as rodadas a 44,1/96 kHz trocam e restauram
+    constexpr int blockSize = 128;
+    constexpr double pi = juce::MathConstants<double>::pi;
+
+    int failures = 0;
+
+    void check (bool condition, const juce::String& what)
+    {
+        std::cout << (condition ? "  ok    " : "  FALHA ") << what.toRawUTF8() << std::endl;
+        if (! condition)
+            ++failures;
+    }
+
+    using Signal = std::vector<float>;
+
+    Signal sine (double freq, double amp, int n)
+    {
+        Signal x ((size_t) n);
+        for (int i = 0; i < n; ++i)
+            x[(size_t) i] = (float) (amp * std::sin (2.0 * pi * freq * i / sr));
+        return x;
+    }
+
+    Signal impulse (int n)
+    {
+        Signal x ((size_t) n, 0.0f);
+        x[0] = 1.0f;
+        return x;
+    }
+
+    Signal noise (int n, float amp)
+    {
+        juce::Random rng (1234);
+        Signal x ((size_t) n);
+        for (auto& s : x)
+            s = amp * (rng.nextFloat() * 2.0f - 1.0f);
+        return x;
+    }
+
+    bool finiteAndBounded (const Signal& v, float limit = 1000.0f)
+    {
+        for (auto s : v)
+            if (! std::isfinite (s) || std::abs (s) > limit)
+                return false;
+        return true;
+    }
+
+    double rms (const Signal& v, size_t from, size_t count)
+    {
+        double acc = 0.0;
+        for (size_t i = from; i < from + count; ++i)
+            acc += (double) v[i] * v[i];
+        return std::sqrt (acc / (double) count);
+    }
+
+    // Amplitude da componente em `freq` (correlação direta; use janelas com ciclos inteiros).
+    double amplitudeAt (const Signal& v, size_t from, size_t count, double freq)
+    {
+        double re = 0.0, im = 0.0;
+        for (size_t i = 0; i < count; ++i)
+        {
+            const double ph = 2.0 * pi * freq * (double) i / sr;
+            re += v[from + i] * std::cos (ph);
+            im -= v[from + i] * std::sin (ph);
+        }
+        return 2.0 * std::sqrt (re * re + im * im) / (double) count;
+    }
+
+    float maxStep (const Signal& v, size_t from, size_t to)
+    {
+        float m = 0.0f;
+        for (size_t i = from + 1; i < to; ++i)
+            m = juce::jmax (m, std::abs (v[i] - v[i - 1]));
+        return m;
+    }
+
+    double toDb (double ratio) { return 20.0 * std::log10 (juce::jmax (ratio, 1.0e-12)); }
+
+    // Processa em blocos de 128, estéreo (canal 1 = cópia do 0). `beforeBlock(i)` mexe nos parâmetros.
+    struct Result { Signal left, right; };
+
+    template <typename Fx>
+    Result run (Fx& fx, const Signal& in, const std::function<void (int)>& beforeBlock = {})
+    {
+        juce::ScopedNoDenormals noDenormals;   // como o processBlock real
+        Result out;
+        out.left.reserve (in.size());
+        out.right.reserve (in.size());
+        juce::AudioBuffer<float> buf (2, blockSize);
+        for (size_t pos = 0; pos < in.size(); pos += blockSize)
+        {
+            const int n = (int) juce::jmin ((size_t) blockSize, in.size() - pos);
+            if (beforeBlock)
+                beforeBlock ((int) (pos / blockSize));
+            for (int ch = 0; ch < 2; ++ch)
+                for (int i = 0; i < n; ++i)
+                    buf.setSample (ch, i, in[pos + (size_t) i]);
+            juce::dsp::AudioBlock<float> block (buf);
+            auto sub = block.getSubBlock (0, (size_t) n);
+            juce::dsp::ProcessContextReplacing<float> ctx (sub);
+            fx.process (ctx);
+            for (int i = 0; i < n; ++i)
+            {
+                out.left.push_back (buf.getSample (0, i));
+                out.right.push_back (buf.getSample (1, i));
+            }
+        }
+        return out;
+    }
+
+    // Tempo médio por bloco de 128 amostras estéreo a 48 kHz.
+    template <typename Fx>
+    void reportCpu (const char* name, Fx& fx)
+    {
+        juce::ScopedNoDenormals noDenormals;
+        juce::AudioBuffer<float> buf (2, blockSize);
+        const auto src = noise (blockSize, 0.5f);
+        auto fill = [&]
+        {
+            for (int ch = 0; ch < 2; ++ch)
+                for (int i = 0; i < blockSize; ++i)
+                    buf.setSample (ch, i, src[(size_t) i]);
+        };
+        juce::dsp::AudioBlock<float> block (buf);
+        juce::dsp::ProcessContextReplacing<float> ctx (block);
+
+        for (int i = 0; i < 2000; ++i) { fill(); fx.process (ctx); }
+        constexpr int iterations = 20000;
+        double total = 0.0;
+        for (int i = 0; i < iterations; ++i)
+        {
+            fill();
+            const auto t0 = juce::Time::getHighResolutionTicks();
+            fx.process (ctx);
+            total += (double) (juce::Time::getHighResolutionTicks() - t0);
+        }
+        const double us = juce::Time::highResolutionTicksToSeconds ((juce::int64) total) * 1.0e6 / iterations;
+        const double budgetUs = blockSize / sr * 1.0e6;
+        std::cout << "  CPU " << name << ": " << std::fixed << std::setprecision (2) << us << " us/bloco de 128 a 48 kHz ("
+                  << std::setprecision (2) << 100.0 * us / budgetUs << " % do orçamento do bloco)" << std::endl;
+        check (us < budgetUs * 0.10, juce::String (name) + ": CPU abaixo de 10 % do bloco");
+    }
+
+    // Maior salto entre amostras ao mudar um parâmetro no meio do sinal, contra o do regime
+    // (parâmetro parado no valor antes e no valor depois da mudança).
+    template <typename Fx>
+    void checkNoClick (const juce::String& what, Fx& fx, const Signal& in,
+                       const std::function<void()>& setBefore, const std::function<void()>& setAfter,
+                       float tolerance = 1.5f)
+    {
+        constexpr int changeBlock = 60;
+        const size_t changeAt = (size_t) changeBlock * blockSize;
+        const size_t tail = in.size();
+
+        setBefore();
+        fx.prepare ({ sr, (juce::uint32) blockSize, 2 });
+        const auto a = run (fx, in).left;
+
+        setAfter();
+        fx.prepare ({ sr, (juce::uint32) blockSize, 2 });
+        const auto b = run (fx, in).left;
+
+        setBefore();
+        fx.prepare ({ sr, (juce::uint32) blockSize, 2 });
+        const auto c = run (fx, in, [&] (int blk) { if (blk == changeBlock) setAfter(); }).left;
+
+        const float regime = juce::jmax (maxStep (a, changeAt - 4000, changeAt), maxStep (b, tail - 4000, tail));
+        const float event = maxStep (c, changeAt - 128, tail);
+        std::cout << std::fixed << std::setprecision (4) << "    salto " << what << ": regime " << regime << ", durante a mudança " << event << std::endl;
+        check (event <= regime * tolerance + 1.0e-4f, what + ": sem estalo ao mexer no parâmetro"_u);
+    }
+
+    // ------------------------------------------------------------------ Drive
+
+    float thdRatio (const Signal& y, double f0)
+    {
+        const size_t n = (size_t) std::lround (0.1 * sr), from = y.size() - n;
+        const double fund = amplitudeAt (y, from, n, f0);
+        double harm = 0.0;
+        for (int h = 2; h <= 5; ++h)
+        {
+            const double a = amplitudeAt (y, from, n, f0 * h);
+            harm += a * a;
+        }
+        return (float) (std::sqrt (harm) / fund);
+    }
+
+    // Energia fora dos harmônicos verdadeiros, relativa à fundamental (dB). Janela de 4800 amostras = grade de 10 Hz.
+    double aliasingDb (const Signal& y, double f0)
+    {
+        constexpr int n = 4800;
+        const size_t from = y.size() - n;
+        const int f0bin = (int) std::lround (f0 / (sr / n));
+        std::vector<double> cosT ((size_t) n), sinT ((size_t) n);
+        for (int m = 0; m < n; ++m) { cosT[(size_t) m] = std::cos (2.0 * pi * m / n); sinT[(size_t) m] = std::sin (2.0 * pi * m / n); }
+
+        double fund = 0.0, alias = 0.0;
+        for (int k = 1; k < n / 2; ++k)
+        {
+            double re = 0.0, im = 0.0;
+            for (int i = 0; i < n; ++i)
+            {
+                const size_t idx = (size_t) (((long long) k * i) % n);
+                re += y[from + (size_t) i] * cosT[idx];
+                im -= y[from + (size_t) i] * sinT[idx];
+            }
+            const double p = (re * re + im * im) * 4.0 / ((double) n * n);   // amplitude²
+            if (k == f0bin)               fund = p;
+            else if (k % f0bin != 0)      alias += p;
+        }
+        return 10.0 * std::log10 (alias / fund);
+    }
+
+    void configureDrive (Drive& d, Drive::Mode m, float driveDb, float toneHz = 12000.0f, float levelDb = 0.0f)
+    {
+        d.setMode (m);
+        d.setDriveDb (driveDb);
+        d.setToneHz (toneHz);
+        d.setLevelDb (levelDb);
+    }
+
+    void testDrive()
+    {
+        std::cout << "Drive" << std::endl;
+        Drive d;
+
+        // Impulso: finito, e o pico aparece na latência informada.
+        configureDrive (d, Drive::Mode::boost, 0.0f);
+        d.prepare ({ sr, (juce::uint32) blockSize, 2 });
+        const auto imp = run (d, impulse (2048)).left;
+        size_t peakAt = 0;
+        for (size_t i = 0; i < imp.size(); ++i)
+            if (std::abs (imp[i]) > std::abs (imp[peakAt])) peakAt = i;
+        std::cout << "    latência informada: " << d.getLatencySamples() << " amostras; pico do impulso em " << peakAt << std::endl;
+        check (finiteAndBounded (imp), "impulso: saída finita"_u);
+        check (d.getLatencySamples() > 0, "oversampling informa latência > 0"_u);
+        check (std::abs ((int) peakAt - d.getLatencySamples()) <= 2, "pico do impulso na latência informada (+-2)"_u);
+
+        // Seno: finito, não silencioso, canais iguais.
+        for (auto mode : { Drive::Mode::boost, Drive::Mode::overdrive, Drive::Mode::fuzz })
+        {
+            configureDrive (d, mode, 20.0f);
+            d.prepare ({ sr, (juce::uint32) blockSize, 2 });
+            const auto r = run (d, sine (440.0, 0.3, 9600));
+            check (finiteAndBounded (r.left) && rms (r.left, 4800, 4800) > 0.05, "seno 440 Hz: saída finita e audível (modo "_u + juce::String ((int) mode) + ")");
+            check (r.left == r.right, "canais iguais com entrada igual (modo " + juce::String ((int) mode) + ")");
+        }
+
+        // 0 dBFS e parâmetros extremos (inclusive fora da faixa).
+        bool ok = true;
+        for (auto mode : { Drive::Mode::boost, Drive::Mode::overdrive, Drive::Mode::fuzz })
+            for (float drive : { -50.0f, 0.0f, 40.0f, 500.0f })
+                for (float tone : { 0.0f, 500.0f, 12000.0f, 1.0e6f })
+                    for (float level : { -100.0f, 12.0f, 100.0f })
+                    {
+                        configureDrive (d, mode, drive, tone, level);
+                        d.prepare ({ sr, (juce::uint32) blockSize, 2 });
+                        ok = ok && finiteAndBounded (run (d, sine (997.0, 1.0, 4800)).left, 10.0f)
+                                && finiteAndBounded (run (d, impulse (1024)).left, 10.0f)
+                                && finiteAndBounded (run (d, noise (4800, 1.0f)).left, 10.0f);
+                    }
+        check (ok, "0 dBFS (seno, impulso, ruído) com parâmetros extremos: sem NaN/Inf, saída limitada"_u);
+
+        // THD cresce com o ganho.
+        for (auto mode : { Drive::Mode::boost, Drive::Mode::overdrive, Drive::Mode::fuzz })
+        {
+            std::cout << "    THD (2o a 5o harm.), modo " << (int) mode << ":";
+            float prev = -1.0f, first = 0.0f;
+            bool increasing = true;
+            for (float g : { 0.0f, 10.0f, 20.0f, 30.0f })
+            {
+                configureDrive (d, mode, g);
+                d.prepare ({ sr, (juce::uint32) blockSize, 2 });
+                const float thd = thdRatio (run (d, sine (1000.0, 0.1, 14400)).left, 1000.0);
+                std::cout << " " << (int) g << " dB -> " << std::setprecision (4) << thd;
+                if (prev < 0.0f) first = thd;
+                increasing = increasing && thd > prev * 0.9f;   // o fuzz satura: aceita platô
+                prev = thd;
+            }
+            std::cout << std::endl;
+            increasing = increasing && prev > first * 2.0f;
+            check (increasing, "THD cresce com o ganho (modo " + juce::String ((int) mode) + ")");
+        }
+
+        // Aliasing: seno de 7 kHz saturado; comparado com o mesmo shaper sem oversampling.
+        {
+            constexpr double f0 = 7000.0;
+            configureDrive (d, Drive::Mode::overdrive, 20.0f);
+            d.prepare ({ sr, (juce::uint32) blockSize, 2 });
+            const auto y = run (d, sine (f0, 0.5, 19200)).left;
+            Signal naive = sine (f0, 0.5, 19200);
+            for (auto& s : naive) s = std::tanh (s * 10.0f);   // 20 dB
+            const double withOs = aliasingDb (y, f0), without = aliasingDb (naive, f0);
+            std::cout << "    aliasing (energia fora dos harmônicos / fundamental): com oversampling 4x " << std::fixed << std::setprecision (1)
+                      << withOs << " dB, sem " << without << " dB" << std::endl;
+            check (withOs < without - 15.0, "oversampling 4x reduz o aliasing em mais de 15 dB");
+            check (withOs < -40.0, "aliasing abaixo de -40 dB da fundamental");
+        }
+
+        // Sem estalo: salto de ganho, tone, volume e troca de modo no meio do sinal.
+        const auto in = sine (200.0, 0.3, 128 * 130);
+        configureDrive (d, Drive::Mode::overdrive, 0.0f);
+        // seno grave e pequeno (107 Hz: a mudança cai fora do cruzamento por zero): o salto do regime é minúsculo, então um degrau de ganho sem rampa aparece de longe
+        checkNoClick ("drive 0 -> 30 dB"_u, d, sine (107.0, 0.05, 128 * 130),
+                      [&] { configureDrive (d, Drive::Mode::overdrive, 0.0f); },
+                      [&] { configureDrive (d, Drive::Mode::overdrive, 30.0f); }, 1.25f);
+        checkNoClick ("tone 12 kHz -> 600 Hz", d, in, [&] { configureDrive (d, Drive::Mode::overdrive, 20.0f, 12000.0f); },
+                                                      [&] { configureDrive (d, Drive::Mode::overdrive, 20.0f, 600.0f); });
+        checkNoClick ("volume -12 -> +6 dB", d, in, [&] { configureDrive (d, Drive::Mode::overdrive, 10.0f, 6000.0f, -12.0f); },
+                                                    [&] { configureDrive (d, Drive::Mode::overdrive, 10.0f, 6000.0f, 6.0f); });
+        checkNoClick ("modo overdrive -> boost", d, in, [&] { configureDrive (d, Drive::Mode::overdrive, 20.0f); },
+                                                        [&] { configureDrive (d, Drive::Mode::boost, 20.0f); });
+        checkNoClick ("modo overdrive -> fuzz", d, in, [&] { configureDrive (d, Drive::Mode::overdrive, 20.0f); },
+                                                       [&] { configureDrive (d, Drive::Mode::fuzz, 20.0f); });
+
+        configureDrive (d, Drive::Mode::overdrive, 20.0f);
+        d.prepare ({ sr, (juce::uint32) blockSize, 2 });
+        reportCpu ("Drive (overdrive, 4x)", d);
+    }
+
+    // ------------------------------------------------------------- Compressor
+
+    void configureComp (Compressor& c, float thr, float ratio, float atk, float rel, float makeup, float mix)
+    {
+        c.setThresholdDb (thr);
+        c.setRatio (ratio);
+        c.setAttackMs (atk);
+        c.setReleaseMs (rel);
+        c.setMakeupDb (makeup);
+        c.setMix (mix);
+    }
+
+    // Ganho medido em janelas de 1 ms (1 ciclo de 1 kHz): saída / entrada, em dB.
+    double windowGainDb (const Signal& out, const Signal& in, size_t from)
+    {
+        return toDb (rms (out, from, 48) / rms (in, from, 48));
+    }
+
+    void testCompressor()
+    {
+        std::cout << "Compressor" << std::endl;
+        Compressor c;
+
+        // Impulso e seno
+        configureComp (c, -20.0f, 4.0f, 5.0f, 100.0f, 0.0f, 1.0f);
+        c.prepare ({ sr, (juce::uint32) blockSize, 2 });
+        check (finiteAndBounded (run (c, impulse (2048)).left), "impulso: saída finita"_u);
+        const auto r = run (c, sine (440.0, 0.5, 9600));
+        check (finiteAndBounded (r.left) && rms (r.left, 4800, 4800) > 0.01, "seno: saída finita e audível"_u);
+        check (r.left == r.right, "canais iguais com entrada igual");
+
+        // 0 dBFS e parâmetros extremos
+        bool ok = true;
+        for (float thr : { -100.0f, -60.0f, 0.0f, 10.0f })
+            for (float ratio : { 0.0f, 1.0f, 20.0f, 1.0e6f })
+                for (float atk : { 0.0f, 0.1f, 100.0f, 1.0e5f })
+                    for (float rel : { 0.0f, 10.0f, 1000.0f, 1.0e6f })
+                    {
+                        configureComp (c, thr, ratio, atk, rel, 24.0f, 1.0f);
+                        c.prepare ({ sr, (juce::uint32) blockSize, 2 });
+                        ok = ok && finiteAndBounded (run (c, sine (997.0, 1.0, 2400)).left, 20.0f)
+                                && finiteAndBounded (run (c, impulse (512)).left, 20.0f)
+                                && finiteAndBounded (run (c, noise (2400, 1.0f)).left, 20.0f);
+                    }
+        check (ok, "0 dBFS (seno, impulso, ruído) com parâmetros extremos: sem NaN/Inf"_u);
+
+        // Redução de ganho em regime: seno 1 kHz de -6,02 dBFS, limiar -26 dB, razão 4:1 -> 15 dB.
+        {
+            configureComp (c, -26.0f, 4.0f, 5.0f, 200.0f, 0.0f, 1.0f);
+            c.prepare ({ sr, (juce::uint32) blockSize, 2 });
+            const auto in = sine (1000.0, 0.5, 48000);
+            const auto out = run (c, in).left;
+            const double gr = -toDb (rms (out, 38400, 9600) / rms (in, 38400, 9600));
+            const double expected = (1.0 - 1.0 / 4.0) * (20.0 * std::log10 (0.5) + 26.0);
+            std::cout << "    redução em regime: " << std::fixed << std::setprecision (2) << gr << " dB (esperado " << expected << " dB)" << std::endl;
+            check (std::abs (gr - expected) < 0.5, "redução em regime = (1 - 1/ratio) * (nível - limiar), +-0,5 dB"_u);
+
+            // Abaixo do limiar: sem redução.
+            configureComp (c, -20.0f, 4.0f, 5.0f, 200.0f, 0.0f, 1.0f);
+            c.prepare ({ sr, (juce::uint32) blockSize, 2 });
+            const auto quiet = sine (1000.0, 0.05, 24000);
+            const auto outQ = run (c, quiet).left;
+            check (std::abs (toDb (rms (outQ, 14400, 9600) / rms (quiet, 14400, 9600))) < 0.1, "abaixo do limiar o ganho é 0 dB"_u);
+        }
+
+        // Ataque e release: tempo até 63 % da redução final (degrau de nível).
+        auto attackTime63 = [&] (float attackMs)
+        {
+            configureComp (c, -30.0f, 8.0f, attackMs, 400.0f, 0.0f, 1.0f);
+            c.prepare ({ sr, (juce::uint32) blockSize, 2 });
+            Signal in = sine (1000.0, 0.01, 4800);              // silêncio relativo (abaixo do limiar)
+            const auto loud = sine (1000.0, 0.7, 48000);
+            in.insert (in.end(), loud.begin(), loud.end());
+            const auto out = run (c, in).left;
+            const double finalGr = -windowGainDb (out, in, in.size() - 4800);
+            for (size_t i = 4800; i < in.size() - 48; i += 48)
+                if (-windowGainDb (out, in, i) >= 0.632 * finalGr)
+                    return (double) (i - 4800) / sr * 1000.0;
+            return -1.0;
+        };
+        auto releaseTime63 = [&] (float releaseMs)
+        {
+            configureComp (c, -30.0f, 8.0f, 1.0f, releaseMs, 0.0f, 1.0f);
+            c.prepare ({ sr, (juce::uint32) blockSize, 2 });
+            Signal in = sine (1000.0, 0.7, 48000);
+            const double grStart = 0.0;
+            (void) grStart;
+            const auto quiet = sine (1000.0, 0.01, 96000);       // abaixo do limiar: ganho alvo 0 dB
+            in.insert (in.end(), quiet.begin(), quiet.end());
+            const auto out = run (c, in).left;
+            const double initialGr = -windowGainDb (out, in, 48000 - 4800);
+            for (size_t i = 48000; i < in.size() - 48; i += 48)
+                if (-windowGainDb (out, in, i) <= 0.368 * initialGr)
+                    return (double) (i - 48000) / sr * 1000.0;
+            return -1.0;
+        };
+        const double a1 = attackTime63 (2.0f), a2 = attackTime63 (20.0f);
+        const double r1 = releaseTime63 (50.0f), r2 = releaseTime63 (400.0f);
+        std::cout << "    tempo até 63 %: ataque 2 ms -> " << std::setprecision (1) << a1 << " ms, ataque 20 ms -> " << a2
+                  << " ms; release 50 ms -> " << r1 << " ms, release 400 ms -> " << r2 << " ms" << std::endl;
+        check (a1 >= 0 && a2 > a1 * 3.0, "ataque curto reduz o ganho bem antes do ataque longo");
+        check (a1 < 6.0 && a2 > 12.0 && a2 < 30.0, "ataque: tempo até 63 % na ordem da constante configurada"_u);
+        check (r1 >= 0 && r2 > r1 * 3.0, "release curto recupera o ganho bem antes do release longo");
+        check (r1 > 20.0 && r1 < 120.0 && r2 > 300.0 && r2 < 600.0, "release: tempo até 63 % na ordem da constante configurada"_u);
+
+        // Mix 0 = seco (idêntico bit a bit); mix 0,5 fica entre seco e comprimido.
+        {
+            const auto in = noise (9600, 0.8f);
+            configureComp (c, -30.0f, 8.0f, 1.0f, 100.0f, 6.0f, 0.0f);
+            c.prepare ({ sr, (juce::uint32) blockSize, 2 });
+            check (run (c, in).left == in, "mix 0 = sinal seco, idêntico"_u);
+
+            configureComp (c, -30.0f, 8.0f, 1.0f, 100.0f, 0.0f, 1.0f);
+            c.prepare ({ sr, (juce::uint32) blockSize, 2 });
+            const auto wet = run (c, in).left;
+            configureComp (c, -30.0f, 8.0f, 1.0f, 100.0f, 0.0f, 0.5f);
+            c.prepare ({ sr, (juce::uint32) blockSize, 2 });
+            const auto half = run (c, in).left;
+            bool middle = true;
+            for (size_t i = 0; i < in.size(); ++i)
+                middle = middle && std::abs (half[i] - 0.5f * (in[i] + wet[i])) < 1.0e-5f;
+            check (middle, "mix 0,5 = média entre seco e comprimido"_u);
+        }
+
+        // Sem estalo
+        const auto in = sine (200.0, 0.5, 128 * 130);
+        checkNoClick ("limiar -10 -> -40 dB", c, in, [&] { configureComp (c, -10.0f, 4.0f, 5.0f, 100.0f, 0.0f, 1.0f); },
+                                                     [&] { configureComp (c, -40.0f, 4.0f, 5.0f, 100.0f, 0.0f, 1.0f); });
+        checkNoClick ("ratio 1 -> 20", c, in, [&] { configureComp (c, -30.0f, 1.0f, 5.0f, 100.0f, 0.0f, 1.0f); },
+                                              [&] { configureComp (c, -30.0f, 20.0f, 5.0f, 100.0f, 0.0f, 1.0f); });
+        checkNoClick ("mix 1 -> 0", c, in, [&] { configureComp (c, -30.0f, 8.0f, 5.0f, 100.0f, 0.0f, 1.0f); },
+                                           [&] { configureComp (c, -30.0f, 8.0f, 5.0f, 100.0f, 0.0f, 0.0f); });
+        checkNoClick ("makeup 0 -> 12 dB", c, in, [&] { configureComp (c, -30.0f, 4.0f, 5.0f, 100.0f, 0.0f, 1.0f); },
+                                                  [&] { configureComp (c, -30.0f, 4.0f, 5.0f, 100.0f, 12.0f, 1.0f); });
+
+        configureComp (c, -30.0f, 4.0f, 5.0f, 100.0f, 6.0f, 1.0f);
+        c.prepare ({ sr, (juce::uint32) blockSize, 2 });
+        reportCpu ("Compressor", c);
+    }
+
+    // -------------------------------------------------------------------- EQ
+
+    void flatEq (ParametricEq& eq)
+    {
+        const float f[5] = { 100.0f, 400.0f, 1000.0f, 2500.0f, 6000.0f };
+        for (int i = 0; i < 5; ++i)
+            eq.setBand (i, f[i], 0.0f, 0.7071f);
+        eq.setLowCutHz (20.0f);
+        eq.setHighCutHz (20000.0f);
+    }
+
+    // Resposta em dB na frequência `freq` (seno de 0,1 de amplitude; janela de 0,2 s com ciclos inteiros).
+    double responseDb (ParametricEq& eq, double freq)
+    {
+        eq.prepare ({ sr, (juce::uint32) blockSize, 2 });
+        const size_t count = (size_t) std::lround (0.2 * sr), from = (size_t) std::lround (0.4 * sr);
+        const auto in = sine (freq, 0.1, (int) (from + count));
+        const auto out = run (eq, in).left;
+        return toDb (amplitudeAt (out, from, count, freq) / amplitudeAt (in, from, count, freq));
+    }
+
+    void testEq()
+    {
+        std::cout << "EQ paramétrico" << std::endl;
+        ParametricEq eq;
+
+        // Impulso: finito e a cauda morre.
+        flatEq (eq);
+        eq.setBand (0, 120.0f, 9.0f, 0.7f);
+        eq.setBand (2, 1000.0f, -12.0f, 3.0f);
+        eq.setBand (4, 5000.0f, 6.0f, 0.7f);
+        eq.setLowCutHz (80.0f);
+        eq.setHighCutHz (8000.0f);
+        eq.prepare ({ sr, (juce::uint32) blockSize, 2 });
+        const auto imp = run (eq, impulse (48000)).left;
+        check (finiteAndBounded (imp), "impulso: saída finita"_u);
+        check (rms (imp, 40000, 8000) < 1.0e-6, "impulso: a cauda decai");
+        const auto r = run (eq, sine (440.0, 0.5, 9600));
+        check (finiteAndBounded (r.left) && rms (r.left, 4800, 4800) > 0.05, "seno: saída finita e audível"_u);
+        check (r.left == r.right, "canais iguais com entrada igual");
+
+        // 0 dBFS e parâmetros extremos
+        bool ok = true;
+        for (float f : { 0.0f, 20.0f, 1000.0f, 20000.0f, 1.0e6f })
+            for (float g : { -100.0f, -18.0f, 18.0f, 100.0f })
+                for (float q : { 0.0f, 0.1f, 10.0f, 1000.0f })
+                {
+                    for (int b = 0; b < 5; ++b)
+                        eq.setBand (b, f, g, q);
+                    eq.setLowCutHz (f > 500.0f ? 500.0f : f);
+                    eq.setHighCutHz (f < 2000.0f ? 2000.0f : f);
+                    eq.prepare ({ sr, (juce::uint32) blockSize, 2 });
+                    ok = ok && finiteAndBounded (run (eq, sine (997.0, 1.0, 4800)).left, 1.0e4f)
+                            && finiteAndBounded (run (eq, impulse (1024)).left, 1.0e4f)
+                            && finiteAndBounded (run (eq, noise (4800, 1.0f)).left, 1.0e4f);
+                }
+        check (ok, "0 dBFS (seno, impulso, ruído) com parâmetros extremos: sem NaN/Inf"_u);
+
+        // Resposta medida x ganho configurado (relativa à resposta com tudo em 0 dB, que inclui os cortes nas pontas).
+        struct Probe { int band; float fc; float gainDb; float q; double measureHz; juce::String what; };
+        const Probe probes[] = {
+            { 0, 500.0f,  6.0f, 0.7071f,    50.0, "banda 1 (low shelf) +6 dB, plato a 50 Hz" },
+            { 0, 500.0f, -9.0f, 0.7071f,    50.0, "banda 1 (low shelf) -9 dB, plato a 50 Hz" },
+            { 1, 400.0f,  6.0f, 1.0f,      400.0, "banda 2 (peaking) +6 dB no centro" },
+            { 1, 400.0f, -9.0f, 2.0f,      400.0, "banda 2 (peaking) -9 dB no centro, Q 2" },
+            { 2, 1000.0f, 12.0f, 4.0f,    1000.0, "banda 3 (peaking) +12 dB no centro, Q 4" },
+            { 2, 1000.0f, -15.0f, 0.5f,   1000.0, "banda 3 (peaking) -15 dB no centro, Q 0,5" },
+            { 3, 2500.0f, 6.0f, 1.0f,     2500.0, "banda 4 (peaking) +6 dB no centro" },
+            { 4, 2000.0f, 6.0f, 0.7071f, 12000.0, "banda 5 (high shelf) +6 dB, plato a 12 kHz" },
+            { 4, 2000.0f, -9.0f, 0.7071f, 12000.0, "banda 5 (high shelf) -9 dB, plato a 12 kHz" },
+        };
+        for (const auto& p : probes)
+        {
+            flatEq (eq);
+            const double base = responseDb (eq, p.measureHz);
+            eq.setBand (p.band, p.fc, p.gainDb, p.q);
+            const double gain = responseDb (eq, p.measureHz) - base;
+            std::cout << "    " << p.what.toRawUTF8() << ": medido " << std::fixed << std::setprecision (2) << gain << " dB" << std::endl;
+            check (std::abs (gain - p.gainDb) < 0.5, p.what + ": ganho medido = configurado +-0,5 dB");
+        }
+
+        // Todas as bandas em 0 dB: resposta plana no meio da faixa.
+        flatEq (eq);
+        check (std::abs (responseDb (eq, 1000.0)) < 0.05, "tudo em 0 dB: resposta plana a 1 kHz");
+
+        // Low cut e high cut
+        flatEq (eq);
+        const double base50 = responseDb (eq, 50.0), base1k = responseDb (eq, 1000.0), base8k = responseDb (eq, 8000.0);
+        flatEq (eq);
+        eq.setLowCutHz (200.0f);
+        const double lc50 = responseDb (eq, 50.0) - base50, lc1k = responseDb (eq, 1000.0) - base1k;
+        flatEq (eq);
+        eq.setHighCutHz (2000.0f);
+        const double hc8k = responseDb (eq, 8000.0) - base8k, hc1k = responseDb (eq, 1000.0) - base1k;
+        std::cout << "    low cut 200 Hz: " << std::setprecision (1) << lc50 << " dB a 50 Hz, " << lc1k << " dB a 1 kHz; "
+                  << "high cut 2 kHz: " << hc8k << " dB a 8 kHz, " << hc1k << " dB a 1 kHz" << std::endl;
+        check (lc50 < -15.0, "low cut 200 Hz atenua 50 Hz em mais de 15 dB");
+        check (std::abs (lc1k) < 0.5, "low cut 200 Hz deixa 1 kHz intacto");
+        check (hc8k < -15.0, "high cut 2 kHz atenua 8 kHz em mais de 15 dB");
+        check (std::abs (hc1k) < 0.5, "high cut 2 kHz deixa 1 kHz quase intacto (+-0,5 dB)");
+
+        // Sem estalo
+        const auto in = sine (300.0, 0.3, 128 * 130);
+        checkNoClick ("banda 3: 0 -> +15 dB", eq, in, [&] { flatEq (eq); },
+                                                      [&] { flatEq (eq); eq.setBand (2, 1000.0f, 15.0f, 2.0f); });
+        // seno agudo: o pico passando pelos 300 Hz mudaria o nível de forma legítima
+        checkNoClick ("banda 2: frequência 200 -> 1500 Hz (+12 dB)"_u, eq, sine (4000.0, 0.3, 128 * 130),
+                      [&] { flatEq (eq); eq.setBand (1, 200.0f, 12.0f, 2.0f); },
+                      [&] { flatEq (eq); eq.setBand (1, 1500.0f, 12.0f, 2.0f); });
+        checkNoClick ("banda 1: low shelf 0 -> -18 dB", eq, in, [&] { flatEq (eq); },
+                                                                 [&] { flatEq (eq); eq.setBand (0, 400.0f, -18.0f, 0.7071f); });
+        checkNoClick ("low cut 20 -> 150 Hz", eq, in, [&] { flatEq (eq); },
+                                                      [&] { flatEq (eq); eq.setLowCutHz (150.0f); });
+        checkNoClick ("high cut 20 kHz -> 1 kHz", eq, in, [&] { flatEq (eq); },
+                                                          [&] { flatEq (eq); eq.setHighCutHz (2000.0f); });
+
+        flatEq (eq);
+        eq.setBand (1, 400.0f, 4.0f, 1.0f);
+        eq.setBand (3, 2500.0f, -3.0f, 1.0f);
+        eq.setLowCutHz (80.0f);
+        eq.setHighCutHz (8000.0f);
+        eq.prepare ({ sr, (juce::uint32) blockSize, 2 });
+        reportCpu ("EQ (5 bandas + 2 cortes)", eq);
+    }
+
+    // ------------------------------------------------- outras taxas e blocos grandes
+
+    void testSampleRate (double rate)
+    {
+        sr = rate;
+        std::cout << "Taxa de amostragem " << (int) rate << " Hz" << std::endl;
+        const juce::String tag = " (" + juce::String ((int) rate) + " Hz)";
+        const int win = (int) std::lround (0.1 * sr);
+        const juce::dsp::ProcessSpec spec { sr, (juce::uint32) blockSize, 2 };
+
+        // Drive: impulso na latência, 0 dBFS extremo, THD crescente, tone no máximo.
+        Drive d;
+        configureDrive (d, Drive::Mode::boost, 0.0f);
+        d.prepare (spec);
+        const auto imp = run (d, impulse (2048)).left;
+        size_t peakAt = 0;
+        for (size_t i = 0; i < imp.size(); ++i)
+            if (std::abs (imp[i]) > std::abs (imp[peakAt])) peakAt = i;
+        std::cout << "    Drive: latência " << d.getLatencySamples() << ", pico do impulso em " << peakAt << std::endl;
+        check (finiteAndBounded (imp) && std::abs ((int) peakAt - d.getLatencySamples()) <= 2, "Drive: impulso finito, pico na latência informada"_u + tag);
+
+        bool ok = true;
+        for (auto mode : { Drive::Mode::boost, Drive::Mode::overdrive, Drive::Mode::fuzz })
+        {
+            configureDrive (d, mode, 40.0f, 12000.0f, 12.0f);
+            d.prepare (spec);
+            ok = ok && finiteAndBounded (run (d, sine (997.0, 1.0, win)).left, 10.0f)
+                    && finiteAndBounded (run (d, noise (win, 1.0f)).left, 10.0f);
+        }
+        check (ok, "Drive: 0 dBFS, ganho e tone no máximo, sem NaN/Inf"_u + tag);
+
+        float prev = -1.0f;
+        bool increasing = true;
+        std::cout << "    Drive THD (overdrive):";
+        for (float g : { 0.0f, 10.0f, 20.0f, 30.0f })
+        {
+            configureDrive (d, Drive::Mode::overdrive, g);
+            d.prepare (spec);
+            const float thd = thdRatio (run (d, sine (1000.0, 0.1, 3 * win)).left, 1000.0);
+            std::cout << " " << (int) g << " dB -> " << thd;
+            increasing = increasing && thd > prev;
+            prev = thd;
+        }
+        std::cout << std::endl;
+        check (increasing, "Drive: THD cresce com o ganho"_u + tag);
+
+        // Compressor: redução em regime
+        Compressor c;
+        configureComp (c, -26.0f, 4.0f, 5.0f, 200.0f, 0.0f, 1.0f);
+        c.prepare (spec);
+        const auto cin = sine (1000.0, 0.5, (int) std::lround (1.0 * sr));
+        const auto cout = run (c, cin).left;
+        const size_t cFrom = (size_t) std::lround (0.8 * sr), cCount = (size_t) std::lround (0.2 * sr);
+        const double gr = -toDb (rms (cout, cFrom, cCount) / rms (cin, cFrom, cCount));
+        std::cout << "    Compressor: redução em regime " << std::fixed << std::setprecision (2) << gr << " dB (esperado 14,98)" << std::endl;
+        check (std::abs (gr - 14.98) < 0.5, "Compressor: redução em regime +-0,5 dB"_u + tag);
+        check (finiteAndBounded (run (c, sine (997.0, 1.0, win)).left, 20.0f), "Compressor: 0 dBFS finito"_u + tag);
+
+        // EQ: ganho no centro, cortes
+        ParametricEq eq;
+        flatEq (eq);
+        const double base1k = responseDb (eq, 1000.0), base50 = responseDb (eq, 50.0), base8k = responseDb (eq, 8000.0);
+        eq.setBand (2, 1000.0f, 6.0f, 1.0f);
+        const double peak = responseDb (eq, 1000.0) - base1k;
+        flatEq (eq);
+        eq.setLowCutHz (200.0f);
+        const double lc = responseDb (eq, 50.0) - base50;
+        flatEq (eq);
+        eq.setHighCutHz (2000.0f);
+        const double hc = responseDb (eq, 8000.0) - base8k;
+        std::cout << "    EQ: pico +6 dB medido " << std::setprecision (2) << peak << " dB; low cut a 50 Hz " << lc << " dB; high cut a 8 kHz " << hc << " dB" << std::endl;
+        check (std::abs (peak - 6.0) < 0.5, "EQ: ganho medido = configurado +-0,5 dB"_u + tag);
+        check (lc < -15.0 && hc < -15.0, "EQ: low cut e high cut atenuam"_u + tag);
+        flatEq (eq);
+        for (int b = 0; b < 5; ++b)
+            eq.setBand (b, 20000.0f, 18.0f, 10.0f);
+        eq.setHighCutHz (20000.0f);
+        eq.prepare (spec);
+        check (finiteAndBounded (run (eq, sine (997.0, 1.0, win)).left, 1.0e4f), "EQ: 0 dBFS com parâmetros extremos finito"_u + tag);
+
+        sr = 48000.0;
+    }
+
+    // Tone em 12 kHz com taxa baixa: tan() de pi*fc/fs estourava; o Drive limita o tone a 0,45 fs.
+    void testDriveLowRates()
+    {
+        std::cout << "Drive em taxas baixas (tone no máximo)" << std::endl;
+        for (double rate : { 16000.0, 22050.0, 24000.0 })
+        {
+            sr = rate;
+            Drive d;
+            bool ok = true;
+            for (auto mode : { Drive::Mode::boost, Drive::Mode::overdrive, Drive::Mode::fuzz })
+            {
+                configureDrive (d, mode, 20.0f, 12000.0f);
+                d.prepare ({ sr, (juce::uint32) blockSize, 2 });
+                const auto out = run (d, sine (997.0, 1.0, 9600)).left;
+                ok = ok && finiteAndBounded (out, 10.0f) && rms (out, 4800, 4800) > 0.05;
+            }
+            check (ok, "Drive a "_u + juce::String ((int) rate) + " Hz, tone 12 kHz: saída finita e audível"_u);
+        }
+        sr = 48000.0;
+    }
+
+    // Bloco maior que maximumBlockSize: o Drive processa em pedaços e o resultado é idêntico ao de blocos de 128.
+    void testDriveLargeBlock()
+    {
+        std::cout << "Drive com bloco maior que maximumBlockSize" << std::endl;
+        juce::ScopedNoDenormals noDenormals;
+        const auto in = sine (440.0, 0.4, 1000);
+
+        Drive ref;
+        configureDrive (ref, Drive::Mode::fuzz, 25.0f);
+        ref.prepare ({ sr, (juce::uint32) blockSize, 2 });
+        const auto expected = run (ref, in).left;
+
+        Drive big;
+        configureDrive (big, Drive::Mode::fuzz, 25.0f);
+        big.prepare ({ sr, (juce::uint32) blockSize, 2 });
+        juce::AudioBuffer<float> buf (2, 1000);   // 1000 > 128, de uma vez
+        for (int ch = 0; ch < 2; ++ch)
+            for (int i = 0; i < 1000; ++i)
+                buf.setSample (ch, i, in[(size_t) i]);
+        juce::dsp::AudioBlock<float> block (buf);
+        juce::dsp::ProcessContextReplacing<float> ctx (block);
+        big.process (ctx);
+
+        bool same = true;
+        for (int i = 0; i < 1000; ++i)
+            same = same && buf.getSample (0, i) == expected[(size_t) i] && std::isfinite (buf.getSample (1, i));
+        check (same, "bloco de 1000 amostras (max 128) = mesmo resultado de blocos de 128, finito"_u);
+    }
+}
+
+int main()
+{
+    testDrive();
+    testCompressor();
+    testEq();
+    testDriveLowRates();
+    testDriveLargeBlock();
+    testSampleRate (44100.0);
+    testSampleRate (96000.0);
+
+    std::cout << (failures == 0 ? "\nTodos os testes passaram." : "\nHá testes falhando.") << std::endl;
+    return failures == 0 ? 0 : 1;
+}

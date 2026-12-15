@@ -90,11 +90,50 @@ juce_add_plugin(Timbrex
     FORMATS                     ${TIMBREX_FORMATS}
 )
 
+# ---------------------------------------------------------------------------
+# Interface: tema, LookAndFeel e componentes (usada pelo app e pela galeria de testes)
+# ---------------------------------------------------------------------------
+# Inter (OFL) embutida no binário; licença junto, em Resources/fonts/OFL.txt.
+juce_add_binary_data(TimbrexAssets SOURCES
+    Resources/fonts/Inter-Regular.ttf
+    Resources/fonts/Inter-Medium.ttf
+    Resources/fonts/Inter-SemiBold.ttf
+    Resources/fonts/OFL.txt
+)
+set_target_properties(TimbrexAssets PROPERTIES POSITION_INDEPENDENT_CODE ON)
+
+# Compilado direto em cada alvo (e não numa biblioteca): os módulos JUCE são compilados por alvo.
+set(TIMBREX_UI_SOURCES
+    Source/ui/Theme.cpp
+    Source/ui/LookAndFeel.cpp
+    Source/ui/components/Knob.cpp
+    Source/ui/components/Footswitch.cpp
+    Source/ui/components/IconButton.cpp
+    Source/ui/components/Meter.cpp
+    Source/ui/components/BlockCard.cpp
+    Source/ui/panels/TopBar.cpp
+    Source/ui/panels/ChainView.cpp
+    Source/ui/panels/BlockPanel.cpp
+    Source/ui/panels/StatusBar.cpp
+    Source/ui/panels/Tuner.cpp
+)
+
 target_sources(Timbrex PRIVATE
     Source/PluginProcessor.cpp
     Source/PluginEditor.cpp
+    Source/chain/Chain.cpp
+    Source/chain/BlockTypes.cpp
     Source/dsp/NamAmp.cpp
     Source/dsp/Delay.cpp
+    Source/dsp/Tuner.cpp
+    ${TIMBREX_UI_SOURCES}
+    Source/dsp/Drive.cpp
+    Source/dsp/Compressor.cpp
+    Source/dsp/ParametricEq.cpp
+    Source/dsp/Chorus.cpp
+    Source/dsp/Phaser.cpp
+    Source/dsp/Tremolo.cpp
+    Source/dsp/Wah.cpp
 )
 
 target_include_directories(Timbrex PRIVATE Source)
@@ -109,6 +148,7 @@ target_compile_definitions(Timbrex PUBLIC
 target_link_libraries(Timbrex
     PRIVATE
         nam_core
+        TimbrexAssets
         juce::juce_audio_utils
         juce::juce_dsp
     PUBLIC
@@ -123,22 +163,114 @@ target_link_libraries(Timbrex
 option(TIMBREX_BUILD_TESTS "Compila os testes de linha de comando" OFF)
 if(TIMBREX_BUILD_TESTS)
     juce_add_console_app(TimbrexTests PRODUCT_NAME "TimbrexTests")
+    # O processor (e o editor, que ele cria) entram nos testes para comparar a cadeia e testar a API.
     target_sources(TimbrexTests PRIVATE
         Tests/TestMain.cpp
+        Source/PluginProcessor.cpp
+        Source/PluginEditor.cpp
+        Source/chain/Chain.cpp
+        Source/chain/BlockTypes.cpp
         Source/dsp/NamAmp.cpp
         Source/dsp/Delay.cpp
+        Source/dsp/Tuner.cpp
+        Source/dsp/Drive.cpp
+        Source/dsp/Compressor.cpp
+        Source/dsp/ParametricEq.cpp
+        Source/dsp/Chorus.cpp
+        Source/dsp/Phaser.cpp
+        Source/dsp/Tremolo.cpp
+        Source/dsp/Wah.cpp
+        ${TIMBREX_UI_SOURCES}
     )
     target_include_directories(TimbrexTests PRIVATE Source)
     target_compile_definitions(TimbrexTests PRIVATE
         JUCE_WEB_BROWSER=0
         JUCE_USE_CURL=0
+        JucePlugin_Name="Timbrex"
+        JUCE_MODAL_LOOPS_PERMITTED=1
         TIMBREX_EXAMPLE_MODELS="${NAM_DIR}/example_models"
     )
     target_link_libraries(TimbrexTests PRIVATE
         nam_core
+        TimbrexAssets
+        juce::juce_audio_utils
         juce::juce_dsp
         juce::juce_recommended_config_flags
     )
     enable_testing()
     add_test(NAME TimbrexTests COMMAND TimbrexTests)
+
+    # Galeria da UI: checa nome/valor acessíveis e comportamento dos componentes e grava PNGs
+    # (offscreen, sem abrir janela) em ${TIMBREX_UI_GALLERY_DIR}.
+    set(TIMBREX_UI_GALLERY_DIR "/tmp/timbrex-ui" CACHE PATH "Pasta dos PNGs da galeria da UI")
+    juce_add_console_app(TimbrexUiGallery PRODUCT_NAME "TimbrexUiGallery")
+    # O processor de verdade entra para fotografar o editor inteiro (editor.png). Todos os efeitos de
+    # Source/dsp entram já, para a galeria seguir ligando quando eles virarem blocos.
+    target_sources(TimbrexUiGallery PRIVATE
+        Tests/UiGallery.cpp
+        Source/PluginProcessor.cpp
+        Source/PluginEditor.cpp
+        Source/chain/Chain.cpp
+        Source/chain/BlockTypes.cpp
+        Source/dsp/NamAmp.cpp
+        Source/dsp/Delay.cpp
+        Source/dsp/Tuner.cpp
+        Source/dsp/Drive.cpp
+        Source/dsp/Compressor.cpp
+        Source/dsp/ParametricEq.cpp
+        Source/dsp/Chorus.cpp
+        Source/dsp/Phaser.cpp
+        Source/dsp/Tremolo.cpp
+        Source/dsp/Wah.cpp
+        ${TIMBREX_UI_SOURCES}
+    )
+    target_include_directories(TimbrexUiGallery PRIVATE Source)
+    target_compile_definitions(TimbrexUiGallery PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_MODAL_LOOPS_PERMITTED=1
+        JucePlugin_Name="Timbrex"
+        TIMBREX_EXAMPLE_MODELS="${NAM_DIR}/example_models"
+    )
+    target_link_libraries(TimbrexUiGallery PRIVATE
+        nam_core
+        TimbrexAssets
+        juce::juce_audio_utils
+        juce::juce_dsp
+        juce::juce_recommended_config_flags
+        juce::juce_recommended_warning_flags
+    )
+    add_test(NAME TimbrexUiGallery COMMAND TimbrexUiGallery ${TIMBREX_UI_GALLERY_DIR})
+    juce_add_console_app(TimbrexEffectsTestsA PRODUCT_NAME "TimbrexEffectsTestsA")
+    target_sources(TimbrexEffectsTestsA PRIVATE
+        Tests/EffectsTestsA.cpp
+        Source/dsp/Drive.cpp
+        Source/dsp/Compressor.cpp
+        Source/dsp/ParametricEq.cpp
+    )
+    target_include_directories(TimbrexEffectsTestsA PRIVATE Source)
+    target_compile_definitions(TimbrexEffectsTestsA PRIVATE
+        JUCE_WEB_BROWSER=0
+        JUCE_USE_CURL=0
+    )
+    target_link_libraries(TimbrexEffectsTestsA PRIVATE
+        juce::juce_dsp
+        juce::juce_recommended_config_flags
+    )
+    add_test(NAME TimbrexEffectsTestsA COMMAND TimbrexEffectsTestsA)
+    juce_add_console_app(TimbrexEffectsTestsB PRODUCT_NAME "TimbrexEffectsTestsB")
+    target_sources(TimbrexEffectsTestsB PRIVATE
+        Tests/EffectsTestsB.cpp
+        Source/dsp/Chorus.cpp
+        Source/dsp/Phaser.cpp
+        Source/dsp/Tremolo.cpp
+        Source/dsp/Wah.cpp
+    )
+    target_include_directories(TimbrexEffectsTestsB PRIVATE Source)
+    target_compile_definitions(TimbrexEffectsTestsB PRIVATE
+        JUCE_WEB_BROWSER=0
+        JUCE_USE_CURL=0
+    )
+    target_link_libraries(TimbrexEffectsTestsB PRIVATE
+        juce::juce_dsp
+        juce::juce_recommended_config_flags
+    )
+    add_test(NAME TimbrexEffectsTestsB COMMAND TimbrexEffectsTestsB)
 endif()

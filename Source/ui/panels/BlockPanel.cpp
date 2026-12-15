@@ -1,0 +1,303 @@
+#include "BlockPanel.h"
+
+using namespace Theme;
+
+namespace ui
+{
+
+namespace
+{
+    constexpr int fileWidth = 360, headerHeight = 52, chipSize = 36, powerSize = Size::footswitch + 8;
+    constexpr int footerRow = 28, footerGap = 24, comboWidth = 160;
+}
+
+BlockPanel::BlockPanel (TimbrexProcessor& p, const juce::String& instanceId)
+    : processor (p), id (instanceId), name (blockDisplayName (instanceId)), style (blockStyle (instanceId)), power (name)
+{
+    setTitle (name);
+    power.setCategory (style.category);
+    if (auto* bypass = processor.apvts.getParameter (id + ".bypass"))
+    {
+        powerAttachment = std::make_unique<juce::ParameterAttachment> (*bypass, [this] (float v) { power.setToggleState (v < 0.5f, juce::dontSendNotification); });
+        power.onClick = [this] { powerAttachment->setValueAsCompleteGesture (power.getToggleState() ? 0.0f : 1.0f); };
+        powerAttachment->sendInitialUpdate();
+    }
+    addAndMakeVisible (power);
+
+    auto& state = processor.apvts;
+    for (auto* param : blockParameters (processor, id))
+    {
+        const auto label = shortParameterName (*param);
+
+        if (dynamic_cast<juce::AudioParameterBool*> (param) != nullptr)
+        {
+            auto* t = toggles.add (new juce::ToggleButton (label));
+            t->setTitle (label);
+            toggleAttachments.add (new juce::AudioProcessorValueTreeState::ButtonAttachment (state, param->paramID, *t));
+            addAndMakeVisible (t);
+        }
+        else if (auto* choice = dynamic_cast<juce::AudioParameterChoice*> (param))
+        {
+            auto* c = combos.add (new juce::ComboBox (label));
+            c->setTitle (label);
+            c->addItemList (choice->choices, 1);
+            comboAttachments.add (new juce::AudioProcessorValueTreeState::ComboBoxAttachment (state, param->paramID, *c));
+            addAndMakeVisible (c);
+
+            auto* l = comboLabels.add (new juce::Label ({}, label));
+            l->setFont (font (Type::value));
+            l->setColour (juce::Label::textColourId, Colours::textSecondary);
+            l->attachToComponent (c, true);
+        }
+        else
+        {
+            auto* k = knobs.add (new Knob (label));
+            k->setCategory (style.category);
+            knobAttachments.add (new juce::AudioProcessorValueTreeState::SliderAttachment (state, param->paramID, *k));
+            k->textFromValueFunction = [from = k->textFromValueFunction] (double v) { return decimalComma (from (v)); };
+            k->valueFromTextFunction = [to = k->valueFromTextFunction] (const juce::String& t) { return to (t.replaceCharacter (',', '.')); };
+            k->setDoubleClickReturnValue (true, param->convertFrom0to1 (param->getDefaultValue()));
+            addAndMakeVisible (k);
+            if (param->paramID == id + ".delay")
+            {
+                delayKnob = k;
+                k->textFromValueFunction = [this, from = k->textFromValueFunction] (double v)
+                {
+                    const double used = delayHi > delayLo ? juce::jlimit (delayLo, delayHi, v) : v;
+                    return juce::approximatelyEqual (used, v) ? from (v) : from (used) + " (limite)";
+                };
+            }
+            if (param->paramID == id + ".feedback") feedbackKnob = k;
+        }
+    }
+
+    // shortcut: regra do chorus escrita à mão (BlockTypeInfo não descreve dependências entre parâmetros);
+    // generalizar quando o segundo bloco precisar.
+    if (typeIdOf (id) == "chorus" && delayKnob != nullptr && feedbackKnob != nullptr)
+        if (auto* mode = processor.apvts.getParameter (id + ".mode"))
+        {
+            modeAttachment = std::make_unique<juce::ParameterAttachment> (*mode, [this] (float v) { applyChorusMode (juce::roundToInt (v) == 1); });
+            modeAttachment->sendInitialUpdate();
+        }
+
+    if (style.fileFilter.isNotEmpty())
+    {
+        loadButton.onClick = [this] { chooseFile(); };
+        clearButton.onClick = [this]
+        {
+            processor.clearBlockFile (id);
+            refreshFile();
+            if (onMessage) onMessage (capitalised (style.fileNoun) + " removida de " + name, false);
+        };
+        addAndMakeVisible (loadButton);
+        addAndMakeVisible (clearButton);
+
+        if (style.category == Category::amp)   // DESIGN.md §6: estado vazio do amp aponta para o TONE3000
+        {
+            tone3000 = std::make_unique<juce::HyperlinkButton> ("tone3000.com", juce::URL ("https://www.tone3000.com"));
+            tone3000->setFont (font (Type::value), false, juce::Justification::centredLeft);
+            tone3000->setColour (juce::HyperlinkButton::textColourId, Colours::accent);
+            addChildComponent (*tone3000);
+        }
+        refreshFile();
+    }
+}
+
+BlockPanel::~BlockPanel() = default;
+
+/** Chorus: o DSP usa o atraso de 5 a 30 ms; flanger: 0,2 a 10 ms, e só ele usa a realimentação. O parâmetro
+    guarda 0,2 a 30 ms nos dois modos, então o knob marca a faixa que vale e o texto avisa quando o valor é cortado. */
+void BlockPanel::applyChorusMode (bool flanger)
+{
+    delayLo = flanger ? 0.2 : 5.0;
+    delayHi = flanger ? 10.0 : 30.0;
+    delayKnob->setUsableRange (delayLo, delayHi);
+    feedbackKnob->setEnabled (flanger);
+}
+
+void BlockPanel::refreshFile()
+{
+    if (style.fileFilter.isEmpty())
+        return;
+
+    const auto now = processor.getBlockFile (id);
+    if (now == file && loadButton.getButtonText().isNotEmpty())
+        return;
+
+    file = now;
+    const bool has = file != juce::File();
+    loadButton.setButtonText ((has ? "Trocar " : "Carregar ") + style.fileNoun + "…"_u);
+    if (has)
+        loadButton.removeColour (juce::TextButton::buttonColourId);
+    else
+        loadButton.setColour (juce::TextButton::buttonColourId, Colours::accent);   // primário no estado vazio
+    clearButton.setEnabled (has);
+    if (tone3000 != nullptr)
+        tone3000->setVisible (! has);
+    repaint();
+}
+
+void BlockPanel::chooseFile()
+{
+    chooser = std::make_unique<juce::FileChooser> ("Escolher " + style.fileNoun + " para " + name,
+                                                   file.getParentDirectory(), style.fileFilter);
+    chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+                          [safe = juce::Component::SafePointer<BlockPanel> (this)] (const juce::FileChooser& fc)
+                          {
+                              const auto chosen = fc.getResult();
+                              if (safe == nullptr || chosen == juce::File())
+                                  return;
+
+                              bool isError = false;
+                              const auto text = loadFileIntoBlock (safe->processor, safe->id, chosen, isError);
+                              safe->refreshFile();
+                              if (safe->onMessage)
+                                  safe->onMessage (text, isError);
+                          });
+}
+
+// ---------------------------------------------------------------------------
+void BlockPanel::resized()
+{
+    auto r = getLocalBounds().reduced (Space::l);
+    fileArea = {};
+    if (style.fileFilter.isNotEmpty())
+    {
+        fileArea = r.removeFromRight (fileWidth);
+        r.removeFromRight (Space::l);
+    }
+    controlsArea = r;
+
+    auto c = controlsArea.reduced (Space::xl, 20);
+    headerArea = c.removeFromTop (headerHeight);
+    power.setBounds (headerArea.withTrimmedLeft (headerArea.getWidth() - powerSize).withSizeKeepingCentre (powerSize, powerSize));
+
+    footerArea = {};
+    if (! toggles.isEmpty() || ! combos.isEmpty())
+    {
+        footerArea = c.removeFromBottom (14 + footerRow);
+        auto row = footerArea.withTrimmedTop (14);
+        for (auto* t : toggles)
+        {
+            const int w = 34 + Space::s + 6 + juce::GlyphArrangement::getStringWidthInt (font (Type::value), t->getButtonText());
+            t->setBounds (row.removeFromLeft (w));
+            row.removeFromLeft (footerGap);
+        }
+        for (int i = 0; i < combos.size(); ++i)
+        {
+            row.removeFromLeft (juce::GlyphArrangement::getStringWidthInt (font (Type::value), comboLabels[i]->getText()) + Space::s);
+            combos[i]->setBounds (row.removeFromLeft (comboWidth));
+            row.removeFromLeft (footerGap);
+        }
+    }
+    knobsArea = c;
+
+    juce::FlexBox flex;
+    flex.flexWrap = juce::FlexBox::Wrap::wrap;
+    flex.justifyContent = juce::FlexBox::JustifyContent::center;
+    flex.alignContent = juce::FlexBox::AlignContent::center;
+    for (auto* k : knobs)
+    {
+        const auto size = k->getPreferredSize();
+        flex.items.add (juce::FlexItem (*k).withWidth ((float) size.x).withHeight ((float) size.y).withMargin ({ 8.0f, 22.0f, 8.0f, 22.0f }));
+    }
+    flex.performLayout (knobsArea);
+
+    if (! fileArea.isEmpty())
+    {
+        auto f = fileArea.reduced (Space::l);
+        fileTextArea = f.removeFromTop (16 + Space::s + 24 + 18);
+        f.removeFromTop (Space::l);
+        auto buttons = f.removeFromTop (32);
+        clearButton.setBounds (buttons.removeFromRight (96));
+        buttons.removeFromRight (Space::s);
+        loadButton.setBounds (buttons);
+        if (tone3000 != nullptr)
+            tone3000->setBounds (f.withTrimmedTop (Space::l + 40).removeFromTop (20).withWidth (120));
+    }
+}
+
+void BlockPanel::paint (juce::Graphics& g)
+{
+    using namespace Theme::Colours;
+
+    const auto cat = categoryColour (style.category);
+    const auto panelBox = [&] (juce::Rectangle<int> area)
+    {
+        g.setColour (bgPanel);
+        g.fillRoundedRectangle (area.toFloat(), Radius::panel);
+        g.setColour (line);
+        g.drawRoundedRectangle (area.toFloat().reduced (0.5f), Radius::panel, 1.0f);
+    };
+
+    // controles: cabeçalho com chip da categoria, nome (+ arquivo) e subtítulo
+    panelBox (controlsArea);
+    auto h = headerArea;
+    const auto chip = h.removeFromLeft (chipSize).withSizeKeepingCentre (chipSize, chipSize).toFloat();
+    g.setColour (cat.withAlpha (0.14f));
+    g.fillRoundedRectangle (chip, 9.0f);
+    chipIcon.draw (g, Icons::forCategory (style.category), cat, chip.withSizeKeepingCentre (24.0f, 24.0f));
+    h.removeFromLeft (14);
+    h.removeFromRight (powerSize + Space::l);
+
+    auto titleRow = h.removeFromTop (34);
+    g.setFont (font (Type::display));
+    g.setColour (textPrimary);
+    const int nameW = juce::GlyphArrangement::getStringWidthInt (font (Type::display), name);
+    g.drawText (name, titleRow.removeFromLeft (nameW + 2), juce::Justification::centredLeft, false);
+    if (file != juce::File())
+    {
+        g.setFont (font (Type::title));
+        g.setColour (textSecondary);
+        g.drawFittedText ("  · "_u + file.getFileNameWithoutExtension(), titleRow, juce::Justification::centredLeft, 1);
+    }
+    g.setFont (font (Type::value));
+    g.setColour (textSecondary);
+    g.drawText (style.subtitle, h.removeFromTop (18), juce::Justification::centredLeft, false);
+
+    if (knobs.isEmpty())
+    {
+        g.setFont (font (Type::body));
+        g.setColour (textMuted);
+        g.drawText (style.fileFilter.isNotEmpty() ? "O timbre deste bloco vem do arquivo carregado."_u : "Este bloco não tem knobs."_u,
+                    knobsArea, juce::Justification::centred, false);
+    }
+
+    if (! footerArea.isEmpty())
+    {
+        g.setColour (line);
+        g.fillRect (footerArea.removeFromTop (1));
+    }
+
+    // arquivo do bloco (amp: captura .nam; gabinete: IR)
+    if (! fileArea.isEmpty())
+    {
+        panelBox (fileArea);
+        auto t = fileTextArea;
+        g.setFont (font (Type::label));
+        g.setColour (textSecondary);
+        g.drawText (labelText (style.fileNoun), t.removeFromTop (16), juce::Justification::centredLeft, false);
+        t.removeFromTop (Space::s);
+
+        const bool has = file != juce::File();
+        g.setFont (font (Type::title));
+        g.setColour (has ? textPrimary : textMuted);
+        g.drawFittedText (has ? file.getFileNameWithoutExtension() : "Nenhuma " + style.fileNoun + " carregada", t.removeFromTop (24),
+                          juce::Justification::centredLeft, 1);
+        g.setFont (font (Type::small));
+        g.setColour (textMuted);
+        g.drawFittedText (has ? file.getParentDirectory().getFullPathName() : juce::String(), t, juce::Justification::centredLeft, 1);
+
+        if (! has)
+        {
+            const auto hint = style.category == Category::amp ? "Sem captura, o amp deixa o sinal passar limpo. Capturas gratuitas em:"_u
+                                                              : "Sem IR, o gabinete deixa o sinal passar sem filtro."_u;
+            g.setFont (font (Type::value));
+            g.setColour (textSecondary);
+            g.drawFittedText (hint, fileArea.reduced (Space::l).withTrimmedTop (fileTextArea.getHeight() + Space::l + 32 + Space::l).removeFromTop (40),
+                              juce::Justification::topLeft, 2);
+        }
+    }
+}
+
+} // namespace ui

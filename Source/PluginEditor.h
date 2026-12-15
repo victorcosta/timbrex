@@ -3,31 +3,15 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 
 #include "PluginProcessor.h"
+#include "ui/LookAndFeel.h"
+#include "ui/panels/BlockPanel.h"
+#include "ui/panels/ChainView.h"
+#include "ui/panels/StatusBar.h"
+#include "ui/panels/TopBar.h"
+#include "ui/panels/Tuner.h"
 
-/** Botão giratório com nome embaixo, ligado a um parâmetro. */
-class Knob final : public juce::Component
-{
-public:
-    Knob (juce::AudioProcessorValueTreeState& state, const juce::String& paramId, const juce::String& labelText);
-    void resized() override;
-
-private:
-    juce::Slider slider;
-    juce::Label label;
-    juce::AudioProcessorValueTreeState::SliderAttachment attachment;
-};
-
-/** Medidor de pico simples. */
-class PeakMeter final : public juce::Component
-{
-public:
-    void setLevel (float newPeak);
-    void paint (juce::Graphics&) override;
-
-private:
-    float level = 0.0f;
-};
-
+/** Tela principal (DESIGN.md §2): barra superior, cadeia, painel do bloco selecionado e status;
+    o afinador cobre tudo quando aberto. */
 class TimbrexEditor final : public juce::AudioProcessorEditor,
                               private juce::Timer
 {
@@ -37,28 +21,30 @@ public:
 
     void paint (juce::Graphics&) override;
     void resized() override;
+    bool keyPressed (const juce::KeyPress&) override;
+
+    /** Seleciona o bloco e monta o painel dele (vazio = nenhum). */
+    void selectBlock (const juce::String& instanceId);
+    const juce::String& getSelectedBlock() const { return selected; }
+    void setTunerOpen (bool open);
 
 private:
     void timerCallback() override;
-    void chooseNam();
-    void chooseIr();
-    void refreshFileLabels();
-    void showStatus (const juce::String& text, bool isError);
+    void syncChain();
+    void showMessage (const juce::String& text, bool isError) { status.showMessage (text, isError); }
 
+    TimbrexLookAndFeel lookAndFeel;   // antes dos filhos: é destruído depois deles
     TimbrexProcessor& processor;
 
-    juce::TextButton loadNamButton { "Carregar captura .nam" };
-    juce::TextButton loadIrButton  { "Carregar IR de gabinete" };
-    juce::TextButton clearNamButton { "x" }, clearIrButton { "x" };
-    juce::Label namLabel, irLabel, statusLabel;
+    ui::TopBar topBar;
+    ui::ChainView chain;
+    std::unique_ptr<ui::BlockPanel> panel;
+    ui::StatusBar status;
+    ui::TunerOverlay tuner;
 
-    juce::ToggleButton ampBypass { "Desligar amp" }, cabBypass { "Desligar gabinete" };
-    juce::AudioProcessorValueTreeState::ButtonAttachment ampBypassAtt, cabBypassAtt;
-
-    Knob inputGain, gate, delayTime, delayFeedback, delayMix, reverbSize, reverbDamping, reverbMix, outputGain;
-    PeakMeter inMeter, outMeter;
-
-    std::unique_ptr<juce::FileChooser> chooser;
+    juce::String selected;
+    bool openedTuner = false;   // só fecha o afinador ao sair se foi este editor que abriu
+    int ticks = 0;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (TimbrexEditor)
 };

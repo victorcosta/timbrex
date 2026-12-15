@@ -10,7 +10,7 @@ public:
     void reset();
 
     void setParameters (float timeMs, float feedback, float mix) noexcept;
-    void process (juce::AudioBuffer<float>& buffer) noexcept;
+    void process (const juce::dsp::AudioBlock<float>& block) noexcept;
 
 private:
     juce::dsp::DelayLine<float, juce::dsp::DelayLineInterpolationTypes::Linear> line { 1 };

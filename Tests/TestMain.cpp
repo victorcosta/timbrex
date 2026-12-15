@@ -7,9 +7,71 @@
 
 #include "dsp/Delay.h"
 #include "dsp/NamAmp.h"
+#include "dsp/Tuner.h"
+#include "dsp/Resampler.h"
+#include "PluginProcessor.h"
+#include "chain/BlockTypes.h"
 
+#include <juce_audio_formats/juce_audio_formats.h>
+
+#include <NAM/dsp.h>
+#include <NAM/get_dsp.h>
+
+#include <algorithm>
+#include <array>
+#include <chrono>
 #include <cmath>
+#include <random>
+#include <atomic>
+#include <cstdlib>
+#include <new>
+#include <thread>
 #include <vector>
+
+// TBX-203: contador de alocações. Fica ligado só na thread de áudio simulada, durante o process().
+namespace AllocCounter
+{
+    thread_local bool active = false;
+    std::atomic<int> allocs { 0 }, frees { 0 };
+
+    void* allocate (std::size_t n, std::size_t align = 0)
+    {
+        if (active) ++allocs;
+        void* p = nullptr;
+        if (align > alignof (std::max_align_t))
+            return posix_memalign (&p, align, n == 0 ? 1 : n) == 0 ? p : nullptr;
+        return std::malloc (n == 0 ? 1 : n);
+    }
+
+    void release (void* p) noexcept
+    {
+        if (p != nullptr && active) ++frees;
+        std::free (p);
+    }
+}
+
+void* operator new (std::size_t n)                                     { if (auto* p = AllocCounter::allocate (n)) return p; throw std::bad_alloc(); }
+void* operator new[] (std::size_t n)                                   { if (auto* p = AllocCounter::allocate (n)) return p; throw std::bad_alloc(); }
+void* operator new (std::size_t n, std::align_val_t a)                 { if (auto* p = AllocCounter::allocate (n, (std::size_t) a)) return p; throw std::bad_alloc(); }
+void* operator new[] (std::size_t n, std::align_val_t a)               { if (auto* p = AllocCounter::allocate (n, (std::size_t) a)) return p; throw std::bad_alloc(); }
+void* operator new (std::size_t n, const std::nothrow_t&) noexcept     { return AllocCounter::allocate (n); }
+void* operator new[] (std::size_t n, const std::nothrow_t&) noexcept   { return AllocCounter::allocate (n); }
+void operator delete (void* p) noexcept                                { AllocCounter::release (p); }
+void operator delete[] (void* p) noexcept                              { AllocCounter::release (p); }
+void operator delete (void* p, std::size_t) noexcept                   { AllocCounter::release (p); }
+void operator delete[] (void* p, std::size_t) noexcept                 { AllocCounter::release (p); }
+void operator delete (void* p, std::align_val_t) noexcept              { AllocCounter::release (p); }
+void operator delete[] (void* p, std::align_val_t) noexcept            { AllocCounter::release (p); }
+void operator delete (void* p, std::size_t, std::align_val_t) noexcept { AllocCounter::release (p); }
+void operator delete[] (void* p, std::size_t, std::align_val_t) noexcept { AllocCounter::release (p); }
+
+// Acesso de teste ao que o timer e a cadeia do processor fazem às escondidas (friend em PluginProcessor.h).
+struct TimbrexProcessorTestAccess
+{
+    static void tick (TimbrexProcessor& p) { p.timerCallback(); }   // GC, blocos aposentados, arquivos pendentes, latência
+    static size_t heldChains (TimbrexProcessor& p) { return p.runner.getNumHeldChains(); }
+    static bool lastChainAdopted (TimbrexProcessor& p) { return p.runner.getActiveGeneration() == p.runner.getLastPublishedGeneration(); }
+};
 
 namespace
 {
@@ -110,15 +172,1512 @@ namespace
         const int expected = (int) (0.010 * sr);
         check (std::abs (buf.getSample (0, expected) - 1.0f) < 0.05f, "eco aparece em 10 ms");
     }
+
+    constexpr double twoPi = 2.0 * juce::MathConstants<double>::pi;
+
+    // Tons de 110 Hz a 3 kHz com envelope decrescente; amostrado na taxa pedida (analítico, sem reamostrar).
+    std::vector<float> makeRichSignal (int n, double sr, double amp = 0.3, double decay = 2.0)
+    {
+        std::vector<float> x ((size_t) n);
+        for (int i = 0; i < n; ++i)
+        {
+            const double t = i / sr;
+            x[(size_t) i] = (float) (amp * std::exp (-decay * t)
+                                     * (std::sin (twoPi * 110.0 * t) + 0.5 * std::sin (twoPi * 330.0 * t)
+                                        + 0.3 * std::sin (twoPi * 1500.0 * t) + 0.2 * std::sin (twoPi * 3000.0 * t)));
+        }
+        return x;
+    }
+
+    // Processa em blocos de tamanhos variáveis (ciclo fixo, determinístico).
+    void processVariableBlocks (NamAmp& amp, std::vector<float>& x)
+    {
+        static const int sizes[] = { 256, 100, 37, 256, 1, 200, 64 };
+        int pos = 0, i = 0;
+        while (pos < (int) x.size())
+        {
+            const int n = juce::jmin (sizes[i++ % 7], (int) x.size() - pos);
+            amp.process (x.data() + pos, n);
+            pos += n;
+        }
+    }
+
+    float errorDb (const std::vector<float>& test, int testOffset, const std::vector<float>& ref, int from, int to)
+    {
+        double e = 0.0, r = 0.0;
+        for (int n = from; n < to; ++n)
+        {
+            const double d = (double) test[(size_t) (n + testOffset)] - (double) ref[(size_t) n];
+            e += d * d;
+            r += (double) ref[(size_t) n] * ref[(size_t) n];
+        }
+        return (float) (10.0 * std::log10 (e / r + 1.0e-30));
+    }
+
+    std::vector<float> resampleAll (const std::vector<float>& x, double inRate, double outRate)
+    {
+        Resampler r;
+        r.prepare (inRate, outRate, 256);
+        std::vector<float> out (x.size() * 2 + 64);
+        int produced = 0;
+        for (size_t pos = 0; pos < x.size(); pos += 256)
+            produced += r.process (x.data() + pos, (int) std::min<size_t> (256, x.size() - pos),
+                                   out.data() + produced, (int) out.size() - produced);
+        out.resize ((size_t) produced);
+        return out;
+    }
+
+    void testResampler()
+    {
+        std::cout << "Reamostrador" << std::endl;
+        struct Case { double in, out; };
+        for (auto c : { Case { 44100.0, 48000.0 }, Case { 48000.0, 44100.0 }, Case { 96000.0, 48000.0 }, Case { 48000.0, 96000.0 } })
+        {
+            const int n = (int) c.in;   // 1 s
+            const auto x = makeRichSignal (n, c.in, 0.5, 0.0);
+            const auto y = resampleAll (x, c.in, c.out);
+            const auto ref = makeRichSignal ((int) y.size(), c.out, 0.5, 0.0);   // mesmo sinal analítico na taxa nova
+            const float err = errorDb (y, 0, ref, 500, (int) y.size() - 500);
+            check (err < -60.0f, juce::String (c.in / 1000.0, 1) + " -> " + juce::String (c.out / 1000.0, 1)
+                                     + " kHz: erro " + juce::String (err, 1) + " dB (< -60)");
+        }
+
+        // Saída por bloco nunca passa do limite anunciado
+        Resampler r;
+        r.prepare (96000.0, 48000.0, 512);
+        std::vector<float> in (512, 0.1f), out ((size_t) r.maxOutputFor (512));
+        bool within = true;
+        for (int i = 0; i < 20; ++i)
+            within &= r.process (in.data(), 512, out.data(), (int) out.size()) <= r.maxOutputFor (512);
+        check (within, "saída por bloco dentro de maxOutputFor"_u);
+    }
+
+    void testNamResampling (const juce::File& file)
+    {
+        std::cout << "Reamostragem NAM: " << file.getFileName() << " (host 44,1 kHz, captura 48 kHz)" << std::endl;
+
+        constexpr int total = 48000;
+        const auto x48 = makeRichSignal (total, 48000.0);
+        const auto x44 = makeRichSignal ((int) (total * 44100.0 / 48000.0), 44100.0);
+
+        // Referência: renderização nativa a 48 kHz, depois reamostrada para 44,1 kHz.
+        NamAmp native;
+        native.prepare (48000.0, 256);
+        native.setNormalizeLoudness (false);
+        check (native.loadModel (file).isEmpty(), "captura carregada (48 kHz)");
+        auto y48 = x48;
+        for (int pos = 0; pos < total; pos += 256)
+            native.process (y48.data() + pos, juce::jmin (256, total - pos));
+        check (native.getLatencySamples() == 0, "host a 48 kHz: sem latência extra"_u);
+        const auto ref = resampleAll (y48, 48000.0, 44100.0);
+
+        NamAmp amp;
+        amp.prepare (44100.0, 256);
+        amp.setNormalizeLoudness (false);
+        check (amp.loadModel (file).isEmpty(), "captura carregada (44,1 kHz)");
+        auto y44 = x44;
+        processVariableBlocks (amp, y44);
+        const int latency = amp.getLatencySamples();
+        check (latency > 0 && latency < 200, "latência informada: "_u + juce::String (latency) + " amostras ("
+                                                  + juce::String (1000.0 * latency / 44100.0, 2) + " ms)");
+        check (allFinite (y44), "saída sem NaN/Inf"_u);
+
+        const int to = (int) y44.size() - latency - 1;
+        const float err = errorDb (y44, latency, ref, 4000, juce::jmin (to, (int) ref.size()));
+        check (err < -40.0f, "erro vs. 48 kHz nativo: " + juce::String (err, 1) + " dB (< -40)");
+        const float errOff = errorDb (y44, latency + 1, ref, 4000, juce::jmin (to - 1, (int) ref.size()));
+        check (errOff > -50.0f, "o teste enxerga 1 amostra de desalinhamento ("_u + juce::String (errOff, 1) + " dB)");
+
+        // Bloco maior que o preparado: não mexe no sinal nem estoura memória
+        std::vector<float> big (1024, 0.25f);
+        amp.process (big.data(), 1024);
+        check (std::all_of (big.begin(), big.end(), [] (float v) { return v == 0.25f; }), "bloco maior que o máximo passa intacto"_u);
+    }
+
+    void testNoResamplingWhenRatesMatch (const juce::File& file)
+    {
+        std::cout << "Sem reamostragem com taxas iguais: " << file.getFileName() << std::endl;
+
+        constexpr int total = 24000;
+        const auto input = makeRichSignal (total, 48000.0);
+
+        // O que o NamAmp fazia antes: rede direto, bloco a bloco.
+        auto direct = nam::get_dsp (std::filesystem::path (file.getFullPathName().toStdString()));
+        direct->Reset (48000.0, 256);
+        auto expected = input;
+        std::vector<float> tmp (256);
+        for (int pos = 0; pos < total; pos += 256)
+        {
+            const int n = juce::jmin (256, total - pos);
+            float* in[]  = { expected.data() + pos };
+            float* out[] = { tmp.data() };
+            direct->process (in, out, n);
+            std::copy (tmp.begin(), tmp.begin() + n, expected.begin() + pos);
+        }
+
+        NamAmp amp;
+        amp.prepare (48000.0, 256);
+        amp.setNormalizeLoudness (false);
+        check (amp.loadModel (file).isEmpty(), "captura carregada");
+        auto y = input;
+        for (int pos = 0; pos < total; pos += 256)
+            amp.process (y.data() + pos, juce::jmin (256, total - pos));
+
+        check (y == expected, "saída idêntica (bit a bit) à da rede direta"_u);
+        check (amp.getLatencySamples() == 0, "latência 0"_u);
+    }
+
+    // Nível RMS (dB) da saída para um tom estacionário, sem o trecho inicial.
+    float outputLevelDb (const juce::File& file, bool normalize)
+    {
+        constexpr double sr = 48000.0;
+        constexpr int total = 96000;
+        std::vector<float> x ((size_t) total);
+        for (int i = 0; i < total; ++i)
+            x[(size_t) i] = (float) (0.1 * (std::sin (twoPi * 110.0 * i / sr) + 0.5 * std::sin (twoPi * 330.0 * i / sr)));
+
+        NamAmp amp;
+        amp.prepare (sr, 256);
+        amp.setNormalizeLoudness (normalize);
+        amp.loadModel (file);
+        for (int pos = 0; pos < total; pos += 256)
+            amp.process (x.data() + pos, juce::jmin (256, total - pos));
+
+        return juce::Decibels::gainToDecibels (rms (std::vector<float> (x.begin() + total / 2, x.end())));
+    }
+
+    // Duas capturas com loudness diferente. Nenhum par dos example_models serve (o metadado deles não
+    // acompanha o nível real com sinais de teste), então criamos uma cópia temporária do wavenet.nam
+    // com o último peso (head_scale, 0,02) 4x menor (-12,04 dB reais na saída) e o loudness do metadado
+    // ajustado na mesma medida.
+    void testLoudness (const juce::File& dir)
+    {
+        std::cout << "Normalizacao de volume" << std::endl;
+
+        const auto loud = dir.getChildFile ("wavenet.nam");   // loudness -20,02 dB no metadado
+        auto text = loud.loadFileAsString();
+        const bool patched = text.contains ("0.019999999552965164]") && text.contains ("\"loudness\": -20.020729064941406");
+        check (patched, "metadado do wavenet.nam localizado para a cópia temporária"_u);
+        if (! patched)
+            return;
+
+        const auto quiet = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("timbrex_quiet.nam");
+        quiet.replaceWithText (text.replace ("0.019999999552965164]", "0.004999999888241291]")
+                                   .replace ("\"loudness\": -20.020729064941406", "\"loudness\": -32.061929064941406"));
+
+        const float rawDiff  = outputLevelDb (loud, false) - outputLevelDb (quiet, false);
+        const float normDiff = outputLevelDb (loud, true)  - outputLevelDb (quiet, true);
+        check (rawDiff > 10.0f, "sem normalizar as capturas diferem " + juce::String (rawDiff, 2) + " dB (> 10)");
+        check (std::abs (normDiff) < 2.0f, "normalizadas diferem " + juce::String (normDiff, 2) + " dB (< 2)");
+        quiet.deleteFile();
+
+        // Sem metadado de loudness, não ajusta: nível idêntico com a opção ligada ou desligada
+        const auto noMeta = dir.getChildFile ("wavenet_a1_standard.nam");
+        check (std::abs (outputLevelDb (noMeta, true) - outputLevelDb (noMeta, false)) < 0.001f,
+               "sem metadado o volume não muda"_u);
+
+        // Ligar a opção no meio do sinal (+20 dB no lstm.nam) não pode gerar degrau
+        const auto lstm = dir.getChildFile ("lstm.nam");
+        constexpr double sr = 48000.0;
+        constexpr int total = 48000, toggleAt = 24576;
+        std::vector<float> x ((size_t) total);
+        for (int i = 0; i < total; ++i)
+            x[(size_t) i] = (float) (0.1 * std::sin (twoPi * 110.0 * i / sr));
+
+        NamAmp amp;
+        amp.prepare (sr, 256);
+        amp.setNormalizeLoudness (false);
+        amp.loadModel (lstm);
+        for (int pos = 0; pos < total; pos += 256)
+        {
+            if (pos == toggleAt)
+                amp.setNormalizeLoudness (true);
+            amp.process (x.data() + pos, juce::jmin (256, total - pos));
+        }
+
+        auto maxStep = [&x] (int from, int to)
+        {
+            float m = 0.0f;
+            for (int i = from; i < to; ++i)
+                m = juce::jmax (m, std::abs (x[(size_t) i] - x[(size_t) i - 1]));
+            return m;
+        };
+        const float steady = maxStep (total - 4800, total);      // já no ganho final
+        const float around = maxStep (toggleAt - 10, toggleAt + 2400);
+        check (around <= steady * 1.2f, "ligar a normalização não gera degrau (maior salto "_u
+                                            + juce::String (around, 4) + " vs " + juce::String (steady, 4) + " em regime)");
+    }
+    // TBX-105 ----------------------------------------------------------------
+    std::vector<float> makeSine (int n, double sr, double hz, double phase = 0.0, double harmonic2 = 0.0, double harmonic3 = 0.0)
+    {
+        std::vector<float> x ((size_t) n);
+        for (int i = 0; i < n; ++i)
+        {
+            const double w = twoPi * hz * i / sr + phase;
+            x[(size_t) i] = (float) (0.5 * std::sin (w) + harmonic2 * std::sin (2.0 * w + 0.7) + harmonic3 * std::sin (3.0 * w + 1.9));
+        }
+        return x;
+    }
+
+    double centsBetween (double measured, double expected) { return 1200.0 * std::log2 (measured / expected); }
+
+    void testYin()
+    {
+        std::cout << "Afinador: YIN" << std::endl;
+        const double freqs[] = { 82.41, 87.31, 98.0, 110.0, 130.81, 146.83, 196.0, 246.94, 329.63, 440.0, 659.26, 880.0, 1000.0 };
+        for (double sr : { 44100.0, 48000.0 })
+        {
+            YinDetector yin;
+            yin.prepare (sr);
+            double worst = 0.0;
+            double worstHz = 0.0;
+            for (double hz : freqs)
+                for (double phase : { 0.0, 1.3 })
+                {
+                    const auto x = makeSine (yin.getFrameSize(), sr, hz, phase);
+                    const double err = std::abs (centsBetween (yin.detect (x.data()), hz));
+                    if (err > worst) { worst = err; worstHz = hz; }
+                }
+            check (worst <= 1.0, juce::String (sr / 1000.0, 1) + " kHz, senos de 82 a 1000 Hz: pior erro "
+                                     + juce::String (worst, 3) + " cents em " + juce::String (worstHz, 2) + " Hz (<= 1)");
+
+            // Com harmônicos (fundamental mais fraca que o 2º harmônico), ainda acha a fundamental
+            const auto rich = makeSine (yin.getFrameSize(), sr, 82.41, 0.4, 0.35, 0.25);
+            const double richErr = std::abs (centsBetween (yin.detect (rich.data()), 82.41));
+            check (richErr <= 3.0, juce::String (sr / 1000.0, 1) + " kHz, 82,41 Hz com harmônicos: erro "_u + juce::String (richErr, 3) + " cents (<= 3)");
+
+            const std::vector<float> silence ((size_t) yin.getFrameSize(), 0.0f);
+            check (yin.detect (silence.data()) == 0.0f, juce::String (sr / 1000.0, 1) + " kHz, silêncio: sem tom"_u);
+        }
+
+        // Custo: uma análise sobre sinal de guitarra grave (pior caso: janela e faixa de lags maiores)
+        YinDetector yin;
+        yin.prepare (48000.0);
+        const auto x = makeSine (yin.getFrameSize(), 48000.0, 82.41, 0.0, 0.3, 0.2);
+        constexpr int runs = 200;
+        const auto t0 = std::chrono::steady_clock::now();
+        float sink = 0.0f;
+        for (int i = 0; i < runs; ++i)
+            sink += yin.detect (x.data());
+        const double ms = std::chrono::duration<double, std::milli> (std::chrono::steady_clock::now() - t0).count() / runs;
+        std::cout << "  custo: " << juce::String (ms, 3) << " ms por análise a 48 kHz (a ~33 por segundo = "_u.toRawUTF8()
+                  << juce::String (ms * 33.0 / 10.0, 2) << "% de um núcleo)" << (sink < 0 ? "!" : "") << std::endl;
+        check (ms < 10.0, "análise abaixo de 10 ms (folga para máquina carregada; o custo real está na linha acima)"_u);
+
+        const auto a4 = Tuner::readingFromFrequency (440.0f);
+        check (a4.valid && a4.midiNote == 69 && std::string (a4.noteName) == "A" && a4.octave == 4 && std::abs (a4.cents) < 0.01f, "440 Hz = A4, 0 cents");
+        const auto e2 = Tuner::readingFromFrequency (82.41f);
+        check (std::string (e2.noteName) == "E" && e2.octave == 2 && std::abs (e2.cents) < 1.0f, "82,41 Hz = E2"_u);
+        const auto sharp = Tuner::readingFromFrequency (110.0f * (float) std::pow (2.0, 20.0 / 1200.0));
+        check (std::string (sharp.noteName) == "A" && std::abs (sharp.cents - 20.0f) < 0.1f, "A2 +20 cents"_u);
+        check (! Tuner::readingFromFrequency (0.0f).valid, "frequência 0 = sem leitura"_u);
+    }
+
+    void testTunerThread()
+    {
+        std::cout << "Afinador: thread, FIFO e silenciar" << std::endl;
+        constexpr double sr = 48000.0;
+        constexpr int block = 128;
+
+        Tuner tuner;
+        tuner.prepare (sr, block);
+
+        // Fechado: a thread de áudio não copia nada e a leitura fica vazia
+        const auto x = makeSine (block * 600, sr, 110.0, 0.0, 0.3, 0.2);
+        for (int b = 0; b < 100; ++b)
+            tuner.push (x.data() + b * block, block);
+        check (! tuner.getReading().valid, "afinador fechado: sem leitura"_u);
+
+        // Aberto, alimentado em ritmo de tempo real até haver leitura (no mínimo 600 blocos; limite folgado
+        // para máquina carregada). 600 blocos = 176 ciclos exatos de 110 Hz: repetir o trecho não tem emenda.
+        tuner.setActive (true);
+        for (int b = 0; b < 5000 && ! (b >= 600 && tuner.getReading().valid); ++b)
+        {
+            tuner.push (x.data() + (b % 600) * block, block);
+            juce::Thread::sleep (2);
+        }
+        auto r = tuner.getReading();
+        check (r.valid && std::abs (centsBetween (r.frequency, 110.0)) <= 1.0,
+              "110 Hz pelo FIFO e thread: " + juce::String (r.frequency, 2) + " Hz, "_u + juce::String (r.cents, 2) + " cents");
+
+        // Estouro do FIFO (thread parada por muito tempo) não pode travar nem corromper
+        for (int b = 0; b < 600; ++b)
+            tuner.push (x.data() + b * block, block);
+
+        // Sinal some: a leitura é apagada
+        const std::vector<float> silence (block, 0.0f);
+        for (int b = 0; b < 5000 && tuner.getReading().valid; ++b)
+        {
+            tuner.push (silence.data(), block);
+            juce::Thread::sleep (2);
+        }
+        check (! tuner.getReading().valid, "silêncio apaga a leitura"_u);
+        tuner.setActive (false);
+
+        // Silenciar com rampa: 20 ms, sem degrau
+        Tuner t2;
+        t2.prepare (sr, block);
+        juce::AudioBuffer<float> buf (2, block);
+        float last = 1.0f, maxStep = 0.0f, lo = 1.0f, hi = 0.0f;
+        auto run = [&] (int blocks, bool mute)
+        {
+            for (int b = 0; b < blocks; ++b)
+            {
+                for (int ch = 0; ch < 2; ++ch)
+                    juce::FloatVectorOperations::fill (buf.getWritePointer (ch), 1.0f, block);
+                t2.applyOutputMute (buf, mute);
+                for (int i = 0; i < block; ++i)
+                {
+                    const float v = buf.getSample (0, i);
+                    maxStep = juce::jmax (maxStep, std::abs (v - last));
+                    last = v;
+                    lo = juce::jmin (lo, v); hi = juce::jmax (hi, v);
+                }
+            }
+        };
+        run (10, true);
+        check (last == 1.0f && maxStep == 0.0f, "afinador fechado: saída intacta"_u);
+        t2.setActive (true);
+        run (20, true);
+        const float step = maxStep;
+        check (last == 0.0f && step <= 1.5f / (0.02f * (float) sr) && lo >= 0.0f,
+              "abrir silencia com rampa: maior salto " + juce::String (step, 5) + ", final " + juce::String (last, 2));
+        maxStep = 0.0f;
+        run (20, false);
+        check (last == 1.0f && maxStep <= 1.5f / (0.02f * (float) sr), "desligar a opção volta com rampa (maior salto "_u + juce::String (maxStep, 5) + ")");
+        maxStep = 0.0f;
+        run (20, true);
+        t2.setActive (false);
+        run (20, true);
+        check (last == 1.0f && hi <= 1.0f, "fechar o afinador volta o som"_u);
+    }
+
+    // TBX-202 ----------------------------------------------------------------
+    // IR sintética (ruído com decaimento exponencial), gravada num .wav temporário.
+    juce::File makeTestIr()
+    {
+        const auto file = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("timbrex_test_ir.wav");
+        file.deleteFile();
+        juce::AudioBuffer<float> ir (1, 2048);
+        juce::Random rng (42);
+        for (int i = 0; i < ir.getNumSamples(); ++i)
+            ir.setSample (0, i, (rng.nextFloat() * 2.0f - 1.0f) * std::exp (-i / 300.0f));
+        juce::WavAudioFormat wav;
+        std::unique_ptr<juce::OutputStream> stream = std::make_unique<juce::FileOutputStream> (file);
+        if (auto out = wav.createWriterFor (stream, juce::AudioFormatWriterOptions().withSampleRate (48000.0).withNumChannels (1).withBitsPerSample (24)))
+            out->writeFromAudioSampleBuffer (ir, 0, ir.getNumSamples());
+        return file;
+    }
+
+    void setParam (TimbrexProcessor& proc, const juce::String& id, float value)
+    {
+        auto* p = proc.apvts.getParameter (id);
+        if (p == nullptr) { check (false, "parâmetro existe: "_u + id); return; }
+        p->setValueNotifyingHost (p->convertTo0to1 (value));
+    }
+
+    float param (TimbrexProcessor& proc, const juce::String& id) { return proc.apvts.getRawParameterValue (id)->load(); }
+    bool near (float a, float b) { return std::abs (a - b) < 1.0e-4f; }   // a faixa do parâmetro arredonda o valor
+
+    using Stereo = std::array<std::vector<float>, 2>;
+
+    // Cópia fiel do processBlock da cadeia fixa (M0/M1, antes do TBX-202), com os mesmos objetos de DSP.
+    // Os valores vêm dos parâmetros do processor testado (já arredondados pela faixa de cada um).
+    struct FixedChainValues { float inDb, gateDb, delayTime, delayFb, delayMix, revSize, revDamp, revMix, outDb; bool normalize; };
+
+    Stereo renderFixedChain (const FixedChainValues& v, const juce::File& nam, const juce::File& irFile,
+                             const std::vector<float>& input, double sr, int block, bool loadBeforePrepare)
+    {
+        const juce::dsp::ProcessSpec mono { sr, (juce::uint32) block, 1 }, stereo { sr, (juce::uint32) block, 2 };
+        juce::dsp::Gain<float> inGain, outGain;
+        juce::dsp::NoiseGate<float> gate;
+        NamAmp amp;
+        juce::dsp::Convolution cab;
+        Delay delay;
+        juce::dsp::Reverb reverb;
+
+        auto loadFiles = [&]
+        {
+            amp.loadModel (nam);
+            cab.loadImpulseResponse (irFile, juce::dsp::Convolution::Stereo::no, juce::dsp::Convolution::Trim::yes, 0,
+                                     juce::dsp::Convolution::Normalise::yes);
+            juce::Thread::sleep (300);   // a IR é montada numa thread do JUCE
+        };
+        if (loadBeforePrepare)   // o Convolution instala a IR já no prepare (sem a rampa de troca)
+            loadFiles();
+
+        inGain.prepare (mono); inGain.setRampDurationSeconds (0.02);
+        gate.prepare (mono); gate.setRatio (10.0f); gate.setAttack (1.0f); gate.setRelease (80.0f);
+        amp.prepare (sr, block);
+        cab.prepare (mono);
+        delay.prepare (stereo);
+        reverb.prepare (stereo);
+        outGain.prepare (stereo); outGain.setRampDurationSeconds (0.02);
+
+        if (! loadBeforePrepare)
+            loadFiles();
+
+        Stereo out { input, std::vector<float> (input.size()) };
+        juce::AudioBuffer<float> buffer (2, block);
+        for (int pos = 0; pos < (int) input.size(); pos += block)
+        {
+            const int n = juce::jmin (block, (int) input.size() - pos);
+            buffer.setSize (2, n, false, false, true);
+            buffer.copyFrom (0, 0, input.data() + pos, n);
+            buffer.clear (1, 0, n);
+
+            float* monoData = buffer.getWritePointer (0);
+            juce::dsp::AudioBlock<float> monoBlock (&monoData, 1, (size_t) n);
+            juce::dsp::ProcessContextReplacing<float> monoCtx (monoBlock);
+            inGain.setGainDecibels (v.inDb);
+            inGain.process (monoCtx);
+            gate.setThreshold (v.gateDb);
+            gate.process (monoCtx);
+            amp.setNormalizeLoudness (v.normalize);
+            amp.process (monoData, n);
+            cab.process (monoCtx);
+            buffer.copyFrom (1, 0, buffer, 0, 0, n);
+
+            juce::dsp::AudioBlock<float> outBlock (buffer);
+            juce::dsp::ProcessContextReplacing<float> outCtx (outBlock);
+            delay.setParameters (v.delayTime, v.delayFb, v.delayMix);
+            delay.process (buffer);
+            juce::dsp::Reverb::Parameters rp;
+            rp.roomSize = v.revSize; rp.damping = v.revDamp; rp.wetLevel = v.revMix * 0.6f; rp.dryLevel = 1.0f; rp.width = 1.0f;
+            reverb.setParameters (rp);
+            if (v.revMix > 0.0f)
+                reverb.process (outCtx);
+            outGain.setGainDecibels (v.outDb);
+            outGain.process (outCtx);
+
+            for (int ch = 0; ch < 2; ++ch)
+                std::copy (buffer.getReadPointer (ch), buffer.getReadPointer (ch) + n, out[(size_t) ch].begin() + pos);
+        }
+        return out;
+    }
+
+    Stereo renderProcessor (TimbrexProcessor& proc, const std::vector<float>& input, int block)
+    {
+        Stereo out { input, std::vector<float> (input.size()) };
+        juce::AudioBuffer<float> buffer (2, block);
+        juce::MidiBuffer midi;
+        for (int pos = 0; pos < (int) input.size(); pos += block)
+        {
+            const int n = juce::jmin (block, (int) input.size() - pos);
+            buffer.setSize (2, n, false, false, true);
+            buffer.copyFrom (0, 0, input.data() + pos, n);
+            buffer.clear (1, 0, n);
+            proc.processBlock (buffer, midi);
+            for (int ch = 0; ch < 2; ++ch)
+                std::copy (buffer.getReadPointer (ch), buffer.getReadPointer (ch) + n, out[(size_t) ch].begin() + pos);
+        }
+        return out;
+    }
+
+    // Estado salvo pelo M0/M1 (XML do APVTS com os ids antigos), como o getStateInformation antigo gravava.
+    juce::MemoryBlock makeLegacyState (const juce::File& nam, const juce::File& ir)
+    {
+        juce::XmlElement xml ("Timbrex");
+        xml.setAttribute ("namPath", nam.getFullPathName());
+        xml.setAttribute ("irPath", ir.getFullPathName());
+        for (const auto& [id, value] : std::initializer_list<std::pair<const char*, float>> {
+                 { "inputGain", 3.0f }, { "gateThreshold", -60.0f }, { "ampBypass", 0.0f }, { "cabBypass", 0.0f },
+                 { "normalizeLoudness", 1.0f }, { "delayTime", 250.0f }, { "delayFeedback", 0.4f }, { "delayMix", 0.3f },
+                 { "reverbSize", 0.6f }, { "reverbDamping", 0.3f }, { "reverbMix", 0.25f }, { "outputGain", -3.0f }, { "tunerMute", 1.0f } })
+        {
+            auto* p = xml.createNewChildElement ("PARAM");
+            p->setAttribute ("id", id);
+            p->setAttribute ("value", value);
+        }
+        juce::MemoryBlock data;
+        juce::AudioProcessor::copyXmlToBinary (xml, data);
+        return data;
+    }
+
+    // TBX-202: a cadeia de blocos padrão soa bit a bit igual à cadeia fixa. Com `legacyState`, os valores e
+    // os arquivos chegam por um estado salvo pelo M0/M1 (ADR-004 §5: "o som do projeto antigo fica igual").
+    void testChainMatchesFixedChain (const juce::File& nam, bool legacyState)
+    {
+        std::cout << (legacyState ? "Estado antigo convertido = cadeia fixa (ADR-004 §5)" : "Cadeia de blocos = cadeia fixa (TBX-202)") << std::endl;
+        constexpr double sr = 48000.0;
+        constexpr int block = 128;
+        const auto irFile = makeTestIr();
+
+        TimbrexProcessor proc;
+        if (legacyState)   // como o host faz ao abrir o projeto: estado antes do prepareToPlay
+        {
+            const auto data = makeLegacyState (nam, irFile);
+            proc.setStateInformation (data.getData(), (int) data.getSize());
+            check (proc.getBlockFile ("amp1") == nam && proc.getBlockFile ("cab1") == irFile, "arquivos do estado antigo carregados");
+        }
+        proc.prepareToPlay (sr, block);
+        if (! legacyState)   // mesmos valores pelos ids novos
+        {
+            setParam (proc, ParamIDs::inputGain, 3.0f);
+            setParam (proc, "gate1.threshold", -60.0f);
+            setParam (proc, "delay1.time", 250.0f);
+            setParam (proc, "delay1.feedback", 0.4f);
+            setParam (proc, "delay1.mix", 0.3f);
+            setParam (proc, "reverb1.size", 0.6f);
+            setParam (proc, "reverb1.damping", 0.3f);
+            setParam (proc, "reverb1.mix", 0.25f);
+            setParam (proc, ParamIDs::outputGain, -3.0f);
+            check (proc.loadBlockFile ("amp1", nam).isEmpty() && proc.loadBlockFile ("cab1", irFile).isEmpty(), "captura e IR carregadas");
+        }
+        juce::Thread::sleep (300);
+
+        const FixedChainValues v { param (proc, ParamIDs::inputGain), param (proc, "gate1.threshold"),
+                                   param (proc, "delay1.time"), param (proc, "delay1.feedback"),
+                                   param (proc, "delay1.mix"), param (proc, "reverb1.size"),
+                                   param (proc, "reverb1.damping"), param (proc, "reverb1.mix"),
+                                   param (proc, ParamIDs::outputGain), param (proc, "amp1.normalize") > 0.5f };
+        check (near (v.delayMix, 0.3f) && near (v.gateDb, -60.0f) && near (v.outDb, -3.0f), "valores aplicados (delay mix 0,3, gate -60 dB, saída -3 dB)"_u);
+
+        const auto input = makeRichSignal (96000, sr, 0.3, 1.0);
+        const auto expected = renderFixedChain (v, nam, irFile, input, sr, block, legacyState);
+        const auto actual = renderProcessor (proc, input, block);
+
+        check (allFinite (actual[0]) && rms (actual[0]) > 1.0e-4f, "saída finita e com sinal"_u);
+        check (actual[0] == expected[0] && actual[1] == expected[1], "saída idêntica (bit a bit) à da cadeia fixa, L e R"_u);
+        irFile.deleteFile();
+    }
+
+    // Maior salto entre amostras vizinhas em [from, to).
+    float maxStep (const std::vector<float>& x, int from, int to)
+    {
+        float m = 0.0f;
+        for (int i = juce::jmax (1, from); i < to; ++i)
+            m = juce::jmax (m, std::abs (x[(size_t) i] - x[(size_t) i - 1]));
+        return m;
+    }
+
+    // NamAmp: troca sem trava (achados da revisão do M1) ------------------------------------
+    void testNamAmpSwap (const juce::File& dir)
+    {
+        std::cout << "NamAmp: troca, prepare e latencia" << std::endl;
+        const auto wavenet = dir.getChildFile ("wavenet.nam");   // captura de 48 kHz
+        const auto x = makeRichSignal (22050, 44100.0);
+        auto render = [&x] (NamAmp& amp)
+        {
+            auto y = x;
+            for (int pos = 0; pos < (int) y.size(); pos += 256)
+                amp.process (y.data() + pos, juce::jmin (256, (int) y.size() - pos));
+            return y;
+        };
+
+        NamAmp fresh;   // referência: preparado a 44,1 kHz antes de carregar
+        fresh.prepare (44100.0, 256);
+        fresh.loadModel (wavenet);
+        const auto ref = render (fresh);
+        check (fresh.getLatencySamples() > 0, "referência a 44,1 kHz reamostra (latência "_u + juce::String (fresh.getLatencySamples()) + ")");
+
+        NamAmp a;   // carregada a 48 kHz e tocando; o host muda para 44,1 kHz
+        a.prepare (48000.0, 256);
+        a.loadModel (wavenet);
+        auto tmp = x;
+        a.process (tmp.data(), 256);
+        a.prepare (44100.0, 256);
+        check (a.getLatencySamples() == fresh.getLatencySamples(), "prepare() com taxa nova depois de loadModel: latência atualizada"_u);
+        check (render (a) == ref, "prepare() com taxa nova depois de loadModel: saída igual à de carregar já em 44,1 kHz"_u);
+
+        NamAmp b;   // o host muda a taxa antes de a thread de áudio pegar o modelo pendente
+        b.prepare (48000.0, 256);
+        b.loadModel (wavenet);
+        b.prepare (44100.0, 256);
+        check (render (b) == ref, "prepare() com modelo ainda pendente: refeito na taxa nova"_u);
+
+        a.clearModel();
+        a.releaseRetiredModels();
+        tmp = x;
+        a.process (tmp.data(), 256);
+        check (a.getLatencySamples() == 0 && ! a.hasModel(), "clearModel zera a latência"_u);
+        check (std::equal (tmp.begin(), tmp.begin() + 256, x.begin()), "sem modelo o sinal passa limpo"_u);
+
+        // Troca A -> B com loudness diferente: o ganho de normalização faz rampa (50 ms), sem degrau.
+        // B é o mesmo wavenet com o metadado de loudness 12 dB mais baixo; o ganho aplicado é saída(ligada) / saída(desligada).
+        const auto text = wavenet.loadFileAsString();
+        check (text.contains ("\"loudness\": -20.020729064941406"), "metadado do wavenet.nam localizado"_u);
+        const auto quieter = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("timbrex_loud_b.nam");
+        quieter.replaceWithText (text.replace ("\"loudness\": -20.020729064941406", "\"loudness\": -32.020729064941406"));
+
+        constexpr double sr = 48000.0;
+        constexpr int total = 48000, switchAt = 24064;
+        std::vector<float> on ((size_t) total), off;
+        for (int i = 0; i < total; ++i)
+            on[(size_t) i] = (float) (0.1 * std::sin (twoPi * 110.0 * i / sr));
+        off = on;
+
+        NamAmp normOn, normOff;
+        for (auto* amp : { &normOn, &normOff })
+        {
+            amp->prepare (sr, 256);
+            amp->setNormalizeLoudness (amp == &normOn);
+            amp->loadModel (wavenet);
+        }
+        for (int pos = 0; pos < total; pos += 256)
+        {
+            if (pos == switchAt)
+                for (auto* amp : { &normOn, &normOff })
+                {
+                    amp->releaseRetiredModels();
+                    amp->loadModel (quieter);
+                }
+            normOn.process (on.data() + pos, 256);
+            normOff.process (off.data() + pos, 256);
+        }
+        quieter.deleteFile();
+
+        const float gA = juce::Decibels::decibelsToGain (-18.0f + 20.020729f), gB = juce::Decibels::decibelsToGain (-18.0f + 32.020729f);
+        float maxDelta = 0.0f, prev = 0.0f, before = 0.0f, after = 0.0f;
+        bool hasPrev = false;
+        for (int i = 0; i < total; ++i)
+        {
+            if (std::abs (off[(size_t) i]) < 1.0e-3f) { hasPrev = false; continue; }
+            const float g = on[(size_t) i] / off[(size_t) i];
+            if (hasPrev) maxDelta = juce::jmax (maxDelta, std::abs (g - prev));
+            prev = g; hasPrev = true;
+            if (i < switchAt) before = g;
+            after = g;
+        }
+        const float rampStep = (gB - gA) / (0.05f * (float) sr);
+        check (std::abs (before - gA) < 0.01f * gA && std::abs (after - gB) < 0.01f * gB,
+               "ganho vai de "_u + juce::String (before, 3) + " (A) a " + juce::String (after, 3) + " (B)");
+        check (maxDelta <= 2.0f * rampStep, "troca A -> B em rampa: maior passo do ganho "_u + juce::String (maxDelta, 5)
+                                                + " (rampa de 50 ms = " + juce::String (rampStep, 5) + " por amostra)");
+    }
+
+    // TBX-203 -----------------------------------------------------------------------------
+    // Uma thread de áudio simulada roda a cadeia sem parar enquanto a "interface" publica 1.000 cadeias
+    // aleatórias, liga/desliga blocos e recarrega a captura. Nada depende de tempo: no fim, o áudio roda
+    // até adotar a última cadeia publicada.
+    void testChainStress (const juce::File& nam)
+    {
+        std::cout << "Cadeia: 1.000 trocas com o audio rodando (TBX-203)" << std::endl;
+        AllocCounter::active = true;
+        int* volatile probe = new int (1);   // volatile: o compilador não pode eliminar o par new/delete
+        delete probe;
+        AllocCounter::active = false;
+        check (AllocCounter::allocs.exchange (0) == 1 && AllocCounter::frees.exchange (0) == 1, "contador de alocações enxerga new/delete"_u);
+        constexpr double sr = 44100.0;   // captura de 48 kHz: o amp reamostra e tem latência (exercita processBypassed)
+        constexpr int block = 128, swaps = 1000;
+        const auto irFile = makeTestIr();
+
+        TimbrexProcessor proc;   // só pelos parâmetros (APVTS); o pool e o runner do teste são próprios
+        std::vector<std::unique_ptr<Block>> pool;
+        for (const auto& type : blockTypes())
+            for (int n = 1; n <= type.maxInstances; ++n)
+                pool.push_back (type.create (proc.apvts, type.id + juce::String (n)));
+
+        const juce::dsp::ProcessSpec spec { sr, (juce::uint32) block, 2 };
+        for (auto& b : pool)
+            b->prepare (spec);
+        for (auto& b : pool)
+            if (b->id == "amp1") b->loadFile (nam);
+            else if (b->id == "cab1") b->loadFile (irFile);
+        setParam (proc, "delay1.mix", 0.3f);
+        setParam (proc, "reverb1.mix", 0.3f);
+
+        ChainRunner runner;
+        auto first = std::make_unique<Chain>();
+        for (auto& b : pool)
+            first->blocks[(size_t) first->size++] = b.get();
+        runner.publish (std::move (first));
+        runner.prepare (spec);
+
+        std::atomic<bool> uiDone { false }, finite { true };
+        std::atomic<int> blocksRun { 0 }, adoptions { 0 };
+        const uint64_t lastGeneration = 1 + swaps;
+
+        std::thread audio ([&]
+        {
+            juce::AudioBuffer<float> buffer (2, block), scratch (2, block);
+            const auto sine = makeSine (block * 64, sr, 110.0);
+            uint64_t seen = runner.getActiveGeneration();
+            for (int b = 0; ! uiDone.load() || runner.getActiveGeneration() < lastGeneration; ++b)
+            {
+                if (uiDone.load() && b > 10000000) break;   // proteção contra laço infinito (vira falha abaixo)
+                for (int ch = 0; ch < 2; ++ch)
+                    buffer.copyFrom (ch, 0, sine.data() + (b % 64) * block, block);
+
+                AllocCounter::active = true;
+                runner.process (buffer, scratch, BlockContext {});
+                AllocCounter::active = false;
+
+                for (int ch = 0; ch < 2; ++ch)
+                    for (int i = 0; i < block; ++i)
+                        if (! std::isfinite (buffer.getSample (ch, i))) finite.store (false);
+                if (const auto g = runner.getActiveGeneration(); g != seen) { seen = g; ++adoptions; }
+                ++blocksRun;
+            }
+        });
+
+        juce::Random rng (7);
+        for (int i = 0; i < swaps; ++i)
+        {
+            auto chain = std::make_unique<Chain>();
+            std::vector<Block*> order;
+            for (auto& b : pool)
+                if (rng.nextInt (3) != 0) order.push_back (b.get());
+            std::shuffle (order.begin(), order.end(), std::mt19937 ((unsigned) i));
+            for (auto* b : order)
+                chain->blocks[(size_t) chain->size++] = b;
+
+            runner.collectGarbage();
+            runner.publish (std::move (chain));
+            if (i % 5 != 0)   // 4 em 5 esperam a troca acontecer; a 5ª publica por cima de uma pendente
+                while (runner.getActiveGeneration() < (uint64_t) (2 + i))
+                    std::this_thread::yield();
+
+            // modos discretos dos efeitos novos mudando com o áudio rodando (sem alocação)
+            setParam (proc, "drive1.mode", (float) rng.nextInt (3));
+            setParam (proc, "chorus2.mode", (float) rng.nextInt (2));
+            setParam (proc, "phaser1.stages", (float) rng.nextInt (6));
+            setParam (proc, "wah1.mode", (float) rng.nextInt (2));
+            setParam (proc, "tremolo1.sync", (float) rng.nextInt (2));
+
+            auto& victim = *pool[(size_t) rng.nextInt ((int) pool.size())];
+            setParam (proc, victim.id + ".bypass", rng.nextBool() ? 1.0f : 0.0f);
+
+            if (i % 100 == 50)
+                for (auto& b : pool)
+                    if (b->id == "amp1") { b->releaseRetired(); b->loadFile (nam); }
+        }
+        uiDone.store (true);
+        audio.join();
+        runner.collectGarbage();
+        for (auto& b : pool)
+            b->releaseRetired();
+        irFile.deleteFile();
+
+        check (runner.getActiveGeneration() == lastGeneration, "a última cadeia publicada foi adotada ("_u + juce::String (adoptions.load())
+                                                                    + " trocas aplicadas em " + juce::String (blocksRun.load()) + " blocos de áudio)");
+        check (finite.load(), "saída sempre finita"_u);
+        check (AllocCounter::allocs.load() == 0 && AllocCounter::frees.load() == 0,
+               "nenhuma alocação/liberação na thread de áudio ("_u + juce::String (AllocCounter::allocs.load()) + " new, "
+                   + juce::String (AllocCounter::frees.load()) + " delete)");
+        check (runner.getNumHeldChains() == 1, "sem vazamento: só a cadeia ativa continua guardada ("_u + juce::String ((int) runner.getNumHeldChains()) + ")");
+    }
+
+    // TBX-204 -----------------------------------------------------------------------------
+    juce::AudioProcessorParameter* findParam (TimbrexProcessor& proc, const juce::String& id)
+    {
+        for (auto* p : proc.getParameters())
+            if (auto* r = dynamic_cast<juce::RangedAudioParameter*> (p); r != nullptr && r->paramID == id)
+                return p;
+        return nullptr;
+    }
+
+    // Renderiza `blocks` blocos de silêncio com um impulso no começo do primeiro (se `impulse`); devolve o canal 0.
+    std::vector<float> renderImpulse (TimbrexProcessor& proc, int blocks, bool impulse, int block = 128)
+    {
+        std::vector<float> in ((size_t) (blocks * block), 0.0f);
+        if (impulse) in[0] = 1.0f;
+        return renderProcessor (proc, in, block)[0];
+    }
+
+    void testParameters()
+    {
+        std::cout << "Parametros por bloco e automacao (TBX-204)" << std::endl;
+        TimbrexProcessor proc;
+
+        const std::pair<const char*, const char*> names[] = {
+            { "delay1.time", "Delay 1: Tempo" }, { "delay2.mix", "Delay 2: Mix" }, { "delay1.feedback", "Delay 1: Repetições" },
+            { "amp1.bypass", "Amp 1: Desligado" }, { "amp2.normalize", "Amp 2: Normalizar volume" },
+            { "gate1.threshold", "Gate 1: Limiar" }, { "cab2.bypass", "Gabinete 2: Desligado" }, { "reverb2.damping", "Reverb 2: Abafamento" },
+            { "inputGain", "Ganho de entrada" },
+        };
+        bool namesOk = true;
+        for (const auto& [id, name] : names)
+        {
+            auto* p = findParam (proc, id);
+            const bool ok = p != nullptr && p->getName (100) == juce::String::fromUTF8 (name);
+            if (! ok) std::cout << "    " << id << " -> " << (p != nullptr ? p->getName (100) : juce::String ("(não existe)"_u)) << std::endl;
+            namesOk &= ok;
+        }
+        check (namesOk, "nomes legíveis no host (\"Delay 1: Tempo\", \"Gabinete 2: Desligado\", ...)"_u);
+
+        juce::StringArray ids;
+        for (auto* p : proc.getParameters())
+            if (auto* r = dynamic_cast<juce::RangedAudioParameter*> (p))
+                ids.addIfNotAlreadyThere (r->paramID);
+        check (ids.size() == proc.getParameters().size() && ids.size() == 141,
+               juce::String (ids.size()) + " parâmetros com id único (3 globais + 2 instâncias de 12 tipos)"_u);
+
+        const auto* group = proc.getParameterTree().getGroupsForParameter (findParam (proc, "delay1.time")).getFirst();
+        check (group != nullptr && group->getName() == "Delay 1", "pasta \"Delay 1\" no host"_u);
+
+        // Automação: o host guarda o objeto/índice do parâmetro; ele precisa seguir mandando no mesmo delay depois de reordenar.
+        constexpr double sr = 48000.0;
+        proc.prepareToPlay (sr, 128);
+        for (const auto* id : { "gate1", "amp1", "cab1", "reverb1" })
+            proc.removeBlock (id);
+        check (proc.addBlock ("delay") == "delay2", "segundo delay = delay2");
+        auto* time1 = findParam (proc, "delay1.time");
+        auto* mix1 = findParam (proc, "delay1.mix");
+        auto* fb1 = findParam (proc, "delay1.feedback");
+        auto setNorm = [] (juce::AudioProcessorParameter* p, float v) { p->setValueNotifyingHost (dynamic_cast<juce::RangedAudioParameter*> (p)->convertTo0to1 (v)); };
+        setNorm (findParam (proc, ParamIDs::outputGain), 0.0f);
+        setNorm (time1, 10.0f);
+        setNorm (fb1, 0.0f);
+        setNorm (mix1, 1.0f);
+
+        check (proc.moveBlock ("delay2", 0) && proc.getChain() == juce::StringArray { "delay2", "delay1" }, "reordenado: delay2, delay1");
+        renderImpulse (proc, 200, false);   // troca de cadeia e rampas dos parâmetros
+        auto y = renderImpulse (proc, 20, true);
+        check (std::abs (y[0] - 1.0f) < 1.0e-4f && std::abs (y[480] - 1.0f) < 0.02f && std::abs (y[960]) < 1.0e-4f,
+               "depois de reordenar, \"Delay 1: Tempo\" = 10 ms põe o eco em 10 ms ("_u + juce::String (y[480], 3) + ")");
+
+        setNorm (time1, 20.0f);   // automação chega depois da troca
+        renderImpulse (proc, 200, false);
+        y = renderImpulse (proc, 20, true);
+        check (std::abs (y[480]) < 1.0e-4f && std::abs (y[960] - 1.0f) < 0.02f, "automação de \"Delay 1: Tempo\" para 20 ms move o eco ("_u + juce::String (y[960], 3) + ")");
+    }
+
+    // TBX-205 -----------------------------------------------------------------------------
+    void testChainApi (const juce::File& nam)
+    {
+        std::cout << "API da cadeia no processor (TBX-205)" << std::endl;
+        TimbrexProcessor proc;
+        check (proc.getChain() == juce::StringArray { "gate1", "amp1", "cab1", "delay1", "reverb1" }, "cadeia padrão = ordem da cadeia fixa");
+
+        check (proc.addBlock ("delay") == "delay2" && proc.getChain()[5] == "delay2", "adicionar delay: delay2 no fim");
+        check (proc.addBlock ("delay").isEmpty(), "terceiro delay recusado (máximo 2)"_u);
+        check (proc.addBlock ("fuzz").isEmpty(), "tipo desconhecido recusado");
+
+        setParam (proc, "delay1.mix", 0.7f);
+        check (proc.removeBlock ("delay1") && ! proc.getChain().contains ("delay1"), "remover delay1");
+        check (! proc.removeBlock ("delay1"), "remover de novo devolve false");
+        check (proc.addBlock ("delay", 0) == "delay1" && proc.getChain()[0] == "delay1", "adicionar reaproveita delay1 (menor número livre) na posição pedida"_u);
+        check (near (param (proc, "delay1.mix"), 0.0f), "instância adicionada volta aos valores padrão"_u);
+
+        check (proc.moveBlock ("delay1", 3) && proc.getChain().indexOf ("delay1") == 3, "mover delay1 para a posição 3"_u);
+        check (! proc.moveBlock ("delay1", 99) && ! proc.moveBlock ("nada", 0), "mover para posição ou bloco inválido devolve false"_u);
+
+        proc.setBlockEnabled ("reverb1", false);
+        check (param (proc, "reverb1.bypass") == 1.0f, "desligar reverb1 liga \"Reverb 1: Desligado\""_u);
+        proc.setBlockEnabled ("reverb1", true);
+        check (param (proc, "reverb1.bypass") == 0.0f, "religar reverb1");
+
+        check (proc.loadBlockFile ("amp1", nam).isEmpty() && proc.getBlockFile ("amp1") == nam, "carregar captura no amp1");
+        check (proc.loadBlockFile ("delay1", nam).isNotEmpty(), "bloco sem arquivo recusa arquivo");
+        check (proc.removeBlock ("amp1") && proc.getBlockFile ("amp1") == juce::File(), "remover o amp limpa o arquivo");
+
+        // Desligar (rampa de 10 ms) e mudar a estrutura (fade de 10 + 10 ms) sem degrau no som.
+        constexpr double sr = 48000.0;
+        constexpr int block = 128, blocks = 375, toggleAt = 150, moveAt = 260;
+        TimbrexProcessor p2;
+        p2.prepareToPlay (sr, block);
+        for (const auto* id : { "gate1", "amp1", "cab1", "reverb1" })
+            p2.removeBlock (id);
+        setParam (p2, ParamIDs::outputGain, 0.0f);
+        setParam (p2, "delay1.time", 10.0f);
+        setParam (p2, "delay1.feedback", 0.0f);
+        setParam (p2, "delay1.mix", 1.0f);
+        const auto x = makeSine (blocks * block, sr, 110.0);
+        std::vector<float> y (x.size());
+        juce::AudioBuffer<float> buffer (2, block);
+        juce::MidiBuffer midi;
+        for (int b = 0; b < blocks; ++b)
+        {
+            if (b == toggleAt) p2.setBlockEnabled ("delay1", false);
+            if (b == moveAt) p2.addBlock ("reverb", 0);   // reverb com mix 0: só muda a estrutura
+            buffer.copyFrom (0, 0, x.data() + b * block, block);
+            buffer.copyFrom (1, 0, x.data() + b * block, block);
+            p2.processBlock (buffer, midi);
+            std::copy (buffer.getReadPointer (0), buffer.getReadPointer (0) + block, y.begin() + b * block);
+        }
+        const float steady = juce::jmax (maxStep (y, (toggleAt - 30) * block, toggleAt * block), maxStep (y, (moveAt - 30) * block, moveAt * block));
+        const float aroundToggle = maxStep (y, toggleAt * block - 4, (toggleAt + 10) * block);
+        const float aroundMove = maxStep (y, moveAt * block - 4, (moveAt + 20) * block);
+        check (aroundToggle <= steady * 1.2f, "desligar o delay não gera degrau (maior salto "_u + juce::String (aroundToggle, 4) + " vs " + juce::String (steady, 4) + ")");
+        check (aroundMove <= steady * 1.2f, "mudar a estrutura com som tocando não gera degrau (maior salto "_u + juce::String (aroundMove, 4) + ")");
+        check (std::abs (y.back()) > 0.0f && rms (std::vector<float> (y.end() - 4800, y.end())) > 0.3f, "o som volta depois da troca"_u);
+    }
+
+    // Bypass de bloco com latência: o seco sai atrasado igual, e a latência informada não muda.
+    void testBypassLatency (const juce::File& nam)
+    {
+        std::cout << "Amp desligado com reamostragem: seco atrasado pela latencia" << std::endl;
+        TimbrexProcessor proc;
+        proc.prepareToPlay (44100.0, 128);   // captura de 48 kHz
+        for (const auto* id : { "gate1", "cab1", "delay1", "reverb1" })
+            proc.removeBlock (id);
+        setParam (proc, ParamIDs::outputGain, 0.0f);
+        proc.loadBlockFile ("amp1", nam);
+        renderImpulse (proc, 100, false);
+        juce::MessageManager::getInstance()->runDispatchLoopUntil (300);   // timer do processor repassa a latência
+        const int latency = proc.getLatencySamples();
+        check (latency > 0, "latência informada com o amp ligado: "_u + juce::String (latency));
+
+        proc.setBlockEnabled ("amp1", false);
+        renderImpulse (proc, 100, false);
+        juce::MessageManager::getInstance()->runDispatchLoopUntil (300);
+        check (proc.getLatencySamples() == latency, "desligado, a latência informada continua a mesma"_u);
+        const auto y = renderImpulse (proc, 10, true);
+        bool onlyAtLatency = true;
+        for (int i = 0; i < (int) y.size(); ++i)
+            onlyAtLatency &= std::abs (y[(size_t) i] - (i == latency ? 1.0f : 0.0f)) < 1.0e-6f;
+        check (onlyAtLatency, "desligado, o impulso sai inteiro na amostra "_u + juce::String (latency));
+
+        proc.setBlockEnabled ("amp1", true);
+        const auto z = renderImpulse (proc, 40, false);
+        check (allFinite (z), "religar o amp: saída finita"_u);
+
+        proc.removeBlock ("amp1");
+        renderImpulse (proc, 100, false);
+        juce::MessageManager::getInstance()->runDispatchLoopUntil (300);
+        check (proc.getLatencySamples() == 0, "sem o amp na cadeia, latência 0"_u);
+    }
+
+    // Remover amp ou gabinete com arquivo carregado, com som passando: o arquivo só sai depois do fade-out da troca.
+    void testRemoveWithFile (const juce::File& nam)
+    {
+        std::cout << "Remover amp/gabinete com arquivo, com audio rodando (sem estalo)" << std::endl;
+        constexpr double sr = 48000.0;
+        constexpr int block = 128, blocks = 240, removeAt = 120;
+        const auto irFile = makeTestIr();
+        const float dryStep = (float) (0.5 * 2.0 * juce::MathConstants<double>::pi * 110.0 / sr);   // maior salto do próprio seno
+
+        for (const auto& [target, file] : { std::pair<juce::String, juce::File> { "amp1", nam }, { "cab1", irFile } })
+        {
+            TimbrexProcessor proc;
+            proc.prepareToPlay (sr, block);
+            for (const auto* id : { "gate1", "amp1", "cab1", "delay1", "reverb1" })
+                if (target != id)
+                    proc.removeBlock (id);
+            setParam (proc, ParamIDs::outputGain, 0.0f);
+            check (proc.loadBlockFile (target, file).isEmpty(), target + ": arquivo carregado");
+            juce::Thread::sleep (300);   // a IR é montada numa thread do JUCE
+
+            const auto x = makeSine (blocks * block, sr, 110.0);
+            std::vector<float> y (x.size());
+            juce::AudioBuffer<float> buffer (2, block);
+            juce::MidiBuffer midi;
+            for (int b = 0; b < blocks; ++b)
+            {
+                if (b == removeAt) proc.removeBlock (target);
+                buffer.copyFrom (0, 0, x.data() + b * block, block);
+                buffer.copyFrom (1, 0, x.data() + b * block, block);
+                proc.processBlock (buffer, midi);
+                std::copy (buffer.getReadPointer (0), buffer.getReadPointer (0) + block, y.begin() + b * block);
+            }
+            const float regime = maxStep (y, (removeAt - 30) * block, removeAt * block);
+            const float event = maxStep (y, removeAt * block - 4, (removeAt + 30) * block);
+            check (event <= juce::jmax (regime, dryStep) * 1.2f,
+                   target + ": remover não gera estalo (maior salto "_u + juce::String (event, 4) + ", regime " + juce::String (regime, 4)
+                       + ", seno seco " + juce::String (dryStep, 4) + ")");
+            check (proc.getBlockFile (target) == juce::File(), target + ": o estado já não guarda o arquivo"_u);
+        }
+
+        // Sem áudio a geração não avança: adicionar de volta limpa o que ficou pendente (instância reaproveitada sem arquivo).
+        {
+            TimbrexProcessor proc;
+            proc.prepareToPlay (sr, block);
+            for (const auto* id : { "gate1", "cab1", "delay1", "reverb1" })
+                proc.removeBlock (id);
+            setParam (proc, ParamIDs::outputGain, 0.0f);
+            proc.loadBlockFile ("amp1", nam);
+            proc.removeBlock ("amp1");
+            check (proc.addBlock ("amp") == "amp1", "amp1 volta à cadeia"_u);
+            const auto x = makeSine (200 * block, sr, 110.0);
+            const auto y = renderProcessor (proc, x, block)[0];
+            float maxDiff = 0.0f;
+            for (size_t i = x.size() - 4800; i < x.size(); ++i)
+                maxDiff = juce::jmax (maxDiff, std::abs (y[i] - x[i]));
+            check (maxDiff < 1.0e-5f, "amp1 reaproveitado volta sem captura (passagem direta, diferença "_u + juce::String (maxDiff, 7) + ")");
+        }
+
+        irFile.deleteFile();
+    }
+
+    // Amp desligado com captura carregada: a captura entra mesmo assim (latência e seco alinhados antes de ligar).
+    void testAdoptWhileBypassed (const juce::File& nam)
+    {
+        std::cout << "Amp desligado adota a captura carregada" << std::endl;
+        auto makeProc = [&] (TimbrexProcessor& proc, bool enabled)
+        {
+            proc.prepareToPlay (44100.0, 128);   // captura de 48 kHz: reamostra
+            for (const auto* id : { "gate1", "cab1", "delay1", "reverb1" })
+                proc.removeBlock (id);
+            setParam (proc, ParamIDs::outputGain, 0.0f);
+            proc.setBlockEnabled ("amp1", enabled);
+            renderImpulse (proc, 30, false);   // a rampa de 10 ms termina
+            proc.loadBlockFile ("amp1", nam);
+            renderImpulse (proc, 30, false);
+            juce::MessageManager::getInstance()->runDispatchLoopUntil (300);
+            return proc.getLatencySamples();
+        };
+
+        TimbrexProcessor on;
+        const int expected = makeProc (on, true);
+        TimbrexProcessor off;
+        const int latency = makeProc (off, false);
+        check (expected > 0 && latency == expected, "latência informada com o amp desligado = a da captura ("_u + juce::String (latency) + " de " + juce::String (expected) + ")");
+
+        const auto y = renderImpulse (off, 10, true);
+        bool onlyAtLatency = true;
+        for (int i = 0; i < (int) y.size(); ++i)
+            onlyAtLatency &= std::abs (y[(size_t) i] - (i == expected ? 1.0f : 0.0f)) < 1.0e-6f;
+        check (onlyAtLatency, "o seco já sai atrasado pela latência: impulso inteiro na amostra "_u + juce::String (expected));
+
+        off.setBlockEnabled ("amp1", true);
+        const auto z = renderImpulse (off, 40, false);
+        juce::MessageManager::getInstance()->runDispatchLoopUntil (300);
+        check (allFinite (z) && off.getLatencySamples() == latency, "ligar não muda a latência informada"_u);
+    }
+
+    // TBX-203 pelo processor de verdade: addBlock/removeBlock/moveBlock, chainMutex, timer e GC, com o áudio rodando.
+    void testProcessorStress (const juce::File& nam)
+    {
+        std::cout << "Processor: 1.000 operacoes na cadeia com o audio rodando (TBX-203)" << std::endl;
+        constexpr double sr = 44100.0;   // captura de 48 kHz: o amp reamostra e tem latência
+        constexpr int block = 128, operations = 1000, drainBlocks = 64;
+        const auto irFile = makeTestIr();
+
+        TimbrexProcessor proc;
+        proc.prepareToPlay (sr, block);
+        proc.loadBlockFile ("amp1", nam);
+        proc.loadBlockFile ("cab1", irFile);
+        juce::Thread::sleep (300);   // a IR é montada numa thread do JUCE
+        setParam (proc, "delay1.mix", 0.3f);
+        setParam (proc, "reverb1.mix", 0.3f);
+
+        std::atomic<bool> uiDone { false }, finite { true };
+        std::atomic<int> blocksRun { 0 };
+        AllocCounter::allocs.store (0);
+        AllocCounter::frees.store (0);
+
+        std::thread audio ([&]
+        {
+            juce::AudioBuffer<float> buffer (2, block);
+            juce::MidiBuffer midi;
+            const auto sine = makeSine (block * 64, sr, 110.0);
+            int drained = 0;
+            for (int b = 0; drained < drainBlocks; ++b)   // depois do último comando, mais alguns blocos adotam a última cadeia
+            {
+                if (uiDone.load()) ++drained;
+                for (int ch = 0; ch < 2; ++ch)
+                    buffer.copyFrom (ch, 0, sine.data() + (b % 64) * block, block);
+
+                AllocCounter::active = true;
+                proc.processBlock (buffer, midi);
+                AllocCounter::active = false;
+
+                for (int ch = 0; ch < 2; ++ch)
+                    for (int i = 0; i < block; ++i)
+                        if (! std::isfinite (buffer.getSample (ch, i))) finite.store (false);
+                ++blocksRun;
+            }
+        });
+
+        juce::Random rng (11);
+        const auto types = blockTypes();
+        int done = 0, adds = 0, removes = 0, moves = 0;
+        for (int step = 0; done < operations; ++step)
+        {
+            const auto chain = proc.getChain();
+            switch (rng.nextInt (4))
+            {
+                case 0: if (! proc.addBlock (types[(size_t) rng.nextInt ((int) types.size())].id, rng.nextInt (chain.size() + 1)).isEmpty()) { ++done; ++adds; } break;
+                case 1: if (! chain.isEmpty() && proc.removeBlock (chain[rng.nextInt (chain.size())])) { ++done; ++removes; } break;
+                case 2: if (chain.size() > 1 && proc.moveBlock (chain[rng.nextInt (chain.size())], rng.nextInt (chain.size()))) { ++done; ++moves; } break;
+                default:
+                    if (! chain.isEmpty()) proc.setBlockEnabled (chain[rng.nextInt (chain.size())], rng.nextBool());
+                    setParam (proc, "drive1.mode", (float) rng.nextInt (3));
+                    setParam (proc, "tremolo1.sync", (float) rng.nextInt (2));
+                    break;
+            }
+            if (step % 25 == 10)   // a captura volta (remover o amp limpa o arquivo) e o amp antigo sai pelo timer
+                proc.loadBlockFile ("amp1", nam);
+
+            TimbrexProcessorTestAccess::tick (proc);   // GC, blocos aposentados, arquivos pendentes (o timer da interface)
+            const int target = blocksRun.load() + 1 + rng.nextInt (8);   // às vezes publica por cima de uma cadeia ainda pendente
+            while (blocksRun.load() < target)
+                std::this_thread::yield();
+        }
+        uiDone.store(true);
+        audio.join();
+        TimbrexProcessorTestAccess::tick (proc);
+        TimbrexProcessorTestAccess::tick (proc);
+        irFile.deleteFile();
+
+        check (TimbrexProcessorTestAccess::lastChainAdopted (proc), "a última cadeia publicada foi adotada ("_u + juce::String (adds) + " adições, "
+                                                                        + juce::String (removes) + " remoções, " + juce::String (moves) + " movimentos, "
+                                                                        + juce::String (blocksRun.load()) + " blocos de áudio)");
+        check (finite.load(), "saída sempre finita"_u);
+        check (AllocCounter::allocs.load() == 0 && AllocCounter::frees.load() == 0,
+               "nenhuma alocação/liberação no processBlock ("_u + juce::String (AllocCounter::allocs.load()) + " new, "
+                   + juce::String (AllocCounter::frees.load()) + " delete)");
+        check (TimbrexProcessorTestAccess::heldChains (proc) == 1, "sem vazamento: só a cadeia ativa continua guardada ("_u
+                                                                       + juce::String ((int) TimbrexProcessorTestAccess::heldChains (proc)) + ")");
+    }
+
+    // Andamento do host: o bpm do AudioPlayHead chega aos blocos (120 de reserva).
+    struct FakePlayHead final : juce::AudioPlayHead
+    {
+        bool hasPosition = true;
+        juce::Optional<double> bpm;
+        juce::Optional<PositionInfo> getPosition() const override
+        {
+            if (! hasPosition)
+                return {};
+            PositionInfo info;
+            if (bpm.hasValue())
+                info.setBpm (*bpm);
+            return info;
+        }
+    };
+
+    void testHostBpm()
+    {
+        std::cout << "Bpm do host chega aos blocos (tremolo com sync)" << std::endl;
+        constexpr double sr = 48000.0;
+        constexpr int block = 128;
+
+        // Ciclos do tremolo (1/4 com sync) numa janela de 2 s de sinal constante (depois de 1,1 s de partida):
+        // 4 a 120 bpm, 2 a 60 bpm. A janela é múltipla do período, então a contagem não depende da fase.
+        auto cycles = [&] (FakePlayHead* playHead)
+        {
+            TimbrexProcessor proc;
+            for (const auto* id : { "gate1", "amp1", "cab1", "delay1", "reverb1" })
+                proc.removeBlock (id);
+            proc.addBlock ("tremolo");
+            setParam (proc, ParamIDs::outputGain, 0.0f);
+            setParam (proc, "tremolo1.depth", 1.0f);
+            setParam (proc, "tremolo1.sync", 1.0f);
+            setParam (proc, "tremolo1.division", 2.0f);   // 1/4
+            proc.setPlayHead (playHead);
+            proc.prepareToPlay (sr, block);
+            const auto y = renderProcessor (proc, std::vector<float> ((size_t) (3.1 * sr), 1.0f), block)[0];
+            int count = 0;
+            const auto from = (size_t) (1.1 * sr);
+            bool low = y[from - 1] < 0.5f;
+            for (size_t i = from; i < y.size(); ++i)
+            {
+                const bool now = y[i] < 0.5f;
+                if (now && ! low) ++count;
+                low = now;
+            }
+            return count;
+        };
+
+        FakePlayHead host;
+        host.bpm = 60.0;
+        check (cycles (&host) == 2, "host a 60 bpm: 2 ciclos em 2 s");
+        host.bpm = 120.0;
+        check (cycles (&host) == 4, "host a 120 bpm: 4 ciclos em 2 s");
+        host.bpm = 240.0;
+        check (cycles (&host) == 8, "host a 240 bpm: 8 ciclos em 2 s");
+        check (cycles (nullptr) == 4, "sem playhead: 120 bpm de reserva");
+        host.bpm.reset();
+        check (cycles (&host) == 4, "host sem bpm: 120 bpm de reserva");
+        host.bpm = 0.0;
+        check (cycles (&host) == 4, "host com bpm 0: 120 bpm de reserva");
+        host.bpm = std::nan ("");
+        check (cycles (&host) == 4, "host com bpm NaN: 120 bpm de reserva");
+        host.hasPosition = false;
+        host.bpm = 60.0;
+        check (cycles (&host) == 4, "host sem posição: 120 bpm de reserva"_u);
+    }
+
+    // TBX-401 a 406 e 410: efeitos do M4 ligados na cadeia -----------------------------------
+    void testEffectBlocks()
+    {
+        std::cout << "Efeitos do M4 como blocos (TBX-401 a 406, 410)" << std::endl;
+        constexpr double sr = 48000.0;
+        constexpr int block = 128;
+
+        int instances = 0;
+        for (const auto& type : blockTypes())
+            instances += type.maxInstances;
+        check (instances <= kPoolSize, "pool comporta todas as instâncias: "_u + juce::String (instances) + " de " + juce::String (kPoolSize));
+
+        struct Case { const char* type; const char* paramId; const char* hostName; std::vector<std::pair<const char*, float>> setup; };
+        const std::vector<Case> cases {
+            { "drive",      "drive1.gain",         "Drive 1: Ganho",              {} },
+            { "compressor", "compressor1.threshold", "Compressor 1: Limiar",      { { "compressor1.threshold", -40.0f }, { "compressor1.ratio", 10.0f } } },
+            { "eq",         "eq1.b2gain",          "EQ 1: Banda 2 Ganho",         { { "eq1.b2freq", 330.0f }, { "eq1.b2gain", 12.0f } } },
+            { "chorus",     "chorus1.rate",        "Chorus 1: Taxa",              {} },
+            { "phaser",     "phaser1.centre",      "Phaser 1: Frequência central", {} },
+            { "tremolo",    "tremolo1.depth",      "Tremolo 1: Profundidade",     {} },
+            { "wah",        "wah1.pedal",          "Wah 1: Pedal",                {} },
+        };
+
+        const auto input = makeRichSignal ((int) sr, sr, 0.3, 0.0);
+        for (const auto& c : cases)
+        {
+            const juce::String id = juce::String (c.type) + "1";
+            TimbrexProcessor proc;
+            proc.prepareToPlay (sr, block);
+            for (const auto& old : proc.getChain())
+                proc.removeBlock (old);
+            setParam (proc, ParamIDs::outputGain, 0.0f);
+
+            check (proc.addBlock (c.type) == id, juce::String (c.type) + ": addBlock cria "_u + id);
+            auto* p = findParam (proc, c.paramId);
+            check (p != nullptr && p->getName (100) == juce::String::fromUTF8 (c.hostName), juce::String::fromUTF8 (c.hostName) + ": nome legível no host"_u);
+
+            // todo parâmetro do tipo tem o prefixo "<Tipo> <n>: " e um texto de valor
+            bool allNamed = true;
+            for (auto* q : proc.getParameters())
+                if (auto* r = dynamic_cast<juce::RangedAudioParameter*> (q); r != nullptr && r->paramID.startsWith (id + "."))
+                    allNamed &= r->getName (100).startsWith (juce::String::fromUTF8 (findBlockType (c.type)->displayName) + " 1: ")
+                                && q->getText (q->getValue(), 20).isNotEmpty();
+            check (allNamed, id + ": todos os parâmetros com nome \"<Tipo> 1: ...\" e texto de valor"_u);
+
+            for (const auto& [pidStr, v] : c.setup)
+                setParam (proc, pidStr, v);
+
+            renderProcessor (proc, input, block);   // aquece (suavizadores, troca de cadeia)
+            const auto y = renderProcessor (proc, input, block)[0];
+            std::vector<float> diff (y.size());
+            for (size_t i = 0; i < y.size(); ++i) diff[i] = y[i] - input[i];
+            check (allFinite (y), id + ": saída finita com sinal"_u);
+            check (rms (diff) > 0.02f * rms (input), id + ": faz efeito ligado (diferença "_u + juce::String (rms (diff) / rms (input), 3) + " do sinal)");
+
+            juce::MessageManager::getInstance()->runDispatchLoopUntil (300);   // timer repassa a latência
+            const int latency = proc.getLatencySamples();
+            check ((latency > 0) == (juce::String (c.type) == "drive"), id + ": latência informada "_u + juce::String (latency));
+
+            proc.setBlockEnabled (id, false);
+            renderProcessor (proc, input, block);   // rampa de 10 ms
+            const auto z = renderProcessor (proc, input, block)[0];
+            float err = 0.0f;
+            for (int i = latency; i < (int) z.size(); ++i)
+                err = juce::jmax (err, std::abs (z[(size_t) i] - input[(size_t) (i - latency)]));
+            check (err < 1.0e-5f, id + (latency > 0 ? ": desligado, o sinal sai limpo e atrasado em "_u + juce::String (latency) + " amostras"
+                                                    : ": desligado, o sinal passa limpo"_u) + " (erro " + juce::String (err, 7) + ")");
+
+            juce::MessageManager::getInstance()->runDispatchLoopUntil (300);
+            check (proc.getLatencySamples() == latency, id + ": a latência não muda com o bypass"_u);
+        }
+
+        // Latência total informada ao host muda quando o Drive entra ou sai.
+        {
+            TimbrexProcessor proc;
+            proc.prepareToPlay (sr, block);
+            for (const auto& old : proc.getChain())
+                proc.removeBlock (old);
+            renderImpulse (proc, 10, false);
+            juce::MessageManager::getInstance()->runDispatchLoopUntil (300);
+            check (proc.getLatencySamples() == 0, "cadeia vazia: latência 0"_u);
+            proc.addBlock ("drive");
+            renderImpulse (proc, 10, false);
+            juce::MessageManager::getInstance()->runDispatchLoopUntil (300);
+            const int withDrive = proc.getLatencySamples();
+            check (withDrive > 0, "com o Drive na cadeia, a latência informada sobe para "_u + juce::String (withDrive));
+            proc.removeBlock ("drive1");
+            renderImpulse (proc, 10, false);
+            juce::MessageManager::getInstance()->runDispatchLoopUntil (300);
+            check (proc.getLatencySamples() == 0, "sem o Drive, a latência volta a 0"_u);
+        }
+
+        // Tremolo: o bpm do BlockContext manda na taxa quando o sync está ligado (quarta: 2 Hz a 120 bpm, 1 Hz a 60).
+        {
+            TimbrexProcessor proc;
+            auto tremolo = findBlockType ("tremolo")->create (proc.apvts, "tremolo1");
+            tremolo->prepare ({ sr, (juce::uint32) block, 2 });
+            setParam (proc, "tremolo1.depth", 1.0f);
+            setParam (proc, "tremolo1.sync", 1.0f);
+            setParam (proc, "tremolo1.division", 2.0f);   // 1/4
+            auto cycles = [&] (double bpm)
+            {
+                tremolo->reset();
+                juce::AudioBuffer<float> buf (2, block);
+                int count = 0;
+                bool low = false;
+                for (int b = 0; b < (int) (2 * sr) / block; ++b)
+                {
+                    for (int ch = 0; ch < 2; ++ch)
+                        juce::FloatVectorOperations::fill (buf.getWritePointer (ch), 1.0f, block);
+                    juce::dsp::AudioBlock<float> ab (buf);
+                    juce::dsp::ProcessContextReplacing<float> ctx (ab);
+                    tremolo->process (ctx, BlockContext { bpm });
+                    for (int i = 0; i < block; ++i)
+                    {
+                        const bool now = buf.getSample (0, i) < 0.5f;
+                        if (now && ! low) ++count;
+                        low = now;
+                    }
+                }
+                return count;
+            };
+            const int c120 = cycles (120.0), c60 = cycles (60.0);
+            check (c120 == 4 && c60 == 2, "tremolo com sync: 4 ciclos em 2 s a 120 bpm e 2 a 60 bpm (medido "_u + juce::String (c120) + " e " + juce::String (c60) + ")");
+        }
+    }
+
+    // Estado: ida e volta e conversão do estado antigo -------------------------------------
+    void testState (const juce::File& nam)
+    {
+        std::cout << "Estado do host (ida e volta, estado antigo)" << std::endl;
+        juce::MemoryBlock saved;
+        juce::StringArray chain;
+        {
+            TimbrexProcessor a;
+            a.removeBlock ("gate1");
+            a.addBlock ("delay", 0);
+            a.moveBlock ("reverb1", 1);
+            setParam (a, "delay2.time", 123.0f);
+            a.setBlockEnabled ("cab1", false);
+            a.loadBlockFile ("amp1", nam);
+            chain = a.getChain();
+            a.getStateInformation (saved);
+        }
+        TimbrexProcessor b;
+        b.setStateInformation (saved.getData(), (int) saved.getSize());
+        check (b.getChain() == chain, "cadeia volta igual: "_u + b.getChain().joinIntoString (", "));
+        check (near (param (b, "delay2.time"), 123.0f) && param (b, "cab1.bypass") == 1.0f, "parâmetros voltam iguais"_u);
+        check (b.getBlockFile ("amp1") == nam && b.getBlockFile ("cab1") == juce::File(), "arquivo do amp volta; gabinete sem arquivo");
+
+        // Estado antigo sobre um processor mexido: tudo que o estado antigo não traz volta ao padrão.
+        const auto ir = makeTestIr();
+        TimbrexProcessor c;
+        c.removeBlock ("reverb1");
+        c.setBlockEnabled ("delay1", false);
+        setParam (c, "delay2.mix", 0.5f);
+        const auto legacy = makeLegacyState (nam, ir);
+        c.setStateInformation (legacy.getData(), (int) legacy.getSize());
+        check (c.getChain() == juce::StringArray { "gate1", "amp1", "cab1", "delay1", "reverb1" }, "estado antigo: cadeia fixa gate1, amp1, cab1, delay1, reverb1");
+        check (near (param (c, "gate1.threshold"), -60.0f) && near (param (c, "delay1.time"), 250.0f) && near (param (c, "reverb1.mix"), 0.25f)
+                   && near (param (c, "inputGain"), 3.0f) && param (c, "amp1.normalize") == 1.0f,
+               "estado antigo: ids convertidos (gateThreshold -> gate1.threshold, ...)");
+        check (param (c, "delay1.bypass") == 0.0f && near (param (c, "delay2.mix"), 0.0f), "estado antigo: o resto volta ao padrão"_u);
+        check (c.getBlockFile ("amp1") == nam && c.getBlockFile ("cab1") == ir, "estado antigo: namPath e irPath viram arquivo do amp1 e do cab1");
+        ir.deleteFile();
+    }
+
+    // Bench da cadeia inteira (processBlock): amp wavenet + IR + delay + reverb, blocos de 128 a 48 kHz.
+    bool benchChain (const juce::File& nam)
+    {
+        constexpr double sr = 48000.0;
+        constexpr int block = 128, warmupBlocks = 200, measuredBlocks = 3000;
+        const auto irFile = makeTestIr();
+
+        TimbrexProcessor proc;
+        proc.prepareToPlay (sr, block);
+        setParam (proc, "delay1.mix", 0.3f);
+        setParam (proc, "reverb1.mix", 0.25f);
+        const auto error = proc.loadBlockFile ("amp1", nam) + proc.loadBlockFile ("cab1", irFile);
+        if (error.isNotEmpty())
+        {
+            std::cout << "Cadeia: ERRO " << error << std::endl;
+            return false;
+        }
+        juce::Thread::sleep (300);
+
+        const auto input = makeRichSignal ((warmupBlocks + measuredBlocks) * block, sr, 0.3, 0.0);
+        juce::AudioBuffer<float> buffer (2, block);
+        juce::MidiBuffer midi;
+        std::vector<double> times;
+        for (int b = 0; b < warmupBlocks + measuredBlocks; ++b)
+        {
+            buffer.copyFrom (0, 0, input.data() + (size_t) b * block, block);
+            buffer.clear (1, 0, block);
+            const auto t0 = std::chrono::steady_clock::now();
+            proc.processBlock (buffer, midi);
+            const auto t1 = std::chrono::steady_clock::now();
+            if (b >= warmupBlocks)
+                times.push_back (std::chrono::duration<double> (t1 - t0).count());
+        }
+        irFile.deleteFile();
+
+        const double blockSeconds = block / sr;
+        double sum = 0.0;
+        for (auto t : times) sum += t;
+        std::sort (times.begin(), times.end());
+        std::cout << "Cadeia completa (wavenet + IR + delay + reverb) | media " << juce::String (100.0 * sum / (double) times.size() / blockSeconds, 1)
+                  << "% do tempo real | p99 " << juce::String (100.0 * times[(size_t) ((double) times.size() * 0.99)] / blockSeconds, 1)
+                  << "% | pior " << juce::String (100.0 * times.back() / blockSeconds, 1) << "%" << std::endl;
+        return true;
+    }
+
+    // TBX-107: só com --bench (não roda no ctest). Mede o tempo por bloco de 128 amostras a 48 kHz.
+    bool benchNamModel (const juce::File& file)
+    {
+        constexpr double sr = 48000.0;
+        constexpr int block = 128, warmupBlocks = 200, measuredBlocks = 3000;
+        const double blockSeconds = block / sr;
+
+        NamAmp amp;
+        amp.prepare (sr, block);
+        const auto error = amp.loadModel (file);
+        if (error.isNotEmpty())
+        {
+            std::cout << file.getFileName() << ": ERRO " << error << std::endl;
+            return false;
+        }
+
+        auto signal = makeRichSignal ((warmupBlocks + measuredBlocks) * block, sr, 0.3, 0.0);
+        std::vector<double> times;
+        times.reserve (measuredBlocks);
+
+        for (int b = 0; b < warmupBlocks + measuredBlocks; ++b)
+        {
+            const auto t0 = std::chrono::steady_clock::now();
+            amp.process (signal.data() + (size_t) b * block, block);
+            const auto t1 = std::chrono::steady_clock::now();
+            if (b >= warmupBlocks)
+                times.push_back (std::chrono::duration<double> (t1 - t0).count());
+        }
+
+        double sum = 0.0;
+        for (auto t : times) sum += t;
+        const double mean = sum / (double) times.size();
+        std::sort (times.begin(), times.end());
+        const double p99 = times[(size_t) ((double) times.size() * 0.99)], worst = times.back();
+
+        std::cout << juce::String (file.getFileName()).paddedRight (' ', 28).toRawUTF8()
+                  << " captura " << (amp.getModelSampleRate() > 0.0 ? juce::String (amp.getModelSampleRate() / 1000.0, 1) + " kHz" : juce::String ("sem taxa")) << " | media "
+                  << juce::String (mean * 1000.0, 3) << " ms/bloco = " << juce::String (100.0 * mean / blockSeconds, 1)
+                  << "% do tempo real | p99 " << juce::String (100.0 * p99 / blockSeconds, 1)
+                  << "% | pior " << juce::String (100.0 * worst / blockSeconds, 1) << "%" << std::endl;
+        return true;
+    }
 }
 
-int main()
+int main (int argc, char** argv)
 {
+    juce::ScopedJuceInitialiser_GUI juceInit;   // MessageManager para o processor (APVTS, timers)
     const juce::File modelsDir (TIMBREX_EXAMPLE_MODELS);
+
+    if (argc > 1 && juce::String (argv[1]) == "--bench")
+    {
+        std::cout << "Bench NAM: blocos de 128 amostras a 48 kHz (um bloco = 2,667 ms de tempo real)" << std::endl;
+        bool ok = true;
+        for (const auto& name : { "wavenet.nam", "lstm.nam", "A2.nam", "wavenet_a1_standard.nam" })
+            ok = benchNamModel (modelsDir.getChildFile (name)) && ok;
+        ok = benchChain (modelsDir.getChildFile ("wavenet.nam")) && ok;
+        return ok ? 0 : 1;
+    }
+
     for (const auto& name : { "wavenet.nam", "lstm.nam", "A2.nam", "wavenet_a1_standard.nam" })
         testNamModel (modelsDir.getChildFile (name));
 
+    testResampler();
+    testNamResampling (modelsDir.getChildFile ("wavenet.nam"));
+    testNamResampling (modelsDir.getChildFile ("A2.nam"));
+    testNoResamplingWhenRatesMatch (modelsDir.getChildFile ("wavenet.nam"));
+    testNoResamplingWhenRatesMatch (modelsDir.getChildFile ("lstm.nam"));
+    testLoudness (modelsDir);
+
     testDelay();
+    testYin();
+    testTunerThread();
+    const auto wavenet = modelsDir.getChildFile ("wavenet.nam");
+    testNamAmpSwap (modelsDir);
+    testChainMatchesFixedChain (wavenet, false);
+    testChainMatchesFixedChain (wavenet, true);
+    testChainStress (wavenet);
+    testParameters();
+    testChainApi (wavenet);
+    testBypassLatency (wavenet);
+    testRemoveWithFile (wavenet);
+    testAdoptWhileBypassed (wavenet);
+    testProcessorStress (wavenet);
+    testHostBpm();
+    testEffectBlocks();
+    testState (wavenet);
 
     std::cout << (failures == 0 ? "\nTodos os testes passaram." : "\nHá testes falhando.") << std::endl;
     return failures == 0 ? 0 : 1;

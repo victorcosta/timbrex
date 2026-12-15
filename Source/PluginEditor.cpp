@@ -1,274 +1,164 @@
 #include "PluginEditor.h"
 #include "Text.h"
 
-namespace Colours
+namespace
 {
-    const juce::Colour background { 0xff17181c };
-    const juce::Colour panel      { 0xff22242a };
-    const juce::Colour accent     { 0xffe8a33d };
-    const juce::Colour text       { 0xffe6e6e6 };
-    const juce::Colour dimText    { 0xff8c8f99 };
-    const juce::Colour error      { 0xffe5534b };
+    constexpr int topHeight = 56, chainHeight = 240, statusHeight = 28;   // DESIGN.md §2
+
+    juce::String defaultSelection (const juce::StringArray& ids) { return ids.contains ("amp1") ? juce::String ("amp1") : ids[0]; }
 }
 
-// ---------------------------------------------------------------------------
-Knob::Knob (juce::AudioProcessorValueTreeState& state, const juce::String& paramId, const juce::String& labelText)
-    : attachment (state, paramId, slider)
-{
-    slider.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
-    slider.setTextBoxStyle (juce::Slider::TextBoxBelow, false, 72, 18);
-    slider.setColour (juce::Slider::rotarySliderFillColourId, Colours::accent);
-    slider.setColour (juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
-    addAndMakeVisible (slider);
-
-    label.setText (labelText, juce::dontSendNotification);
-    label.setJustificationType (juce::Justification::centred);
-    label.setColour (juce::Label::textColourId, Colours::dimText);
-    addAndMakeVisible (label);
-}
-
-void Knob::resized()
-{
-    auto r = getLocalBounds();
-    label.setBounds (r.removeFromBottom (18));
-    slider.setBounds (r);
-}
-
-// ---------------------------------------------------------------------------
-void PeakMeter::setLevel (float newPeak)
-{
-    // Sobe na hora, desce devagar.
-    level = juce::jmax (newPeak, level * 0.85f);
-    repaint();
-}
-
-void PeakMeter::paint (juce::Graphics& g)
-{
-    auto r = getLocalBounds().toFloat();
-    g.setColour (Colours::panel.darker (0.4f));
-    g.fillRoundedRectangle (r, 3.0f);
-
-    const float db = juce::Decibels::gainToDecibels (level, -60.0f);
-    const float proportion = juce::jmap (db, -60.0f, 0.0f, 0.0f, 1.0f);
-    auto filled = r.withTop (r.getBottom() - r.getHeight() * juce::jlimit (0.0f, 1.0f, proportion));
-
-    g.setColour (level >= 0.99f ? Colours::error : Colours::accent);
-    g.fillRoundedRectangle (filled, 3.0f);
-}
-
-// ---------------------------------------------------------------------------
 TimbrexEditor::TimbrexEditor (TimbrexProcessor& p)
     : AudioProcessorEditor (&p),
       processor (p),
-      ampBypassAtt (p.apvts, ParamIDs::ampBypass, ampBypass),
-      cabBypassAtt (p.apvts, ParamIDs::cabBypass, cabBypass),
-      inputGain     (p.apvts, ParamIDs::inputGain,     "Ganho"),
-      gate          (p.apvts, ParamIDs::gateThreshold, "Gate"),
-      delayTime     (p.apvts, ParamIDs::delayTime,     "Tempo"),
-      delayFeedback (p.apvts, ParamIDs::delayFeedback, "Repetições"_u),
-      delayMix      (p.apvts, ParamIDs::delayMix,      "Mix"),
-      reverbSize    (p.apvts, ParamIDs::reverbSize,    "Tamanho"),
-      reverbDamping (p.apvts, ParamIDs::reverbDamping, "Abafamento"),
-      reverbMix     (p.apvts, ParamIDs::reverbMix,     "Mix"),
-      outputGain    (p.apvts, ParamIDs::outputGain,    "Volume")
+      chain (p),
+      tuner (p.getTuner(), p.apvts, ParamIDs::tunerMute)
 {
+    setLookAndFeel (&lookAndFeel);
     setOpaque (true);
+    setWantsKeyboardFocus (true);
 
-    for (auto* b : { &loadNamButton, &loadIrButton, &clearNamButton, &clearIrButton })
-    {
-        b->setColour (juce::TextButton::buttonColourId, Colours::panel.brighter (0.15f));
-        addAndMakeVisible (b);
-    }
-    loadNamButton.onClick  = [this] { chooseNam(); };
-    loadIrButton.onClick   = [this] { chooseIr(); };
-    clearNamButton.onClick = [this] { processor.clearNam(); refreshFileLabels(); };
-    clearIrButton.onClick  = [this] { processor.clearIr();  refreshFileLabels(); };
+    const auto message = [this] (const juce::String& text, bool isError) { showMessage (text, isError); };
+    topBar.onTuner = [this] { setTunerOpen (! processor.getTuner().isActive()); };
+    chain.onSelect = [this] (const juce::String& id) { selectBlock (id); };
+    chain.onMessage = message;
+    tuner.onClose = [this] { setTunerOpen (false); };
 
-    for (auto* l : { &namLabel, &irLabel, &statusLabel })
-    {
-        l->setColour (juce::Label::textColourId, Colours::text);
-        addAndMakeVisible (l);
-    }
-    statusLabel.setJustificationType (juce::Justification::centredLeft);
+    addAndMakeVisible (topBar);
+    addAndMakeVisible (chain);
+    addAndMakeVisible (status);
+    addChildComponent (tuner);
 
-    for (auto* t : { &ampBypass, &cabBypass })
-    {
-        t->setColour (juce::ToggleButton::textColourId, Colours::dimText);
-        addAndMakeVisible (t);
-    }
+    selectBlock (defaultSelection (chain.refresh()));
+    const bool tunerOn = processor.getTuner().isActive();   // outro editor pode ter deixado aberto
+    tuner.setVisible (tunerOn);
+    topBar.setTunerOpen (tunerOn);
 
-    for (auto* k : { &inputGain, &gate, &delayTime, &delayFeedback, &delayMix,
-                     &reverbSize, &reverbDamping, &reverbMix, &outputGain })
-        addAndMakeVisible (k);
-
-    addAndMakeVisible (inMeter);
-    addAndMakeVisible (outMeter);
-
-    refreshFileLabels();
-    setSize (860, 420);
+    setResizable (true, true);
+    setResizeLimits (960, 600, 2560, 1600);
+    setSize (1280, 800);
+    timerCallback();
     startTimerHz (30);
 }
 
 TimbrexEditor::~TimbrexEditor()
 {
+    if (openedTuner)
+        processor.getTuner().setActive (false);   // editor fechado não pode deixar a saída muda
     stopTimer();
+    panel.reset();
+    setLookAndFeel (nullptr);
 }
 
-void TimbrexEditor::chooseNam()
+void TimbrexEditor::selectBlock (const juce::String& id)
 {
-    chooser = std::make_unique<juce::FileChooser> ("Escolha uma captura NAM",
-                                                   processor.getNamFile().getParentDirectory(),
-                                                   "*.nam");
-    chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
-                          [this] (const juce::FileChooser& fc)
-                          {
-                              const auto file = fc.getResult();
-                              if (file == juce::File())
-                                  return;
+    selected = id;
+    chain.setSelected (id);
+    if (panel != nullptr && panel->getInstanceId() == id)
+        return;
 
-                              const auto error = processor.loadNamFile (file);
-                              refreshFileLabels();
-                              if (error.isNotEmpty())
-                                  showStatus (error, true);
-                          });
+    panel.reset();
+    if (id.isNotEmpty())
+    {
+        panel = std::make_unique<ui::BlockPanel> (processor, id);
+        panel->onMessage = [this] (const juce::String& text, bool isError) { showMessage (text, isError); };
+        addAndMakeVisible (*panel);
+        tuner.toFront (false);
+    }
+    resized();
+    repaint();
 }
 
-void TimbrexEditor::chooseIr()
+void TimbrexEditor::setTunerOpen (bool open)
 {
-    chooser = std::make_unique<juce::FileChooser> ("Escolha uma IR de gabinete",
-                                                   processor.getIrFile().getParentDirectory(),
-                                                   "*.wav;*.aif;*.aiff");
-    chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
-                          [this] (const juce::FileChooser& fc)
-                          {
-                              const auto file = fc.getResult();
-                              if (file == juce::File())
-                                  return;
-
-                              const auto error = processor.loadIrFile (file);
-                              refreshFileLabels();
-                              if (error.isNotEmpty())
-                                  showStatus (error, true);
-                          });
+    openedTuner = open;
+    processor.getTuner().setActive (open);
+    tuner.setVisible (open);
+    topBar.setTunerOpen (open);
+    if (open && tuner.isShowing())
+        tuner.grabKeyboardFocus();
 }
 
-void TimbrexEditor::refreshFileLabels()
+void TimbrexEditor::syncChain()
 {
-    const auto nam = processor.getNamFile();
-    const auto ir  = processor.getIrFile();
-
-    namLabel.setText (nam == juce::File() ? "Nenhuma captura (sinal limpo)" : nam.getFileNameWithoutExtension(),
-                      juce::dontSendNotification);
-    irLabel.setText (ir == juce::File() ? "Nenhuma IR" : ir.getFileNameWithoutExtension(),
-                     juce::dontSendNotification);
-    clearNamButton.setEnabled (nam != juce::File());
-    clearIrButton.setEnabled (ir != juce::File());
-
-    // Aviso de taxa de amostragem: capturas NAM normalmente são treinadas em 48 kHz.
-    const double modelRate = processor.getNamModelSampleRate();
-    const double hostRate  = processor.getCurrentSampleRate();
-    if (nam != juce::File() && modelRate > 0.0 && hostRate > 0.0 && std::abs (modelRate - hostRate) > 1.0)
-        showStatus ("Atenção: a captura foi feita em "_u + juce::String (modelRate / 1000.0, 1)
-                        + " kHz e o áudio está em "_u + juce::String (hostRate / 1000.0, 1)
-                        + " kHz. Ajuste a taxa da interface para o timbre ficar fiel.",
-                    true);
-    else
-        showStatus ({}, false);
-}
-
-void TimbrexEditor::showStatus (const juce::String& text, bool isError)
-{
-    statusLabel.setText (text, juce::dontSendNotification);
-    statusLabel.setColour (juce::Label::textColourId, isError ? Colours::error : Colours::dimText);
+    const auto& ids = chain.refresh();
+    if (selected.isEmpty() ? ! ids.isEmpty() : ! ids.contains (selected))   // bloco removido (aqui, pelo host ou por preset)
+        selectBlock (ids.isEmpty() ? juce::String() : defaultSelection (ids));
+    if (panel != nullptr)
+        panel->refreshFile();
 }
 
 void TimbrexEditor::timerCallback()
 {
-    inMeter.setLevel (processor.getInputPeak());
-    outMeter.setLevel (processor.getOutputPeak());
+    chain.setLevels (processor.getInputPeak(), processor.getOutputPeak());
+
+    if (const bool tunerOn = processor.getTuner().isActive(); tunerOn != tuner.isVisible())
+    {
+        tuner.setVisible (tunerOn);
+        topBar.setTunerOpen (tunerOn);
+    }
+    if (tuner.isVisible())
+        tuner.update();
+
+    if (ticks++ % 3 == 0)   // 10 Hz: cadeia, valores dos cartões, arquivo e status
+    {
+        syncChain();
+        // Latência de processamento: um buffer + o atraso informado ao host (reamostragem). Não inclui o conversor/driver.
+        const int buffer = processor.getBlockSize();
+        status.update (processor.getCurrentSampleRate(), buffer, buffer + processor.getLatencySamples(), processor.getCpuLoad());
+    }
+}
+
+bool TimbrexEditor::keyPressed (const juce::KeyPress& k)
+{
+    if (k == juce::KeyPress::escapeKey && tuner.isVisible())
+        return setTunerOpen (false), true;
+
+    if (const auto c = k.getTextCharacter(); c == 't' || c == 'T')
+        return setTunerOpen (! tuner.isVisible()), true;
+
+    if (selected.isEmpty())
+        return false;
+
+    if (k == juce::KeyPress::spaceKey)
+    {
+        const auto* bypass = processor.apvts.getParameter (selected + ".bypass");
+        processor.setBlockEnabled (selected, bypass != nullptr && bypass->getValue() >= 0.5f);
+        return true;
+    }
+
+    if (k == juce::KeyPress::deleteKey || k == juce::KeyPress::backspaceKey)
+    {
+        const auto id = selected;
+        if (processor.removeBlock (id))
+            showMessage ("Bloco removido: " + ui::blockDisplayName (id), false);
+        syncChain();
+        return true;
+    }
+    return false;
 }
 
 void TimbrexEditor::paint (juce::Graphics& g)
 {
-    g.fillAll (Colours::background);
+    g.fillAll (Theme::Colours::bgBase);
 
-    auto drawPanel = [&g] (juce::Rectangle<int> r, const juce::String& title)
+    if (panel == nullptr)
     {
-        g.setColour (Colours::panel);
-        g.fillRoundedRectangle (r.toFloat(), 8.0f);
-        g.setColour (Colours::accent);
-        g.setFont (juce::FontOptions (13.0f, juce::Font::bold));
-        g.drawText (title.toUpperCase(), r.reduced (12, 8).removeFromTop (16), juce::Justification::topLeft);
-    };
-
-    auto area = getLocalBounds().reduced (12);
-    g.setColour (Colours::text);
-    g.setFont (juce::FontOptions (22.0f, juce::Font::bold));
-    g.drawText ("Timbrex", area.removeFromTop (32), juce::Justification::centredLeft);
-
-    area.removeFromTop (6);
-    auto top = area.removeFromTop (124);
-    drawPanel (top.removeFromLeft (top.getWidth() / 2 - 6), "Amp (NAM)");
-    top.removeFromLeft (12);
-    drawPanel (top, "Gabinete (IR)");
-
-    area.removeFromTop (12);
-    auto bottom = area.removeFromTop (220);
-    const int w = (bottom.getWidth() - 36) / 4;
-    drawPanel (bottom.removeFromLeft (w), "Entrada");      bottom.removeFromLeft (12);
-    drawPanel (bottom.removeFromLeft (w + 40), "Delay");   bottom.removeFromLeft (12);
-    drawPanel (bottom.removeFromLeft (w + 20), "Reverb");  bottom.removeFromLeft (12);
-    drawPanel (bottom, "Saída"_u);
+        g.setFont (Theme::font (Theme::Type::body));
+        g.setColour (Theme::Colours::textMuted);
+        g.drawText ("Cadeia vazia. Use o botão + para adicionar um bloco."_u,
+                    getLocalBounds().withTrimmedTop (topHeight + chainHeight).withTrimmedBottom (statusHeight),
+                    juce::Justification::centred, false);
+    }
 }
 
 void TimbrexEditor::resized()
 {
-    auto area = getLocalBounds().reduced (12);
-    area.removeFromTop (32);
-
-    statusLabel.setBounds (getLocalBounds().removeFromBottom (28).reduced (16, 4));
-
-    area.removeFromTop (6);
-    auto top = area.removeFromTop (124);
-
-    auto layoutFilePanel = [] (juce::Rectangle<int> r, juce::TextButton& load, juce::TextButton& clear,
-                               juce::Label& name, juce::ToggleButton& bypass)
-    {
-        r = r.reduced (12);
-        r.removeFromTop (22);
-        auto row = r.removeFromTop (30);
-        clear.setBounds (row.removeFromRight (30));
-        row.removeFromRight (6);
-        load.setBounds (row);
-        r.removeFromTop (6);
-        name.setBounds (r.removeFromTop (22));
-        bypass.setBounds (r.removeFromTop (24));
-    };
-
-    layoutFilePanel (top.removeFromLeft (top.getWidth() / 2 - 6), loadNamButton, clearNamButton, namLabel, ampBypass);
-    top.removeFromLeft (12);
-    layoutFilePanel (top, loadIrButton, clearIrButton, irLabel, cabBypass);
-
-    area.removeFromTop (12);
-    auto bottom = area.removeFromTop (220);
-    const int w = (bottom.getWidth() - 36) / 4;
-
-    auto knobRow = [] (juce::Rectangle<int> r, std::initializer_list<Knob*> knobs, PeakMeter* meter)
-    {
-        r = r.reduced (10);
-        r.removeFromTop (26);
-        if (meter != nullptr)
-        {
-            meter->setBounds (r.removeFromRight (10).reduced (0, 10));
-            r.removeFromRight (6);
-        }
-        const int kw = r.getWidth() / (int) knobs.size();
-        for (auto* k : knobs)
-            k->setBounds (r.removeFromLeft (kw).withSizeKeepingCentre (kw, juce::jmin (r.getHeight(), 130)));
-    };
-
-    knobRow (bottom.removeFromLeft (w), { &inputGain, &gate }, &inMeter);             bottom.removeFromLeft (12);
-    knobRow (bottom.removeFromLeft (w + 40), { &delayTime, &delayFeedback, &delayMix }, nullptr); bottom.removeFromLeft (12);
-    knobRow (bottom.removeFromLeft (w + 20), { &reverbSize, &reverbDamping, &reverbMix }, nullptr); bottom.removeFromLeft (12);
-    knobRow (bottom, { &outputGain }, &outMeter);
+    auto r = getLocalBounds();
+    topBar.setBounds (r.removeFromTop (topHeight));
+    status.setBounds (r.removeFromBottom (statusHeight));
+    chain.setBounds (r.removeFromTop (chainHeight));
+    if (panel != nullptr)
+        panel->setBounds (r);
+    tuner.setBounds (getLocalBounds());
 }

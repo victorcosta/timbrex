@@ -1,0 +1,446 @@
+#include "ChainView.h"
+
+using namespace Theme;
+
+namespace ui
+{
+
+namespace
+{
+    constexpr int sideColumn = 44;                   // medidores nas pontas
+    constexpr int cardGap = 28, stripPadding = 24;   // entre cartões e nas pontas (mockup)
+    constexpr int addSize = 44;
+    constexpr int meterLabelGap = 8, meterLabelHeight = 12;
+    constexpr int dragThreshold = 6;                 // px antes de o clique virar arraste
+}
+
+// ---------------------------------------------------------------------------
+void ChainView::Strip::paint (juce::Graphics& g)
+{
+    // o "cabo": linha de 2 px no meio, sumindo nas pontas
+    const float y = (float) getHeight() * 0.5f - 1.0f;
+    juce::ColourGradient cable (Colours::lineStrong.withAlpha (0.0f), 0.0f, y, Colours::lineStrong.withAlpha (0.0f), (float) getWidth(), y, false);
+    cable.addColour (0.04, Colours::lineStrong);
+    cable.addColour (0.96, Colours::lineStrong);
+    g.setGradientFill (cable);
+    g.fillRect (0.0f, y, (float) getWidth(), 2.0f);
+}
+
+void ChainView::Strip::paintOverChildren (juce::Graphics& g)
+{
+    if (dropLineX >= 0)   // destino do arraste (DESIGN.md §4); por cima, senão o cartão arrastado o cobre
+    {
+        g.setColour (Colours::accent);
+        g.fillRoundedRectangle (juce::Rectangle<float> (3.0f, (float) Size::cardHeight - 16.0f).withCentre ({ (float) dropLineX, (float) getHeight() * 0.5f }), 1.5f);
+    }
+}
+
+ChainView::AddButton::AddButton() : juce::Button ("Adicionar bloco")
+{
+    setTitle ("Adicionar bloco");
+    setTooltip ("Adicionar bloco");
+    setWantsKeyboardFocus (true);
+}
+
+void ChainView::AddButton::paintButton (juce::Graphics& g, bool over, bool down)
+{
+    using namespace Theme::Colours;
+
+    const auto circle = getLocalBounds().toFloat().reduced (1.0f);
+    g.setColour (down ? bgSunken : bgBase);
+    g.fillEllipse (circle);
+
+    juce::Path ring, dashed;
+    ring.addEllipse (circle);
+    const float dashes[] = { 4.0f, 3.0f };
+    juce::PathStrokeType (1.5f).createDashedStroke (dashed, ring, dashes, 2);
+    g.setColour (over ? accent : lineStrong);
+    g.fillPath (dashed);
+
+    auto plus = Icons::create (Icons::Id::plus, over ? accent : textSecondary);
+    plus->drawWithin (g, juce::Rectangle<float> (18.0f, 18.0f).withCentre (circle.getCentre()), juce::RectanglePlacement::centred, 1.0f);
+
+    if (hasKeyboardFocus (false))
+        drawFocusRing (g, getLocalBounds().toFloat(), (float) getWidth() * 0.5f);
+}
+
+// ---------------------------------------------------------------------------
+ChainView::ChainView (TimbrexProcessor& p) : processor (p)
+{
+    setTitle ("Cadeia de efeitos");
+    viewport.setViewedComponent (&strip, false);
+    viewport.setScrollBarsShown (false, true);
+    addAndMakeVisible (viewport);
+    addAndMakeVisible (inMeter);
+    addAndMakeVisible (outMeter);
+
+    add.onClick = [this] { showAddMenu(); };
+    strip.addAndMakeVisible (add);
+}
+
+ChainView::~ChainView()
+{
+    entries.clear();
+    viewport.setViewedComponent (nullptr, false);
+}
+
+const juce::StringArray& ChainView::refresh()
+{
+    if (const auto now = processor.getChain(); now != chain && ! dragging)   // o cartão arrastado não pode sumir no meio do gesto
+    {
+        chain = now;
+        rebuild();
+    }
+
+    for (auto& e : entries)
+        if (const auto kv = keyValueFor (e.id); kv != e.keyValue)
+        {
+            e.keyValue = kv;
+            e.card->setKeyValue (kv);
+        }
+
+    return chain;
+}
+
+void ChainView::rebuild()
+{
+    entries.clear();
+    pressed = fileHint = -1;
+
+    for (const auto& id : chain)
+    {
+        Entry e;
+        e.id = id;
+        e.card = std::make_unique<BlockCard> (blockDisplayName (id), blockStyle (id).category);
+        auto* card = e.card.get();
+        card->setSelected (id == selected);
+        card->onSelect = [this, id] { if (onSelect) onSelect (id); };
+        card->addMouseListener (this, true);
+
+        // footswitch <-> "<id>.bypass" (ligado = bypass 0); o parâmetro também muda por automação
+        if (auto* param = processor.apvts.getParameter (id + ".bypass"))
+        {
+            auto& fs = card->getFootswitch();
+            e.bypass = std::make_unique<juce::ParameterAttachment> (*param, [&fs] (float v) { fs.setToggleState (v < 0.5f, juce::sendNotificationSync); });
+            auto previous = fs.onClick;   // o cartão usa o onClick para a opacidade de desligado
+            fs.onClick = [previous, att = e.bypass.get(), &fs]
+            {
+                if (previous) previous();
+                att->setValueAsCompleteGesture (fs.getToggleState() ? 0.0f : 1.0f);
+            };
+            e.bypass->sendInitialUpdate();
+        }
+
+        strip.addAndMakeVisible (card);
+        entries.push_back (std::move (e));
+    }
+
+    layoutStrip();
+}
+
+void ChainView::setSelected (const juce::String& id)
+{
+    selected = id;
+    for (auto& e : entries)
+        e.card->setSelected (e.id == id);
+}
+
+void ChainView::setLevels (float inputPeak, float outputPeak)
+{
+    // shortcut: o processor só publica pico; o RMS do medidor usa o pico até existir um getter de RMS.
+    inMeter.setLevels (inputPeak, inputPeak);
+    outMeter.setLevels (outputPeak, outputPeak);
+}
+
+juce::String ChainView::keyValueFor (const juce::String& id) const
+{
+    const auto style = blockStyle (id);
+    if (style.fileFilter.isNotEmpty())
+    {
+        const auto file = processor.getBlockFile (id);
+        return file == juce::File() ? "Sem " + style.fileNoun : file.getFileNameWithoutExtension();
+    }
+
+    // valor do primeiro parâmetro, mais o mix quando houver ("380 ms · 22%")
+    juce::StringArray parts;
+    for (auto* p : blockParameters (processor, id))
+        if (dynamic_cast<juce::AudioParameterBool*> (p) == nullptr && (parts.isEmpty() || p->paramID.endsWith (".mix")))
+            parts.add (decimalComma (p->getCurrentValueAsText()));
+    return parts.joinIntoString (" · "_u);
+}
+
+// ---------------------------------------------------------------------------
+void ChainView::showAddMenu()
+{
+    buildAddMenu().showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&add));
+}
+
+juce::PopupMenu ChainView::buildAddMenu()
+{
+    juce::PopupMenu menu;
+    const auto current = processor.getChain();
+
+    for (int c = 0; c <= (int) Category::pitch; ++c)
+    {
+        bool header = false;
+        for (const auto& type : blockTypes())
+        {
+            if ((int) blockStyle (type.id).category != c)
+                continue;
+            if (! header)
+                menu.addSectionHeader (categoryName ((Category) c)), header = true;
+
+            int used = 0;
+            for (const auto& id : current)
+                used += typeIdOf (id) == type.id ? 1 : 0;
+
+            const auto name = juce::String::fromUTF8 (type.displayName);
+            const bool free = used < type.maxInstances;
+            menu.addItem (free ? name : name + " (máximo de "_u + juce::String (type.maxInstances) + ")", free, false,
+                          [this, typeId = juce::String (type.id)] { addBlock (typeId); });
+        }
+    }
+    return menu;
+}
+
+void ChainView::addBlock (const juce::String& typeId)
+{
+    const auto id = processor.addBlock (typeId);
+    if (id.isEmpty())
+    {
+        if (onMessage) onMessage ("Não deu para adicionar o bloco: limite de instâncias atingido."_u, true);
+        return;
+    }
+
+    refresh();
+    viewport.setViewPosition (strip.getWidth(), 0);   // o novo fica no fim
+    if (onSelect) onSelect (id);
+    if (onMessage) onMessage ("Bloco adicionado: " + blockDisplayName (id), false);
+}
+
+int ChainView::indexOf (const juce::Component* c) const
+{
+    for (size_t i = 0; i < entries.size(); ++i)
+        if (entries[i].card.get() == c || entries[i].card->isParentOf (c))
+            return (int) i;
+    return -1;
+}
+
+void ChainView::mouseDown (const juce::MouseEvent& e)
+{
+    pressed = -1;
+    const int i = indexOf (e.originalComponent);
+    if (i < 0)
+        return;
+
+    auto& entry = entries[(size_t) i];
+    if (e.mods.isPopupMenu())
+    {
+        juce::PopupMenu menu;
+        menu.addItem ("Remover bloco", [this, id = entry.id]
+        {
+            if (processor.removeBlock (id) && onMessage)
+                onMessage ("Bloco removido: " + blockDisplayName (id), false);
+            refresh();
+        });
+        menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (entry.card.get()));
+        return;
+    }
+
+    if (e.originalComponent != &entry.card->getFootswitch())   // o footswitch só liga/desliga
+    {
+        pressed = i;
+        grab = e.getEventRelativeTo (&strip).getPosition() - entry.card->getPosition();
+    }
+}
+
+void ChainView::mouseDrag (const juce::MouseEvent& e)
+{
+    if (pressed < 0 || (! dragging && e.getDistanceFromDragStart() < dragThreshold))
+        return;
+
+    if (! dragging)
+    {
+        dragging = true;
+        entries[(size_t) pressed].card->toFront (false);
+        juce::Desktop::getInstance().beginDragAutoRepeat (30);   // segue rolando com o mouse parado na borda
+    }
+    updateDrag (e);
+}
+
+void ChainView::updateDrag (const juce::MouseEvent& e)
+{
+    viewport.autoScroll (e.getEventRelativeTo (&viewport).x, 0, 40, 14);
+
+    auto& card = *entries[(size_t) pressed].card;
+    const int x = juce::jlimit (0, juce::jmax (0, strip.getWidth() - card.getWidth()), e.getEventRelativeTo (&strip).x - grab.x);
+    card.setTopLeftPosition (x, card.getY());
+    card.setDragging (true);   // de novo: o pivô da rotação acompanha o cartão
+
+    // destino: o lugar mais próximo do centro do cartão; a linha fica no vão antes (ou depois) dele
+    const int step = Size::cardWidth + cardGap, n = (int) entries.size();
+    dragTarget = juce::jlimit (0, n - 1, juce::roundToInt ((float) (card.getBounds().getCentreX() - stripPadding - Size::cardWidth / 2) / (float) step));
+    const int slot = dragTarget <= pressed ? dragTarget : dragTarget + 1;
+    strip.dropLineX = dragTarget == pressed ? -1 : stripPadding + slot * step - cardGap / 2;
+    strip.repaint();
+}
+
+void ChainView::mouseUp (const juce::MouseEvent&)
+{
+    if (dragging)
+        finishDrag();
+    pressed = -1;
+}
+
+void ChainView::finishDrag()
+{
+    const int from = pressed, to = dragTarget;
+    dragging = false;
+    strip.dropLineX = -1;
+    entries[(size_t) from].card->setDragging (false);
+
+    if (to != from)
+    {
+        const auto id = entries[(size_t) from].id;
+        if (processor.moveBlock (id, to))
+        {
+            auto moved = std::move (entries[(size_t) from]);
+            entries.erase (entries.begin() + from);
+            entries.insert (entries.begin() + to, std::move (moved));
+            chain.move (from, to);   // sem reconstruir os cartões: o refresh seguinte já vê a cadeia igual
+            if (onMessage) onMessage (blockDisplayName (id) + " movido para a posição "_u + juce::String (to + 1), false);
+        }
+        else if (onMessage)
+            onMessage ("Não deu para mover o bloco: " + blockDisplayName (id), true);
+    }
+    layoutStrip();
+    strip.repaint();
+}
+
+// ---------------------------------------------------------------------------
+int ChainView::cardAt (juce::Point<int> inThis) const
+{
+    const auto p = strip.getLocalPoint (this, inThis);
+    for (size_t i = 0; i < entries.size(); ++i)
+        if (entries[i].card->getBounds().reduced (BlockCard::padding).contains (p))
+            return (int) i;
+    return -1;
+}
+
+void ChainView::setFileHint (int index)
+{
+    if (index == fileHint)
+        return;
+    if (fileHint >= 0 && fileHint < (int) entries.size())
+        entries[(size_t) fileHint].card->setFileDropHint (false);
+    fileHint = index;
+    if (fileHint >= 0)
+        entries[(size_t) fileHint].card->setFileDropHint (true);
+}
+
+void ChainView::fileDragMove (const juce::StringArray& files, int x, int y)
+{
+    int hint = cardAt ({ x, y });
+    if (hint >= 0)
+    {
+        const auto style = blockStyle (entries[(size_t) hint].id);
+        const bool ok = std::any_of (files.begin(), files.end(), [&] (const auto& f) { return acceptsFile (style, juce::File (f)); });
+        if (! ok)
+            hint = -1;   // o cartão não aceita este arquivo: sem borda tracejada
+    }
+    setFileHint (hint);
+}
+
+void ChainView::filesDropped (const juce::StringArray& files, int x, int y)
+{
+    setFileHint (-1);
+    const auto say = [this] (const juce::String& text, bool isError) { if (onMessage) onMessage (text, isError); };
+
+    const int i = cardAt ({ x, y });
+    if (i < 0)
+        return say ("Solte o arquivo em cima do Amp (.nam) ou do Gabinete (IR)."_u, true);
+
+    const auto id = entries[(size_t) i].id;
+    const auto style = blockStyle (id);
+    if (style.fileFilter.isEmpty())
+        return say (blockDisplayName (id) + " não recebe arquivos. Solte uma captura .nam no Amp ou uma IR no Gabinete."_u, true);
+
+    for (const auto& f : files)
+        if (const juce::File file (f); acceptsFile (style, file))
+        {
+            bool isError = false;
+            const auto text = loadFileIntoBlock (processor, id, file, isError);
+            if (! isError && onSelect)
+                onSelect (id);
+            refresh();
+            return say (text, isError);
+        }
+
+    say ("O " + blockDisplayName (id) + " não aceita \"" + juce::File (files[0]).getFileName() + "\". Use um arquivo "_u
+             + style.fileFilter.replace ("*", {}).replace (";", " ou "_u) + ".",
+        true);
+}
+
+// ---------------------------------------------------------------------------
+void ChainView::resized()
+{
+    auto r = getLocalBounds().withTrimmedBottom (1);
+
+    const auto placeMeter = [] (Meter& m, juce::Rectangle<int> column)
+    {
+        const int h = m.getHeight() + meterLabelGap + meterLabelHeight;
+        m.setBounds (juce::Rectangle<int> (m.getWidth(), m.getHeight())
+                         .withCentre ({ column.getCentreX(), column.getCentreY() - h / 2 + m.getHeight() / 2 }));
+    };
+    placeMeter (inMeter, r.removeFromLeft (sideColumn));
+    placeMeter (outMeter, r.removeFromRight (sideColumn));
+
+    viewport.setBounds (r);
+    layoutStrip();
+}
+
+void ChainView::layoutStrip()
+{
+    const auto cardSize = BlockCard::getPreferredSize();
+    const int step = Size::cardWidth + cardGap;
+    const int contentW = stripPadding * 2 + (int) entries.size() * step + addSize;
+    const bool scrolls = contentW > viewport.getWidth();
+    const int h = viewport.getHeight() - (scrolls ? viewport.getScrollBarThickness() : 0);
+
+    strip.setSize (juce::jmax (viewport.getWidth(), contentW), h);
+
+    int x = stripPadding;
+    for (auto& e : entries)
+    {
+        e.card->setBounds (x - BlockCard::padding, (h - cardSize.y) / 2, cardSize.x, cardSize.y);
+        x += step;
+    }
+    add.setBounds (x, (h - addSize) / 2, addSize, addSize);
+}
+
+void ChainView::paint (juce::Graphics& g)
+{
+    using namespace Theme::Colours;
+
+    g.fillAll (bgBase);
+
+    // brilho âmbar de 6% vindo de baixo (mockup: radial 1200x200 em 50% 120%)
+    {
+        const auto centre = juce::Point<float> ((float) getWidth() * 0.5f, (float) getHeight() * 1.2f);
+        juce::ColourGradient glow (accent.withAlpha (0.06f), centre, accent.withAlpha (0.0f), centre.translated (600.0f * 0.6f, 0.0f), true);
+        g.setFillType (juce::FillType (glow).transformed (juce::AffineTransform::scale (1.0f, 200.0f / 1200.0f, centre.x, centre.y)));
+        g.fillRect (getLocalBounds());
+    }
+
+    g.setColour (line);
+    g.fillRect (getLocalBounds().removeFromBottom (1));
+
+    g.setFont (font (Type::label));
+    g.setColour (textMuted);
+    for (auto [meter, text] : { std::pair { &inMeter, "IN" }, std::pair { &outMeter, "OUT" } })
+        g.drawText (text, juce::Rectangle<int> (sideColumn, meterLabelHeight)
+                              .withCentre ({ meter->getBounds().getCentreX(), meter->getBottom() + meterLabelGap + meterLabelHeight / 2 }),
+                    juce::Justification::centred, false);
+}
+
+} // namespace ui

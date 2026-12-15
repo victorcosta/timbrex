@@ -25,10 +25,10 @@ void Delay::setParameters (float timeMs, float feedback, float mix) noexcept
     mixSmoothed.setTargetValue (juce::jlimit (0.0f, 1.0f, mix));
 }
 
-void Delay::process (juce::AudioBuffer<float>& buffer) noexcept
+void Delay::process (const juce::dsp::AudioBlock<float>& buffer) noexcept
 {
-    const int numChannels = buffer.getNumChannels();
-    const int numSamples  = buffer.getNumSamples();
+    const int numChannels = (int) buffer.getNumChannels();
+    const int numSamples  = (int) buffer.getNumSamples();
 
     // Sem mix e sem rabo de delay tocando: economiza CPU.
     if (! mixSmoothed.isSmoothing() && mixSmoothed.getTargetValue() <= 0.0f)

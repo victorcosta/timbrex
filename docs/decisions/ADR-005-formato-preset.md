@@ -1,0 +1,141 @@
+# ADR-005: Formato de preset `.timbrex`
+
+- Status: accepted (aprovado pelo usuário em 2026-12-15)
+- Data: 2026-12-15
+- Aprovação: usuário (pendente)
+- Depende de: ADR-004 (ids de instância e de parâmetro)
+
+## Contexto
+
+O TBX-206 pede presets que preservem cadeia, parâmetros e arquivos, que não quebrem quando um arquivo some e que tenham versão. `docs/ARCHITECTURE.md` §6 já fixa o rumo: JSON, caminho relativo à biblioteca com absoluto de reserva, e o mesmo formato no estado do host. Hoje o estado do host é o XML do APVTS com `namPath`/`irPath` absolutos.
+
+## Opções consideradas
+
+1. **JSON próprio, valores em unidades reais** (`"time": 380`). Legível, fácil de comparar e editar à mão, independe de como os parâmetros chegam ao host. `juce::JSON` já existe; nada de dependência nova.
+2. **XML do APVTS** (o que existe hoje). Zero código, mas guarda tudo, inclusive as ~170 instâncias fora da cadeia, em valores que dependem da faixa do parâmetro, e não tem lugar natural para ordem da cadeia nem arquivos.
+3. **Binário próprio.** Menor, mas ilegível e mais difícil de migrar. Nenhum ganho real (presets têm poucos KB).
+
+## Decisão
+
+Opção 1.
+
+### Arquivo
+
+- Extensão `.timbrex`, texto UTF-8, JSON. Escrito com `juce::JSON::toString` e lido com `juce::JSON::parse`.
+- Caminhos sempre com `/`, em qualquer sistema.
+
+### Estrutura (versão 1)
+
+| Campo | Tipo | Obrigatório | Significado |
+|---|---|---|---|
+| `format` | string | sim | sempre `"timbrex"`; outra coisa = não é preset do Timbrex |
+| `version` | inteiro | sim | versão do formato (este ADR = 1) |
+| `name` | string | não | nome do preset carregado (mostrado na barra superior) |
+| `global` | objeto | não | `inputGain`, `outputGain` em dB. Gravado tanto no estado do host quanto nos arquivos de preset (decisão do usuário: cada preset traz seu ganho e volume) |
+| `chain` | lista | sim | blocos na ordem do sinal |
+
+Cada bloco:
+
+| Campo | Tipo | Obrigatório | Significado |
+|---|---|---|---|
+| `id` | string | sim | id da instância (`delay1`), ADR-004 |
+| `type` | string | sim | id do tipo (`delay`) |
+| `bypass` | bool | não (padrão `false`) | bloco desligado |
+| `params` | objeto | não | `{ "<parâmetro>": número }` em unidades reais (ms, dB, 0–1) |
+| `file` | objeto | só para blocos com arquivo | `library`: caminho relativo à pasta de biblioteca; `absolute`: caminho absoluto de reserva. Um dos dois basta |
+
+### Leitura (regras que mantêm o preset de pé)
+
+1. JSON inválido ou `format` diferente: o preset não carrega e a interface diz por quê. É o único caso de falha inteira; o estado atual fica como está.
+2. `version` menor que a atual: passa pelas migrações em sequência (`migrateV1toV2`, ...) sobre o `juce::var` antes de ler. Cada migração é uma função pequena com teste.
+3. `version` maior que a atual (preset de versão mais nova do Timbrex): carrega o que entende e avisa. Salvar por cima grava a versão atual e perde o que não entendeu; a interface avisa antes.
+4. Tipo desconhecido: o bloco é pulado, com aviso.
+5. `id` inválido, repetido ou acima do máximo de instâncias: usa a instância livre de menor número do mesmo tipo; sem instância livre, pula com aviso.
+6. Parâmetro desconhecido: ignorado. Parâmetro ausente: valor padrão. Valor fora da faixa: limitado à faixa.
+7. Instâncias que não aparecem em `chain` voltam ao padrão (para a automação não herdar valor do preset anterior).
+8. **Arquivo:** procura nesta ordem, e usa o primeiro que existir:
+   1. pasta de biblioteca + `library` (quando há biblioteca configurada, TBX-306);
+   2. `absolute`;
+   3. pasta do arquivo `.timbrex` + nome do arquivo (cobre preset compartilhado junto com a captura).
+9. **Arquivo ausente:** o bloco entra na cadeia com os parâmetros dele, marcado "arquivo não encontrado" com a opção **Localizar…**. Sem arquivo, amp e gabinete deixam o sinal passar (comportamento de hoje). A referência original fica guardada e é salva de novo sem mudança até o usuário localizar ou trocar o arquivo.
+
+### Escrita
+
+- `library` só é escrito quando o arquivo está dentro da pasta de biblioteca; `absolute` é sempre escrito.
+- Só blocos da cadeia são escritos. Parâmetros com valor padrão também são escritos (o preset não muda se um padrão mudar numa versão futura).
+- Ordem das chaves fixa, para o diff entre presets ficar limpo.
+
+### Estado do host
+
+- `getStateInformation` grava o mesmo JSON (com `global` e `name`) como texto UTF-8 no `MemoryBlock`.
+- `setStateInformation`: se os dados começam com o cabeçalho do `copyXmlToBinary`, é o estado antigo em XML (tratado como "versão 0" e convertido pela tabela do ADR-004 §5); senão, lê como JSON por este ADR.
+- A fonte do que é salvo é o `ChainModel` (ADR-004), não a cadeia que está tocando.
+
+### Versão
+
+- Qualquer mudança no formato sobe `version` e ganha uma função de migração da versão anterior, com teste que lê um arquivo da versão antiga.
+- Mudança prevista: cenas do TBX-503 (versão 2, com migração "sem cenas → uma cena com os valores atuais").
+
+### Exemplo completo (versão 1)
+
+```json
+{
+  "format": "timbrex",
+  "version": 1,
+  "name": "Crunch britânico",
+  "global": { "inputGain": 0.0, "outputGain": -6.0 },
+  "chain": [
+    {
+      "id": "gate1",
+      "type": "gate",
+      "bypass": false,
+      "params": { "threshold": -62.0 }
+    },
+    {
+      "id": "amp1",
+      "type": "amp",
+      "bypass": false,
+      "file": {
+        "library": "Capturas/JCM800 crunch.nam",
+        "absolute": "/Users/ana/Music/Timbrex/Capturas/JCM800 crunch.nam"
+      }
+    },
+    {
+      "id": "cab1",
+      "type": "cab",
+      "bypass": false,
+      "file": {
+        "library": "IRs/4x12 V30 SM57.wav",
+        "absolute": "/Users/ana/Music/Timbrex/IRs/4x12 V30 SM57.wav"
+      }
+    },
+    {
+      "id": "delay1",
+      "type": "delay",
+      "bypass": false,
+      "params": { "time": 380.0, "feedback": 0.35, "mix": 0.18 }
+    },
+    {
+      "id": "reverb1",
+      "type": "reverb",
+      "bypass": true,
+      "params": { "size": 0.5, "damping": 0.4, "mix": 0.12 }
+    }
+  ]
+}
+```
+
+(Como arquivo de preset, o conteúdo é o mesmo, incluindo `global`.)
+
+## Consequências
+
+- Presets legíveis e pequenos, comparáveis em diff, independentes do esquema de parâmetros do host.
+- Um só leitor/escritor serve para preset e estado do host (`Source/presets/PresetFormat.*`); testes de ida e volta cobrem os dois.
+- Projetos salvos com o estado XML atual abrem com o mesmo som (conversão da "versão 0").
+- Cada mudança futura de formato custa uma função de migração e um arquivo de teste.
+- Ao aprovar, o TBX-206 copia o resumo deste ADR para `docs/ARCHITECTURE.md` §6 (critério de aceite).
+
+## Plano de reversão
+
+- Antes da primeira versão publicada não há presets de usuário: o formato pode mudar livremente.
+- Depois, trocar de formato exige ler o JSON v1 para sempre (ou um conversor), como hoje fazemos com o XML antigo. Por isso o campo `version` existe desde a primeira versão.

@@ -1,0 +1,96 @@
+#pragma once
+
+#include "../BlockStyle.h"
+#include "../components/BlockCard.h"
+#include "../components/Meter.h"
+#include "PluginProcessor.h"
+
+namespace ui
+{
+
+/** Faixa da cadeia (DESIGN.md §2): medidor de entrada, cartões ligados pelo cabo, botão ＋ e medidor de saída.
+    Lê a cadeia do processor (refresh, no timer do editor) e manda adicionar/remover/ligar por ele.
+    Arrastar o cartão reordena (processor.moveBlock) e soltar um arquivo no amp (.nam) ou no gabinete (IR) o carrega. */
+class ChainView final : public juce::Component,
+                          public juce::FileDragAndDropTarget
+{
+public:
+    explicit ChainView (TimbrexProcessor&);
+    ~ChainView() override;
+
+    std::function<void (const juce::String& instanceId)> onSelect;
+    std::function<void (const juce::String& text, bool isError)> onMessage;
+
+    /** Relê cadeia, valores-chave e arquivos. Devolve a cadeia mostrada. */
+    const juce::StringArray& refresh();
+    void setSelected (const juce::String& instanceId);
+    void setLevels (float inputPeak, float outputPeak);
+
+    /** Menu do ＋: um tipo por item, por categoria; o tipo que já usou as instâncias fica desabilitado. */
+    juce::PopupMenu buildAddMenu();
+
+    // arrastar e soltar arquivo (posições relativas a este componente)
+    bool isInterestedInFileDrag (const juce::StringArray& files) override { return ! files.isEmpty(); }
+    void fileDragEnter (const juce::StringArray& files, int x, int y) override { fileDragMove (files, x, y); }
+    void fileDragMove (const juce::StringArray& files, int x, int y) override;
+    void fileDragExit (const juce::StringArray&) override { setFileHint (-1); }
+    void filesDropped (const juce::StringArray& files, int x, int y) override;
+
+    void paint (juce::Graphics&) override;
+    void resized() override;
+    // eventos dos cartões (addMouseListener): clique direito abre o menu; arrastar reordena
+    void mouseDown (const juce::MouseEvent&) override;
+    void mouseDrag (const juce::MouseEvent&) override;
+    void mouseUp (const juce::MouseEvent&) override;
+
+private:
+    struct Strip final : juce::Component   // conteúdo rolável: o cabo atrás dos cartões
+    {
+        void paint (juce::Graphics&) override;
+        void paintOverChildren (juce::Graphics&) override;
+        int dropLineX = -1;                // linha âmbar do destino do arraste; -1 = nenhuma
+    };
+
+    struct AddButton final : juce::Button
+    {
+        AddButton();
+        void paintButton (juce::Graphics&, bool over, bool down) override;
+    };
+
+    struct Entry
+    {
+        juce::String id, keyValue;
+        std::unique_ptr<BlockCard> card;
+        std::unique_ptr<juce::ParameterAttachment> bypass;
+    };
+
+    void rebuild();
+    int indexOf (const juce::Component*) const;
+    int cardAt (juce::Point<int> inThis) const;
+    void updateDrag (const juce::MouseEvent&);
+    void finishDrag();
+    void setFileHint (int index);
+    void layoutStrip();
+    void showAddMenu();
+    void addBlock (const juce::String& typeId);
+    juce::String keyValueFor (const juce::String& instanceId) const;
+
+    TimbrexProcessor& processor;
+    juce::StringArray chain;
+    juce::String selected;
+    std::vector<Entry> entries;
+
+    // arraste de reordenação: `pressed` é o cartão sob o mouse; `dragging` só depois de passar do limiar
+    int pressed = -1, dragTarget = -1, fileHint = -1;
+    bool dragging = false;
+    juce::Point<int> grab;
+
+    Meter inMeter { "Entrada" }, outMeter { "Saída"_u };
+    juce::Viewport viewport;
+    Strip strip;
+    AddButton add;
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ChainView)
+};
+
+} // namespace ui

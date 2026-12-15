@@ -77,6 +77,7 @@ juce_add_plugin(Timbrex
     COMPANY_NAME                "Timbrex"
     PRODUCT_NAME                "Timbrex"
     BUNDLE_ID                   "dev.timbrex.app"
+    ICON_BIG                    "${CMAKE_CURRENT_SOURCE_DIR}/Resources/icon/icon.png"   # gerado por TimbrexUiGallery --icon (Source/ui/AppIcon.h)
     PLUGIN_MANUFACTURER_CODE    Tmbx
     PLUGIN_CODE                 Tbx1
     IS_SYNTH                    FALSE

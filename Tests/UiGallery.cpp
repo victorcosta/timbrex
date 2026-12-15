@@ -8,6 +8,7 @@
 #include "PluginEditor.h"
 #include "PluginProcessor.h"
 #include "Text.h"
+#include "ui/AppIcon.h"
 #include "ui/Icons.h"
 #include "ui/LookAndFeel.h"
 #include "ui/components/BlockCard.h"
@@ -957,6 +958,28 @@ int main (int argc, char** argv)
 
     TimbrexLookAndFeel lnf;
     juce::LookAndFeel::setDefaultLookAndFeel (&lnf);
+
+    // TimbrexUiGallery --icon <pasta>: só gera o ícone do app (1024 px, usado no ICON_BIG) e prévias pequenas.
+    if (argc > 2 && juce::String (argv[1]) == "--icon")
+    {
+        const juce::File out (argv[2]);
+        out.createDirectory();
+        for (const int size : { 1024, 128, 32, 16 })
+        {
+            juce::Image image (juce::Image::ARGB, size, size, true);
+            {
+                juce::Graphics g (image);
+                ui::drawAppIcon (g, image.getBounds().toFloat());
+            }
+            const auto file = out.getChildFile (size == 1024 ? "icon.png" : "icon-" + juce::String (size) + ".png");
+            file.deleteFile();
+            juce::FileOutputStream stream (file);
+            juce::PNGImageFormat().writeImageToStream (image, stream);
+            std::cout << "  png   " << file.getFullPathName() << std::endl;
+        }
+        juce::LookAndFeel::setDefaultLookAndFeel (nullptr);
+        return 0;
+    }
 
     const juce::File dir (argc > 1 ? juce::String (argv[1]) : juce::String ("/tmp/timbrex-ui"));
     dir.createDirectory();

@@ -8,6 +8,9 @@ namespace ui
 namespace
 {
     constexpr int iconSize = 14, iconGap = 6;
+
+    /** O "x" da marca: 50% maior que o resto do wordmark (pedido do usuário, DESIGN.md §9). */
+    juce::Font wordmarkX (const juce::Font& f) { return f.withHeight (f.getHeight() * 1.5f); }
     const juce::String comingSoon = "Chega com os presets (em breve)";
 }
 
@@ -86,7 +89,8 @@ void TopBar::resized()
     tuner.setBounds (centred (r.removeFromRight (tuner.idealWidth()), 32));
 
     // esquerda
-    wordmarkArea = r.removeFromLeft (juce::GlyphArrangement::getStringWidthInt (font (Type::title), "timbrex") + 2);
+    wordmarkArea = r.removeFromLeft (juce::GlyphArrangement::getStringWidthInt (font (Type::title), "timbre")
+                                     + juce::GlyphArrangement::getStringWidthInt (wordmarkX (font (Type::title)), "x") + 2);
     r.removeFromLeft (Space::l + Space::s);
 
     presetBox = centred (r.removeFromLeft (Space::xs * 2 + Size::iconButton * 2 + 276), 36);
@@ -122,15 +126,18 @@ void TopBar::paint (juce::Graphics& g)
     g.setColour (line);
     g.fillRect (getLocalBounds().removeFromBottom (1));
 
-    // "timbrex" com o "x" em accent (DESIGN.md §9)
+    // "timbrex" com o "x" em accent e maior (DESIGN.md §9), na mesma linha de base do "timbre"
     {
         const auto f = font (Type::title);
-        const int w = juce::GlyphArrangement::getStringWidthInt (f, "timbre");
+        const auto fx = wordmarkX (f);
+        const float baseline = (float) wordmarkArea.getCentreY() + (f.getAscent() - f.getDescent()) * 0.5f;
+        const float x0 = (float) wordmarkArea.getX();
         g.setFont (f);
         g.setColour (textPrimary);
-        g.drawText ("timbre", wordmarkArea, juce::Justification::centredLeft, false);
+        g.drawSingleLineText ("timbre", juce::roundToInt (x0), juce::roundToInt (baseline));
+        g.setFont (fx);
         g.setColour (accent);
-        g.drawText ("x", wordmarkArea.withTrimmedLeft (w), juce::Justification::centredLeft, false);
+        g.drawSingleLineText ("x", juce::roundToInt (x0 + juce::GlyphArrangement::getStringWidth (f, "timbre")), juce::roundToInt (baseline));
     }
 
     // seletor de preset

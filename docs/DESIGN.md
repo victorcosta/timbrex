@@ -174,5 +174,5 @@ Fonte **Inter** (licença OFL), embutida no binário via `juce_add_binary_data`.
 
 ## 9. Ícone e marca
 
-- Wordmark "timbrex" em minúsculas, Inter 600, com o "x" em `accent`.
-- Ícone do app: uma válvula estilizada em linha âmbar sobre fundo grafite, legível em 16 px.
+- Wordmark "timbrex" em minúsculas, Inter 600, com o "x" em `accent` e 1,5× maior que o resto, na mesma linha de base (pedido do usuário em 2026-12-15).
+- Ícone do app: o "x" âmbar da marca (Inter 600, degradê de `accent`) sobre um quadrado grafite arredondado, na grade de ícones do macOS (forma de 824/1024, raio ~22%). Legível em 16 px. Substitui a válvula prevista antes, por escolha do usuário. Desenhado em `Source/ui/AppIcon.h`; o PNG `Resources/icon/icon.png` (ICON_BIG do `juce_add_plugin`) é gerado com `TimbrexUiGallery --icon <pasta>`.

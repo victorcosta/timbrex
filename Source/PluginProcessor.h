@@ -8,7 +8,11 @@
 #include "chain/Chain.h"
 #include "chain/ChainModel.h"
 #include "dsp/Tuner.h"
+#include "presets/PresetFormat.h"
+#include "presets/PresetManager.h"
 
+#include <functional>
+#include <map>
 #include <mutex>
 #include <vector>
 
@@ -69,9 +73,45 @@ public:
     void setBlockEnabled (const juce::String& instanceId, bool enabled);
 
     // --- Arquivos dos blocos (amp: .nam; gabinete: IR) -------------------------------------
-    juce::String loadBlockFile (const juce::String& instanceId, const juce::File& file);   // vazio = ok
-    void clearBlockFile (const juce::String& instanceId);
+    /** Carrega o arquivo no bloco (desfazível). Vazio = ok, senão a mensagem de erro (o arquivo anterior fica). */
+    juce::String loadBlockFile (const juce::String& instanceId, const juce::File& file);
+    void clearBlockFile (const juce::String& instanceId);   // desfazível; tira também a marca "arquivo não encontrado"
+    /** Arquivo carregado no bloco; File() sem arquivo ou com o arquivo ausente (ver getMissingFile). */
     juce::File getBlockFile (const juce::String& instanceId) const;
+    /** "Arquivo não encontrado" (ADR-005 §9): o arquivo que o preset aponta e não existe mais; File() se o bloco não está nesse estado.
+        A referência original é mantida (e salva de novo) até o usuário localizar ou trocar o arquivo. */
+    juce::File getMissingFile (const juce::String& instanceId) const;
+    /** "Localizar…": carrega `file` no bloco que está com o arquivo ausente. Mesmo retorno de loadBlockFile. */
+    juce::String locateMissingFile (const juce::String& instanceId, const juce::File& file);
+
+    // --- Presets .timbrex (TBX-206, ADR-005). Thread da interface ---------------------------
+    /** Nome do preset carregado/salvo (barra superior); vazio = sem título. */
+    juce::String getPresetName() const;
+    void setPresetName (const juce::String& name);
+    /** O preset de agora como texto do arquivo .timbrex (o mesmo do estado do host); serve para A/B e "modificado". */
+    juce::String getPresetJson() const;
+    /** O preset de agora veio de uma versão mais nova do formato: salvar por cima perde o que esta versão não entendeu (ADR-005 §3).
+        A UI avisa antes de salvar. Também em preset::LoadResult::newerVersion. Volta a false depois de salvar. */
+    bool isPresetFromNewerVersion() const;
+    /** Carrega um preset. Falha (ok = false) sem mudar nada com JSON inválido; o resto vira `warnings`.
+        `presetFolder`: onde procurar o arquivo de captura em último caso. Limpa o histórico de desfazer. */
+    preset::LoadResult loadPresetJson (const juce::String& json, const juce::File& presetFolder = {});
+    preset::LoadResult loadPreset (const juce::File& file);
+    /** Grava o preset (nome = nome do arquivo). Vazio = ok, senão a mensagem de erro. */
+    juce::String savePreset (const juce::File& file);
+
+    /** Pasta de biblioteca de capturas e IRs (preferência "libraryFolder" em ui::Preferences; padrão ~/Documents/Timbrex/Biblioteca). */
+    juce::File getLibraryFolder() { return presetManager.getLibraryFolder(); }
+    void setLibraryFolder (const juce::File& folder) { presetManager.setLibraryFolder (folder); }
+
+    // --- Desfazer e refazer (TBX-207). Thread da interface ----------------------------------
+    /** Um gesto = uma ação: arrastar um knob, ligar/desligar, adicionar, remover, mover, trocar arquivo. Carregar preset limpa o histórico.
+        É um ChangeBroadcaster: addChangeListener para habilitar os botões (a notificação chega de forma assíncrona). */
+    juce::UndoManager& getUndoManager() noexcept { return undoManager; }
+    bool canUndo() const { return undoManager.canUndo(); }
+    bool canRedo() const { return undoManager.canRedo(); }
+    bool undo() { return undoManager.undo(); }
+    bool redo() { return undoManager.redo(); }
 
     double getCurrentSampleRate() const { return currentSampleRate.load(); }
 
@@ -95,12 +135,33 @@ private:
 
     Block* findBlock (const juce::String& instanceId) const;
     void publishChain();   // com chainMutex
-    void applyFilesFromState (const juce::XmlElement& state);
+    /** Arquivo de um bloco: carregado (`file`), ou referência que não foi encontrada (`missing`), ou nenhum. */
+    struct BlockFile
+    {
+        juce::File file;
+        preset::FileRef missing;
+        bool isEmpty() const { return file == juce::File() && missing.isEmpty(); }
+    };
+    BlockFile getBlockFileState (const juce::String& instanceId) const;
+    /** Põe o bloco no estado de arquivo `s`, sem desfazer. Vazio = ok, senão o erro do carregamento (nada muda). */
+    juce::String applyBlockFile (const juce::String& instanceId, const BlockFile& s);
+    /** Como applyBlockFile; se o arquivo não carrega mais, o bloco fica "arquivo não encontrado". */
+    void restoreBlockFile (const juce::String& instanceId, const BlockFile& s);
     /** Tira o arquivo do estado já e do bloco só depois que a cadeia publicada agora foi adotada (sem estalo). */
     void clearBlockFileAfterSwap (const juce::String& instanceId);
     /** Limpa o arquivo dos blocos pendentes: só os de `onlyId` (vazio = todos); `onlyAdopted`: só os cuja cadeia já foi adotada. */
     void flushPendingClears (const juce::String& onlyId, bool onlyAdopted);
+    /** Esquece a limpeza pendente do bloco sem limpar (o arquivo novo que vai entrar já substitui o antigo, sem estalo).
+        Devolve true se havia alguma. */
+    bool dropPendingClears (const juce::String& instanceId);
     int chainLatency() const;
+
+    preset::Preset capturePreset() const;
+    preset::LoadResult applyPreset (const preset::Preset&, const juce::File& presetFolder);
+    /** Arquivos do preset aplicado; roda na thread da interface (o host pode chamar o estado de outra). Devolve os avisos. */
+    juce::StringArray applyPresetFiles (const std::vector<std::pair<juce::String, preset::FileRef>>& wanted, const juce::File& presetFolder);
+    /** Uma ação desfazível numa transação própria. */
+    bool performUndoable (std::function<bool()> doIt, std::function<bool()> undoIt, bool alreadyDone = false);
 
     std::vector<std::unique_ptr<Block>> pool;   // todas as instâncias; vivem até o fim
     ChainModel model;
@@ -110,11 +171,22 @@ private:
 
     struct PendingClear { juce::String id; uint64_t generation; };
     std::vector<PendingClear> pendingClears;    // com chainMutex
+    juce::StringArray excludedFromChain;        // com chainMutex; blocos que a última publishChain deixou de fora (limpeza pendente)
+    std::map<juce::String, BlockFile> blockFiles;   // com chainMutex; só blocos com arquivo ou com arquivo ausente
+    juce::String presetName;                    // com chainMutex
+    bool newerVersion = false;                  // com chainMutex
+    PresetManager presetManager;
+    juce::UndoManager undoManager;
+    class GestureTracker;                       // um gesto de parâmetro (arrastar, clicar) vira uma ação desfazível
+    std::unique_ptr<GestureTracker> gestureTracker;
 
     Tuner tuner;
     juce::AudioProcessLoadMeasurer loadMeasurer;
     juce::dsp::Gain<float> inGain, outGain;
 
+    std::atomic<uint64_t> blocksProcessed { 0 };   // o timer vê se o áudio está rodando (processBlock é chamado)
+    uint64_t lastBlocksProcessed = 0;              // só o timer
+    std::atomic<bool> audioRunning { false };
     std::atomic<double> currentSampleRate { 0.0 };
     std::atomic<int> blockSize { 0 };
     std::atomic<float> cpuLoad { 0.0f };

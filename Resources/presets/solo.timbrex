@@ -1,0 +1,15 @@
+{
+  "format": "timbrex",
+  "version": 1,
+  "name": "Solo Lírico",
+  "chain": [
+    { "id": "gate1", "type": "gate", "params": { "threshold": -62 } },
+    { "id": "drive1", "type": "drive", "params": { "mode": 1, "gain": 22, "tone": 5500, "level": 0 } },
+    { "id": "compressor1", "type": "compressor", "params": { "threshold": -30, "ratio": 4, "attack": 12, "release": 200, "makeup": 4, "mix": 1 } },
+    { "id": "amp1", "type": "amp", "params": { "normalize": 1 } },
+    { "id": "cab1", "type": "cab" },
+    { "id": "eq1", "type": "eq", "params": { "lowcut": 90, "highcut": 9000, "b3freq": 1000, "b3gain": 3, "b3q": 1 } },
+    { "id": "delay1", "type": "delay", "params": { "time": 500, "feedback": 0.38, "mix": 0.22 } },
+    { "id": "reverb1", "type": "reverb", "params": { "size": 0.6, "damping": 0.45, "mix": 0.2 } }
+  ]
+}

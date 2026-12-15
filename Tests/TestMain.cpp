@@ -10,6 +10,7 @@
 #include "dsp/Tuner.h"
 #include "dsp/Resampler.h"
 #include "PluginProcessor.h"
+#include "ui/Preferences.h"
 #include "chain/BlockTypes.h"
 
 #include <juce_audio_formats/juce_audio_formats.h>
@@ -70,6 +71,7 @@ struct TimbrexProcessorTestAccess
 {
     static void tick (TimbrexProcessor& p) { p.timerCallback(); }   // GC, blocos aposentados, arquivos pendentes, latência
     static size_t heldChains (TimbrexProcessor& p) { return p.runner.getNumHeldChains(); }
+    static int publishedSize (TimbrexProcessor& p) { return p.runner.getLastPublishedSize(); }
     static bool lastChainAdopted (TimbrexProcessor& p) { return p.runner.getActiveGeneration() == p.runner.getLastPublishedGeneration(); }
 };
 
@@ -1606,6 +1608,672 @@ namespace
         ir.deleteFile();
     }
 
+    // TBX-206 / TBX-207: presets .timbrex e desfazer ----------------------------------------
+    struct TempDir
+    {
+        juce::File dir;
+        TempDir()  { dir = juce::File::getSpecialLocation (juce::File::tempDirectory).getNonexistentChildFile ("timbrex-presets", ""); dir.createDirectory(); }
+        ~TempDir()
+        {
+            ui::Preferences::useFile (juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("timbrex-tests.ui.settings"));
+            dir.deleteRecursively();
+        }
+    };
+
+    // Preferências num arquivo temporário: o teste não mexe nas do usuário.
+    void useTempSettings (TimbrexProcessor&, const TempDir& t) { ui::Preferences::useFile (t.dir.getChildFile ("settings.ui.xml")); }
+
+    bool isInChainOrGlobal (const juce::String& paramId, const juce::StringArray& chain)
+    {
+        if (paramId == ParamIDs::inputGain || paramId == ParamIDs::outputGain)
+            return true;
+        return chain.contains (paramId.upToFirstOccurrenceOf (".", false, false));
+    }
+
+    // Todos os parâmetros do preset (globais e da cadeia) iguais, valor a valor; os de fora da cadeia no padrão.
+    bool sameParameters (TimbrexProcessor& a, TimbrexProcessor& b, juce::String& firstDiff)
+    {
+        const auto chain = a.getChain();
+        for (auto* p : a.getParameters())
+            if (auto* r = dynamic_cast<juce::RangedAudioParameter*> (p); r != nullptr && r->paramID != ParamIDs::tunerMute && isInChainOrGlobal (r->paramID, chain))
+                if (a.apvts.getRawParameterValue (r->paramID)->load() != b.apvts.getRawParameterValue (r->paramID)->load())
+                {
+                    firstDiff = r->paramID + ": " + juce::String (a.apvts.getRawParameterValue (r->paramID)->load(), 9) + " != "
+                                + juce::String (b.apvts.getRawParameterValue (r->paramID)->load(), 9);
+                    return false;
+                }
+        return true;
+    }
+
+    juce::var jsonBlock (const juce::String& json, const juce::String& id)
+    {
+        const auto root = juce::JSON::parse (json);
+        if (auto* chain = root["chain"].getArray())
+            for (const auto& b : *chain)
+                if (b["id"].toString() == id)
+                    return b;
+        return {};
+    }
+
+    juce::String oneBlockPreset (const juce::String& id, const juce::String& type, const juce::String& library, const juce::String& absolute)
+    {
+        preset::Preset p;
+        preset::Block b;
+        b.id = id;
+        b.type = type;
+        b.file = { library, absolute };
+        p.chain.push_back (b);
+        return preset::toJson (p);
+    }
+
+    void testPresetRoundTrip (const juce::File& nam)
+    {
+        std::cout << "Preset .timbrex: ida e volta, global e som bit a bit (TBX-206)" << std::endl;
+        constexpr double sr = 48000.0;
+        constexpr int block = 128;
+        TempDir tmp;
+        const auto ir = makeTestIr();
+        const auto file = tmp.dir.getChildFile ("Crunch britânico.timbrex"_u);
+
+        TimbrexProcessor a;
+        useTempSettings (a, tmp);
+        a.setLibraryFolder (tmp.dir.getChildFile ("Biblioteca"));
+        a.addBlock ("drive", 1);
+        a.addBlock ("delay");
+        a.addBlock ("chorus", 5);
+        a.moveBlock ("reverb1", 3);
+        juce::Random rng (7);
+        const auto chain = a.getChain();
+        for (auto* p : a.getParameters())   // valores quaisquer em todos os parâmetros do preset (inclusive os de faixa curva e as escolhas)
+            if (auto* r = dynamic_cast<juce::RangedAudioParameter*> (p); r != nullptr && r->paramID != ParamIDs::tunerMute && isInChainOrGlobal (r->paramID, chain))
+                r->setValueNotifyingHost (rng.nextFloat());
+        for (const auto* id : { "gate1", "amp1", "cab1", "drive1", "chorus1", "delay1", "reverb1" })
+            a.setBlockEnabled (id, true);
+        a.setBlockEnabled ("delay2", false);
+        check (a.loadBlockFile ("amp1", nam).isEmpty() && a.loadBlockFile ("cab1", ir).isEmpty(), "captura e IR carregadas"_u);
+        check (a.savePreset (file).isEmpty() && file.existsAsFile(), "preset gravado (.timbrex)"_u);
+        check (a.getPresetName() == "Crunch britânico"_u, "nome do preset = nome do arquivo"_u);
+
+        const auto text = file.loadFileAsString();
+        check (juce::JSON::parse (text)["version"] == juce::var (1) && juce::JSON::parse (text)["format"] == juce::var ("timbrex"), "arquivo traz format e version"_u);
+        check (text.contains ("\"global\"") && text.contains ("\"inputGain\"") && text.contains ("\"outputGain\""), "arquivo traz global (inputGain, outputGain)"_u);
+        check (jsonBlock (text, "amp1")["file"]["absolute"].toString() == nam.getFullPathName().replace ("\\", "/"), "amp: caminho absoluto de reserva"_u);
+        check (! jsonBlock (text, "amp1")["file"].hasProperty ("library"), "amp fora da biblioteca: sem caminho relativo"_u);
+        check (jsonBlock (text, "delay2")["bypass"] == juce::var (true), "bypass gravado"_u);
+
+        TimbrexProcessor b;
+        useTempSettings (b, tmp);
+        const auto result = b.loadPreset (file);
+        check (result.ok && result.warnings.isEmpty(), "preset carregado sem avisos"_u);
+        juce::String diff;
+        check (b.getChain() == a.getChain(), "cadeia volta igual: "_u + b.getChain().joinIntoString (", "));
+        check (sameParameters (a, b, diff), "todos os parâmetros voltam iguais (valor exato) "_u + diff);
+        check (b.getBlockFile ("amp1") == nam && b.getBlockFile ("cab1") == ir, "arquivos voltam"_u);
+        check (b.getPresetName() == "Crunch britânico"_u, "nome volta"_u);
+        check (b.getPresetJson() == a.getPresetJson(), "o JSON de b é idêntico ao de a"_u);
+        check (param (b, ParamIDs::inputGain) == param (a, ParamIDs::inputGain) && param (b, ParamIDs::outputGain) == param (a, ParamIDs::outputGain), "global (ganho e volume) volta"_u);
+
+        a.prepareToPlay (sr, block);
+        b.prepareToPlay (sr, block);
+        const auto input = makeRichSignal (96000, sr, 0.3, 1.0);
+        const auto ya = renderProcessor (a, input, block);
+        const auto yb = renderProcessor (b, input, block);
+        check (allFinite (ya[0]) && rms (ya[0]) > 1.0e-4f, "saída finita e com sinal"_u);
+        check (ya[0] == yb[0] && ya[1] == yb[1], "saída idêntica (bit a bit) depois de salvar e carregar, L e R"_u);
+
+        // Estado do host: o mesmo JSON.
+        juce::MemoryBlock state;
+        a.getStateInformation (state);
+        check (state.getSize() > 0 && static_cast<const char*> (state.getData())[0] == '{', "estado do host é o JSON do preset"_u);
+        TimbrexProcessor c;
+        useTempSettings (c, tmp);
+        c.setStateInformation (state.getData(), (int) state.getSize());
+        check (c.getPresetJson() == a.getPresetJson(), "estado do host: ida e volta idêntica"_u);
+
+        // Preset sem global: ganho e volume no padrão; instâncias fora da cadeia no padrão.
+        setParam (c, "reverb2.mix", 0.9f);
+        setParam (c, ParamIDs::inputGain, 7.0f);
+        c.loadPresetJson (oneBlockPreset ("delay1", "delay", {}, {}));
+        check (near (param (c, ParamIDs::inputGain), 0.0f) && near (param (c, ParamIDs::outputGain), -6.0f), "sem global: ganho e volume no padrão"_u);
+        check (near (param (c, "reverb2.mix"), 0.0f) && c.getChain() == juce::StringArray { "delay1" }, "instância fora da cadeia volta ao padrão"_u);
+        ir.deleteFile();
+    }
+
+    void testPresetFiles (const juce::File& nam)
+    {
+        std::cout << "Preset .timbrex: arquivos (biblioteca, absoluto, pasta do preset, ausente)" << std::endl;
+        TempDir tmp;
+        const auto lib = tmp.dir.getChildFile ("Biblioteca");
+        const auto inLib = lib.getChildFile ("Capturas").getChildFile ("amp.nam");
+        inLib.getParentDirectory().createDirectory();
+        check (nam.copyFileTo (inLib), "captura copiada para a biblioteca"_u);
+
+        TimbrexProcessor p;
+        useTempSettings (p, tmp);
+        check (p.getLibraryFolder() == PresetManager::defaultLibraryFolder(), "pasta de biblioteca padrão: ~/Documents/Timbrex/Biblioteca"_u);
+        p.setLibraryFolder (lib);
+        check (p.getLibraryFolder() == lib, "pasta de biblioteca configurada"_u);
+        {
+            TimbrexProcessor other;   // a preferência fica no arquivo de preferências
+            check (other.getLibraryFolder() == lib, "preferência 'libraryFolder' persistida"_u);
+        }
+
+        check (p.loadBlockFile ("amp1", inLib).isEmpty(), "captura da biblioteca carregada"_u);
+        auto text = p.getPresetJson();
+        check (jsonBlock (text, "amp1")["file"]["library"].toString() == "Capturas/amp.nam", "dentro da biblioteca: caminho relativo gravado"_u);
+        check (jsonBlock (text, "amp1")["file"]["absolute"].toString() == inLib.getFullPathName().replace ("\\", "/"), "e o absoluto de reserva também"_u);
+
+        const auto gone = tmp.dir.getChildFile ("nada").getChildFile ("amp.nam").getFullPathName().replace ("\\", "/");
+        const auto near2 = tmp.dir.getChildFile ("junto");
+        near2.createDirectory();
+        nam.copyFileTo (near2.getChildFile ("amp.nam"));
+
+        auto loadFrom = [&] (const juce::String& library, const juce::String& absolute, const juce::File& folder)
+        {
+            TimbrexProcessor q;
+            useTempSettings (q, tmp);
+            const auto r = q.loadPresetJson (oneBlockPreset ("amp1", "amp", library, absolute), folder);
+            return std::tuple { q.getBlockFile ("amp1"), q.getMissingFile ("amp1"), r };
+        };
+        check (std::get<0> (loadFrom ("Capturas/amp.nam", gone, {})) == inLib, "1o: a biblioteca"_u);
+        check (std::get<0> (loadFrom ("Capturas/nao.nam", nam.getFullPathName(), {})) == nam, "2o: o absoluto"_u);
+        check (std::get<0> (loadFrom ("Capturas/nao.nam", gone, near2)) == near2.getChildFile ("amp.nam"), "3o: a pasta do preset (mesmo nome)"_u);
+        {
+            const auto [loaded, missing, r] = loadFrom ("Capturas/nao.nam", gone, {});
+            check (r.ok && loaded == juce::File() && missing.getFileName() == "amp.nam" && r.warnings.size() == 1, "nada achado: bloco marcado 'arquivo não encontrado' (com aviso)"_u);
+        }
+
+        // Arquivo ausente: o preset carrega, a referência original é mantida, localizar resolve.
+        TimbrexProcessor q;
+        useTempSettings (q, tmp);
+        preset::Preset original;
+        preset::Block amp, delay;
+        amp.id = "amp1"; amp.type = "amp"; amp.file = { "Capturas/sumiu.nam", gone };
+        delay.id = "delay1"; delay.type = "delay"; delay.params = { { "time", 321.0 }, { "mix", 0.4 } };
+        original.chain = { amp, delay };
+        const auto presetFile = tmp.dir.getChildFile ("ausente.timbrex");
+        presetFile.replaceWithText (preset::toJson (original));
+        const auto r = q.loadPreset (presetFile);
+        check (r.ok, "preset com arquivo ausente carrega"_u);
+        check (near (param (q, "delay1.time"), 321.0f) && near (param (q, "delay1.mix"), 0.4f) && q.getChain() == juce::StringArray { "amp1", "delay1" }, "o resto do preset vale"_u);
+        check (q.getMissingFile ("amp1") == juce::File (gone) && q.getBlockFile ("amp1") == juce::File(), "getMissingFile aponta o arquivo; nada carregado"_u);
+        check (q.getMissingFile ("delay1") == juce::File(), "bloco sem arquivo não fica marcado"_u);
+        check (jsonBlock (q.getPresetJson(), "amp1")["file"]["library"].toString() == "Capturas/sumiu.nam"
+                   && jsonBlock (q.getPresetJson(), "amp1")["file"]["absolute"].toString() == gone,
+               "salvar de novo mantém a referência original"_u);
+        check (q.locateMissingFile ("delay1", nam).isNotEmpty(), "localizar num bloco sem arquivo ausente é recusado"_u);
+        check (q.locateMissingFile ("amp1", nam).isEmpty() && q.getBlockFile ("amp1") == nam && q.getMissingFile ("amp1") == juce::File(), "Localizar…: carrega e tira a marca"_u);
+        check (jsonBlock (q.getPresetJson(), "amp1")["file"]["absolute"].toString() == nam.getFullPathName().replace ("\\", "/"), "depois de localizar, a referência nova é a salva"_u);
+        q.undo();
+        check (q.getBlockFile ("amp1") == juce::File() && q.getMissingFile ("amp1") == juce::File (gone), "desfazer o localizar volta ao 'não encontrado'"_u);
+
+        // Captura que existe mas não carrega: mesmo caminho do ausente.
+        const auto bad = tmp.dir.getChildFile ("ruim.nam");
+        bad.replaceWithText ("isto não é uma captura");
+        TimbrexProcessor w;
+        useTempSettings (w, tmp);
+        const auto rw = w.loadPresetJson (oneBlockPreset ("amp1", "amp", {}, bad.getFullPathName()));
+        check (rw.ok && rw.warnings.size() == 1 && w.getMissingFile ("amp1") == bad && w.getBlockFile ("amp1") == juce::File(), "captura inválida: bloco marcado e com aviso"_u);
+    }
+
+    void testPresetMigration (const juce::File& nam)
+    {
+        std::cout << "Preset .timbrex: migração (v0 do M0/M1 e XML provisório do M2), leitura tolerante e JSON inválido" << std::endl;
+        TempDir tmp;
+        const auto ir = makeTestIr();
+
+        // v0: o estado do M0/M1 vira JSON versão 1.
+        {
+            TimbrexProcessor p;
+            useTempSettings (p, tmp);
+            const auto legacy = makeLegacyState (nam, ir);
+            p.setStateInformation (legacy.getData(), (int) legacy.getSize());
+            const auto text = p.getPresetJson();
+            check (juce::JSON::parse (text)["version"] == juce::var (1) && p.getChain() == juce::StringArray { "gate1", "amp1", "cab1", "delay1", "reverb1" },
+                   "v0: vira a versão 1 com a cadeia fixa"_u);
+            check (near (param (p, ParamIDs::inputGain), 3.0f) && near (param (p, "delay1.time"), 250.0f) && near (param (p, "gate1.threshold"), -60.0f), "v0: parâmetros convertidos"_u);
+            check (jsonBlock (text, "amp1")["file"]["absolute"].toString() == nam.getFullPathName().replace ("\\", "/")
+                       && jsonBlock (text, "cab1")["file"]["absolute"].toString() == ir.getFullPathName().replace ("\\", "/"),
+                   "v0: namPath e irPath viram o arquivo de amp1 e cab1"_u);
+            juce::MemoryBlock saved;
+            p.getStateInformation (saved);
+            check (static_cast<const char*> (saved.getData())[0] == '{', "v0: ao salvar, grava JSON"_u);
+        }
+
+        // Provisório do M2: ids novos, `chain` e `file_<id>`.
+        {
+            juce::XmlElement xml ("Timbrex");
+            xml.setAttribute ("chain", "amp1,delay2,gate1");
+            xml.setAttribute ("file_amp1", nam.getFullPathName());
+            for (const auto& [id, value] : std::initializer_list<std::pair<const char*, float>> {
+                     { "delay2.time", 321.0f }, { "delay2.bypass", 1.0f }, { "gate1.threshold", -50.0f }, { "reverb1.mix", 0.7f },
+                     { "inputGain", 2.0f }, { "outputGain", -9.0f } })
+            {
+                auto* e = xml.createNewChildElement ("PARAM");
+                e->setAttribute ("id", id);
+                e->setAttribute ("value", value);
+            }
+            juce::MemoryBlock data;
+            juce::AudioProcessor::copyXmlToBinary (xml, data);
+
+            TimbrexProcessor p;
+            useTempSettings (p, tmp);
+            setParam (p, "delay2.mix", 0.6f);
+            p.setStateInformation (data.getData(), (int) data.getSize());
+            check (p.getChain() == juce::StringArray { "amp1", "delay2", "gate1" }, "provisório: ordem da cadeia"_u);
+            check (near (param (p, "delay2.time"), 321.0f) && param (p, "delay2.bypass") == 1.0f && near (param (p, "gate1.threshold"), -50.0f)
+                       && near (param (p, ParamIDs::inputGain), 2.0f) && near (param (p, ParamIDs::outputGain), -9.0f),
+                   "provisório: parâmetros, bypass e global"_u);
+            check (p.getBlockFile ("amp1") == nam, "provisório: arquivo do amp1"_u);
+            check (near (param (p, "reverb1.mix"), 0.0f) && near (param (p, "delay2.mix"), 0.0f), "provisório: o que não está na cadeia ou no estado volta ao padrão"_u);
+        }
+
+        // Leitura tolerante (ADR-005 §Leitura).
+        {
+            TimbrexProcessor p;
+            useTempSettings (p, tmp);
+            setParam (p, "reverb1.mix", 0.9f);
+            const auto& delayTime = p.apvts.getParameter ("delay1.time")->getNormalisableRange();
+            const auto& delayFb = p.apvts.getParameter ("delay1.feedback")->getNormalisableRange();
+            const auto result = p.loadPresetJson (
+                R"({ "format": "timbrex", "version": 2, "futuro": true, "chain": [
+                     { "id": "delay1", "type": "delay", "params": { "time": 99999, "feedback": -5, "inexistente": 3 } },
+                     { "id": "flanger9000", "type": "flanger9000" },
+                     { "id": "delay1", "type": "delay", "params": { "mix": 0.5 } },
+                     { "id": "delay1", "type": "delay" },
+                     { "id": "reverb7", "type": "reverb", "params": { "mix": 0.3 } } ] })");
+            check (result.ok, "preset de versão mais nova com blocos estranhos carrega"_u);
+            check (p.getChain() == juce::StringArray { "delay1", "delay2", "reverb1" }, "tipo desconhecido pulado; id repetido/inválido usa a instância livre, sem vaga é pulado: "_u + p.getChain().joinIntoString (","));
+            check (param (p, "delay1.time") == delayTime.end && param (p, "delay1.feedback") == delayFb.start, "valor fora da faixa é limitado"_u);
+            check (near (param (p, "delay2.mix"), 0.5f) && near (param (p, "reverb1.mix"), 0.3f), "os outros blocos valem"_u);
+            check (result.warnings.size() >= 3, "avisos: versão nova, tipo desconhecido e sem instância livre ("_u + juce::String (result.warnings.size()) + ")");
+        }
+
+        // JSON inválido: nada muda e a mensagem diz por quê.
+        {
+            TimbrexProcessor p;
+            useTempSettings (p, tmp);
+            p.removeBlock ("gate1");
+            setParam (p, "delay1.mix", 0.77f);
+            const auto before = p.getPresetJson();
+            for (const auto& bad : { juce::String ("{ isto não é json"_u), juce::String ("[1,2,3]"), juce::String ("{}"),
+                                     juce::String (R"({ "format": "outro", "version": 1, "chain": [] })"),
+                                     juce::String (R"({ "format": "timbrex", "chain": [] })"),
+                                     juce::String (R"({ "format": "timbrex", "version": 1 })") })
+            {
+                const auto r = p.loadPresetJson (bad);
+                check (! r.ok && r.error.isNotEmpty() && p.getPresetJson() == before, "inválido não muda nada: "_u + r.error);
+            }
+            const char junk[] = "lixo";
+            p.setStateInformation (junk, 4);
+            p.setStateInformation (junk, 0);
+            check (p.getPresetJson() == before, "estado do host inválido ou vazio não muda nada"_u);
+            check (! p.loadPreset (tmp.dir.getChildFile ("naoexiste.timbrex")).ok, "arquivo de preset inexistente: erro"_u);
+        }
+        ir.deleteFile();
+    }
+
+    // Item de revisão: remover e readicionar o mesmo id em menos de 20 ms, e arquivo do estado que não carrega.
+    void testRaceFixes (const juce::File& nam)
+    {
+        std::cout << "Remover e readicionar o amp com o audio rodando; estado com arquivo ausente num bloco que ja tinha arquivo" << std::endl;
+        constexpr double sr = 48000.0;
+        constexpr int block = 128, blocks = 400, at = 120;
+        const float dryStep = (float) (0.5 * 2.0 * juce::MathConstants<double>::pi * 110.0 / sr);
+
+        {
+            TimbrexProcessor proc;
+            proc.prepareToPlay (sr, block);
+            for (const auto* id : { "gate1", "cab1", "delay1", "reverb1" })
+                proc.removeBlock (id);
+            setParam (proc, ParamIDs::outputGain, 0.0f);
+            check (proc.loadBlockFile ("amp1", nam).isEmpty(), "amp1: captura carregada"_u);
+
+            const auto x = makeSine (blocks * block, sr, 110.0);
+            std::vector<float> y (x.size());
+            juce::AudioBuffer<float> buffer (2, block);
+            juce::MidiBuffer midi;
+            for (int b = 0; b < blocks; ++b)
+            {
+                if (b == at)
+                {
+                    check (proc.removeBlock ("amp1"), "amp1 removido"_u);
+                    check (proc.addBlock ("amp") == "amp1", "amp1 readicionado antes da troca ser adotada"_u);
+                }
+                buffer.copyFrom (0, 0, x.data() + b * block, block);
+                buffer.copyFrom (1, 0, x.data() + b * block, block);
+                proc.processBlock (buffer, midi);
+                std::copy (buffer.getReadPointer (0), buffer.getReadPointer (0) + block, y.begin() + b * block);
+                TimbrexProcessorTestAccess::tick (proc);   // o timer de 10 Hz (a cada bloco: o pior caso)
+            }
+            const float regime = maxStep (y, (at - 30) * block, at * block);
+            const float event = maxStep (y, at * block - 4, (at + 60) * block);
+            check (event <= juce::jmax (regime, dryStep) * 1.2f,
+                   "remover e readicionar não gera estalo (maior salto "_u + juce::String (event, 4) + ", regime " + juce::String (regime, 4)
+                       + ", seno seco " + juce::String (dryStep, 4) + ")");
+            float maxDiff = 0.0f;
+            for (size_t i = x.size() - 4800; i < x.size(); ++i)
+                maxDiff = juce::jmax (maxDiff, std::abs (y[i] - x[i]));
+            check (proc.getChain() == juce::StringArray { "amp1" } && proc.getBlockFile ("amp1") == juce::File() && maxDiff < 1.0e-5f,
+                   "amp1 volta à cadeia sem captura (passagem direta, diferença "_u + juce::String (maxDiff, 7) + ")");
+        }
+
+        // Estado com arquivo ausente num bloco que JÁ tinha arquivo: o bloco fica sem captura e marcado.
+        {
+            const auto json = oneBlockPreset ("amp1", "amp", "Capturas/sumiu.nam", "/nao/existe/sumiu.nam");
+            auto make = [&] (bool withFileBefore)
+            {
+                auto proc = std::make_unique<TimbrexProcessor>();
+                proc->prepareToPlay (sr, block);
+                if (withFileBefore)
+                    proc->loadBlockFile ("amp1", nam);
+                const auto data = json.toRawUTF8();
+                proc->setStateInformation (data, (int) json.getNumBytesAsUTF8());   // como o host: sem passar pela API de preset
+                TimbrexProcessorTestAccess::tick (*proc);
+                return proc;
+            };
+            auto had = make (true), never = make (false);
+            check (had->getBlockFile ("amp1") == juce::File() && had->getMissingFile ("amp1").getFileName() == "sumiu.nam", "estado: amp1 sem arquivo e marcado como ausente"_u);
+            const auto input = makeRichSignal (48000, sr, 0.3, 1.0);
+            const std::vector<float> first (input.begin(), input.begin() + 24000), second (input.begin() + 24000, input.end());
+            renderProcessor (*had, first, block);     // a troca de cadeia é adotada; o timer limpa a captura antiga depois dela
+            renderProcessor (*never, first, block);
+            TimbrexProcessorTestAccess::tick (*had);
+            TimbrexProcessorTestAccess::tick (*never);
+            const auto a = renderProcessor (*had, second, block);
+            const auto b = renderProcessor (*never, second, block);
+            check (a[0] == b[0] && a[1] == b[1], "o som é o do bloco sem captura (a antiga não continua tocando)"_u);
+            check (jsonBlock (had->getPresetJson(), "amp1")["file"]["absolute"].toString() == "/nao/existe/sumiu.nam", "a referência do estado é mantida ao salvar"_u);
+        }
+    }
+
+    struct CountListener final : juce::ChangeListener
+    {
+        int count = 0;
+        void changeListenerCallback (juce::ChangeBroadcaster*) override { ++count; }
+    };
+
+    void testUndo (const juce::File& nam)
+    {
+        std::cout << "Desfazer e refazer (TBX-207)" << std::endl;
+        const auto ir = makeTestIr();
+        TimbrexProcessor p;
+        const auto initial = p.getPresetJson();
+        CountListener listener;
+        p.getUndoManager().addChangeListener (&listener);
+        check (! p.canUndo() && ! p.canRedo(), "histórico vazio no começo"_u);
+
+        auto gesture = [&] (const juce::String& id, std::initializer_list<float> steps)
+        {
+            auto* prm = p.apvts.getParameter (id);
+            prm->beginChangeGesture();
+            for (auto v : steps)
+                prm->setValueNotifyingHost (prm->convertTo0to1 (v));
+            prm->endChangeGesture();
+        };
+
+        // Parâmetro: um arraste = um desfazer; sem gesto (automação) não entra.
+        {
+            const float start = param (p, "delay1.mix");
+            gesture ("delay1.mix", { 0.1f, 0.2f, 0.3f, 0.4f, 0.5f, 0.6f, 0.7f });
+            check (p.canUndo() && near (param (p, "delay1.mix"), 0.7f), "arraste do knob: pode desfazer"_u);
+            p.undo();
+            check (near (param (p, "delay1.mix"), start) && ! p.canUndo() && p.canRedo(), "um desfazer volta o arraste inteiro ("_u + juce::String (start) + ")");
+            p.redo();
+            check (near (param (p, "delay1.mix"), 0.7f) && ! p.canRedo(), "refazer volta ao valor final"_u);
+            p.undo();
+            gesture ("delay1.mix", {});   // clicou e soltou sem mexer
+            setParam (p, "delay1.mix", 0.9f);   // automação do host
+            p.getUndoManager().clearUndoHistory();
+            check (! p.canUndo(), "clique sem mexer e automação não entram no histórico"_u);
+            setParam (p, "delay1.mix", start);
+
+            gesture ("delay1.time", { 100.0f, 200.0f });
+            gesture ("delay1.feedback", { 0.5f });
+            p.undo();
+            check (near (param (p, "delay1.feedback"), 0.35f) && near (param (p, "delay1.time"), 200.0f), "dois arrastes: o primeiro desfazer só desfaz o último"_u);
+            p.undo();
+            check (near (param (p, "delay1.time"), 380.0f) && ! p.canUndo(), "e o segundo desfaz o outro"_u);
+        }
+
+        // Ligar e desligar.
+        {
+            p.setBlockEnabled ("delay1", false);
+            check (param (p, "delay1.bypass") == 1.0f && p.canUndo(), "desligar entra no histórico"_u);
+            p.undo();
+            check (param (p, "delay1.bypass") == 0.0f, "desfazer religa"_u);
+            p.redo();
+            check (param (p, "delay1.bypass") == 1.0f, "refazer desliga"_u);
+            p.undo();
+        }
+
+        // Adicionar: os parâmetros da instância voltam ao padrão e desfazer devolve os de antes.
+        {
+            gesture ("delay2.time", { 700.0f });
+            p.removeBlock ("delay2");   // (delay2 ainda não estava na cadeia: nada a remover)
+            check (p.getChain().size() == 5, "(delay2 fora da cadeia: remover não faz nada)"_u);
+            p.getUndoManager().clearUndoHistory();
+            const auto id = p.addBlock ("delay", 1);
+            check (id == "delay2" && p.getChain() == juce::StringArray { "gate1", "delay2", "amp1", "cab1", "delay1", "reverb1" }, "adicionar: delay2 na posição 1"_u);
+            check (near (param (p, "delay2.time"), 380.0f), "instância adicionada no padrão"_u);
+            p.undo();
+            check (p.getChain() == juce::StringArray { "gate1", "amp1", "cab1", "delay1", "reverb1" } && near (param (p, "delay2.time"), 700.0f), "desfazer: sai da cadeia e devolve os parâmetros de antes"_u);
+            p.redo();
+            check (p.getChain().contains ("delay2") && near (param (p, "delay2.time"), 380.0f), "refazer: volta no padrão"_u);
+            p.undo();
+        }
+
+        // Mover.
+        {
+            p.getUndoManager().clearUndoHistory();
+            const auto before = p.getChain();
+            check (p.moveBlock ("reverb1", 0), "mover"_u);
+            check (p.getChain()[0] == "reverb1", "reverb1 foi para o começo"_u);
+            p.undo();
+            check (p.getChain() == before, "desfazer: ordem de antes"_u);
+            p.redo();
+            check (p.getChain()[0] == "reverb1", "refazer: de novo no começo"_u);
+            p.undo();
+            const bool had = p.canUndo();
+            p.moveBlock ("gate1", 0);   // mesmo lugar
+            check (! had && ! p.canUndo(), "mover para o mesmo lugar não cria ação"_u);
+        }
+
+        // Remover (com arquivo) e adicionar.
+        {
+            p.getUndoManager().clearUndoHistory();
+            check (p.loadBlockFile ("cab1", ir).isEmpty() && p.loadBlockFile ("amp1", nam).isEmpty(), "arquivos carregados"_u);
+            p.getUndoManager().clearUndoHistory();
+            const auto before = p.getChain();
+            check (p.removeBlock ("cab1") && ! p.getChain().contains ("cab1") && p.getBlockFile ("cab1") == juce::File(), "remover tira o bloco e o arquivo"_u);
+            p.undo();
+            check (p.getChain() == before && p.getBlockFile ("cab1") == ir, "desfazer: mesmo lugar, com o arquivo de volta"_u);
+            p.redo();
+            check (! p.getChain().contains ("cab1") && p.getBlockFile ("cab1") == juce::File(), "refazer: removido de novo, sem arquivo"_u);
+            p.undo();
+        }
+
+        // Trocar arquivo.
+        {
+            p.getUndoManager().clearUndoHistory();
+            const auto other = nam.getSiblingFile ("lstm.nam");
+            check (p.loadBlockFile ("amp1", other).isEmpty() && p.getBlockFile ("amp1") == other, "troca de arquivo"_u);
+            check (p.loadBlockFile ("amp1", nam.getSiblingFile ("naoexiste.nam")).isNotEmpty() && ! p.canRedo() && p.getBlockFile ("amp1") == other, "troca que falha não entra no histórico e o arquivo fica"_u);
+            p.undo();
+            check (p.getBlockFile ("amp1") == nam, "desfazer: arquivo anterior"_u);
+            p.redo();
+            check (p.getBlockFile ("amp1") == other, "refazer: arquivo novo"_u);
+            p.undo();
+            p.clearBlockFile ("amp1");
+            check (p.getBlockFile ("amp1") == juce::File(), "remover o arquivo"_u);
+            p.undo();
+            check (p.getBlockFile ("amp1") == nam, "desfazer: o arquivo volta"_u);
+            p.redo();
+            check (p.getBlockFile ("amp1") == juce::File(), "refazer: sem arquivo"_u);
+        }
+
+        // Sequência inteira: desfazer tudo volta ao começo; refazer tudo volta ao fim; uma ação por gesto.
+        {
+            TimbrexProcessor q;
+            q.getUndoManager().clearUndoHistory();
+            const auto j0 = q.getPresetJson();
+            q.addBlock ("drive", 1);
+            q.addBlock ("delay");
+            q.moveBlock ("reverb1", 0);
+            auto* t = q.apvts.getParameter ("delay2.time");
+            t->beginChangeGesture();
+            for (float v : { 120.0f, 130.0f, 140.0f, 150.0f })
+                t->setValueNotifyingHost (t->convertTo0to1 (v));
+            t->endChangeGesture();
+            q.setBlockEnabled ("cab1", false);
+            q.loadBlockFile ("amp1", nam);
+            q.loadBlockFile ("cab1", ir);
+            q.removeBlock ("amp1");
+            q.clearBlockFile ("cab1");
+            const auto j1 = q.getPresetJson();
+            int undos = 0;
+            while (q.canUndo() && undos < 50) { q.undo(); ++undos; }
+            check (undos == 9, "nove gestos = nove desfazeres ("_u + juce::String (undos) + ")");
+            check (q.getPresetJson() == j0, "desfazer tudo volta ao começo"_u);
+            int redos = 0;
+            while (q.canRedo() && redos < 50) { q.redo(); ++redos; }
+            check (redos == 9 && q.getPresetJson() == j1, "refazer tudo volta ao fim"_u);
+
+            // Carregar preset limpa o histórico.
+            check (q.canUndo(), "(há histórico antes de carregar)"_u);
+            q.loadPresetJson (j0);
+            check (! q.canUndo() && ! q.canRedo(), "carregar preset limpa o histórico"_u);
+        }
+
+        juce::MessageManager::getInstance()->runDispatchLoopUntil (100);
+        check (listener.count > 0, "o UndoManager avisa os ouvintes (botões da barra superior)"_u);
+        p.getUndoManager().removeChangeListener (&listener);
+        check (initial.isNotEmpty(), "(estado inicial lido)"_u);
+        ir.deleteFile();
+    }
+
+    // Defeitos da revisão do TBX-206/207.
+    void testReviewFixes (const juce::File& nam)
+    {
+        std::cout << "Revisao TBX-206/207: JSON hostil, limites, versao, floats, desfazer com estado do host" << std::endl;
+        TempDir tmp;
+        useTempSettings (*std::make_unique<TimbrexProcessor>(), tmp);
+        const juce::String head = R"({ "format": "timbrex", "version": 1, "chain": )";
+
+        // 1) JSON profundo e arquivo enorme: recusados sem mudar nada (o parser do JUCE estouraria a pilha).
+        {
+            TimbrexProcessor p;
+            setParam (p, "delay1.mix", 0.77f);
+            const auto before = p.getPresetJson();
+            const auto inChain  = head + juce::String::repeatedString ("[", 100000) + " }";
+            const auto inParams = R"({ "format": "timbrex", "version": 1, "chain": [ { "type": "delay", "params": )" + juce::String::repeatedString ("[", 100000);
+            const auto inObjects = head + "[ " + juce::String::repeatedString (R"({ "a": )", 100000);
+            for (const auto& bad : { inChain, inParams, inObjects })
+            {
+                const auto r = p.loadPresetJson (bad);
+                check (! r.ok && r.error.isNotEmpty() && p.getPresetJson() == before, "100 mil niveis: recusado com erro, nada muda ("_u + r.error + ")");
+                p.setStateInformation (bad.toRawUTF8(), (int) bad.getNumBytesAsUTF8());
+                check (p.getPresetJson() == before, "o mesmo pelo estado do host"_u);
+            }
+
+            // colchetes dentro de string (com aspas escapadas) não contam
+            preset::Preset named;
+            named.name = juce::String::repeatedString ("[", 40) + "\\\"" + juce::String::repeatedString ("{", 40);
+            preset::Block b; b.id = "delay1"; b.type = "delay";
+            named.chain.push_back (b);
+            const auto r = p.loadPresetJson (preset::toJson (named));
+            check (r.ok && p.getPresetName() == named.name.substring (0, preset::maxNameLength), "colchetes e aspas escapadas dentro de string não contam na profundidade"_u);
+
+            const auto before2 = p.getPresetJson();
+            const auto big = tmp.dir.getChildFile ("enorme.timbrex");
+            big.replaceWithText (juce::String::repeatedString (" ", 10 * 1024 * 1024) + head + "[] }");
+            const auto rb = p.loadPreset (big);
+            check (! rb.ok && rb.error.isNotEmpty() && p.getPresetJson() == before2, "arquivo de 10 MB: recusado sem ler, nada muda"_u);
+            const auto text = juce::String::repeatedString (" ", 10 * 1024 * 1024) + head + "[] }";
+            check (! p.loadPresetJson (text).ok, "texto de 10 MB: recusado"_u);
+            p.setStateInformation (text.toRawUTF8(), (int) text.getNumBytesAsUTF8());
+            check (p.getPresetJson() == before2, "estado do host de 10 MB: nada muda"_u);
+        }
+
+        // 4) Preset enorme: lê só os primeiros blocos, um aviso, nome limitado.
+        {
+            TimbrexProcessor p;
+            const auto t0 = juce::Time::getMillisecondCounter();
+            const auto r = p.loadPresetJson (juce::String (R"({ "format": "timbrex", "version": 1, "name": ")") + juce::String::repeatedString ("n", 1000)
+                                             + R"(", "chain": [ )" + juce::String::repeatedString (R"({ "type": "x" }, )", 200000) + R"({ "type": "delay" } ] })");
+            const auto ms = (int) (juce::Time::getMillisecondCounter() - t0);
+            check (r.ok && r.warnings.size() <= 70 && p.getChain().isEmpty(), "200 mil blocos: só os primeiros 64 lidos, poucos avisos ("_u + juce::String (r.warnings.size()) + ", " + juce::String (ms) + " ms)");
+            check (p.getPresetName().length() == preset::maxNameLength, "nome limitado a "_u + juce::String (preset::maxNameLength) + " caracteres");
+
+            juce::XmlElement xml ("Timbrex");
+            xml.setAttribute ("chain", juce::String::repeatedString ("delay1,", 10000));
+            preset::Preset legacy;
+            check (preset::fromLegacyXml (xml, legacy) && (int) legacy.chain.size() == preset::maxBlocks, "estado XML antigo: no máximo 64 blocos"_u);
+        }
+
+        // 5) version fora da faixa: recusado sem UB; version mais nova avisa e o processor sabe.
+        {
+            TimbrexProcessor p;
+            for (const auto* v : { "1e300", "4294967297", "1.5", "0", "-3", "1e7", "\"1\"" })
+            {
+                const auto r = p.loadPresetJson (R"({ "format": "timbrex", "version": )" + juce::String (v) + R"(, "chain": [] })");
+                check (! r.ok && r.error.isNotEmpty(), "version "_u + v + " recusada"_u);
+            }
+            const auto r = p.loadPresetJson (R"({ "format": "timbrex", "version": 2, "chain": [] })");
+            check (r.ok && r.newerVersion && p.isPresetFromNewerVersion(), "versão mais nova: LoadResult::newerVersion e isPresetFromNewerVersion()"_u);
+            check (p.loadPresetJson (p.getPresetJson()).newerVersion == false && ! p.isPresetFromNewerVersion(), "preset da versão atual: sem a marca"_u);
+            p.loadPresetJson (R"({ "format": "timbrex", "version": 3, "chain": [] })");
+            const auto f = tmp.dir.getChildFile ("novo.timbrex");
+            check (p.savePreset (f).isEmpty() && ! p.isPresetFromNewerVersion() && juce::JSON::parse (f.loadFileAsString())["version"] == juce::var (1), "salvar grava a versão atual e tira a marca"_u);
+        }
+
+        // 6) Floats sem ruído no arquivo, e a ida e volta continua exata.
+        {
+            TimbrexProcessor p;
+            setParam (p, "delay1.mix", 0.35f);
+            const auto text = p.getPresetJson();
+            check (text.contains ("\"mix\": 0.35") && ! text.contains ("0.3499") && ! text.contains ("0.3500"), "floats na forma curta (0.35, não 0.349999994...)"_u);
+            TimbrexProcessor q;
+            q.loadPresetJson (text);
+            juce::String diff;
+            check (sameParameters (p, q, diff) && q.getPresetJson() == text, "ida e volta exata "_u + diff);
+        }
+
+        // 2) Desfazer a remoção de amp/cab sem arquivo com o áudio parado: o bloco volta à cadeia PUBLICADA.
+        for (const auto* id : { "amp1", "cab1" })
+        {
+            TimbrexProcessor p;
+            p.prepareToPlay (48000.0, 128);
+            p.removeBlock (id);
+            p.undo();
+            check (p.getChain().contains (id) && TimbrexProcessorTestAccess::publishedSize (p) == p.getChain().size(),
+                   juce::String (id) + ": desfazer a remoção publica o bloco de volta (publicados "_u + juce::String (TimbrexProcessorTestAccess::publishedSize (p)) + " de " + juce::String (p.getChain().size()) + ")");
+        }
+
+        // 3) Estado do host numa thread de fora + histórico antigo: desfazer não duplica o bloco.
+        {
+            TimbrexProcessor src;
+            juce::MemoryBlock state;
+            src.getStateInformation (state);
+            TimbrexProcessor p;
+            p.removeBlock ("delay1");
+            std::thread host ([&] { p.setStateInformation (state.getData(), (int) state.getSize()); });   // a cadeia muda aqui; o histórico só é limpo na thread de mensagens
+            host.join();
+            check (p.getChain().contains ("delay1"), "(o estado trouxe delay1 de volta)"_u);
+            p.undo();
+            p.redo();
+            p.undo();
+            const auto chain = p.getChain();
+            juce::StringArray unique;
+            unique.addArray (chain);
+            unique.removeDuplicates (false);
+            check (chain.size() == unique.size(), "desfazer/refazer com histórico de antes do estado não duplica blocos: "_u + chain.joinIntoString (","));
+            juce::MessageManager::getInstance()->runDispatchLoopUntil (50);
+            check (! p.canUndo(), "depois da thread de mensagens o histórico foi limpo"_u);
+        }
+        (void) nam;
+    }
+
     // Bench da cadeia inteira (processBlock): amp wavenet + IR + delay + reverb, blocos de 128 a 48 kHz.
     bool benchChain (const juce::File& nam)
     {
@@ -1738,6 +2406,12 @@ int main (int argc, char** argv)
     testHostBpm();
     testEffectBlocks();
     testState (wavenet);
+    testPresetRoundTrip (wavenet);
+    testPresetFiles (wavenet);
+    testPresetMigration (wavenet);
+    testRaceFixes (wavenet);
+    testUndo (wavenet);
+    testReviewFixes (wavenet);
 
     std::cout << (failures == 0 ? "\nTodos os testes passaram." : "\nHá testes falhando.") << std::endl;
     return failures == 0 ? 0 : 1;

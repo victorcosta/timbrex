@@ -1,0 +1,77 @@
+#pragma once
+
+#include <optional>
+#include <vector>
+
+#include "PluginProcessor.h"
+
+namespace ui
+{
+
+/** O preset de agora na interface (TBX-307): lista de presets (fábrica e pasta do usuário), "modificado", A/B,
+    salvar e vizinho anterior/próximo. Só a thread da interface. O estado vive no editor: ao fechar e reabrir a janela
+    do plugin o "modificado" e o A/B recomeçam do preset que está carregado. */
+class PresetSession
+{
+public:
+    struct Entry
+    {
+        juce::String name;      // nome mostrado (arquivo sem extensão, ou "name" do preset de fábrica)
+        juce::String folder;    // pasta do usuário, relativa a Presets/ e com '/'; vazio = a raiz
+        juce::File file;        // presets do usuário
+        int factory = -1;       // índice do preset de fábrica; -1 = preset do usuário
+
+        bool isFactory() const { return factory >= 0; }
+        bool sameAs (const Entry& o) const { return factory == o.factory && file == o.file; }
+    };
+
+    explicit PresetSession (TimbrexProcessor&);
+
+    static constexpr const char* untitled = "Sem título";
+
+    static int numFactory();
+    static Entry factoryEntry (int index);
+    static juce::StringArray factoryNames();
+
+    /** Pasta dos presets do usuário: <biblioteca>/Presets. Só é criada ao salvar. */
+    juce::File getFolder() const;
+    /** Relê a pasta: primeiro os de fábrica, depois os do usuário por pasta e nome. */
+    const std::vector<Entry>& scan();
+    const std::vector<Entry>& getEntries() const { return entries; }
+    /** Subpastas de Presets/ (relativas, com '/'), vazias inclusive. */
+    juce::StringArray getUserFolders() const;
+
+    juce::String getName() const;   // "Sem título" quando o preset não tem nome
+    const std::optional<Entry>& getCurrent() const { return current; }
+    /** O preset de agora é diferente do último carregado ou salvo. */
+    bool isModified() const { return processor.getPresetJson() != baseline; }
+
+    /** Carrega; ok = false deixa tudo como estava. Os de fábrica mantêm o ganho de entrada e o volume de saída de agora. */
+    preset::LoadResult load (const Entry&);
+    /** Anterior (-1) ou próximo (+1) na mesma pasta do atual (fábrica: entre os de fábrica), dando a volta. */
+    std::optional<Entry> neighbour (int direction) const;
+
+    bool canSaveInPlace() const { return current && ! current->isFactory(); }
+    /** Grava por cima do arquivo do preset atual. Vazio = ok, senão o erro. */
+    juce::String save();
+    /** Grava Presets/<pasta>/<nome>.timbrex. Vazio = ok, senão o erro. */
+    juce::String saveAs (const juce::String& name, const juce::String& folder);
+    juce::File targetFile (const juce::String& name, const juce::String& folder) const;
+
+    // --- A/B: duas memórias do preset atual, troca instantânea (carregar um preset zera as duas) ---
+    int getSlot() const { return slot; }
+    preset::LoadResult selectSlot (int newSlot);
+
+private:
+    /** O preset de agora vira o "último carregado ou salvo"; `resetSlots`: as duas memórias do A/B passam a ser ele também. */
+    void adopt (const std::optional<Entry>&, bool resetSlots);
+
+    TimbrexProcessor& processor;
+    std::vector<Entry> entries;
+    std::optional<Entry> current;
+    juce::String baseline;
+    std::array<juce::String, 2> slots;
+    int slot = 0;
+};
+
+} // namespace ui

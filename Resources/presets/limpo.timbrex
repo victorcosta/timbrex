@@ -1,0 +1,15 @@
+{
+  "format": "timbrex",
+  "version": 1,
+  "name": "Limpo Brilhante",
+  "chain": [
+    { "id": "gate1", "type": "gate", "params": { "threshold": -72 } },
+    { "id": "compressor1", "type": "compressor", "params": { "threshold": -22, "ratio": 3, "attack": 18, "release": 160, "makeup": 3, "mix": 1 } },
+    { "id": "amp1", "type": "amp", "params": { "normalize": 1 } },
+    { "id": "cab1", "type": "cab" },
+    { "id": "eq1", "type": "eq", "params": { "lowcut": 80, "highcut": 14000, "b1freq": 100, "b1gain": -2, "b1q": 0.71, "b5freq": 6000, "b5gain": 3.5, "b5q": 0.71 } },
+    { "id": "chorus1", "type": "chorus", "params": { "mode": 0, "rate": 0.6, "depth": 2.5, "delay": 12, "mix": 0.25 } },
+    { "id": "delay1", "type": "delay", "bypass": true, "params": { "time": 380, "feedback": 0.3, "mix": 0.15 } },
+    { "id": "reverb1", "type": "reverb", "params": { "size": 0.4, "damping": 0.5, "mix": 0.15 } }
+  ]
+}

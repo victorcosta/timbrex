@@ -11,16 +11,28 @@ struct ChainModel
 {
     juce::StringArray order;
 
-    /** Põe a instância livre de menor número do tipo em `index` (-1 = no fim). Devolve o id, ou vazio sem vaga. */
-    juce::String add (const juce::String& typeId, int maxInstances, int index = -1)
+    /** Instância livre de menor número do tipo, ou vazio sem vaga. */
+    juce::String freeId (const juce::String& typeId, int maxInstances) const
     {
         for (int n = 1; n <= maxInstances; ++n)
             if (const auto id = typeId + juce::String (n); ! order.contains (id))
-            {
-                order.insert (index < 0 || index > order.size() ? order.size() : index, id);
                 return id;
-            }
         return {};
+    }
+
+    /** Põe `id` em `index` (-1 ou além do fim = no fim). */
+    void insert (const juce::String& id, int index)
+    {
+        order.insert (index < 0 || index > order.size() ? order.size() : index, id);
+    }
+
+    /** Põe a instância livre de menor número do tipo em `index` (-1 = no fim). Devolve o id, ou vazio sem vaga. */
+    juce::String add (const juce::String& typeId, int maxInstances, int index = -1)
+    {
+        const auto id = freeId (typeId, maxInstances);
+        if (id.isNotEmpty())
+            insert (id, index);
+        return id;
     }
 
     bool remove (const juce::String& id)

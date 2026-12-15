@@ -70,9 +70,15 @@ ChainView::ChainView (TimbrexProcessor& p) : processor (p)
     setTitle ("Cadeia de efeitos");
     viewport.setViewedComponent (&strip, false);
     viewport.setScrollBarsShown (false, true);
+    viewport.setWantsKeyboardFocus (false);   // a parada de Tab é cada cartão
     addAndMakeVisible (viewport);
     addAndMakeVisible (inMeter);
     addAndMakeVisible (outMeter);
+    // Tab: medidor de entrada, cartões e ＋, medidor de saída (a ordem padrão do JUCE olharia só a posição vertical)
+    inMeter.setExplicitFocusOrder (1);
+    viewport.setExplicitFocusOrder (2);
+    outMeter.setExplicitFocusOrder (3);
+    juce::Desktop::getInstance().addFocusChangeListener (this);
 
     add.onClick = [this] { showAddMenu(); };
     strip.addAndMakeVisible (add);
@@ -80,8 +86,22 @@ ChainView::ChainView (TimbrexProcessor& p) : processor (p)
 
 ChainView::~ChainView()
 {
+    juce::Desktop::getInstance().removeFocusChangeListener (this);
     entries.clear();
     viewport.setViewedComponent (nullptr, false);
+}
+
+void ChainView::globalFocusChanged (juce::Component* focused)
+{
+    if (focused == nullptr || ! strip.isParentOf (focused))
+        return;
+
+    const auto r = strip.getLocalArea (focused, focused->getLocalBounds()).expanded (Theme::Space::l, 0);
+    auto view = viewport.getViewArea();
+    if (r.getX() < view.getX())
+        viewport.setViewPosition (r.getX(), 0);
+    else if (r.getRight() > view.getRight())
+        viewport.setViewPosition (r.getRight() - view.getWidth(), 0);
 }
 
 const juce::StringArray& ChainView::refresh()
@@ -158,6 +178,8 @@ juce::String ChainView::keyValueFor (const juce::String& id) const
     if (style.fileFilter.isNotEmpty())
     {
         const auto file = processor.getBlockFile (id);
+        if (file == juce::File() && processor.getMissingFile (id) != juce::File())
+            return "Arquivo ausente";   // ADR-005 §9
         return file == juce::File() ? "Sem " + style.fileNoun : file.getFileNameWithoutExtension();
     }
 

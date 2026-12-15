@@ -2,7 +2,7 @@
 
 - Status: accepted (aprovado pelo usuário em 2026-12-15)
 - Data: 2026-12-15
-- Aprovação: usuário (pendente)
+- Aprovação: usuário, em 2026-12-15
 
 ## Contexto
 

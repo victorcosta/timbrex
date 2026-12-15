@@ -5,39 +5,89 @@
 
 namespace
 {
-    const juce::Identifier chainId { "chain" };   // ids da cadeia separados por vírgula (estado provisório até o TBX-206)
     const juce::StringArray defaultChain { "gate1", "amp1", "cab1", "delay1", "reverb1" };
-
-    juce::Identifier fileId (const juce::String& instanceId) { return "file_" + instanceId; }
 
     juce::String formatDb (float v, int) { return juce::String (v, 1) + " dB"; }
 
     juce::String instanceName (const BlockTypeInfo& t, int n) { return juce::String::fromUTF8 (t.displayName) + " " + juce::String (n); }
 
-    /** Estado do M0/M1 (cadeia fixa, ids antigos) para o modelo de blocos (ADR-004 §5). */
-    void convertLegacyState (juce::XmlElement& xml)
+    /** Ação desfazível feita de duas funções. `alreadyDone`: o efeito já aconteceu, só o refazer executa. */
+    class Action final : public juce::UndoableAction
     {
-        static const std::pair<const char*, const char*> renames[] = {
-            { "gateThreshold", "gate1.threshold" }, { "ampBypass", "amp1.bypass" }, { "normalizeLoudness", "amp1.normalize" },
-            { "cabBypass", "cab1.bypass" }, { "delayTime", "delay1.time" }, { "delayFeedback", "delay1.feedback" },
-            { "delayMix", "delay1.mix" }, { "reverbSize", "reverb1.size" }, { "reverbDamping", "reverb1.damping" },
-            { "reverbMix", "reverb1.mix" },
-        };
-        for (auto* param : xml.getChildWithTagNameIterator ("PARAM"))
-            for (const auto& [from, to] : renames)
-                if (param->getStringAttribute ("id") == from)
-                    param->setAttribute ("id", to);
+    public:
+        Action (std::function<bool()> doIt, std::function<bool()> undoIt, bool alreadyDone)
+            : doFn (std::move (doIt)), undoFn (std::move (undoIt)), skipFirst (alreadyDone) {}
 
-        for (const auto& [from, to] : { std::pair { "namPath", "amp1" }, std::pair { "irPath", "cab1" } })
-            if (xml.hasAttribute (from))
-            {
-                xml.setAttribute (fileId (to), xml.getStringAttribute (from));
-                xml.removeAttribute (from);
-            }
+        bool perform() override
+        {
+            if (std::exchange (skipFirst, false))
+                return true;
+            return doFn();
+        }
 
-        xml.setAttribute (chainId, defaultChain.joinIntoString (","));
+        bool undo() override { return undoFn(); }
+
+    private:
+        std::function<bool()> doFn, undoFn;
+        bool skipFirst;
+    };
+
+    bool validInstanceId (const BlockTypeInfo& type, const juce::String& id)
+    {
+        const juce::String prefix (type.id);
+        const auto rest = id.substring (prefix.length());
+        return id.startsWith (prefix) && rest.isNotEmpty() && rest.containsOnly ("0123456789")
+               && juce::String (rest.getIntValue()) == rest && rest.getIntValue() >= 1 && rest.getIntValue() <= type.maxInstances;
     }
 }
+
+/** Um gesto do usuário num parâmetro (arrastar o knob, clicar no interruptor) vira uma ação desfazível:
+    começa uma transação e, no fim, grava o valor de antes e o de depois. Automação do host não passa por
+    gesto, então não entra no histórico. */
+class TimbrexProcessor::GestureTracker final : public juce::AudioProcessorParameter::Listener
+{
+public:
+    explicit GestureTracker (TimbrexProcessor& o) : owner (o)
+    {
+        for (auto* p : owner.getParameters())
+            p->addListener (this);
+    }
+
+    ~GestureTracker() override
+    {
+        for (auto* p : owner.getParameters())
+            p->removeListener (this);
+    }
+
+    void parameterValueChanged (int, float) override {}
+
+    void parameterGestureChanged (int index, bool starting) override
+    {
+        if (! juce::MessageManager::existsAndIsCurrentThread())
+            return;
+
+        auto* p = owner.getParameters()[index];
+        if (starting)
+        {
+            owner.undoManager.beginNewTransaction();
+            startValues[index] = p->getValue();
+            return;
+        }
+
+        const auto it = startValues.find (index);
+        if (it == startValues.end())
+            return;
+        const float from = it->second, to = p->getValue();
+        startValues.erase (it);
+        if (! juce::approximatelyEqual (from, to))
+            owner.undoManager.perform (new Action ([p, to] { p->setValueNotifyingHost (to); return true; },
+                                                   [p, from] { p->setValueNotifyingHost (from); return true; }, true));
+    }
+
+private:
+    TimbrexProcessor& owner;
+    std::map<int, float> startValues;
+};
 
 TimbrexProcessor::TimbrexProcessor()
     : AudioProcessor (BusesProperties()
@@ -60,12 +110,14 @@ TimbrexProcessor::TimbrexProcessor()
         publishChain();
     }
 
+    gestureTracker = std::make_unique<GestureTracker> (*this);
     startTimerHz (10);
 }
 
 TimbrexProcessor::~TimbrexProcessor()
 {
     stopTimer();
+    gestureTracker.reset();
 }
 
 juce::AudioProcessorValueTreeState::ParameterLayout TimbrexProcessor::createLayout()
@@ -137,6 +189,7 @@ void TimbrexProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
 void TimbrexProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
 {
     juce::ScopedNoDenormals noDenormals;
+    blocksProcessed.fetch_add (1, std::memory_order_relaxed);
 
     const int numSamples = buffer.getNumSamples();
     juce::AudioProcessLoadMeasurer::ScopedTimer loadTimer (loadMeasurer, numSamples);
@@ -192,12 +245,22 @@ Block* TimbrexProcessor::findBlock (const juce::String& instanceId) const
 
 void TimbrexProcessor::publishChain()
 {
+    // Um bloco removido e readicionado antes de a remoção ser adotada ainda tem o arquivo velho; ele fica fora da cadeia
+    // até a limpeza acontecer (flushPendingClears republica), para o arquivo não sumir com o bloco tocando (estalo).
+    const auto active = runner.getActiveGeneration();
+    excludedFromChain.clear();
     auto chain = std::make_unique<Chain>();
     for (const auto& id : model.order)
+    {
+        if (std::any_of (pendingClears.begin(), pendingClears.end(), [&] (const PendingClear& c) { return c.id == id && c.generation > active; }))
+        {
+            excludedFromChain.add (id);
+            continue;
+        }
         if (auto* b = findBlock (id); b != nullptr && chain->size < kPoolSize)
             chain->blocks[(size_t) chain->size++] = b;
+    }
 
-    apvts.state.setProperty (chainId, model.order.joinIntoString (","), nullptr);
     runner.collectGarbage();
     runner.publish (std::move (chain));
 }
@@ -206,6 +269,12 @@ juce::StringArray TimbrexProcessor::getChain() const
 {
     const std::scoped_lock lock (chainMutex);
     return model.order;
+}
+
+bool TimbrexProcessor::performUndoable (std::function<bool()> doIt, std::function<bool()> undoIt, bool alreadyDone)
+{
+    undoManager.beginNewTransaction();
+    return undoManager.perform (new Action (std::move (doIt), std::move (undoIt), alreadyDone));
 }
 
 juce::String TimbrexProcessor::addBlock (const juce::String& typeId, int index)
@@ -217,48 +286,123 @@ juce::String TimbrexProcessor::addBlock (const juce::String& typeId, int index)
     juce::String id;
     {
         const std::scoped_lock lock (chainMutex);
-        id = model.add (typeId, type->maxInstances, index);
+        id = model.freeId (typeId, type->maxInstances);
     }
     if (id.isEmpty())
         return {};
 
-    flushPendingClears (id, false);   // a instância reaproveitada entra sem o arquivo da vez anterior
-
-    // A instância volta ao padrão (fora da trava: avisa o host). O reset() do bloco acontece ao entrar na cadeia.
+    // Os parâmetros da instância voltam ao padrão ao entrar; desfazer devolve os de antes (a instância pode ter sido de outro bloco).
+    std::vector<std::pair<juce::RangedAudioParameter*, float>> before;
     for (auto* p : getParameters())
         if (auto* ranged = dynamic_cast<juce::RangedAudioParameter*> (p); ranged != nullptr && ranged->paramID.startsWith (id + "."))
-            ranged->setValueNotifyingHost (ranged->getDefaultValue());
+            before.emplace_back (ranged, ranged->getValue());
 
-    const std::scoped_lock lock (chainMutex);
-    publishChain();
-    return id;
+    auto doIt = [this, id, index, before]
+    {
+        {
+            const std::scoped_lock lock (chainMutex);
+            if (model.order.contains (id))
+                return false;
+        }
+        // A instância reaproveitada entra sem o arquivo da vez anterior. Com o áudio rodando só limpa o que a cadeia
+        // ativa já largou; o resto fica fora da cadeia (publishChain) e sai pelo timer, depois da troca.
+        flushPendingClears (id, audioRunning.load());
+        for (const auto& [p, value] : before)   // fora da trava: avisa o host. O reset() do bloco acontece ao entrar na cadeia.
+            p->setValueNotifyingHost (p->getDefaultValue());
+
+        const std::scoped_lock lock (chainMutex);
+        model.insert (id, index);
+        publishChain();
+        return true;
+    };
+    auto undoIt = [this, id, before]
+    {
+        {
+            const std::scoped_lock lock (chainMutex);
+            if (! model.remove (id))
+                return false;
+            publishChain();
+            clearBlockFileAfterSwap (id);
+        }
+        for (const auto& [p, value] : before)
+            p->setValueNotifyingHost (value);
+        return true;
+    };
+    return performUndoable (doIt, undoIt) ? id : juce::String();
 }
 
 bool TimbrexProcessor::removeBlock (const juce::String& instanceId)
 {
+    int index = -1;
+    BlockFile saved;
+    {
+        const std::scoped_lock lock (chainMutex);
+        index = model.order.indexOf (instanceId);
+        if (index < 0)
+            return false;
+        saved = getBlockFileState (instanceId);
+    }
+
+    auto doIt = [this, instanceId]
     {
         const std::scoped_lock lock (chainMutex);
         if (! model.remove (instanceId))
             return false;
         publishChain();
         clearBlockFileAfterSwap (instanceId);
-    }
-    return true;
+        return true;
+    };
+    auto undoIt = [this, instanceId, index, saved]
+    {
+        {
+            const std::scoped_lock lock (chainMutex);
+            if (model.order.contains (instanceId))   // o estado do host mudou a cadeia por baixo do histórico
+                return false;
+        }
+        if (! saved.isEmpty())
+            restoreBlockFile (instanceId, saved);   // antes de entrar na cadeia: o arquivo volta sem o amp passar seco
+        else
+            flushPendingClears (instanceId, audioRunning.load());   // a limpeza da remoção não pode ficar pendente com o bloco de volta
+
+        const std::scoped_lock lock (chainMutex);
+        model.insert (instanceId, index);
+        publishChain();
+        return true;
+    };
+    return performUndoable (doIt, undoIt);
 }
 
 bool TimbrexProcessor::moveBlock (const juce::String& instanceId, int newIndex)
 {
-    const std::scoped_lock lock (chainMutex);
-    if (! model.move (instanceId, newIndex))
-        return false;
-    publishChain();
-    return true;
+    int from = -1;
+    {
+        const std::scoped_lock lock (chainMutex);
+        from = model.order.indexOf (instanceId);
+        if (from < 0 || newIndex < 0 || newIndex >= model.order.size())
+            return false;
+    }
+    if (from == newIndex)
+        return true;
+
+    auto moveTo = [this, instanceId] (int to)
+    {
+        const std::scoped_lock lock (chainMutex);
+        if (! model.move (instanceId, to))
+            return false;
+        publishChain();
+        return true;
+    };
+    return performUndoable ([moveTo, newIndex] { return moveTo (newIndex); }, [moveTo, from] { return moveTo (from); });
 }
 
 void TimbrexProcessor::setBlockEnabled (const juce::String& instanceId, bool enabled)
 {
-    if (auto* p = apvts.getParameter (instanceId + ".bypass"))
+    if (auto* p = apvts.getParameter (instanceId + ".bypass"))   // como um gesto do usuário: uma ação desfazível
+    {
+        p->beginChangeGesture();
         p->setValueNotifyingHost (enabled ? 0.0f : 1.0f);
+        p->endChangeGesture();
+    }
 }
 
 int TimbrexProcessor::chainLatency() const
@@ -275,20 +419,65 @@ int TimbrexProcessor::chainLatency() const
 // ---------------------------------------------------------------------------
 // Arquivos
 // ---------------------------------------------------------------------------
-juce::String TimbrexProcessor::loadBlockFile (const juce::String& instanceId, const juce::File& file)
+TimbrexProcessor::BlockFile TimbrexProcessor::getBlockFileState (const juce::String& instanceId) const
+{
+    const std::scoped_lock lock (chainMutex);
+    const auto it = blockFiles.find (instanceId);
+    return it == blockFiles.end() ? BlockFile() : it->second;
+}
+
+juce::String TimbrexProcessor::applyBlockFile (const juce::String& instanceId, const BlockFile& s)
 {
     auto* b = findBlock (instanceId);
     if (b == nullptr || ! b->acceptsFile())
         return "Este bloco não usa arquivo."_u;
 
-    flushPendingClears (instanceId, false);   // senão o timer apagaria o arquivo recém-carregado
-    const auto error = b->loadFile (file);
-    if (error.isEmpty())
+    const bool hadPendingClear = dropPendingClears (instanceId);   // senão o timer apagaria o arquivo recém-carregado
+    if (s.file != juce::File())
     {
-        const std::scoped_lock lock (chainMutex);
-        apvts.state.setProperty (fileId (instanceId), file.getFullPathName(), nullptr);
+        if (const auto error = b->loadFile (s.file); error.isNotEmpty())
+        {
+            if (hadPendingClear)
+                clearBlockFileAfterSwap (instanceId);   // o estado já não tem o arquivo velho: a limpeza volta a ficar pendente
+            return error;
+        }
     }
-    return error;
+    else
+    {
+        b->clearFile();
+    }
+
+    const std::scoped_lock lock (chainMutex);
+    if (s.isEmpty())
+        blockFiles.erase (instanceId);
+    else
+        blockFiles[instanceId] = s;
+    return {};
+}
+
+void TimbrexProcessor::restoreBlockFile (const juce::String& instanceId, const BlockFile& s)
+{
+    if (applyBlockFile (instanceId, s).isNotEmpty())   // o arquivo sumiu ou não carrega mais: fica marcado como ausente
+        applyBlockFile (instanceId, { {}, presetManager.makeRef (s.file) });
+}
+
+juce::String TimbrexProcessor::loadBlockFile (const juce::String& instanceId, const juce::File& file)
+{
+    const auto before = getBlockFileState (instanceId);
+    const BlockFile after { file, {} };
+    if (const auto error = applyBlockFile (instanceId, after); error.isNotEmpty())
+        return error;
+
+    performUndoable ([this, instanceId, after] { restoreBlockFile (instanceId, after); return true; },
+                     [this, instanceId, before] { restoreBlockFile (instanceId, before); return true; }, true);
+    return {};
+}
+
+juce::String TimbrexProcessor::locateMissingFile (const juce::String& instanceId, const juce::File& file)
+{
+    if (getBlockFileState (instanceId).missing.isEmpty())
+        return "O arquivo deste bloco não está ausente."_u;
+    return loadBlockFile (instanceId, file);
 }
 
 void TimbrexProcessor::clearBlockFile (const juce::String& instanceId)
@@ -297,9 +486,11 @@ void TimbrexProcessor::clearBlockFile (const juce::String& instanceId)
     if (b == nullptr || ! b->acceptsFile())
         return;
 
-    b->clearFile();
-    const std::scoped_lock lock (chainMutex);
-    apvts.state.removeProperty (fileId (instanceId), nullptr);
+    const auto before = getBlockFileState (instanceId);
+    applyBlockFile (instanceId, {});
+    if (! before.isEmpty())
+        performUndoable ([this, instanceId] { applyBlockFile (instanceId, {}); return true; },
+                         [this, instanceId, before] { restoreBlockFile (instanceId, before); return true; }, true);
 }
 
 void TimbrexProcessor::clearBlockFileAfterSwap (const juce::String& instanceId)
@@ -309,7 +500,7 @@ void TimbrexProcessor::clearBlockFileAfterSwap (const juce::String& instanceId)
     const std::scoped_lock lock (chainMutex);
     if (auto* b = findBlock (instanceId); b != nullptr && b->acceptsFile())
     {
-        apvts.state.removeProperty (fileId (instanceId), nullptr);
+        blockFiles.erase (instanceId);
         pendingClears.push_back ({ instanceId, runner.getLastPublishedGeneration() });
     }
 }
@@ -331,17 +522,38 @@ void TimbrexProcessor::flushPendingClears (const juce::String& onlyId, bool only
     for (const auto& id : ready)   // fora da trava: NamAmp::clearModel pega o configLock
         if (auto* b = findBlock (id))
             b->clearFile();
+
+    const std::scoped_lock lock (chainMutex);   // o bloco que a cadeia deixou de fora (readicionado) volta agora, sem arquivo
+    if (std::any_of (ready.begin(), ready.end(), [&] (const juce::String& id) { return excludedFromChain.contains (id); }))
+        publishChain();
+}
+
+bool TimbrexProcessor::dropPendingClears (const juce::String& instanceId)
+{
+    const std::scoped_lock lock (chainMutex);
+    const bool any = std::erase_if (pendingClears, [&] (const PendingClear& c) { return c.id == instanceId; }) > 0;
+    if (excludedFromChain.contains (instanceId))
+        publishChain();
+    return any;
 }
 
 juce::File TimbrexProcessor::getBlockFile (const juce::String& instanceId) const
 {
-    const std::scoped_lock lock (chainMutex);
-    const auto path = apvts.state.getProperty (fileId (instanceId)).toString();
-    return path.isEmpty() ? juce::File() : juce::File (path);
+    return getBlockFileState (instanceId).file;
+}
+
+juce::File TimbrexProcessor::getMissingFile (const juce::String& instanceId) const
+{
+    const auto state = getBlockFileState (instanceId);
+    return state.missing.isEmpty() ? juce::File() : presetManager.referencedFile (state.missing);
 }
 
 void TimbrexProcessor::timerCallback()
 {
+    const auto processed = blocksProcessed.load (std::memory_order_relaxed);
+    audioRunning.store (processed != lastBlocksProcessed);
+    lastBlocksProcessed = processed;
+
     flushPendingClears ({}, true);
     for (auto& b : pool)
         b->releaseRetired();
@@ -369,81 +581,278 @@ void TimbrexProcessor::timerCallback()
 }
 
 // ---------------------------------------------------------------------------
-// Presets / estado (provisório até o TBX-206: XML do APVTS + "chain" + "file_<id>")
+// Presets e estado do host (TBX-206, ADR-005): o mesmo JSON nos dois
 // ---------------------------------------------------------------------------
-void TimbrexProcessor::getStateInformation (juce::MemoryBlock& destData)
+juce::String TimbrexProcessor::getPresetName() const
 {
     const std::scoped_lock lock (chainMutex);
-    if (auto xml = apvts.copyState().createXml())
-        copyXmlToBinary (*xml, destData);
+    return presetName;
 }
 
-void TimbrexProcessor::setStateInformation (const void* data, int sizeInBytes)
+void TimbrexProcessor::setPresetName (const juce::String& name)
 {
-    auto xml = getXmlFromBinary (data, sizeInBytes);
-    if (xml == nullptr || ! xml->hasTagName (apvts.state.getType()))
-        return;
+    const std::scoped_lock lock (chainMutex);
+    presetName = name;
+}
 
-    if (! xml->hasAttribute (chainId.toString()))
-        convertLegacyState (*xml);
+preset::Preset TimbrexProcessor::capturePreset() const
+{
+    // A fonte é o ChainModel (o que o usuário montou), não a cadeia que está tocando.
+    preset::Preset p;
+    const auto library = presetManager.getLibraryFolder();   // lê a preferência antes da trava
+    const std::scoped_lock lock (chainMutex);
+    p.name = presetName;
+    p.inputGain = preset::shortestFloat (pInputGain->load());
+    p.outputGain = preset::shortestFloat (pOutputGain->load());
 
-    // O que o estado não traz volta ao padrão (ex.: bypass e instâncias que o estado antigo não conhecia).
-    // Os que ele traz não passam pelo padrão: o áudio não vê o valor intermediário.
-    juce::StringArray inState;
-    for (auto* param : xml->getChildWithTagNameIterator ("PARAM"))
-        inState.add (param->getStringAttribute ("id"));
+    for (const auto& id : model.order)
+    {
+        preset::Block b;
+        b.id = id;
+        b.type = preset::typeOf (id);
+        const auto prefix = id + ".";
+        for (auto* param : getParameters())   // ordem de declaração do tipo: o arquivo sai sempre igual
+            if (auto* ranged = dynamic_cast<juce::RangedAudioParameter*> (param); ranged != nullptr && ranged->paramID.startsWith (prefix))
+            {
+                const auto name = ranged->paramID.substring (prefix.length());
+                const double value = preset::shortestFloat (apvts.getRawParameterValue (ranged->paramID)->load());
+                if (name == "bypass")
+                    b.bypass = value > 0.5;
+                else
+                    b.params.emplace_back (name, value);
+            }
+
+        if (const auto it = blockFiles.find (id); it != blockFiles.end())
+            b.file = it->second.file != juce::File() ? presetManager.makeRef (it->second.file, library) : it->second.missing;   // ausente: a referência original
+        p.chain.push_back (std::move (b));
+    }
+    return p;
+}
+
+bool TimbrexProcessor::isPresetFromNewerVersion() const
+{
+    const std::scoped_lock lock (chainMutex);
+    return newerVersion;
+}
+
+juce::String TimbrexProcessor::getPresetJson() const
+{
+    return preset::toJson (capturePreset());
+}
+
+preset::LoadResult TimbrexProcessor::loadPresetJson (const juce::String& json, const juce::File& presetFolder)
+{
+    preset::Preset parsed;
+    preset::LoadResult result;
+    juce::StringArray warnings;
+    if (json.getNumBytesAsUTF8() > (size_t) preset::maxTextBytes)
+    {
+        result.error = "O arquivo é grande demais para ser um preset do Timbrex."_u;
+        return result;
+    }
+    if (const auto r = preset::fromJson (json, parsed, warnings); r.failed())
+    {
+        result.error = r.getErrorMessage();
+        return result;
+    }
+
+    result = applyPreset (parsed, presetFolder);
+    warnings.addArray (result.warnings);
+    result.warnings = warnings;
+    return result;
+}
+
+preset::LoadResult TimbrexProcessor::loadPreset (const juce::File& file)
+{
+    if (! file.existsAsFile())
+    {
+        preset::LoadResult result;
+        result.error = "O arquivo não existe: "_u + file.getFullPathName();
+        return result;
+    }
+
+    if (file.getSize() > preset::maxTextBytes)
+    {
+        preset::LoadResult result;
+        result.error = "O arquivo é grande demais para ser um preset do Timbrex."_u;
+        return result;
+    }
+    auto result = loadPresetJson (file.loadFileAsString(), file.getParentDirectory());
+    if (result.ok && getPresetName().isEmpty())
+        setPresetName (file.getFileNameWithoutExtension());
+    return result;
+}
+
+juce::String TimbrexProcessor::savePreset (const juce::File& file)
+{
+    setPresetName (file.getFileNameWithoutExtension());
+    if (! file.getParentDirectory().createDirectory() || ! file.replaceWithText (getPresetJson(), false, false, "\n"))
+        return "Não foi possível gravar "_u + file.getFullPathName();
+    const std::scoped_lock lock (chainMutex);
+    newerVersion = false;   // o arquivo gravado é da versão atual
+    return {};
+}
+
+preset::LoadResult TimbrexProcessor::applyPreset (const preset::Preset& src, const juce::File& presetFolder)
+{
+    preset::LoadResult result;
+    result.ok = true;
+    result.newerVersion = src.version > preset::currentVersion;
+
+    // 1. Blocos válidos e seus ids (ADR-005 §Leitura 4 e 5).
+    struct Slot { const preset::Block* src; const BlockTypeInfo* type; juce::String id; };
+    std::vector<Slot> slots;
+    for (const auto& b : src.chain)
+    {
+        if (const auto* type = findBlockType (b.type))
+            slots.push_back ({ &b, type, {} });
+        else
+            result.warnings.add ("Tipo de bloco desconhecido ignorado: "_u + b.type);
+    }
+
+    juce::StringArray used;
+    for (auto& slot : slots)
+        if (validInstanceId (*slot.type, slot.src->id) && ! used.contains (slot.src->id))
+        {
+            slot.id = slot.src->id;
+            used.add (slot.id);
+        }
+    for (auto& slot : slots)
+    {
+        if (slot.id.isNotEmpty())
+            continue;
+        for (int n = 1; n <= slot.type->maxInstances && slot.id.isEmpty(); ++n)
+            if (const auto candidate = juce::String (slot.type->id) + juce::String (n); ! used.contains (candidate))
+                slot.id = candidate;
+        if (slot.id.isEmpty())
+            result.warnings.add ("Bloco "_u + slot.src->type + " ignorado: não há instância livre."_u);
+        else
+            used.add (slot.id);
+    }
+    std::erase_if (slots, [] (const Slot& slot) { return slot.id.isEmpty(); });
+
+    // 2. Valor final de todos os parâmetros: o do preset (limitado à faixa) ou o padrão, para a automação não herdar o preset anterior.
+    // O afinador (tunerMute) não faz parte do preset.
+    std::map<juce::String, float> target;   // id do parâmetro -> valor normalizado
     for (auto* p : getParameters())
-        if (auto* ranged = dynamic_cast<juce::RangedAudioParameter*> (p); ranged != nullptr && ! inState.contains (ranged->paramID))
-            ranged->setValueNotifyingHost (ranged->getDefaultValue());
+        if (auto* ranged = dynamic_cast<juce::RangedAudioParameter*> (p); ranged != nullptr && ranged->paramID != ParamIDs::tunerMute)
+            target[ranged->paramID] = ranged->getDefaultValue();
 
-    const auto state = juce::ValueTree::fromXml (*xml);
+    auto setReal = [&] (const juce::String& paramId, double value)
+    {
+        if (auto* ranged = apvts.getParameter (paramId); ranged != nullptr && target.count (paramId) > 0)
+            target[paramId] = ranged->convertTo0to1 ((float) value);   // limita e arredonda à faixa
+    };
+    if (src.inputGain)  setReal (ParamIDs::inputGain, *src.inputGain);
+    if (src.outputGain) setReal (ParamIDs::outputGain, *src.outputGain);
+    for (const auto& slot : slots)
+    {
+        setReal (slot.id + ".bypass", slot.src->bypass ? 1.0 : 0.0);
+        for (const auto& [name, value] : slot.src->params)
+            if (name != "bypass")   // parâmetro desconhecido: setReal ignora
+                setReal (slot.id + "." + name, value);
+    }
+
+    for (const auto& [paramId, normalised] : target)   // fora da trava: avisa o host
+        if (auto* ranged = apvts.getParameter (paramId); ranged != nullptr && ranged->getValue() != normalised)
+            ranged->setValueNotifyingHost (normalised);
+
+    // 3. Cadeia (mesma estrutura: sem o vazio de 20 ms da troca).
+    juce::StringArray order;
+    for (const auto& slot : slots)
+        order.add (slot.id);
     {
         const std::scoped_lock lock (chainMutex);
-        apvts.replaceState (state);
-
-        juce::StringArray order;
-        for (const auto& id : juce::StringArray::fromTokens (state.getProperty (chainId).toString(), ",", {}))
-            if (findBlock (id) != nullptr && ! order.contains (id) && order.size() < kPoolSize)
-                order.add (id);
-        if (order != model.order)   // mesma estrutura: sem o vazio de 20 ms da troca
+        presetName = src.name;
+        newerVersion = src.version > preset::currentVersion;
+        if (order != model.order)
         {
             model.order = order;
             publishChain();
         }
     }
 
-    applyFilesFromState (*xml);
-}
-
-void TimbrexProcessor::applyFilesFromState (const juce::XmlElement& xml)
-{
-    // Do XML (cópia local): o ValueTree do estado é o da interface, e depois do replaceState ele é o mesmo objeto.
-    juce::StringPairArray files;   // id -> caminho ("" = sem arquivo)
+    // 4. Arquivos (thread da interface) e histórico de desfazer.
+    std::vector<std::pair<juce::String, preset::FileRef>> wanted;   // id -> referência; vazia = sem arquivo
     for (const auto& b : pool)
         if (b->acceptsFile())
-            files.set (b->id, xml.getStringAttribute (fileId (b->id).toString()));
-
-    auto apply = [files] (TimbrexProcessor& self)
-    {
-        for (const auto& id : files.getAllKeys())
         {
-            const auto path = files[id];
-            if (path.isEmpty())
-                self.clearBlockFileAfterSwap (id);   // o estado novo pode ter tirado o bloco da cadeia
-            else
-                self.loadBlockFile (id, juce::File (path));
+            preset::FileRef ref;
+            for (const auto& slot : slots)
+                if (slot.id == b->id)
+                    ref = slot.src->file;
+            wanted.emplace_back (b->id, ref);
         }
-    };
 
-    // Carregar arquivo é coisa da thread da interface; o host pode chamar daqui de outra.
     if (juce::MessageManager::existsAndIsCurrentThread())
-        apply (*this);
+    {
+        result.warnings.addArray (applyPresetFiles (wanted, presetFolder));
+        undoManager.clearUndoHistory();
+    }
     else
-        juce::MessageManager::callAsync ([safeThis = juce::WeakReference<TimbrexProcessor> (this), apply]
+    {
+        juce::MessageManager::callAsync ([safeThis = juce::WeakReference<TimbrexProcessor> (this), wanted, presetFolder]
         {
             if (auto* self = safeThis.get())
-                apply (*self);
+            {
+                self->applyPresetFiles (wanted, presetFolder);
+                self->undoManager.clearUndoHistory();
+            }
         });
+    }
+    return result;
+}
+
+juce::StringArray TimbrexProcessor::applyPresetFiles (const std::vector<std::pair<juce::String, preset::FileRef>>& wanted, const juce::File& presetFolder)
+{
+    juce::StringArray warnings;
+    for (const auto& [id, ref] : wanted)
+    {
+        if (ref.isEmpty())
+        {
+            clearBlockFileAfterSwap (id);   // o preset novo pode ter tirado o bloco da cadeia
+            continue;
+        }
+
+        const auto found = presetManager.resolve (ref, presetFolder);
+        juce::String problem;
+        if (found == juce::File())
+            problem = "arquivo não encontrado"_u;
+        else if (getBlockFile (id) != found)   // o mesmo arquivo já carregado fica como está (sem recarregar a captura)
+            problem = applyBlockFile (id, { found, {} });
+
+        if (problem.isNotEmpty())
+        {
+            clearBlockFileAfterSwap (id);
+            const std::scoped_lock lock (chainMutex);
+            blockFiles[id] = { {}, ref };   // a referência original é salva de novo até o usuário localizar
+            warnings.add ("Bloco "_u + id + ": "_u + problem + " ("_u + presetManager.referencedFile (ref).getFileName() + ")."_u);
+        }
+    }
+    return warnings;
+}
+
+void TimbrexProcessor::getStateInformation (juce::MemoryBlock& destData)
+{
+    const auto json = getPresetJson();
+    destData.replaceAll (json.toRawUTF8(), json.getNumBytesAsUTF8());
+}
+
+void TimbrexProcessor::setStateInformation (const void* data, int sizeInBytes)
+{
+    if (sizeInBytes > preset::maxTextBytes)   // não é estado nosso
+        return;
+
+    // Cabeçalho do copyXmlToBinary = estado antigo em XML ("versão 0" do M0/M1 ou o provisório do M2); senão é JSON.
+    if (auto xml = getXmlFromBinary (data, sizeInBytes))
+    {
+        preset::Preset legacy;
+        if (xml->hasTagName (apvts.state.getType()) && preset::fromLegacyXml (*xml, legacy))
+            applyPreset (legacy, {});
+        return;
+    }
+
+    loadPresetJson (juce::String::fromUTF8 (static_cast<const char*> (data), sizeInBytes));   // inválido: nada muda
 }
 
 juce::AudioProcessorEditor* TimbrexProcessor::createEditor()

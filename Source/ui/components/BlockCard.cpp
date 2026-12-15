@@ -12,6 +12,7 @@ BlockCard::BlockCard (const juce::String& name, Category c)
     setWantsKeyboardFocus (true);
     setTitle (name);
     footswitch.setCategory (c);
+    footswitch.setWantsKeyboardFocus (false);   // uma parada de Tab por cartão: Enter seleciona, Espaço liga/desliga
     footswitch.setToggleState (true, juce::dontSendNotification);
     footswitch.onClick = [this] { updateAlpha(); refreshAccessibility(); repaint(); };
     addAndMakeVisible (footswitch);

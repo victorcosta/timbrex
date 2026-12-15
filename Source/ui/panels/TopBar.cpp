@@ -7,11 +7,62 @@ namespace ui
 
 namespace
 {
-    constexpr int iconSize = 14, iconGap = 6;
+    constexpr int iconSize = 14, iconGap = 6, dotSize = 7, dotGap = 8;
 
     /** O "x" da marca: 50% maior que o resto do wordmark (pedido do usuário, DESIGN.md §9). */
     juce::Font wordmarkX (const juce::Font& f) { return f.withHeight (f.getHeight() * 1.5f); }
-    const juce::String comingSoon = "Chega com os presets (em breve)";
+}
+
+TopBar::PresetButton::PresetButton() : juce::Button ("Preset")
+{
+    setWantsKeyboardFocus (true);
+    setTooltip ("Abrir o navegador de presets");
+    set ("Sem título"_u, false);
+}
+
+void TopBar::PresetButton::set (const juce::String& name, bool isModified)
+{
+    if (name == getButtonText() && isModified == modified)
+        return;
+    modified = isModified;
+    setButtonText (name);
+    setTitle ("Preset " + name + (modified ? ", modificado" : ""));
+    repaint();
+}
+
+void TopBar::PresetButton::focusGained (FocusChangeType cause) { focusVisible = cause != focusChangedByMouseClick; repaint(); }
+void TopBar::PresetButton::focusLost (FocusChangeType)         { focusVisible = false; repaint(); }
+
+void TopBar::PresetButton::paintButton (juce::Graphics& g, bool over, bool down)
+{
+    using namespace Theme::Colours;
+
+    const auto r = getLocalBounds().toFloat();
+    if (over || down)
+    {
+        g.setColour (down ? bgSunken : bgHover);
+        g.fillRoundedRectangle (r, Radius::control);
+    }
+
+    const auto f = font (Type::title);
+    const int extra = modified ? dotSize + dotGap : 0;
+    const int textW = juce::jmin (juce::GlyphArrangement::getStringWidthInt (f, getButtonText()), getWidth() - 2 * Space::s - extra);
+    auto row = juce::Rectangle<int> (textW + extra, getHeight()).withCentre (getLocalBounds().getCentre());
+
+    g.setFont (f);
+    g.setColour (textPrimary);
+    g.drawFittedText (getButtonText(), row.removeFromLeft (textW), juce::Justification::centredLeft, 1);
+    if (modified)
+    {
+        const auto dot = juce::Rectangle<float> ((float) dotSize, (float) dotSize).withCentre ({ (float) row.getRight() - dotSize * 0.5f, r.getCentreY() });
+        g.setColour (accent.withAlpha (0.28f));
+        g.fillEllipse (dot.expanded (3.0f));   // brilho: box-shadow 0 0 8px do mockup
+        g.setColour (accent);
+        g.fillEllipse (dot);
+    }
+
+    if (focusVisible)
+        drawFocusRing (g, r, Radius::control);
 }
 
 TopBar::IconTextButton::IconTextButton (const juce::String& text, Icons::Id i) : juce::TextButton (text), icon (i)
@@ -60,21 +111,29 @@ TopBar::TopBar()
         b->setColour (juce::TextButton::textColourOffId, Colours::textMuted);
         b->setRadioGroupId (1);
         b->setClickingTogglesState (true);
-        b->setTooltip ("Comparar A/B. " + comingSoon);
+        b->setTooltip ("Comparar A/B: duas versões do preset atual");
+        b->onClick = [this, b] { if (onSlot) onSlot (b == &abB ? 1 : 0); };
     }
     abA.setToggleState (true, juce::dontSendNotification);
     abA.setConnectedEdges (juce::Button::ConnectedOnRight);
     abB.setConnectedEdges (juce::Button::ConnectedOnLeft);
 
-    // Ainda sem presets, desfazer nem janela de configurações: desabilitados, com a dica de quando chegam.
-    for (auto* c : std::initializer_list<juce::Component*> { &prevPreset, &nextPreset, &save, &abA, &abB, &undo, &redo, &settings })
-        c->setEnabled (false);
-    for (auto* b : { &prevPreset, &nextPreset, &undo, &redo })
-        b->setTooltip (b->getTitle() + ". " + comingSoon);
-    save.setTooltip ("Salvar (Cmd/Ctrl+S). " + comingSoon);
-    settings.setTooltip ("Configurações de áudio. No app, use o botão Options da janela."_u);
+    prevPreset.setTooltip ("Preset anterior (←)"_u);
+    nextPreset.setTooltip ("Próximo preset (→)"_u);
+    prevPreset.onClick = [this] { if (onStepPreset) onStepPreset (-1); };
+    nextPreset.onClick = [this] { if (onStepPreset) onStepPreset (+1); };
+    preset.onClick = [this] { if (onBrowsePresets) onBrowsePresets(); };
+    save.setTooltip ("Salvar (Cmd/Ctrl+S)");
+    save.onClick = [this] { if (onSave) onSave(); };
+    undo.setTooltip ("Desfazer (Cmd/Ctrl+Z)");
+    redo.setTooltip ("Refazer (Shift+Cmd/Ctrl+Z)");
+    undo.onClick = [this] { if (onUndo) onUndo(); };
+    redo.onClick = [this] { if (onRedo) onRedo(); };
+    setUndoState (false, false);
+    settings.setTooltip ("Configurações: escala da interface, primeira abertura. Áudio: no app, use Options na janela."_u);
+    settings.onClick = [this] { if (onSettings) onSettings(); };
 
-    for (auto* c : std::initializer_list<juce::Component*> { &prevPreset, &nextPreset, &save, &abA, &abB, &undo, &redo, &tuner, &settings })
+    for (auto* c : std::initializer_list<juce::Component*> { &preset, &prevPreset, &nextPreset, &save, &abA, &abB, &undo, &redo, &tuner, &settings })
         addAndMakeVisible (c);
 }
 
@@ -98,7 +157,7 @@ void TopBar::resized()
         auto box = presetBox.reduced (Space::xs, 2);
         prevPreset.setBounds (box.removeFromLeft (Size::iconButton));
         nextPreset.setBounds (box.removeFromRight (Size::iconButton));
-        presetNameArea = box;
+        preset.setBounds (box);
     }
     r.removeFromLeft (Space::l);
 
@@ -117,6 +176,16 @@ void TopBar::resized()
     r.removeFromLeft (Space::xs);
     redo.setBounds (centred (r.removeFromLeft (Size::iconButton), Size::iconButton));
 }
+
+void TopBar::setPreset (const juce::String& name, bool modified) { preset.set (name, modified); }
+
+void TopBar::setUndoState (bool canUndo, bool canRedo)
+{
+    undo.setEnabled (canUndo);
+    redo.setEnabled (canRedo);
+}
+
+void TopBar::setSlot (int slot) { (slot == 1 ? abB : abA).setToggleState (true, juce::dontSendNotification); }
 
 void TopBar::paint (juce::Graphics& g)
 {
@@ -145,10 +214,6 @@ void TopBar::paint (juce::Graphics& g)
     g.fillRoundedRectangle (presetBox.toFloat(), Radius::control);
     g.setColour (line);
     g.drawRoundedRectangle (presetBox.toFloat().reduced (0.5f), Radius::control, 1.0f);
-    g.setFont (font (Type::title));
-    g.setColour (textPrimary);
-    g.drawFittedText (presetName, presetNameArea.reduced (Space::s, 0), juce::Justification::centred, 1);
-
     g.setColour (line);
     g.fillRect (separator);
 }

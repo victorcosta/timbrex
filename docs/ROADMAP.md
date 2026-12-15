@@ -2,7 +2,7 @@
 
 Plano mestre do projeto. Os agentes pegam daqui a próxima tarefa aberta, na ordem, e ao concluir marcam `[x]` e preenchem as **Evidências**.
 
-**Próxima tarefa: TBX-206.** (TBX-101 aguarda só o teste de som e o VST3 num host, feitos pelo usuário.)
+**Próxima tarefa: TBX-306** (biblioteca de capturas e IRs), depois TBX-311 (revisão de design), que fecha o M3. O TBX-101 aguarda o teste de som e o VST3 num host, feitos pelo usuário.
 
 Legenda de modelos: **Opus** (arquitetura, decisões difíceis) · **Sonnet** (DSP, UI, planejamento, revisão) · **Haiku** (código de tarefa bem definida, testes, CI). Modelo é preferência: se o Haiku travar duas vezes, suba para o Sonnet.
 
@@ -152,16 +152,36 @@ Ordem dos marcos: M1 → M2 → M3 → M4 → M5 → M6. O M3 pode começar assi
 ### TBX-206: Presets `.timbrex`
 - **Modelo:** Sonnet · **Papel:** software-architect (formato) + developer
 - **Aceite:**
-  - [ ] salvar e carregar preserva cadeia, parâmetros e arquivos
-  - [ ] arquivo ausente não quebra o preset (bloco marcado, opção de localizar)
-  - [ ] formato documentado em `docs/ARCHITECTURE.md` §6 com versão
-- **Evidências:**
+  - [x] salvar e carregar preserva cadeia, parâmetros e arquivos
+  - [x] arquivo ausente não quebra o preset (bloco marcado, opção de localizar)
+  - [x] formato documentado em `docs/ARCHITECTURE.md` §6 com versão
+- **Evidências:** (2026-12-15)
+  - Código: `Source/presets/PresetFormat.*` (JSON do ADR-005: `toJson`, `fromJson`, `fromLegacyXml` para a versão 0 e o XML provisório do M2), `Source/presets/PresetManager.*` (pasta de biblioteca na preferência `libraryFolder` de `ui::Preferences` (`Timbrex.ui.settings`), padrão `~/Documents/Timbrex/Biblioteca`; caminho relativo com absoluto de reserva; busca biblioteca, absoluto, pasta do preset), `TimbrexProcessor` (`capturePreset`, `applyPreset`, `loadPreset/savePreset/getPresetJson/loadPresetJson`, `getMissingFile/locateMissingFile`, `get/setLibraryFolder`). `getStateInformation/setStateInformation` usam o mesmo JSON (com `global` e `name`); o estado antigo em XML (cabeçalho do `copyXmlToBinary`) é convertido.
+  - `TimbrexTests` (`testPresetRoundTrip`, `testPresetFiles`, `testPresetMigration`, `testRaceFixes`): ida e volta de cadeia (8 blocos, 2 delays), todos os parâmetros com valor exato, bypass, arquivos (amp e gabinete) e `global`; saída de dois processors **idêntica bit a bit** (L e R) depois de salvar e carregar; estado do host com o mesmo JSON; busca de arquivo na ordem biblioteca, absoluto, pasta do preset; arquivo ausente e captura inválida marcam o bloco sem derrubar o preset, a referência original é salva de novo, `locateMissingFile` resolve (e desfazer volta ao "não encontrado"); migração da versão 0 e do XML provisório (ordem da cadeia, parâmetros, bypass, arquivos, global, o resto no padrão); tipo e parâmetro desconhecidos ignorados, valor fora da faixa limitado, id repetido usa a instância livre, versão mais nova avisa; JSON inválido, `format` errado, sem `version` ou sem `chain`, estado vazio e arquivo inexistente não mudam nada e devolvem o erro.
+  - `sh dev.sh test` (build/): 4/4 testes passaram (TimbrexTests 'Todos os testes passaram.', TimbrexUiGallery, EffectsTestsA e B).
+  - Achados da revisão (junto): remover e readicionar o mesmo id antes da troca ser adotada não estala (o bloco readicionado fica fora da cadeia publicada até a limpeza do arquivo velho, o timer limpa e republica; maior salto 0,0072 contra 0,4455 antes, regime 0,0013); estado que aponta arquivo ausente num bloco que já tinha arquivo limpa a captura antiga e marca o bloco (som idêntico ao de um bloco que nunca teve captura); `Drive::latency` virou `std::atomic<int>`.
+  - Segunda revisão (code-reviewer, TBX-206/207), corrigida e coberta por `testReviewFixes` em `TimbrexTests` (2026-12-15):
+    - **Bloqueante:** JSON aninhado demais derrubava o host por estouro de pilha (o parser do JUCE é recursivo). Agora `fromJson` recusa texto acima de 4 MB e profundidade acima de 16 antes do parse, e `loadPreset` confere o tamanho do arquivo antes de ler. Testes: 100 mil níveis em `chain` e em `params` (arquivo e estado do host) e arquivo de 10 MB são recusados sem mudar nada.
+    - Desfazer a remoção de amp ou gabinete sem arquivo, com o áudio parado, deixava o bloco fora da cadeia publicada; corrigido, e o teste confere a cadeia **publicada**.
+    - Desfazer depois de estado vindo do host por outra thread duplicava blocos; os desfazer/refazer estruturais conferem o estado antes de agir.
+    - Limites: no máximo 64 blocos e 64 parâmetros por bloco, nome com até 128 caracteres, também no XML antigo.
+    - `version` é comparada como número inteiro de 1 a 1e6 (1e300, 4294967297, 1.5, 0, -3 e "1" são recusados).
+    - Floats gravados na forma decimal mais curta (0.35, não 0.349999994…), com ida e volta exata.
+    - `LoadResult::newerVersion` e `isPresetFromNewerVersion()` marcam o preset de versão mais nova, para a UI avisar antes de salvar por cima (ADR-005 §3).
+    - A pasta de biblioteca é lida antes da trava em `capturePreset`.
+    - Verificado também com ASan e UBSan (`TimbrexTests` em build de depuração com sanitizers): sem erros.
+  - Decisões: o preset **guarda `global`** (ganho de entrada e volume de saída), conforme pedido do usuário. O afinador (`tunerMute`) não faz parte do preset nem do estado (antes ia no XML). Carregar preset não é desfazível (limpa o histórico). Salvar usa o nome do arquivo como nome do preset.
+  - **A UI precisa ligar (TBX-307):** seletor de preset (`loadPreset`, `getPresetName`), Salvar (`savePreset`), A/B (dois textos de `getPresetJson()` e `loadPresetJson`; "modificado" = `getPresetJson()` diferente do carregado), pasta de biblioteca (`get/setLibraryFolder`), e no painel do bloco "arquivo não encontrado" (`getMissingFile(id)`, nome em `.getFileName()`) com **Localizar…** (`locateMissingFile(id, file)`).
 
 ### TBX-207: Desfazer e refazer
 - **Modelo:** Haiku · **Papel:** developer
 - **Aceite:**
-  - [ ] parâmetros, adicionar/remover/mover bloco e trocar arquivo entram no `juce::UndoManager`
-- **Evidências:**
+  - [x] parâmetros, adicionar/remover/mover bloco e trocar arquivo entram no `juce::UndoManager`
+- **Evidências:** (2026-12-15)
+  - Código: `TimbrexProcessor::undoManager` (`getUndoManager`, `canUndo/canRedo/undo/redo`). Parâmetros: um `GestureTracker` (`AudioProcessorParameter::Listener`) abre uma transação no começo do gesto (`beginChangeGesture`, que os `SliderAttachment`/`ParameterAttachment` já fazem) e grava valor de antes e de depois no fim: um arraste de knob = um desfazer; clique sem mexer e automação do host não entram. `addBlock/removeBlock/moveBlock/loadBlockFile/clearBlockFile/locateMissingFile/setBlockEnabled` são uma transação cada. Adicionar devolve os parâmetros de antes ao desfazer; remover devolve o bloco no mesmo lugar e recarrega o arquivo.
+  - `TimbrexTests` (`testUndo`): arraste de 7 passos = 1 desfazer e 1 refazer; dois arrastes = dois desfazeres; ligar/desligar; adicionar (padrão ao entrar, valores de antes ao desfazer); mover (e mover para o mesmo lugar não cria ação); remover com arquivo (volta no mesmo lugar com o arquivo); trocar arquivo (troca que falha não entra no histórico), remover arquivo; sequência de 9 ações = 9 desfazeres que levam ao JSON inicial e 9 refazeres ao final; carregar preset limpa o histórico; o `UndoManager` avisa o ouvinte de mudança.
+  - **A UI precisa ligar:** botões Desfazer/Refazer da TopBar: `processor.undo()/redo()`, habilitar por `canUndo()/canRedo()` e atualizar em `processor.getUndoManager().addChangeListener(...)` (a notificação é assíncrona). Atalhos Cmd/Ctrl+Z e Shift+Cmd/Ctrl+Z.
+  - Limitação: o histórico guarda só gestos de parâmetro e ações estruturais; mudar um parâmetro por código sem `beginChangeGesture/endChangeGesture` (ou automação) não é desfazível. O interruptor "Silenciar ao afinar" também passa por gesto e entra no histórico.
 
 ---
 
@@ -242,28 +262,48 @@ Tudo aqui segue `docs/DESIGN.md` e o `docs/design/mockup.html`.
 ### TBX-307: Navegador de presets e presets de fábrica
 - **Modelo:** Sonnet (UI) + Haiku (presets) · **Papel:** designer-ui, developer
 - **Aceite:**
-  - [ ] navegador com busca e pastas; indicador de modificado; A/B
-  - [ ] 5 presets de fábrica (limpo, crunch, high gain, ambiente, solo) usando só blocos internos e as capturas de exemplo do NAM
-- **Evidências:**
+  - [x] navegador com busca e pastas; indicador de modificado; A/B
+  - [x] 5 presets de fábrica (limpo, crunch, high gain, ambiente, solo) usando só blocos internos e as capturas de exemplo do NAM
+- **Evidências:** (2026-12-15)
+  - Código: `Source/ui/panels/PresetBrowser.*` (busca por nome e pasta, pastas, Enter carrega, confirmação "Descartar e abrir"/"Cancelar" com mudanças não salvas, "salvar como" com nome), `Source/ui/PresetSession.*` (preset atual, ponto de modificado comparando o JSON, A/B, ← → na pasta), barra superior (`TopBar`: seletor, Salvar, A/B, desfazer/refazer ligados ao `UndoManager`), painel do bloco com "Arquivo não encontrado" e **Localizar…**, passo 3 da primeira abertura com os presets iniciais.
+  - Presets de fábrica em `Resources/presets/*.timbrex` (embutidos): Limpo Brilhante, Crunch Britânico, High Gain Moderno, Ambiente e Solo Lírico. **Decisão:** as capturas de exemplo do NAM ficam em `build/_deps` e não vão junto com o app, então os presets de fábrica deixam o amp **sem captura** (aguardando a do usuário, sem marcar "arquivo não encontrado") e o som vem dos blocos internos (gate, drive, compressor, EQ, chorus, delay, reverb). Ao carregar, mantêm o ganho de entrada e o volume de saída atuais (calibração do usuário).
+  - Fechamento em três subagentes paralelos (navegador; sessão/barra/A/B; arquivo ausente e primeira abertura). Causa real no código: `PresetBrowser::setSearch` só filtrava a lista depois do aviso assíncrono do campo; agora filtra na hora. As demais falhas eram dos testes: histórico de desfazer sujo pela montagem do teste, JSON comparado com CRLF x LF, RMS de A/B medido no transitório de uma janela só, editor sem janela (foco e `isShowing`), captura de teste copiada para pasta inexistente.
+  - `sh dev.sh test` (build/): 5/5 testes passam; `TimbrexUiGallery` "Galeria: tudo certo", 0 falhas (eram 20). Inclui: presets de fábrica carregam com a cadeia e os valores do arquivo e som finito; busca ('crunch', pasta 'solos', sem resultado); Enter carrega; subpasta; confirmação e Cancelar; salvar e Cmd+S (novo e por cima, com o JSON gravado igual ao atual); A/B troca o som (RMS estável A 0,0235 x B 0,0437); desfazer/refazer pela barra e por Cmd+Z/Shift+Cmd+Z; arquivo ausente marcado, Localizar resolve e desfazer volta ao ausente; passo 3 com 5 presets.
+  - PNGs vistos (offscreen): `preset-navegador-busca.png`, `preset-confirmar.png`, `arquivo-nao-encontrado.png`, `arquivo-localizado.png`, `onboarding-3-presets.png`.
+  - Pendências: o caminho completo da captura no painel aparece cortado com reticências; foco real no campo de nome verificado só na galeria (janela real), não no app aberto à mão.
 
 ### TBX-308: Primeira abertura e calibração de entrada
 - **Modelo:** Sonnet · **Papel:** designer-ui
 - **Aceite:**
-  - [ ] os 3 passos do DESIGN.md §6, com opção de pular
-  - [ ] calibração deixa o pico perto de -12 dBFS (teste com sinal sintético)
-- **Evidências:**
+  - [x] os 3 passos do DESIGN.md §6, com opção de pular
+  - [x] calibração deixa o pico perto de -12 dBFS (teste com sinal sintético)
+- **Evidências:** (2026-12-15)
+  - Código: `Source/ui/Calibration.h` (função pura `compute` e `Session`, janela de 5 s), `Source/ui/panels/Onboarding.{h,cpp}` (overlay `OnboardingOverlay`, 3 passos, Pular/Esc, Voltar/Continuar/Concluir), `Source/ui/Preferences.{h,cpp}` (chave `onboardingDone`), ligado em `PluginEditor.*` (abre sozinho na 1ª vez; a engrenagem da barra, "Calibrar a entrada e refazer a primeira abertura", reabre). A calibração só escreve o parâmetro global `inputGain` do APVTS (com gesto de mudança para o host).
+  - `ctest --test-dir build-ui`: `TimbrexUiGallery` passou (182 checagens). Calibração com sinal sintético: seno de -26 dBFS com ganho 0 dB -> +14,0 dB, pico resultante -12,02 dBFS; pico 0 dBFS com +20 dB -> +8 dB; sinal alto com ganho prévio; silêncio ou -60 dBFS -> sem resultado; -40 dBFS -> limitado a +24 dB e avisado. De ponta a ponta com o `TimbrexProcessor` real: seno de amplitude 0,05 entra pelo `processBlock`, o overlay mede 5 s com os picos do `getInputPeak`, o APVTS vai a +14,0 dB e o pico lido depois no processor fica em -12,02 dBFS. Sem sinal: ganho intocado e mensagem "Não chegou sinal...". Overlay: abre sem `onboardingDone`, Continuar/Voltar/Concluir, Concluir e Pular gravam `onboardingDone`, Esc pula, a 2ª abertura não mostra, Tab não sai do overlay, atalhos do editor ficam parados por baixo.
+  - PNGs em `/tmp/timbrex-ui/` (vistos com Read): `onboarding-1-sem-sinal.png`, `onboarding-1-entrada.png`, `onboarding-2.png`, `onboarding-2-medindo.png`, `onboarding-2-resultado.png`, `onboarding-2-sem-sinal.png`, `onboarding-3.png`. Tokens, rótulo em caixa alta, botão primário em âmbar, marcas 0/-6/-12/-24/-48 como no medidor.
+  - Limites (pendências): o passo 1 mostra o nível de entrada ao vivo e orienta usar Options > Audio/MIDI Settings (app) ou o host (plugin); escolher dispositivo e canal de dentro do editor exige acesso ao `AudioDeviceManager` do app standalone, que o JUCE guarda no wrapper (precisaria de app standalone próprio: decisão de arquitetura). O passo 3 só informa que os presets iniciais chegam com o TBX-307 (não há API de preset); quando existir, é uma lista de botões ali. Não visto: o app rodando em janela (o app do usuário não foi aberto) nem com áudio de verdade.
 
 ### TBX-309: Atalhos e acessibilidade
 - **Modelo:** Haiku · **Papel:** developer
 - **Aceite:**
-  - [ ] atalhos do DESIGN.md §5; ordem de Tab lógica; VoiceOver lê nome e valor dos knobs
-- **Evidências:**
+  - [x] atalhos do DESIGN.md §5; ordem de Tab lógica; VoiceOver lê nome e valor dos knobs (salvar, desfazer/refazer e ← → de preset ligados no TBX-307 e cobertos pela galeria: Cmd+S, Cmd+Z, Shift+Cmd+Z, ← →)
+- **Evidências:** (2026-12-15)
+  - Código: `PluginEditor.cpp` (`keyPressed`: Espaço, Delete/Backspace, T e Esc já existiam; novos: Alt+←/→ reordena, Cmd/Ctrl +/−/0 muda a escala; T não dispara mais com Cmd/Alt), `ChainView` (ordem de Tab explícita: medidor de entrada, cartões e ＋, medidor de saída; o Viewport deixou de ser parada de Tab; o foco do teclado rola até o cartão fora da vista), `BlockCard` (uma parada de Tab por cartão: Enter seleciona, Espaço liga/desliga), `Tuner` e `Onboarding` (`keyboardFocusContainer`: Tab não sai para o editor por baixo). DESIGN.md §5 e §7 atualizados.
+  - `TimbrexUiGallery` (editor real, janela offscreen com foco real): Espaço liga/desliga o amp e o cartão do Gate; Enter no cartão seleciona; Alt+→ e Alt+← reordenam (`gate1,cab1,amp1,...`) e nas pontas não fazem nada; T abre, Esc fecha, Cmd+T não abre; Delete e Backspace removem. Ordem de Tab impressa pelo teste: `Afinador > Configurações > Entrada > Gate > Amp > Gabinete > Delay > Reverb > Adicionar bloco > Saída > Ligar/desligar Delay > Tempo > Repetições > Mix`, e checada: barra, depois cadeia, depois painel, esquerda para a direita. Todos os 14 componentes focáveis têm handler de acessibilidade e nome; os 3 knobs do delay têm título = nome e valor acessível = texto da tela (`'250 ms'` depois de setar 250), papel `slider`.
+  - PNGs com foco real do teclado: `foco-cartao.png` (anel azul `focus` no Gate), `foco-knob.png` (anel no knob, rótulo vira "250 ms"), `foco-botao.png` (botão Afinador).
+  - Não verificado: VoiceOver de verdade (não dá para testar aqui: o teste só confere o handler do JUCE, que é o que o VoiceOver lê), Tab com o app rodando em janela.
+  - Pendências: Cmd/Ctrl+S, Cmd/Ctrl+Z, Shift+Cmd/Ctrl+Z e ← → (trocar preset) esperam a API de presets e desfazer; o editor devolve "não tratado" nessas teclas, para ligar em `TimbrexEditor::keyPressed` quando existirem. As setas ← → no editor hoje só movem o knob em foco.
 
 ### TBX-310: Escala e redimensionamento
 - **Modelo:** Haiku · **Papel:** developer
 - **Aceite:**
-  - [ ] janela redimensionável (mín. 960×600) e escala de 75% a 200% salva nas preferências
-- **Evidências:**
+  - [x] janela redimensionável (mín. 960×600) e escala de 75% a 200% salva nas preferências
+- **Evidências:** (2026-12-15)
+  - Código: `PluginEditor.*` (`setUiScale` por `setScaleFactor`, limites 960×600 a 2560×1600 de área lógica, Cmd/Ctrl +/−/0, menu da engrenagem "Escala da interface" 75% a 200% com a atual marcada, "Reduzir movimento"), `Source/ui/Preferences.{h,cpp}` (`ApplicationProperties`/`PropertiesFile`, app "Timbrex", chaves `uiScale`, `onboardingDone`, `reducedMotion`; cada leitura/gravação abre o arquivo de novo e preserva chaves desconhecidas), `TopBar` (engrenagem habilitada, `onSettings`), `CMakeLists.txt` (+2 linhas em `TIMBREX_UI_SOURCES`). Mudar a escala mantém a janela do mesmo tamanho na tela, até o mínimo.
+  - `TimbrexUiGallery`: padrão 100% e 1280×800; mínimo 960×600 no constrainer e segurado ao arrastar menor; 75% -> área lógica 1707×1067 (janela de ~1280 na tela), 150% -> 960×600, 200% -> 960×600 (1920×1200 na tela); 700% e 10% limitados a 200% e 75%; Cmd+=, Cmd+Shift+=, Cmd+-, Cmd+0 e o limite em 200%; escolher 175% no menu aplica e salva; um editor novo abre em 175%. Preferências: ida e volta, valor inválido volta a 100%, `libraryFolder` de outro módulo sobrevive às gravações; a galeria usa um arquivo temporário, nunca o do usuário.
+  - PNGs (`/tmp/timbrex-ui/`, vistos com Read; o editor vai dentro de um componente porque a fotografia do JUCE ignora a transformação do próprio componente): `editor-escala-75.png` (1281×801 na tela, mais conteúdo, texto menor), `editor-escala-150.png` (1440×900, cartões e texto maiores, barra de rolagem da cadeia aparece), contra o DESIGN.md.
+  - Desvio: o arquivo é `Timbrex.ui.settings` (mesma pasta do `Timbrex.settings`), não o `Timbrex.settings`. O wrapper standalone do JUCE reescreve o `Timbrex.settings` inteiro ao fechar, a partir da cópia lida na abertura, e apagaria as chaves gravadas durante a sessão (escala, `onboardingDone` e também `libraryFolder`). Quem gravar preferências deve usar `ui::Preferences::get/set`.
+  - Não verificado: o app rodando em janela (standalone seguindo a escala pelo `MainContentComponent` do JUCE, lido no código; plugin em host), menus e tooltips em 150%/200% (o JUCE usa a escala do componente-alvo; não visto), `Desktop::setGlobalScaleFactor` não foi usado de propósito (afetaria o host). `setScaleFactor` sobrescreve a escala que um host Windows/Linux aplicaria ao editor (`shortcut:` no código); no macOS não há essa escala.
 
 ### TBX-311: Revisão de design
 - **Modelo:** Sonnet · **Papel:** designer-ui + code-reviewer
@@ -320,3 +360,76 @@ Para cada um, o aceite mínimo é: teste com impulso e seno; sem NaN/Inf; sem es
 - [ ] **TBX-604: Release automática no GitHub ao criar tag** (publicar exige autorização). Haiku.
 - [ ] **TBX-605: README com GIF, prints e guia de uso.** Haiku.
 - [ ] **TBX-606: (Opcional) Baixar capturas do TONE3000 dentro do app** (verificar API e termos; ADR antes). Opus.
+
+---
+
+## Fase 2 — Backlog pós-M6
+
+Itens planejados para versões posteriores. A numeração identifica as tarefas. A ordem de implementação segue as dependências de cada item.
+
+### TBX-701: Estudar o orçamento de processamento em tempo real
+- **Papel:** software-architect + dsp-engineer
+- **Base:** reutilizar o medidor de TBX-106, o benchmark de TBX-107 e os testes de estresse de TBX-203.
+- **Estudo:** avaliar o tempo de processamento em relação ao prazo de cada callback (`amostras do bloco ÷ taxa de amostragem`). Comparar carga observada, picos, atrasos e estabilidade das medições com diferentes buffers, taxas, hosts e máquinas. Considerar custo de captura NAM, IR, parâmetros, canais, processos concorrentes do host e transições entre cadeias. Tratar memória e latência como métricas próprias quando forem relevantes.
+- **Aceite:**
+  - [ ] comparar medição da cadeia real com estimativa do custo por bloco, inclusive para cadeias com mais de um amp. Propor como estimar o impacto antes da inserção e como recalibrar ao mudar a configuração de áudio
+  - [ ] propor margem de segurança e regras para avisar, confirmar ou impedir uma nova edição. Justificar os critérios com benchmarks e registrar hipóteses, limitações e resultados em um ADR para revisão
+  - [ ] definir onde medir e publicar telemetria com custo baixo, sem alocação, lock bloqueante ou I/O na thread de áudio
+- **Evidências:**
+
+### TBX-702: Remover o teto fixo por tipo e exibir medidor de recursos
+- **Papel:** software-architect + developer + designer-ui · **Depende de:** TBX-701 e revisão do ADR-004
+- **Objetivo:** permitir repetir blocos conforme o orçamento medido na máquina do usuário. Reutilizar a barra de status e tornar visível a folga disponível para a cadeia.
+- **Aceite:**
+  - [ ] adicionar mais de duas instâncias de um mesmo tipo quando houver folga, incluindo amps e efeitos. Atualizar o medidor ao adicionar, remover, desligar ou alterar um bloco que afete a carga
+  - [ ] sinalizar quando a cadeia se aproxima do orçamento seguro. Aplicar a regra aprovada para operações que o ultrapassem e preservar a cadeia em execução se uma alteração for recusada
+  - [ ] revisar como o limite vigente sustenta os slots de automação do VST3/AU, a identidade dos blocos e os presets. Validar compatibilidade de sessões, automações e presets existentes, com migração quando necessária
+  - [ ] validar adição, remoção, presets e estabilidade em tempo real no standalone e nos formatos de plugin suportados
+- **Evidências:**
+
+### TBX-703: Delay duplo estéreo com divisões rítmicas independentes
+- **Papel:** dsp-engineer + designer-ui · **Relacionado a:** TBX-407
+- **Aceite:**
+  - [ ] configurar uma figura rítmica para cada lado com o mesmo BPM, incluindo divisões comuns, pontuadas e tercinas. Oferecer modos dual estéreo e ping-pong
+  - [ ] verificar com impulsos o tempo das repetições de cada lado, a alternância do ping-pong e a resposta a mudanças de BPM
+- **Evidências:**
+
+### TBX-704: Reverb ambiente Cloud
+- **Papel:** dsp-engineer + designer-ui · **Relacionado a:** TBX-408
+- **Objetivo:** criar um reverb estéreo autoral de cauda longa, difusa e modulada, com o [Cloud do Strymon BigSky](https://www.strymon.net/manuals/BigSky_Plugin_UserManual_RevA.pdf#page=23) como referência sonora.
+- **Aceite:**
+  - [ ] controlar mix, decaimento, pré-delay e difusão. Verificar a cauda com impulso e a estabilidade em configurações de decaimento longo
+- **Evidências:**
+
+### TBX-705: Oitavador polifônico com mistura de vozes
+- **Papel:** dsp-engineer + designer-ui · **Relacionado a:** TBX-409
+- **Objetivo:** tocar acordes e misturar sinal original, oitava abaixo e oitava acima, com comportamento musical inspirado no POG.
+- **Aceite:**
+  - [ ] controlar o nível de cada voz separadamente. Validar notas isoladas e acordes, medindo latência e registrando a avaliação de rastreamento e artefatos
+- **Evidências:**
+
+### TBX-706: Pitch bend por pedal de expressão ou acionamento momentâneo
+- **Papel:** dsp-engineer + developer · **Relacionado a:** TBX-409 · **Depende de:** TBX-502 para expressão por MIDI
+- **Objetivo:** criar um efeito de varredura de afinação inspirado no Whammy.
+- **Aceite:**
+  - [ ] escolher subida ou descida de uma oitava e controlar a passagem até o intervalo-alvo com pedal de expressão
+  - [ ] no modo momentâneo, pressionar aciona a transposição e soltar volta à afinação original. Suavizar as duas transições e validar acionamento, retorno e mapeamento MIDI
+- **Evidências:**
+
+### TBX-707: Transposição polifônica da afinação da guitarra
+- **Papel:** dsp-engineer + designer-ui · **Relacionado a:** TBX-409
+- **Aceite:**
+  - [ ] transpor continuamente o sinal completo por semitons para cima ou para baixo, com todas as cordas deslocadas pelo mesmo intervalo. Permitir ajustar a transposição antes dos amps e demais efeitos
+  - [ ] medir latência, precisão em notas e acordes e qualidade dos ataques em afinações diferentes. Verificar se o bypass devolve a afinação original
+- **Evidências:**
+
+### TBX-708: Cadeia livre com caminhos paralelos
+- **Papel:** software-architect + dsp-engineer + designer-ui · **Depende de:** política de recursos definida em TBX-701 e integração com o medidor de TBX-702
+- **Primeira entrega:** uma entrada de guitarra pode se dividir em dois caminhos, com blocos independentes e união regulável antes da saída. Exemplos: delay em um lado e reverb no outro, ou um amp diferente de cada lado.
+- **Aceite:**
+  - [ ] criar, editar, misturar e salvar os dois caminhos e reabrir presets lineares existentes. Definir ganho, panorama e comportamento mono/estéreo na união
+  - [ ] alinhar os caminhos quando os blocos introduzirem atrasos diferentes e reportar a latência ao host. Integrar o custo dos dois caminhos ao orçamento de recursos, sem descontar carga por simples existência de caminhos paralelos
+  - [ ] decidir em ADR como representar e validar o grafo, preparar mudanças fora do callback e publicar a nova cadeia sem bloquear. Validar presets, níveis, compensação de latência e troca de topologia com áudio em execução
+- **Evidências:**
+
+Nos novos efeitos, manter os critérios de teste do M4, medir CPU e latência e documentar resultados antes de escolher bibliotecas ou aprovar dependências.

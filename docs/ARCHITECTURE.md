@@ -27,6 +27,8 @@ Source/
   chain/Block.h       interface Block e BlockContext
   chain/Chain.*       Chain (lista imutável) e ChainRunner (roda e troca sem trava)
   chain/ChainModel.h  ordem dos ids montada pelo usuário (fonte do estado salvo)
+  presets/PresetFormat.*   formato .timbrex (JSON): ler, escrever, estado XML antigo
+  presets/PresetManager.*  pasta de biblioteca (preferência) e caminhos de arquivo
   chain/BlockTypes.*  tabela de tipos (parâmetros, criação) e os blocos gate, amp, cab, delay, reverb
   dsp/NamAmp.*        captura NAM com troca sem trava
   dsp/Resampler.h     reamostrador da captura
@@ -109,14 +111,31 @@ std::span<const BlockTypeInfo> blockTypes();   // BlockTypes.cpp: gate, amp, cab
 - **Remoção diferida do arquivo:** `removeBlock` (e o estado carregado sem arquivo para um bloco) guarda `{id, geração publicada}`; o timer limpa o bloco quando `getActiveGeneration() >= geração`. Sem áudio a geração não avança, então `addBlock` (daquele id), `loadBlockFile` (daquele id) e `prepareToPlay` (todos) limpam o que ficou pendente. `clearBlockFile` (botão da interface, bloco que continua na cadeia) segue imediato.
 - **Andamento do host:** o `processBlock` lê `getPlayHead()->getPosition()->getBpm()` (sem alocar) e passa em `BlockContext::bpm`; 120 quando o host não informa (sem playhead, sem posição, sem bpm ou bpm inválido).
 - **API do processor (thread da interface):** `getChain()`, `addBlock (typeId, index = -1)` (instância livre de menor número, parâmetros no padrão; vazio sem vaga), `removeBlock (id)` (tira o arquivo do estado já; o `clearFile()` do bloco fica pendente até a cadeia sem ele ser adotada, para o fim do arquivo não entrar antes do fade-out e estalar), `moveBlock (id, newIndex)`, `setBlockEnabled (id, bool)`, `loadBlockFile/clearBlockFile/getBlockFile (id, ...)`.
-- **Estado (provisório até o TBX-206):** XML do APVTS com os ids novos, mais as propriedades `chain` (ids separados por vírgula) e `file_<id>`. O estado do M0/M1 (sem `chain`) é convertido pela tabela do ADR-004 §5; o que o estado não traz volta ao padrão. Só voltam ao padrão os parâmetros que não aparecem no XML (os que aparecem não passam pelo padrão, e o áudio não vê o valor intermediário); os caminhos de arquivo saem do XML (cópia local), não do `ValueTree` compartilhado com a interface. Estado com a mesma estrutura não troca a cadeia (sem o vazio de 20 ms).
+- **Estado:** o JSON do preset (§6), com `global` e `name`. `setStateInformation` reconhece o estado antigo em XML (cabeçalho do `copyXmlToBinary`: versão 0 do M0/M1 ou o provisório do M2 com `chain` e `file_<id>`) e converte. Os valores finais de todos os parâmetros são calculados antes e gravados uma vez cada (o áudio não vê valor intermediário; o que o preset não traz volta ao padrão, exceto `tunerMute`); estrutura igual não troca a cadeia (sem o vazio de 20 ms). Os arquivos carregam na thread da interface (`callAsync` se o host chamou de outra). O estado de arquivo de cada bloco (`blockFiles`: carregado ou "ausente") fica no processor, não no APVTS.
+- **Readição rápida:** remover e readicionar o mesmo id antes da troca ser adotada não pode limpar a captura na hora (o bloco ainda toca na cadeia ativa). Com o áudio rodando, `publishChain` deixa o bloco readicionado fora da cadeia enquanto houver limpeza pendente ainda não adotada; `flushPendingClears` (timer) limpa e republica a cadeia com o bloco. Sem áudio, a limpeza é imediata. Carregar arquivo num bloco com limpeza pendente descarta a pendência (o modelo novo substitui o antigo sem estalo).
+- **Desfazer/refazer:** `juce::UndoManager` do processor (ver TBX-207). Ações estruturais são `UndoableAction` de duas funções (`performUndoable`), uma transação cada; parâmetros por gesto (`GestureTracker`). Só a thread da interface mexe no histórico; carregar preset ou estado do host o limpa.
 - **Novo tipo de bloco (M4):** classe de DSP isolada em `Source/dsp/`, um adaptador `Block` em `BlockTypes.cpp` (como `DelayBlock`) e uma linha na tabela `types`, no fim. Nomes de parâmetro com acento usam `"..."_u`.
 
-## 6. Presets (alvo do TBX-206)
+## 6. Presets `.timbrex` (TBX-206, ADR-005)
 
-- Arquivo `.timbrex` em JSON: versão do formato, lista de blocos com tipo, estado e caminho dos arquivos (relativo à biblioteca quando possível, absoluto como reserva).
-- Arquivo ausente ao carregar: o bloco fica marcado como "arquivo não encontrado", com opção de localizar. O preset nunca falha inteiro.
-- O estado do plugin no host (`getStateInformation`) usa o mesmo formato.
+Arquivo de texto UTF-8, JSON, caminhos sempre com `/`. Escrito e lido por `Source/presets/PresetFormat.*` (`juce::JSON`, sem dependência nova); o mesmo JSON é o estado do host (`getStateInformation`). Versão atual: **1**.
+
+| Campo | Tipo | Obrigatório | Significado |
+|---|---|---|---|
+| `format` | string | sim | sempre `"timbrex"` |
+| `version` | inteiro | sim | versão do formato |
+| `name` | string | não | nome do preset |
+| `global` | objeto | não | `inputGain`, `outputGain` em dB (cada preset traz o seu ganho e volume) |
+| `chain` | lista | sim | blocos na ordem do sinal |
+
+Bloco: `id` (`delay1`), `type` (`delay`), `bypass` (bool, padrão `false`), `params` (`{ "time": 380.0 }`, unidades reais), `file` (`library`: relativo à biblioteca; `absolute`: reserva; um dos dois basta). Exemplo completo no ADR-005.
+
+- **Leitura:** JSON inválido ou `format` diferente = falha inteira (nada muda, mensagem em português). `version` maior que a atual carrega o que entende e avisa; menor passa pelas migrações em sequência sobre o `juce::var` (`fromJson`), cada uma com teste. Tipo desconhecido é pulado; id inválido ou repetido usa a instância livre de menor número do tipo (sem vaga, pula); parâmetro desconhecido é ignorado, ausente fica no padrão, fora da faixa é limitado; instâncias fora de `chain` voltam ao padrão. Tudo vira `LoadResult::warnings`.
+- **Arquivo:** procura biblioteca + `library`, depois `absolute`, depois a pasta do `.timbrex` + nome do arquivo. Não achou, ou achou e não carrega: o bloco entra na cadeia com os parâmetros, marcado "arquivo não encontrado" (`getMissingFile(id)`), sem captura; a referência original é salva de novo até o usuário localizar (`locateMissingFile`) ou trocar o arquivo.
+- **Escrita:** `library` só quando o arquivo está dentro da pasta de biblioteca; `absolute` sempre. Só blocos da cadeia, com todos os parâmetros (também os padrão), em ordem fixa.
+- **Biblioteca:** pasta na preferência `libraryFolder` (`PresetManager` sobre `ui::Preferences`, arquivo `Timbrex.ui.settings`; não o `Timbrex.settings` do wrapper standalone, que o JUCE reescreve inteiro ao fechar), padrão `~/Documents/Timbrex/Biblioteca`. O TBX-306 acrescenta o índice por cima.
+- **Versão 0:** o XML do M0/M1 (ids antigos, cadeia fixa, `namPath`/`irPath`) e o provisório do M2 são lidos por `fromLegacyXml` e entram como preset normal; ao salvar, gravam JSON versão 1.
+- **API (thread da interface):** `getPresetName/setPresetName`, `getPresetJson`, `loadPresetJson (json, presetFolder)`, `loadPreset (file)`, `savePreset (file)`, `getMissingFile`, `locateMissingFile`, `get/setLibraryFolder`. Carregar preset não é desfazível e limpa o histórico.
 
 ## 7. Testes
 

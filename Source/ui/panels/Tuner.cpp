@@ -15,6 +15,7 @@ TunerOverlay::TunerOverlay (Tuner& t, juce::AudioProcessorValueTreeState& state,
 {
     setTitle ("Afinador");
     setWantsKeyboardFocus (true);
+    setFocusContainerType (FocusContainerType::keyboardFocusContainer);   // Tab não sai para o editor por baixo
     close.setTooltip ("Fechar o afinador (Esc ou T)");
     close.onClick = [this] { if (onClose) onClose(); };
     mute.onClick = [this] { repaint(); };

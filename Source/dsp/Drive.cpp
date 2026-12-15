@@ -18,7 +18,7 @@ void Drive::prepare (const juce::dsp::ProcessSpec& spec)
         (size_t) numChannels, (size_t) 2,
         juce::dsp::Oversampling<float>::filterHalfBandPolyphaseIIR, true, true);
     oversampling->initProcessing ((size_t) maxBlock);
-    latency = (int) std::lround (oversampling->getLatencyInSamples());
+    latency.store ((int) std::lround (oversampling->getLatencyInSamples()));
 
     preGain.reset (sampleRate, 0.02);
     outGain.reset (sampleRate, 0.02);

@@ -1,5 +1,7 @@
 #pragma once
 
+#include <atomic>
+
 #include <juce_dsp/juce_dsp.h>
 
 #include <array>
@@ -17,7 +19,7 @@ public:
     void prepare (const juce::dsp::ProcessSpec& spec);
     void process (juce::dsp::ProcessContextReplacing<float>& context) noexcept;
     void reset() noexcept;
-    int getLatencySamples() const noexcept { return latency; }
+    int getLatencySamples() const noexcept { return latency.load(); }
 
     // Unidades reais; valores fora da faixa são limitados. Todos suavizados.
     void setMode (Mode newMode) noexcept;       // crossfade de 10 ms entre os modos
@@ -34,7 +36,7 @@ private:
     void updateToneCoefficient (float hz) noexcept;
 
     std::unique_ptr<juce::dsp::Oversampling<float>> oversampling;
-    int latency = 0;
+    std::atomic<int> latency { 0 };   // escrito no prepare, lido pelo timer do processor
     int maxBlock = 0;
     int numChannels = 0;
     double sampleRate = 48000.0;

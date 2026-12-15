@@ -6,16 +6,32 @@
 namespace ui
 {
 
-/** Barra superior (DESIGN.md §2): marca, seletor de preset, salvar, A/B, desfazer/refazer, afinador e
-    configurações. Presets, A/B, desfazer e configurações ainda não existem (TBX-206/207/307): os controles
-    aparecem desabilitados, no lugar certo, para o layout não mudar quando chegarem. */
+/** Barra superior (DESIGN.md §2): marca, seletor de preset (nome com ponto âmbar de "modificado", setas para
+    anterior e próximo), salvar, A/B, desfazer/refazer, afinador e configurações (escala, reduzir movimento,
+    primeira abertura). Só mostra e avisa: quem sabe de presets e desfazer é o editor. */
 class TopBar final : public juce::Component
 {
 public:
     TopBar();
 
     std::function<void()> onTuner;
+    std::function<void()> onSettings;   // o editor abre o menu sob o botão
+    std::function<void (int direction)> onStepPreset;   // -1 anterior, +1 próximo
+    std::function<void()> onBrowsePresets;               // clique no nome
+    std::function<void()> onSave;
+    std::function<void (int slot)> onSlot;               // A/B: 0 = A, 1 = B
+    std::function<void()> onUndo, onRedo;
+
+    /** Nome do preset e o ponto de "modificado". */
+    void setPreset (const juce::String& name, bool modified);
+    void setUndoState (bool canUndo, bool canRedo);
+    void setSlot (int slot);
+    /** Caixa do seletor de preset, em coordenadas da barra (o navegador abre embaixo dela). */
+    juce::Rectangle<int> getPresetBox() const { return presetBox; }
+    juce::String getPresetName() const { return preset.getButtonText(); }
+    bool isModified() const { return preset.modified; }
     void setTunerOpen (bool open) { tuner.setToggleState (open, juce::dontSendNotification); }
+    juce::Component& getSettingsButton() { return settings; }
 
     void paint (juce::Graphics&) override;
     void resized() override;
@@ -32,16 +48,29 @@ private:
         Icons::Cached cache;
     };
 
+    /** Nome do preset como botão (Enter/Espaço abrem o navegador), com o ponto âmbar quando há mudança não salva. */
+    struct PresetButton final : juce::Button
+    {
+        PresetButton();
+        void set (const juce::String& name, bool isModified);
+        void paintButton (juce::Graphics&, bool over, bool down) override;
+        void focusGained (FocusChangeType) override;
+        void focusLost (FocusChangeType) override;
+
+        bool modified = false;
+        bool focusVisible = false;
+    };
+
+    PresetButton preset;
     IconButton prevPreset { Icons::Id::chevronLeft, "Preset anterior" };
     IconButton nextPreset { Icons::Id::chevronRight, "Próximo preset"_u };
     IconTextButton save { "Salvar", Icons::Id::save };
     juce::TextButton abA { "A" }, abB { "B" };
     IconButton undo { Icons::Id::undo, "Desfazer" }, redo { Icons::Id::redo, "Refazer" };
     IconTextButton tuner { "Afinador", Icons::Id::tuner };
-    IconButton settings { Icons::Id::settings, "Configurações de áudio"_u };
+    IconButton settings { Icons::Id::settings, "Configurações"_u };
 
-    juce::String presetName { "Sem título"_u };
-    juce::Rectangle<int> wordmarkArea, presetBox, presetNameArea, separator;
+    juce::Rectangle<int> wordmarkArea, presetBox, separator;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (TopBar)
 };

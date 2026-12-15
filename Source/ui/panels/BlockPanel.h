@@ -11,7 +11,8 @@ namespace ui
 /** Painel do bloco selecionado (DESIGN.md §2). Genérico: monta os controles a partir do grupo de parâmetros
     da instância ("delay1.*"), sem o "<id>.bypass", que vira o footswitch do cabeçalho:
     float/int -> Knob L; bool -> interruptor no rodapé; escolha -> combo no rodapé.
-    Blocos com arquivo (amp, gabinete) ganham à direita o painel do arquivo, onde o TBX-306 põe a biblioteca. */
+    Blocos com arquivo (amp, gabinete) ganham à direita o painel do arquivo, onde o TBX-306 põe a biblioteca.
+    Se o preset aponta para um arquivo que não existe mais, o painel mostra o nome dele, o aviso e "Localizar…". */
 class BlockPanel final : public juce::Component
 {
 public:
@@ -22,18 +23,21 @@ public:
 
     const juce::String& getInstanceId() const { return id; }
     void refreshFile();   // timer do editor e depois de carregar/remover
+    /** "Localizar…": usa `file` no lugar do arquivo que o preset aponta e não existe mais. */
+    void locate (const juce::File& file);
 
     void paint (juce::Graphics&) override;
     void resized() override;
 
 private:
     void chooseFile();
+    void locateFile();
     void applyChorusMode (bool flanger);
 
     TimbrexProcessor& processor;
     const juce::String id, name;
     const BlockStyle style;
-    juce::File file;
+    juce::File file, missing;   // missing: o arquivo que o preset aponta e não existe mais (ADR-005 §9)
 
     Footswitch power;
     std::unique_ptr<juce::ParameterAttachment> powerAttachment;
@@ -51,7 +55,7 @@ private:
     juce::OwnedArray<juce::AudioProcessorValueTreeState::ButtonAttachment> toggleAttachments;
     juce::OwnedArray<juce::AudioProcessorValueTreeState::ComboBoxAttachment> comboAttachments;
 
-    juce::TextButton loadButton, clearButton { "Remover" };
+    juce::TextButton loadButton, clearButton { "Remover" }, locateButton { "Localizar…"_u };
     std::unique_ptr<juce::HyperlinkButton> tone3000;
     std::unique_ptr<juce::FileChooser> chooser;
 

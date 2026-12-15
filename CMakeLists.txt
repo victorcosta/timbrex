@@ -100,12 +100,20 @@ juce_add_binary_data(TimbrexAssets SOURCES
     Resources/fonts/Inter-Medium.ttf
     Resources/fonts/Inter-SemiBold.ttf
     Resources/fonts/OFL.txt
+    # presets de fábrica (.timbrex, ADR-005); a ordem da lista fica em Source/ui/PresetSession.cpp
+    Resources/presets/limpo.timbrex
+    Resources/presets/crunch.timbrex
+    Resources/presets/highgain.timbrex
+    Resources/presets/ambiente.timbrex
+    Resources/presets/solo.timbrex
 )
 set_target_properties(TimbrexAssets PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 # Compilado direto em cada alvo (e não numa biblioteca): os módulos JUCE são compilados por alvo.
 set(TIMBREX_UI_SOURCES
     Source/ui/Theme.cpp
+    Source/ui/Preferences.cpp
+    Source/ui/PresetSession.cpp
     Source/ui/LookAndFeel.cpp
     Source/ui/components/Knob.cpp
     Source/ui/components/Footswitch.cpp
@@ -117,12 +125,16 @@ set(TIMBREX_UI_SOURCES
     Source/ui/panels/BlockPanel.cpp
     Source/ui/panels/StatusBar.cpp
     Source/ui/panels/Tuner.cpp
+    Source/ui/panels/Onboarding.cpp
+    Source/ui/panels/PresetBrowser.cpp
 )
 
 target_sources(Timbrex PRIVATE
     Source/PluginProcessor.cpp
     Source/PluginEditor.cpp
     Source/chain/Chain.cpp
+    Source/presets/PresetFormat.cpp
+    Source/presets/PresetManager.cpp
     Source/chain/BlockTypes.cpp
     Source/dsp/NamAmp.cpp
     Source/dsp/Delay.cpp
@@ -177,6 +189,8 @@ if(TIMBREX_BUILD_TESTS)
         Source/PluginProcessor.cpp
         Source/PluginEditor.cpp
         Source/chain/Chain.cpp
+        Source/presets/PresetFormat.cpp
+        Source/presets/PresetManager.cpp
         Source/chain/BlockTypes.cpp
         Source/dsp/NamAmp.cpp
         Source/dsp/Delay.cpp
@@ -228,6 +242,8 @@ if(TIMBREX_BUILD_TESTS)
         Source/PluginProcessor.cpp
         Source/PluginEditor.cpp
         Source/chain/Chain.cpp
+        Source/presets/PresetFormat.cpp
+        Source/presets/PresetManager.cpp
         Source/chain/BlockTypes.cpp
         Source/dsp/NamAmp.cpp
         Source/dsp/Delay.cpp

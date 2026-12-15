@@ -2,6 +2,7 @@
 // e grava PNGs (renderização offscreen por software, sem abrir janela).
 //   uso: TimbrexUiGallery [pasta-de-saída]     (padrão /tmp/timbrex-ui)
 
+#include <BinaryData.h>
 #include <juce_audio_formats/juce_audio_formats.h>
 #include <juce_gui_basics/juce_gui_basics.h>
 
@@ -9,14 +10,20 @@
 #include "PluginProcessor.h"
 #include "Text.h"
 #include "ui/AppIcon.h"
+#include "ui/Calibration.h"
 #include "ui/Icons.h"
 #include "ui/LookAndFeel.h"
+#include "ui/Preferences.h"
 #include "ui/components/BlockCard.h"
 #include "ui/components/Footswitch.h"
 #include "ui/components/IconButton.h"
 #include "ui/components/Knob.h"
 #include "ui/components/Meter.h"
 #include "ui/panels/ChainView.h"
+#include "ui/panels/BlockPanel.h"
+#include "ui/panels/Onboarding.h"
+#include "ui/panels/PresetBrowser.h"
+#include "ui/panels/TopBar.h"
 
 using namespace Theme;
 
@@ -948,6 +955,901 @@ namespace
         proc.removeBlock ("delay2");
         check (find ("Delay") != nullptr && find ("Delay")->second, "removeu um delay: o tipo volta a ficar habilitado");
     }
+
+    // -----------------------------------------------------------------------
+    // TBX-308/309/310: calibração, preferências, escala, atalhos, ordem de Tab, primeira abertura
+    juce::File prefsFile;   // preferências de teste (nunca o arquivo do usuário)
+    juce::File libraryDir;  // biblioteca de teste (nunca ~/Documents/Timbrex)
+
+    void resetPrefs (bool onboardingDone)
+    {
+        prefsFile.deleteFile();
+        ui::Preferences::set ("libraryFolder", libraryDir.getFullPathName());
+        ui::Preferences::setOnboardingDone (onboardingDone);
+    }
+
+    /** Processor com a captura de exemplo, pronto para os testes de UI. */
+    struct Rig
+    {
+        Rig()
+        {
+            proc.prepareToPlay (48000.0, 128);
+            proc.loadBlockFile ("amp1", juce::File (TIMBREX_EXAMPLE_MODELS).getChildFile ("wavenet_a1_standard.nam"));
+            proc.setBlockEnabled ("reverb1", false);
+        }
+
+        /** Passa `seconds` de seno de amplitude `amp` (já antes do ganho de entrada) e devolve o maior pico lido pelo medidor. */
+        float play (float amp, double seconds)
+        {
+            juce::AudioBuffer<float> buffer (2, 128);
+            juce::MidiBuffer midi;
+            float peak = 0.0f;
+            for (int n = 0; n < (int) (seconds * 48000.0 / 128.0); ++n)
+            {
+                for (int i = 0; i < 128; ++i)
+                    buffer.setSample (0, i, amp * std::sin ((float) (phase++) * 0.06f)), buffer.setSample (1, i, buffer.getSample (0, i));
+                proc.processBlock (buffer, midi);
+                peak = juce::jmax (peak, proc.getInputPeak());
+            }
+            return peak;
+        }
+
+        TimbrexProcessor proc;
+        int phase = 0;
+    };
+
+    float dbOf (float linear) { return juce::Decibels::gainToDecibels (linear, -100.0f); }
+
+    std::unique_ptr<TimbrexEditor> makeEditor (TimbrexProcessor& proc)
+    {
+        std::unique_ptr<juce::AudioProcessorEditor> base (proc.createEditor());
+        auto* editor = dynamic_cast<TimbrexEditor*> (base.get());
+        base.release();
+        return std::unique_ptr<TimbrexEditor> (editor);
+    }
+
+    juce::KeyPress key (int code, juce::ModifierKeys mods = {}) { return juce::KeyPress (code, mods, (juce::juce_wchar) code); }
+
+    // Lógica pura da calibração, com sinal sintético (TBX-308)
+    void testCalibration()
+    {
+        std::cout << "Calibração (lógica pura, sinal sintético)\n";
+        using namespace ui::calibration;
+
+        // seno de amplitude `amp`: pico = amp; o ganho calculado, aplicado ao sinal, deixa o pico em -12 dBFS
+        const auto peakAfter = [] (float amp, float gainDb) { return dbOf (amp * juce::Decibels::decibelsToGain (gainDb)); };
+
+        for (const auto [amp, current] : { std::pair { 0.05f, 0.0f }, std::pair { 0.9f, 6.0f }, std::pair { 0.3f, -10.0f } })
+        {
+            const float measured = amp * juce::Decibels::decibelsToGain (current);   // o medidor fica depois do ganho
+            const auto r = compute (measured, current, -24.0f, 24.0f);
+            check (r.has_value() && std::abs (peakAfter (amp, r->gainDb) + 12.0f) < 0.1f && ! r->limited,
+                   "pico " + juce::String (dbOf (measured), 1) + " dBFS com ganho " + juce::String (current, 1) + " dB: novo ganho "
+                       + (r ? juce::String (r->gainDb, 1) : "-") + " dB deixa o pico em " + (r ? juce::String (peakAfter (amp, r->gainDb), 2) : "-") + " dBFS");
+        }
+        check (! compute (0.0f, 0.0f, -24.0f, 24.0f).has_value() && ! compute (0.001f, 0.0f, -24.0f, 24.0f).has_value(), "silêncio ou -60 dBFS: sem resultado (não inventa ganho)");
+        const auto low = compute (0.01f, 0.0f, -24.0f, 24.0f);
+        check (low.has_value() && low->limited && std::abs (low->gainDb - 24.0f) < 1e-4f, "sinal de -40 dBFS: ganho limitado a +24 dB e marcado como limitado");
+        const auto hot = compute (1.0f, 20.0f, -24.0f, 24.0f);
+        check (hot.has_value() && std::abs (hot->gainDb - 8.0f) < 0.11f, "pico a 0 dBFS com +20 dB: baixa para +8 dB");
+
+        // janela de medição: 5 s de blocos de 128 amostras a 48 kHz
+        Session s;
+        s.start();
+        int blocks = 0;
+        for (; ! s.isDone(); ++blocks)
+        {
+            s.feed (blocks == 700 ? 0.4f : 0.1f, 128.0 / 48000.0);
+            if (blocks > 100000) break;
+        }
+        check (std::abs (s.getElapsed() - 5.0) < 0.01 && std::abs (s.getPeak() - 0.4f) < 1e-6f, "janela de 5 s: "_u + juce::String (s.getElapsed(), 3) + " s, guarda o maior pico (0,4)");
+        s.stop();
+        s.feed (1.0f, 1.0);
+        check (! s.isRunning() && std::abs (s.getPeak() - 0.4f) < 1e-6f, "parada: não acumula");
+    }
+
+    void testPreferences()
+    {
+        std::cout << "Preferências\n";
+        prefsFile.deleteFile();
+        check (std::abs (ui::Preferences::getUiScale() - 1.0f) < 1e-6f && ! ui::Preferences::isOnboardingDone(), "sem arquivo: escala 100% e primeira abertura pendente");
+        ui::Preferences::set ("libraryFolder", "/tmp/biblioteca");
+        ui::Preferences::setUiScale (1.5f);
+        ui::Preferences::setOnboardingDone (true);
+        ui::Preferences::setReducedMotion (true);
+        check (std::abs (ui::Preferences::getUiScale() - 1.5f) < 1e-6f && ui::Preferences::isOnboardingDone() && ui::Preferences::getReducedMotion(), "escala, primeira abertura e reduzir movimento são gravadas e lidas de volta");
+        check (ui::Preferences::get ("libraryFolder") == "/tmp/biblioteca", "chave de outro módulo (libraryFolder) sobrevive às gravações");
+        ui::Preferences::set ("uiScale", "5");
+        check (std::abs (ui::Preferences::getUiScale() - 1.0f) < 1e-6f, "escala fora de 75%-200% no arquivo: volta a 100%");
+        check (ui::Preferences::getFile().getFileName() == "Timbrex.ui.settings" || ui::Preferences::getFile() == prefsFile, "arquivo de teste em uso: "_u + ui::Preferences::getFile().getFullPathName());
+        ui::Preferences::setUiScale (9.0f);
+        check (std::abs (ui::Preferences::getUiScale() - 2.0f) < 1e-6f, "gravar 900% limita a 200%");
+    }
+
+    /** Fotografia do editor com a escala aplicada: a transformação do editor só aparece quando ele é filho de outro componente. */
+    void scaledShot (TimbrexEditor& editor, const juce::File& file)
+    {
+        juce::Component holder;
+        holder.addAndMakeVisible (editor);
+        editor.setTopLeftPosition (0, 0);
+        holder.setSize (editor.getBoundsInParent().getWidth(), editor.getBoundsInParent().getHeight());
+        savePng (holder, file, 1.0f);
+    }
+
+    void testScale (const juce::File& dir)
+    {
+        std::cout << "Escala e redimensionamento (TBX-310)\n";
+        const auto settle = [] { juce::MessageManager::getInstance()->runDispatchLoopUntil (250); };
+        resetPrefs (true);
+        Rig rig;
+        rig.play (0.3f, 0.2);
+        auto editor = makeEditor (rig.proc);
+        settle();
+
+        const auto scaleOf = [&] { return editor->getTransform().mat00; };
+        check (std::abs (editor->getUiScale() - 1.0f) < 1e-6f && editor->getWidth() == 1280 && editor->getHeight() == 800, "padrão: 100%, janela 1280×800");
+        auto* c = editor->getConstrainer();
+        check (c != nullptr && c->getMinimumWidth() == 960 && c->getMinimumHeight() == 600, "redimensionável com mínimo de 960×600");
+
+        editor->setSize (700, 400);
+        editor->setBoundsConstrained ({ 0, 0, 700, 400 });
+        check (editor->getWidth() == 960 && editor->getHeight() == 600, "arrastar abaixo do mínimo: segura em 960×600 ("_u + juce::String (editor->getWidth()) + "×" + juce::String (editor->getHeight()) + ")");
+        editor->setSize (1280, 800);
+
+        editor->setUiScale (0.75f);
+        settle();
+        check (std::abs (scaleOf() - 0.75f) < 1e-4f && std::abs (ui::Preferences::getUiScale() - 0.75f) < 1e-6f, "75%: transformação aplicada e escala salva nas preferências");
+        check (editor->getWidth() >= 960 && editor->getHeight() >= 600 && std::abs ((float) editor->getWidth() * 0.75f - 1280.0f) < 1.5f, "75%: a janela na tela segue em ~1280 px (área lógica "_u + juce::String (editor->getWidth()) + "×" + juce::String (editor->getHeight()) + ")");
+        scaledShot (*editor, dir.getChildFile ("editor-escala-75.png"));
+
+        editor->setUiScale (1.5f);
+        settle();
+        check (std::abs (scaleOf() - 1.5f) < 1e-4f && editor->getWidth() >= 960 && editor->getHeight() >= 600, "150%: área lógica respeita o mínimo ("_u + juce::String (editor->getWidth()) + "×" + juce::String (editor->getHeight()) + ")");
+        scaledShot (*editor, dir.getChildFile ("editor-escala-150.png"));
+
+        editor->setUiScale (2.0f);
+        check (editor->getWidth() == 960 && editor->getHeight() == 600 && std::abs (scaleOf() - 2.0f) < 1e-4f, "200%: área lógica no mínimo 960×600 (janela de 1920×1200 na tela)");
+        editor->setUiScale (7.0f);
+        check (std::abs (editor->getUiScale() - 2.0f) < 1e-6f, "700%: limitado a 200%");
+        editor->setUiScale (0.1f);
+        check (std::abs (editor->getUiScale() - 0.75f) < 1e-6f, "10%: limitado a 75%");
+
+        // atalhos Cmd/Ctrl + / - / 0
+        const juce::ModifierKeys cmd (juce::ModifierKeys::commandModifier);
+        editor->setUiScale (1.0f);
+        check (editor->keyPressed (key ('=', cmd)) && std::abs (editor->getUiScale() - 1.25f) < 1e-6f, "Cmd+=: 100% -> 125%");
+        check (editor->keyPressed (key ('+', cmd.withFlags (juce::ModifierKeys::shiftModifier))) && std::abs (editor->getUiScale() - 1.5f) < 1e-6f, "Cmd+Shift+=: 125% -> 150%");
+        check (editor->keyPressed (key ('-', cmd)) && std::abs (editor->getUiScale() - 1.25f) < 1e-6f, "Cmd+-: 150% -> 125%");
+        check (editor->keyPressed (key ('0', cmd)) && std::abs (editor->getUiScale() - 1.0f) < 1e-6f, "Cmd+0: volta a 100%");
+        editor->setUiScale (2.0f);
+        editor->keyPressed (key ('=', cmd));
+        check (std::abs (editor->getUiScale() - 2.0f) < 1e-6f, "Cmd+= em 200%: fica em 200%");
+
+        // menu da engrenagem
+        editor->setUiScale (1.25f);
+        auto menu = editor->buildSettingsMenu();
+        juce::StringArray labels;
+        int ticked = 0;
+        std::function<void (juce::PopupMenu&)> walk = [&] (juce::PopupMenu& m)
+        {
+            for (juce::PopupMenu::MenuItemIterator it (m); it.next();)
+            {
+                if (it.getItem().subMenu != nullptr)
+                    walk (*it.getItem().subMenu), labels.add (it.getItem().text);
+                else if (! it.getItem().isSeparator)
+                {
+                    labels.add (it.getItem().text);
+                    ticked += it.getItem().isTicked && it.getItem().text.endsWith ("%") ? 1 : 0;
+                }
+            }
+        };
+        walk (menu);
+        std::cout << "  info  menu: " << labels.joinIntoString (" | ").toStdString() << "\n";
+        check (labels.contains ("75%") && labels.contains ("100%") && labels.contains ("125%") && labels.contains ("150%") && labels.contains ("175%") && labels.contains ("200%"), "menu: escalas 75% a 200%");
+        check (ticked == 1, "menu: só a escala atual (125%) vem marcada");
+        for (juce::PopupMenu::MenuItemIterator it (menu); it.next();)
+            if (it.getItem().subMenu != nullptr)
+                for (juce::PopupMenu::MenuItemIterator sub (*it.getItem().subMenu); sub.next();)
+                    if (sub.getItem().text == "175%")
+                        sub.getItem().action();
+        check (std::abs (editor->getUiScale() - 1.75f) < 1e-6f && std::abs (ui::Preferences::getUiScale() - 1.75f) < 1e-6f, "escolher 175% no menu aplica e salva");
+
+        // reabrir lê a escala salva
+        editor.reset();
+        auto again = makeEditor (rig.proc);
+        check (std::abs (again->getUiScale() - 1.75f) < 1e-6f && std::abs (again->getTransform().mat00 - 1.75f) < 1e-4f, "editor novo abre em 175%, como salvo");
+        again.reset();
+        resetPrefs (true);
+    }
+
+    void testShortcuts()
+    {
+        std::cout << "Atalhos (DESIGN.md §5)\n";
+        const auto settle = [] { juce::MessageManager::getInstance()->runDispatchLoopUntil (250); };
+        resetPrefs (true);
+        Rig rig;
+        auto editor = makeEditor (rig.proc);
+        settle();
+        auto& proc = rig.proc;
+        const auto enabled = [&] (const juce::String& id) { return proc.apvts.getParameter (id + ".bypass")->getValue() < 0.5f; };
+
+        check (editor->getSelectedBlock() == "amp1" && enabled ("amp1"), "amp1 selecionado e ligado");
+        check (editor->keyPressed (key (juce::KeyPress::spaceKey)) && ! enabled ("amp1"), "Espaço desliga o bloco selecionado");
+        check (editor->keyPressed (key (juce::KeyPress::spaceKey)) && enabled ("amp1"), "Espaço liga de novo");
+
+        // cartão com foco: Enter seleciona, Espaço liga/desliga (uma parada de Tab por cartão)
+        auto* gate = cardNamed (*editor, "Gate");
+        check (gate != nullptr && gate->getWantsKeyboardFocus() && ! gate->getFootswitch().getWantsKeyboardFocus(), "cartão tem foco do teclado e o footswitch dele não (uma parada por cartão)");
+        gate->keyPressed (key (juce::KeyPress::returnKey));
+        check (editor->getSelectedBlock() == "gate1", "Enter no cartão do Gate seleciona o bloco");
+        const bool gateWas = enabled ("gate1");
+        gate->keyPressed (key (juce::KeyPress::spaceKey));
+        settle();   // triggerClick do JUCE é assíncrono
+        check (enabled ("gate1") != gateWas, "Espaço no cartão do Gate liga/desliga o bloco (estava "_u + juce::String (gateWas ? "ligado" : "desligado") + ")");
+        gate->keyPressed (key (juce::KeyPress::spaceKey));
+        settle();
+        check (enabled ("gate1") == gateWas, "Espaço de novo volta ao estado anterior");
+
+        // Alt+setas: reordenar sem o mouse
+        editor->selectBlock ("amp1");
+        const juce::ModifierKeys alt (juce::ModifierKeys::altModifier);
+        check (editor->keyPressed (key (juce::KeyPress::rightKey, alt)) && proc.getChain().joinIntoString (",") == "gate1,cab1,amp1,delay1,reverb1", "Alt+→ move o amp uma casa à direita: "_u + proc.getChain().joinIntoString (","));
+        check (editor->keyPressed (key (juce::KeyPress::leftKey, alt)) && editor->keyPressed (key (juce::KeyPress::leftKey, alt)) && proc.getChain().joinIntoString (",") == "amp1,gate1,cab1,delay1,reverb1", "Alt+← duas vezes: amp na primeira posição");
+        editor->keyPressed (key (juce::KeyPress::leftKey, alt));
+        check (proc.getChain()[0] == "amp1", "Alt+← na primeira posição: não faz nada");
+
+        // afinador: T abre, Esc e T fecham; Cmd+T e Alt+T não
+        check (editor->keyPressed (key ('t')) && proc.getTuner().isActive(), "T abre o afinador");
+        check (editor->keyPressed (key (juce::KeyPress::escapeKey)) && ! proc.getTuner().isActive(), "Esc fecha o afinador");
+        editor->keyPressed (key ('T'));
+        check (editor->keyPressed (key ('t')) == true && ! proc.getTuner().isActive(), "T (ou Shift+T) alterna o afinador");
+        check (! editor->keyPressed (key ('t', juce::ModifierKeys (juce::ModifierKeys::commandModifier))) && ! proc.getTuner().isActive(), "Cmd+T não abre o afinador");
+
+        // remover
+        editor->selectBlock ("delay1");
+        check (editor->keyPressed (key (juce::KeyPress::deleteKey)) && ! proc.getChain().contains ("delay1"), "Delete remove o bloco selecionado");
+        editor->selectBlock ("reverb1");
+        check (editor->keyPressed (key (juce::KeyPress::backspaceKey)) && ! proc.getChain().contains ("reverb1"), "Backspace também remove");
+
+        // Cmd+S, Cmd+Z, Shift+Cmd+Z e ← → (preset): em testPresets (TBX-307)
+        editor.reset();
+    }
+
+    // -----------------------------------------------------------------------
+    // TBX-307: navegador de presets, presets de fábrica, A/B, modificado, desfazer e arquivo não encontrado
+    float renderRms (TimbrexProcessor& proc, double seconds)
+    {
+        static int phase = 0;
+        juce::AudioBuffer<float> buffer (2, 128);
+        juce::MidiBuffer midi;
+        double sum = 0.0;
+        long n = 0;
+        for (int b = 0; b < (int) (seconds * 48000.0 / 128.0); ++b)
+        {
+            for (int i = 0; i < 128; ++i)
+                buffer.setSample (0, i, 0.2f * std::sin ((float) (phase++) * 0.06f)), buffer.setSample (1, i, buffer.getSample (0, i));
+            proc.processBlock (buffer, midi);
+            for (int i = 0; i < 128; ++i)
+            {
+                const float x = buffer.getSample (0, i);
+                if (! std::isfinite (x))
+                    return -1.0f;
+                sum += (double) x * x;
+                ++n;
+            }
+        }
+        return (float) std::sqrt (sum / (double) n);
+    }
+
+    void testPresets (const juce::File& dir)
+    {
+        std::cout << "Presets, A/B, desfazer e arquivo não encontrado (TBX-307)\n";
+        const auto settle = [] { juce::MessageManager::getInstance()->runDispatchLoopUntil (250); };
+        const juce::ModifierKeys cmd (juce::ModifierKeys::commandModifier), cmdShift (juce::ModifierKeys::commandModifier | juce::ModifierKeys::shiftModifier);
+        libraryDir.deleteRecursively();
+        resetPrefs (true);
+
+        Rig rig;
+        auto& proc = rig.proc;
+        proc.getUndoManager().clearUndoHistory();   // o Rig carrega a captura e desliga a reverb como um usuário faria (desfazível); o plugin recém-aberto não tem histórico
+        auto editor = makeEditor (proc);
+        editor->setSize (1280, 800);
+        editor->addToDesktop (0);   // o foco do teclado só existe numa janela
+        editor->setVisible (true);
+        settle();
+        const bool hasPeer = editor->getPeer() != nullptr;
+        auto& session = editor->getPresetSession();
+        auto& browser = editor->getPresetBrowser();
+        auto* topBar = findAll<ui::TopBar> (*editor)[0];
+
+        const auto iconBtn = [&] (const juce::String& title) -> ui::IconButton*
+        {
+            for (auto* b : findAll<ui::IconButton> (*topBar))
+                if (b->getTitle() == title)
+                    return b;
+            return nullptr;
+        };
+        const auto textBtn = [&] (juce::Component& root, const juce::String& text) -> juce::TextButton*
+        {
+            for (auto* b : findAll<juce::TextButton> (root))
+                if (b->getButtonText() == text)
+                    return b;
+            return nullptr;
+        };
+        const auto nameButton = [&]() -> juce::Button*
+        {
+            for (auto* b : findAll<juce::Button> (*topBar))
+                if (b->getTitle().startsWith ("Preset ") && dynamic_cast<ui::IconButton*> (b) == nullptr)
+                    return b;
+            return nullptr;
+        };
+        const auto param = [&] (const juce::String& id) { return proc.apvts.getParameter (id); };
+        const auto fileJson = [&] { return proc.getPresetJson().replace ("\r\n", "\n").trim(); };   // o JSON em memória usa CRLF (JUCE); o arquivo sai com LF
+        const auto real = [&] (const juce::String& id) { auto* p = param (id); return p->convertFrom0to1 (p->getValue()); };
+        const auto tweak = [&] (const juce::String& id, float normalised)   // um gesto de knob
+        {
+            auto* p = param (id);
+            p->beginChangeGesture();
+            p->setValueNotifyingHost (normalised);
+            p->endChangeGesture();
+            settle();
+        };
+        const auto openEntry = [&] (const juce::String& name)   // digita na busca e dá Enter na lista
+        {
+            browser.setSearch (name);
+            browser.getList().keyPressed (key (juce::KeyPress::returnKey));
+            settle();
+        };
+
+        // pastas de teste, nunca as do usuário
+        check (proc.getLibraryFolder() == libraryDir && session.getFolder() == libraryDir.getChildFile ("Presets"),
+               "biblioteca de teste em uso: "_u + session.getFolder().getFullPathName());
+        check (nameButton() != nullptr && nameButton()->getTitle() == "Preset Sem título"_u, "barra: seletor com 'Sem título' no começo ("_u + (nameButton() ? nameButton()->getTitle() : juce::String()) + ")");
+        check (! topBar->isModified() && iconBtn ("Desfazer") != nullptr && ! iconBtn ("Desfazer")->isEnabled() && ! iconBtn ("Refazer")->isEnabled(),
+               "sem mudanças: sem ponto, desfazer e refazer desabilitados");
+
+        // --- os 5 presets de fábrica ---
+        check (ui::PresetSession::numFactory() == 5, "5 presets de fábrica embutidos");
+        const juce::StringArray expectedNames { "Limpo Brilhante", "Crunch Britânico"_u, "High Gain Moderno", "Ambiente", "Solo Lírico"_u };
+        check (ui::PresetSession::factoryNames() == expectedNames, "nomes de fábrica: "_u + ui::PresetSession::factoryNames().joinIntoString (" | "));
+        const std::pair<const char*, int> resources[] = { { BinaryData::limpo_timbrex, BinaryData::limpo_timbrexSize }, { BinaryData::crunch_timbrex, BinaryData::crunch_timbrexSize },
+                                                          { BinaryData::highgain_timbrex, BinaryData::highgain_timbrexSize }, { BinaryData::ambiente_timbrex, BinaryData::ambiente_timbrexSize },
+                                                          { BinaryData::solo_timbrex, BinaryData::solo_timbrexSize } };
+        check (proc.getBlockFile ("amp1") != juce::File(), "(antes) o amp tem a captura de exemplo carregada");
+        for (int i = 0; i < ui::PresetSession::numFactory(); ++i)
+        {
+            const auto entry = ui::PresetSession::factoryEntry (i);
+            const auto parsed = juce::JSON::parse (juce::String::fromUTF8 (resources[i].first, resources[i].second));
+            const auto result = session.load (entry);
+            juce::StringArray ids;
+            for (const auto& b : *parsed["chain"].getArray())
+                ids.add (b["id"].toString());
+            bool paramsOk = true;
+            juce::String firstBad;
+            for (const auto& b : *parsed["chain"].getArray())
+                if (auto* ps = b["params"].getDynamicObject())
+                    for (const auto& nv : ps->getProperties())
+                        if (auto* ranged = dynamic_cast<juce::RangedAudioParameter*> (param (b["id"].toString() + "." + nv.name.toString())))
+                        {
+                            const float actual = ranged->convertFrom0to1 (ranged->getValue());
+                            if (std::abs (actual - (float) (double) nv.value) > ranged->getNormalisableRange().interval * 0.5f + 1e-3f)
+                                paramsOk = false, firstBad = nv.name.toString();
+                        }
+                        else
+                            paramsOk = false, firstBad = "(desconhecido) " + nv.name.toString();
+            check (result.ok && result.warnings.isEmpty() && proc.getChain() == ids && paramsOk && proc.getPresetName() == entry.name,
+                   "fábrica '" + entry.name + "' carrega sem erro nem aviso, cadeia " + proc.getChain().joinIntoString (",") + " e parâmetros no valor do arquivo"
+                       + (firstBad.isEmpty() ? juce::String() : " (fora: " + firstBad + ")"));
+            check (proc.getBlockFile ("amp1") == juce::File() && proc.getMissingFile ("amp1") == juce::File() && ! session.isModified(),
+                   "  '" + entry.name + "': amp sem captura (aguarda a do usuário), sem 'arquivo não encontrado', preset limpo (sem ponto)");
+            settle();
+            const float rms = renderRms (proc, 0.5);
+            check (rms > 1e-4f && rms < 2.0f, "  '" + entry.name + "': som feito pelos blocos internos, RMS " + juce::String (rms, 4) + " (finito, não mudo)");
+        }
+
+        // o preset de fábrica não desfaz a calibração da entrada nem o volume
+        tweak (ParamIDs::inputGain, param (ParamIDs::inputGain)->convertTo0to1 (6.0f));
+        tweak (ParamIDs::outputGain, param (ParamIDs::outputGain)->convertTo0to1 (-12.0f));
+        check (session.load (ui::PresetSession::factoryEntry (1)).ok && std::abs (real (ParamIDs::inputGain) - 6.0f) < 0.15f && std::abs (real (ParamIDs::outputGain) + 12.0f) < 0.15f,
+               "preset de fábrica mantém o ganho de entrada (+6 dB) e o volume (-12 dB) de agora: "_u + juce::String (real (ParamIDs::inputGain), 1) + " / " + juce::String (real (ParamIDs::outputGain), 1));
+        check (! proc.canUndo(), "carregar o preset de fábrica deixa o histórico de desfazer vazio");
+
+        // --- ponto de modificado ---
+        session.load (ui::PresetSession::factoryEntry (0));   // Limpo Brilhante
+        settle();
+        check (! topBar->isModified() && topBar->getPresetName() == "Limpo Brilhante" && nameButton()->getTitle() == "Preset Limpo Brilhante", "barra mostra 'Limpo Brilhante' sem ponto");
+        savePng (*editor, dir.getChildFile ("preset-barra.png"), 1.0f);
+        tweak ("reverb1.mix", 0.8f);
+        check (topBar->isModified() && session.isModified() && nameButton()->getTitle() == "Preset Limpo Brilhante, modificado",
+               "mexer num knob acende o ponto de modificado ("_u + nameButton()->getTitle() + ")");
+        savePng (*editor, dir.getChildFile ("preset-modificado.png"), 1.0f);
+
+        // --- Salvar: preset de fábrica pede nome (Salvar como) ---
+        check (! session.canSaveInPlace() && editor->keyPressed (key ('s', cmd)) && editor->isPresetBrowserOpen() && (! hasPeer || browser.getNameField().hasKeyboardFocus (true)),
+               "Cmd+S num preset sem arquivo abre o navegador com o foco no nome");
+        check (browser.getNameField().getText() == "Limpo Brilhante" && browser.getSaveButton().getButtonText() == "Salvar", "o campo vem com o nome atual; botão 'Salvar'");
+        browser.getNameField().setText ("", true);
+        settle();   // o TextEditor avisa o ouvinte de forma assíncrona
+        check (! browser.getSaveButton().isEnabled(), "sem nome o botão fica desabilitado");
+        browser.getNameField().setText ("Meu Teste", true);
+        settle();
+        savePng (*editor, dir.getChildFile ("preset-salvar-como.png"), 1.0f);
+        browser.getSaveButton().onClick();
+        settle();
+        const auto saved = libraryDir.getChildFile ("Presets/Meu Teste.timbrex");
+        check (saved.existsAsFile() && ! editor->isPresetBrowserOpen() && proc.getPresetName() == "Meu Teste" && ! session.isModified() && session.canSaveInPlace(),
+               "Salvar grava Presets/Meu Teste.timbrex, fecha o navegador, o ponto some e o preset passa a ser do usuário");
+        const auto savedJson = juce::JSON::parse (saved.loadFileAsString());
+        check (saved.loadFileAsString().trim() == fileJson() && std::abs ((double) savedJson["chain"][7]["params"]["mix"] - 0.8) < 0.011,
+               "o arquivo salvo é o JSON do preset de agora (reverb mix 0,8)");
+        check (! topBar->isModified(), "barra sem ponto depois de salvar");
+
+        // Cmd+S de novo: grava por cima, sem abrir nada
+        tweak ("reverb1.mix", 0.3f);
+        check (topBar->isModified(), "mexer de novo acende o ponto");
+        check (editor->keyPressed (key ('s', cmd)) && ! editor->isPresetBrowserOpen() && ! session.isModified() && saved.loadFileAsString().trim() == fileJson(),
+               "Cmd+S em preset do usuário grava por cima (sem navegador) e apaga o ponto");
+        settle();
+        check (! topBar->isModified(), "barra sem ponto");
+
+        // mais presets: outro na raiz e um numa subpasta
+        tweak ("delay1.mix", 0.5f);
+        check (session.saveAs ("Outro", {}).isEmpty() && libraryDir.getChildFile ("Presets/Outro.timbrex").existsAsFile(), "saveAs na raiz");
+        libraryDir.getChildFile ("Presets/Solos").createDirectory();
+        check (session.saveAs ("Solo de Teste", "Solos").isEmpty() && libraryDir.getChildFile ("Presets/Solos/Solo de Teste.timbrex").existsAsFile(), "saveAs em subpasta (Solos/)");
+        check (session.saveAs ("a/../../fora", {}).isEmpty() && libraryDir.getChildFile ("Presets/a....fora.timbrex").existsAsFile() && ! libraryDir.getChildFile ("fora.timbrex").existsAsFile(),
+               "nome com barras não escapa da pasta de presets (vira 'a....fora')");
+        libraryDir.getChildFile ("Presets/a....fora.timbrex").deleteFile();
+        check (! session.saveAs ("x", "../..").isEmpty() && ! session.saveAs ("   ", {}).isEmpty() && ! session.saveAs ("???", {}).isEmpty(),
+               "pasta fora de Presets/, nome vazio ou só de caracteres inválidos são recusados");
+
+        // --- navegador: lista, busca, pastas ---
+        session.load (ui::PresetSession::factoryEntry (1));   // Crunch
+        settle();
+        nameButton()->onClick();
+        settle();
+        check (editor->isPresetBrowserOpen(), "clicar no nome abre o navegador");
+        const auto names = browser.getVisibleNames();
+        check (names.contains ("Crunch Britânico"_u) && names.contains ("Meu Teste") && names.contains ("Solo de Teste") && names.size() == 8,
+               "lista: 5 de fábrica, 2 na raiz e 1 na subpasta ("_u + names.joinIntoString (" | ") + ")");
+        savePng (*editor, dir.getChildFile ("preset-navegador.png"), 1.0f);
+        browser.setSearch ("crunch");
+        check (browser.getVisibleNames() == juce::StringArray ("Crunch Britânico"_u), "busca 'crunch' acha só o Crunch");
+        browser.setSearch ("solos");
+        check (browser.getVisibleNames() == juce::StringArray ("Solo de Teste"), "busca pelo nome da pasta ('solos') acha o preset da pasta");
+        savePng (*editor, dir.getChildFile ("preset-navegador-busca.png"), 1.0f);
+        browser.setSearch ("zzz");
+        check (browser.getVisibleNames().isEmpty(), "busca sem resultado: lista vazia ('Nenhum preset encontrado')");
+        browser.setSearch ({});
+        browser.keyPressed (key (juce::KeyPress::escapeKey));
+        check (! editor->isPresetBrowserOpen(), "Esc fecha o navegador");
+
+        // abrir pelo navegador (sem mudanças)
+        nameButton()->onClick();
+        openEntry ("Ambiente");
+        check (proc.getPresetName() == "Ambiente" && ! editor->isPresetBrowserOpen() && ! session.isModified() && proc.getChain().contains ("chorus1"),
+               "Enter na busca carrega o preset 'Ambiente', fecha o navegador e não deixa ponto");
+        nameButton()->onClick();
+        openEntry ("Solo de Teste");
+        check (proc.getPresetName() == "Solo de Teste" && session.getCurrent() && session.getCurrent()->folder == "Solos", "carrega preset de subpasta pelo navegador (salvar e carregar)");
+        check (std::abs (real ("delay1.mix") - 0.5f) < 0.011f, "o preset do usuário voltou com o valor salvo (delay mix 0,5): "_u + juce::String (real ("delay1.mix"), 2));
+
+        // --- confirmar antes de descartar ---
+        tweak ("reverb1.mix", 0.9f);
+        nameButton()->onClick();
+        openEntry ("Limpo");
+        check (editor->isPresetBrowserOpen() && browser.hasPending() && proc.getPresetName() == "Solo de Teste" && session.isModified(),
+               "com mudanças não salvas, abrir outro preset pede confirmação e não troca ainda");
+        savePng (*editor, dir.getChildFile ("preset-confirmar.png"), 1.0f);
+        textBtn (browser, "Cancelar")->onClick();
+        check (! browser.hasPending() && proc.getPresetName() == "Solo de Teste" && session.isModified(), "Cancelar mantém o preset e as mudanças");
+        openEntry ("Limpo");
+        textBtn (browser, "Descartar e abrir")->onClick();
+        settle();
+        check (proc.getPresetName() == "Limpo Brilhante" && ! editor->isPresetBrowserOpen() && ! session.isModified(), "'Descartar e abrir' carrega o outro e fecha");
+
+        // --- ← → e botões de anterior e próximo ---
+        check (editor->keyPressed (key (juce::KeyPress::rightKey)) && proc.getPresetName() == "Crunch Britânico"_u, "→ carrega o próximo de fábrica (Crunch Britânico)");
+        check (editor->keyPressed (key (juce::KeyPress::leftKey)) && editor->keyPressed (key (juce::KeyPress::leftKey)) && proc.getPresetName() == "Solo Lírico"_u,
+               "← duas vezes dá a volta até o último (Solo Lírico)");
+        iconBtn ("Próximo preset"_u)->onClick();
+        check (proc.getPresetName() == "Limpo Brilhante", "botão ▶ do último dá a volta ao primeiro");
+        iconBtn ("Preset anterior")->onClick();
+        check (proc.getPresetName() == "Solo Lírico"_u, "botão ◀ volta");
+        session.load (*std::find_if (session.getEntries().begin(), session.getEntries().end(), [] (const auto& e) { return e.name == "Meu Teste"; }));
+        check (editor->keyPressed (key (juce::KeyPress::rightKey)) && proc.getPresetName() == "Outro", "→ num preset do usuário anda só pelos da mesma pasta (Meu Teste -> Outro)");
+        check (editor->keyPressed (key (juce::KeyPress::rightKey)) && proc.getPresetName() == "Meu Teste", "e dá a volta dentro da pasta");
+        tweak ("reverb1.mix", 0.77f);
+        editor->keyPressed (key (juce::KeyPress::rightKey));
+        check (editor->isPresetBrowserOpen() && browser.hasPending() && proc.getPresetName() == "Meu Teste", "→ com mudanças não salvas abre o navegador pedindo confirmação");
+        browser.keyPressed (key (juce::KeyPress::escapeKey));
+
+        // --- A/B ---
+        session.load (ui::PresetSession::factoryEntry (0));   // Limpo Brilhante
+        settle();
+        auto* abA = textBtn (*topBar, "A");
+        auto* abB = textBtn (*topBar, "B");
+        check (abA != nullptr && abB != nullptr && abA->isEnabled() && abB->isEnabled() && abA->getToggleState(), "A/B habilitados, com A ativo");
+        const auto baselineJson = proc.getPresetJson();
+        // O som tem transitório (portão, compressor) e modulação (chorus): janela de aquecimento e média de várias janelas
+        const auto steadyRms = [&]
+        {
+            settle();
+            renderRms (proc, 0.6);
+            float sum = 0.0f;
+            for (int i = 0; i < 4; ++i)
+                sum += renderRms (proc, 0.6);
+            return sum / 4.0f;
+        };
+        const float rmsBase = steadyRms();
+        tweak ("reverb1.mix", 0.9f);   // versão A (modificada)
+        tweak ("eq1.b5gain", 0.9f);
+        const auto jsonA = proc.getPresetJson();
+        const float rmsA = steadyRms();
+        check (jsonA != baselineJson && topBar->isModified(), "A modificada: ponto aceso");
+        abB->onClick();
+        settle();
+        const float rmsB = steadyRms();
+        check (proc.getPresetJson() == baselineJson && abB->getToggleState() && ! topBar->isModified() && proc.getPresetName() == "Limpo Brilhante",
+               "B começa igual ao preset carregado: o JSON volta ao original, o nome fica, sem ponto");
+        check (std::abs (rmsA - rmsB) > 0.25f * rmsB && std::abs (rmsB - rmsBase) < 0.12f * rmsBase,
+               "A/B troca o som: RMS A " + juce::String (rmsA, 4) + " x B " + juce::String (rmsB, 4) + " (carregado " + juce::String (rmsBase, 4) + ")");
+        tweak ("delay1.time", 0.2f);   // versão B
+        const auto jsonB = proc.getPresetJson();
+        abA->onClick();
+        settle();
+        check (proc.getPresetJson() == jsonA && abA->getToggleState() && jsonA != jsonB, "voltar a A restaura a versão A (JSON idêntico) e B ficou guardada");
+        abB->onClick();
+        settle();
+        check (proc.getPresetJson() == jsonB && session.getSlot() == 1, "e B de novo restaura a B");
+        savePng (*editor, dir.getChildFile ("preset-ab.png"), 1.0f);
+        session.load (ui::PresetSession::factoryEntry (2));   // carregar zera as duas memórias
+        settle();
+        const auto afterLoad = proc.getPresetJson();
+        check (session.getSlot() == 0 && abA->getToggleState() && session.getCurrent()->factory == 2 && session.selectSlot (1).ok && proc.getPresetJson() == afterLoad,
+               "carregar outro preset volta para A com as duas memórias iguais ao carregado");
+        session.selectSlot (0);
+
+        // --- desfazer e refazer ---
+        session.load (ui::PresetSession::factoryEntry (0));
+        settle();
+        check (! iconBtn ("Desfazer")->isEnabled() && ! iconBtn ("Refazer")->isEnabled(), "depois de carregar o preset: desfazer e refazer desabilitados");
+        proc.setBlockEnabled ("delay1", ! (param ("delay1.bypass")->getValue() < 0.5f));   // liga o delay (estava desligado no Limpo)
+        const auto delayOn = [&] { return param ("delay1.bypass")->getValue() < 0.5f; };
+        settle();
+        check (delayOn() && iconBtn ("Desfazer")->isEnabled() && ! iconBtn ("Refazer")->isEnabled() && topBar->isModified(), "ligar o delay: desfazer habilita (via change listener) e o ponto acende");
+        iconBtn ("Desfazer")->onClick();
+        settle();
+        check (! delayOn() && ! iconBtn ("Desfazer")->isEnabled() && iconBtn ("Refazer")->isEnabled() && ! topBar->isModified(), "botão desfazer desliga o delay de novo; refazer habilita; o ponto some");
+        iconBtn ("Refazer")->onClick();
+        settle();
+        check (delayOn() && iconBtn ("Desfazer")->isEnabled() && ! iconBtn ("Refazer")->isEnabled(), "botão refazer liga de novo");
+        check (editor->keyPressed (key ('z', cmd)) && ! delayOn(), "Cmd+Z desfaz");
+        check (editor->keyPressed (key ('z', cmdShift)) && delayOn(), "Shift+Cmd+Z refaz");
+        tweak ("delay1.mix", 0.7f);
+        const float mixNow = real ("delay1.mix");
+        check (editor->keyPressed (key ('z', cmd)) && std::abs (real ("delay1.mix") - mixNow) > 0.1f, "Cmd+Z desfaz o gesto de um knob (delay mix "_u + juce::String (mixNow, 2) + " -> " + juce::String (real ("delay1.mix"), 2) + ")");
+        editor->keyPressed (key ('z', cmdShift));
+        const auto chainBefore = proc.getChain();
+        const auto added = proc.addBlock ("tremolo");
+        settle();
+        check (added.isNotEmpty() && proc.getChain().size() == chainBefore.size() + 1, "adicionar bloco (desfazível)");
+        iconBtn ("Desfazer")->onClick();
+        settle();
+        check (proc.getChain() == chainBefore, "desfazer pelo botão tira o bloco adicionado e a cadeia na tela acompanha");
+        check (findAll<ui::BlockCard> (*editor).size() == (size_t) chainBefore.size(), "cartões na tela: "_u + juce::String ((int) findAll<ui::BlockCard> (*editor).size()));
+
+        // --- arquivo não encontrado ---
+        session.load (ui::PresetSession::factoryEntry (0));
+        settle();
+        const auto missingName = juce::String ("captura-sumida.nam");
+        const auto ghost = libraryDir.getChildFile ("Presets/Com arquivo ausente.timbrex");
+        ghost.replaceWithText ("{\"format\":\"timbrex\",\"version\":1,\"name\":\"Com arquivo ausente\",\"chain\":["
+                               "{\"id\":\"amp1\",\"type\":\"amp\",\"file\":{\"library\":\"Capturas/" + missingName + "\",\"absolute\":\"/tmp/timbrex-nao-existe/" + missingName + "\"}},"
+                               "{\"id\":\"cab1\",\"type\":\"cab\"},{\"id\":\"reverb1\",\"type\":\"reverb\",\"params\":{\"mix\":0.2}}]}");
+        for (const auto& e : session.scan())   // direto na sessão: o navegador tem os testes dele
+            if (e.file == ghost)
+                session.load (e);
+        editor->selectBlock ("amp1");
+        settle();
+        check (proc.getPresetName() == "Com arquivo ausente" && proc.getMissingFile ("amp1").getFileName() == missingName && proc.getBlockFile ("amp1") == juce::File(),
+               "preset que aponta para um .nam inexistente: bloco marcado, nome do arquivo guardado ("_u + proc.getMissingFile ("amp1").getFileName() + ")");
+        auto* ampPanel = findAll<ui::BlockPanel> (*editor).empty() ? nullptr : findAll<ui::BlockPanel> (*editor)[0];
+        auto* locate = ampPanel != nullptr ? textBtn (*ampPanel, "Localizar…"_u) : nullptr;
+        check (locate != nullptr && locate->isVisible() && locate->isEnabled(), "painel do amp mostra o botão 'Localizar…'"_u);
+        savePng (*editor, dir.getChildFile ("arquivo-nao-encontrado.png"), 1.0f);
+        check (! session.isModified(), "carregar o preset com arquivo ausente não deixa o ponto de modificado");
+
+        // um arquivo de verdade para localizar
+        const auto found = libraryDir.getChildFile ("Capturas/captura-achada.nam");
+        found.getParentDirectory().createDirectory();   // copyFileTo não cria a pasta
+        check (juce::File (TIMBREX_EXAMPLE_MODELS).getChildFile ("wavenet_a1_standard.nam").copyFileTo (found), "captura de teste copiada para a biblioteca"_u);
+        ampPanel->locate (found);
+        settle();
+        check (proc.getMissingFile ("amp1") == juce::File() && proc.getBlockFile ("amp1") == found, "Localizar resolve: a captura carrega e a marca some");
+        check (textBtn (*ampPanel, "Localizar…"_u) == nullptr || ! textBtn (*ampPanel, "Localizar…"_u)->isVisible(), "o botão 'Localizar…' some do painel"_u);
+        check (session.isModified(), "localizar muda o preset (ponto aceso)");
+        savePng (*editor, dir.getChildFile ("arquivo-localizado.png"), 1.0f);
+        iconBtn ("Desfazer")->onClick();
+        settle();
+        check (proc.getMissingFile ("amp1").getFileName() == missingName, "desfazer a localização volta ao 'arquivo não encontrado'");
+
+        // --- primeira abertura, passo 3 ---
+        editor.reset();
+        resetPrefs (false);
+        Rig rig2;
+        auto first = makeEditor (rig2.proc);
+        first->setSize (1280, 800);
+        settle();
+        auto* ov = findAll<ui::OnboardingOverlay> (*first)[0];
+        auto* gain = rig2.proc.apvts.getParameter (ParamIDs::inputGain);
+        gain->beginChangeGesture();
+        gain->setValueNotifyingHost (gain->convertTo0to1 (5.0f));   // o que a calibração do passo 2 faz
+        gain->endChangeGesture();
+        ov->goTo (2);
+        settle();
+        check (ov->getPresetButton (0) != nullptr && ov->getPresetButton (4) != nullptr && ov->getPresetButton (4)->isVisible() && ov->getPresetButton (0)->isEnabled(),
+               "passo 3: 5 botões de preset inicial, habilitados na primeira vez (a calibração não conta como mudança)");
+        savePng (*first, dir.getChildFile ("onboarding-3-presets.png"), 1.0f);
+        ov->getPresetButton (1)->setToggleState (true, juce::dontSendNotification);
+        ov->getPresetButton (1)->onClick();
+        settle();
+        check (rig2.proc.getPresetName() == "Crunch Britânico"_u && ov->getPickedPreset() == 1 && std::abs (gain->convertFrom0to1 (gain->getValue()) - 5.0f) < 0.15f && rig2.proc.getChain().contains ("drive1"),
+               "escolher 'Crunch Britânico' no passo 3 carrega o preset e mantém o ganho calibrado (+5 dB)"_u);
+        savePng (*first, dir.getChildFile ("onboarding-3-escolhido.png"), 1.0f);
+        first.reset();
+
+        resetPrefs (true);
+        auto again = makeEditor (rig2.proc);
+        again->setSize (1280, 800);
+        settle();
+        auto* chorusMix = rig2.proc.apvts.getParameter ("reverb1.mix");
+        chorusMix->beginChangeGesture();
+        chorusMix->setValueNotifyingHost (0.95f);
+        chorusMix->endChangeGesture();
+        settle();
+        again->openOnboarding();
+        auto* ov2 = findAll<ui::OnboardingOverlay> (*again)[0];
+        ov2->goTo (2);
+        check (! ov2->getPresetButton (0)->isEnabled(), "refazendo a primeira abertura com mudanças não salvas: botões de preset desabilitados (não descarta em silêncio)");
+        savePng (*again, dir.getChildFile ("onboarding-3-bloqueado.png"), 1.0f);
+        again.reset();
+        resetPrefs (true);
+    }
+
+    void testFocusAndAccessibility (const juce::File& dir)
+    {
+        std::cout << "Ordem de Tab e acessibilidade (TBX-309)\n";
+        const auto settle = [] { juce::MessageManager::getInstance()->runDispatchLoopUntil (250); };
+        resetPrefs (true);
+        Rig rig;
+        rig.play (0.2f, 0.2);
+        auto editor = makeEditor (rig.proc);
+        editor->setSize (1280, 800);
+        editor->selectBlock ("delay1");
+        editor->addToDesktop (0);
+        editor->setVisible (true);
+        settle();
+        const bool hasPeer = editor->getPeer() != nullptr;
+        if (! hasPeer)
+            std::cout << "  info  sem janela disponível: checagens de acessibilidade e foco real puladas\n";
+
+        // ordem de Tab: barra superior -> cadeia -> painel, da esquerda para a direita
+        const auto traverser = editor->createKeyboardFocusTraverser();
+        const auto order = traverser->getAllComponents (editor.get());
+        const auto regionOf = [&] (juce::Component* c)
+        {
+            if (c->findParentComponentOfClass<ui::TopBar>() != nullptr)    return 0;
+            if (c->findParentComponentOfClass<ui::ChainView>() != nullptr) return 1;
+            if (c->findParentComponentOfClass<ui::BlockPanel>() != nullptr) return 2;
+            return 3;
+        };
+        const auto xOf = [&] (juce::Component* c) { return editor->getLocalPoint (c, c->getLocalBounds().getCentre()).x; };
+        juce::StringArray names;
+        bool regionsOk = true, leftToRight = true;
+        for (size_t i = 0; i < order.size(); ++i)
+        {
+            const auto title = order[i]->getTitle().isNotEmpty() ? order[i]->getTitle() : order[i]->getName();
+            names.add (juce::String (regionOf (order[i])) + ":" + title);
+            if (i > 0 && regionOf (order[i]) < regionOf (order[i - 1]))
+                regionsOk = false;
+            if (i > 0 && regionOf (order[i]) == regionOf (order[i - 1]) && regionOf (order[i]) < 2 && xOf (order[i]) < xOf (order[i - 1]))
+                leftToRight = false;
+        }
+        std::cout << "  info  ordem de Tab (região:nome): " << names.joinIntoString (" > ").toStdString() << "\n";
+        const auto count = [&] (int region) { return (int) std::count_if (order.begin(), order.end(), [&] (auto* c) { return regionOf (c) == region; }); };
+        check (count (0) >= 2 && count (1) >= 7 && count (2) >= 4 && count (3) == 0, "Tab alcança barra ("_u + juce::String (count (0)) + "), cadeia (" + juce::String (count (1)) + ") e painel (" + juce::String (count (2)) + "), nada fora delas");
+        check (regionsOk, "ordem de Tab: barra superior, depois cadeia, depois painel");
+        check (leftToRight, "ordem de Tab: esquerda para a direita na barra e na cadeia");
+
+        // painel: footswitch de ligar primeiro, depois os knobs na ordem da tela, os botões de arquivo por último
+        std::vector<juce::Component*> panelOrder;
+        for (auto* c : order)
+            if (regionOf (c) == 2)
+                panelOrder.push_back (c);
+        check (! panelOrder.empty() && dynamic_cast<ui::Footswitch*> (panelOrder.front()) != nullptr, "painel: o primeiro foco é o liga/desliga do bloco");
+        bool knobsAfter = true;
+        for (size_t i = 1; i < panelOrder.size(); ++i)
+            if (dynamic_cast<ui::Knob*> (panelOrder[i]) != nullptr && i > 1 && dynamic_cast<ui::Knob*> (panelOrder[i - 1]) != nullptr && xOf (panelOrder[i]) < xOf (panelOrder[i - 1]))
+                knobsAfter = false;
+        check (knobsAfter, "painel: os knobs seguem da esquerda para a direita");
+
+        // todo controle focável tem nome acessível
+        if (hasPeer)
+        {
+            int unnamed = 0;
+            juce::StringArray bad;
+            for (auto* c : order)
+            {
+                auto* h = c->getAccessibilityHandler();
+                if (h == nullptr || h->getTitle().isEmpty())
+                    ++unnamed, bad.add (c->getName() + " (" + juce::String (typeid (*c).name()) + ")");
+            }
+            check (unnamed == 0, "todo componente focável tem handler e nome acessível ("_u + juce::String ((int) order.size()) + " conferidos; sem nome: " + bad.joinIntoString (", ") + ")");
+
+            // knobs do painel: nome e valor lidos pelo leitor de tela, e o valor acompanha o parâmetro
+            int knobCount = 0, wrong = 0;
+            for (auto* k : findAll<ui::Knob> (*editor))
+            {
+                ++knobCount;
+                auto* h = k->getAccessibilityHandler();
+                auto* value = h != nullptr ? h->getValueInterface() : nullptr;
+                if (h == nullptr || value == nullptr || h->getTitle() != k->getName() || k->getName().isEmpty()
+                    || value->getCurrentValueAsString() != k->getValueText() || value->getCurrentValueAsString().isEmpty())
+                    ++wrong;
+            }
+            check (knobCount == 3 && wrong == 0, "delay: 3 knobs com nome e valor acessíveis iguais ao que está na tela");
+            if (auto* time = knobNamed (*editor, "Tempo"))
+            {
+                time->setValue (250.0, juce::sendNotificationSync);
+                auto* value = time->getAccessibilityHandler()->getValueInterface();
+                check (time->getAccessibilityHandler()->getTitle() == "Tempo" && value->getCurrentValueAsString().contains ("250") && value->getCurrentValueAsString().contains ("ms"),
+                       "knob 'Tempo' a 250 ms: o leitor de tela lê '"_u + time->getAccessibilityHandler()->getTitle() + "' e '" + value->getCurrentValueAsString() + "'");
+                check (time->getAccessibilityHandler()->getRole() == juce::AccessibilityRole::slider, "knob: papel 'slider' para o leitor de tela");
+            }
+        }
+
+        // foco real do teclado (anel visível), uma foto por tipo de controle
+        if (hasPeer)
+        {
+            const auto shot = [&] (juce::Component* c, const juce::String& file, const juce::String& what)
+            {
+                c->grabKeyboardFocus();
+                settle();
+                check (c->hasKeyboardFocus (false), what + ": recebeu o foco do teclado"_u);
+                savePng (*editor, dir.getChildFile (file), 1.0f);
+            };
+            shot (cardNamed (*editor, "Gate"), "foco-cartao.png", "cartão Gate"_u);
+            shot (knobNamed (*editor, "Tempo"), "foco-knob.png", "knob Tempo");
+            for (auto* b : findAll<juce::TextButton> (*editor))
+                if (b->getButtonText() == "Afinador")
+                    shot (b, "foco-botao.png", "botão Afinador"_u);
+        }
+        editor->removeFromDesktop();
+        editor.reset();
+    }
+
+    void testOnboarding (const juce::File& dir)
+    {
+        std::cout << "Primeira abertura e calibração (TBX-308)\n";
+        const auto settle = [] { juce::MessageManager::getInstance()->runDispatchLoopUntil (250); };
+        const auto overlayOf = [] (TimbrexEditor& e) { auto all = findAll<ui::OnboardingOverlay> (e); return all.empty() ? nullptr : all[0]; };
+        const auto findButton = [] (juce::Component& root, const juce::String& text) -> juce::TextButton*
+        {
+            for (auto* b : findAll<juce::TextButton> (root))
+                if (b->getButtonText() == text)
+                    return b;
+            return nullptr;
+        };
+
+        // abre sozinha na primeira vez; concluir grava e não volta
+        resetPrefs (false);
+        Rig rig;
+        auto editor = makeEditor (rig.proc);
+        editor->setSize (1280, 800);
+        settle();
+        auto* ov = overlayOf (*editor);
+        check (editor->isOnboardingOpen() && ov != nullptr && ov->getStep() == 0, "sem 'onboardingDone': abre no passo 1");
+        check (! editor->keyPressed (key ('t')) && ! rig.proc.getTuner().isActive(), "com o overlay aberto, os atalhos do editor ficam parados");
+
+        // passo 1: nível ao vivo
+        ov->feedInput (0.0f, 0.033);
+        savePng (*editor, dir.getChildFile ("onboarding-1-sem-sinal.png"), 1.0f);
+        for (int i = 0; i < 10; ++i)
+            ov->feedInput (0.15f, 0.033);
+        savePng (*editor, dir.getChildFile ("onboarding-1-entrada.png"), 1.0f);
+
+        findButton (*ov, "Continuar")->onClick();
+        check (ov->getStep() == 1 && findButton (*ov, "Voltar") != nullptr && findButton (*ov, "Começar a medir"_u) != nullptr, "Continuar leva ao passo 2, com Voltar e 'Começar a medir'");
+        savePng (*editor, dir.getChildFile ("onboarding-2.png"), 1.0f);
+
+        // calibração de ponta a ponta: seno de -26 dBFS entra pelo processor, o overlay mede 5 s e ajusta o ganho de entrada
+        auto* gain = rig.proc.apvts.getParameter (ParamIDs::inputGain);
+        check (std::abs (gain->convertFrom0to1 (gain->getValue())) < 1e-4f, "ganho de entrada começa em 0 dB");
+        rig.play (0.05f, 0.3);
+        ov->startMeasuring();
+        check (ov->isMeasuring(), "'Começar a medir' inicia a janela de 5 s");
+        const double tick = 0.0333;   // o timer do editor, 30 Hz
+        const int samplesPerTick = (int) (tick * 48000.0);
+        bool shotRunning = false;
+        for (double t = 0.0; t < 5.5 && ov->isMeasuring(); t += tick)
+        {
+            // o medidor devolve o maior pico desde a última leitura
+            const float peak = rig.play (0.05f, samplesPerTick / 48000.0);
+            ov->feedInput (peak, tick);
+            if (! shotRunning && t > 3.0)
+                shotRunning = true, savePng (*editor, dir.getChildFile ("onboarding-2-medindo.png"), 1.0f);
+        }
+        check (! ov->isMeasuring() && ov->getResult().has_value() && ov->hasMeasured(), "após 5 s a medição termina com resultado");
+        const float newGain = gain->convertFrom0to1 (gain->getValue());
+        check (ov->getResult().has_value() && std::abs (newGain - ov->getResult()->gainDb) < 0.15f && std::abs (newGain - 14.0f) < 0.5f,
+               "ganho de entrada do APVTS ajustado para "_u + juce::String (newGain, 1) + " dB (esperado ~+14 dB para um pico de -26 dBFS)"_u);
+        rig.play (0.05f, 0.3);   // deixa a rampa de ganho assentar
+        const float after = dbOf (rig.play (0.05f, 0.3));
+        check (std::abs (after + 12.0f) < 0.3f, "medido no processor com o ganho novo: pico em "_u + juce::String (after, 2) + " dBFS (alvo -12)");
+        check (ov->getResultText().contains ("Pico medido") && ov->getResultText().contains ("ajustado"), "resultado em português: '"_u + ov->getResultText() + "'");
+        savePng (*editor, dir.getChildFile ("onboarding-2-resultado.png"), 1.0f);
+
+        // sinal alto: baixa o ganho
+        ov->startMeasuring();
+        for (double t = 0.0; t < 5.5 && ov->isMeasuring(); t += tick)
+            ov->feedInput (rig.play (0.05f, samplesPerTick / 48000.0), tick);   // ainda com +14 dB: pico atual ~ -12
+        check (std::abs (gain->convertFrom0to1 (gain->getValue()) - newGain) < 0.2f, "medir de novo com o pico já em -12 dBFS: ganho quase não muda ("_u + juce::String (gain->convertFrom0to1 (gain->getValue()), 1) + " dB)");
+
+        // sem sinal: não mexe no ganho e orienta
+        const float before = gain->getValue();
+        ov->startMeasuring();
+        for (double t = 0.0; t < 5.5 && ov->isMeasuring(); t += tick)
+            ov->feedInput (0.0f, tick);
+        check (! ov->getResult().has_value() && std::abs (gain->getValue() - before) < 1e-6f && ov->getResultText().contains ("Não chegou sinal"_u), "sem sinal: ganho intocado e mensagem '"_u + ov->getResultText() + "'");
+        savePng (*editor, dir.getChildFile ("onboarding-2-sem-sinal.png"), 1.0f);
+
+        // passo 3 e concluir
+        findButton (*ov, "Continuar")->onClick();
+        check (ov->getStep() == 2 && findButton (*ov, "Concluir") != nullptr, "passo 3 tem 'Concluir'");
+        savePng (*editor, dir.getChildFile ("onboarding-3.png"), 1.0f);
+        check (! ui::Preferences::isOnboardingDone(), "antes de concluir, a preferência ainda não foi gravada");
+        findButton (*ov, "Concluir")->onClick();
+        check (! editor->isOnboardingOpen() && ui::Preferences::isOnboardingDone(), "Concluir fecha e grava 'onboardingDone'");
+        editor.reset();
+
+        auto second = makeEditor (rig.proc);
+        check (! second->isOnboardingOpen(), "segunda abertura: sem o overlay");
+        auto settingsMenu = second->buildSettingsMenu();
+        for (juce::PopupMenu::MenuItemIterator it (settingsMenu); it.next();)
+            if (it.getItem().text.startsWith ("Calibrar"))
+                it.getItem().action();
+        check (second->isOnboardingOpen() && overlayOf (*second)->getStep() == 0, "Configurações > Calibrar a entrada reabre no passo 1");
+        second->keyPressed (key (juce::KeyPress::escapeKey));
+        overlayOf (*second)->keyPressed (key (juce::KeyPress::escapeKey));
+        check (! second->isOnboardingOpen(), "Esc no overlay pula");
+        second.reset();
+
+        // pular no passo 1
+        resetPrefs (false);
+        auto third = makeEditor (rig.proc);
+        check (third->isOnboardingOpen(), "preferência limpa: abre de novo");
+        findButton (*overlayOf (*third), "Pular")->onClick();
+        check (! third->isOnboardingOpen() && ui::Preferences::isOnboardingDone(), "Pular fecha e conta como feita");
+        third.reset();
+
+        // Tab fica dentro do overlay
+        resetPrefs (false);
+        auto fourth = makeEditor (rig.proc);
+        fourth->setSize (1280, 800);
+        auto* o4 = overlayOf (*fourth);
+        const auto trav = fourth->createKeyboardFocusTraverser();
+        auto* skipBtn = findButton (*o4, "Pular");
+        auto* nextComp = trav->getNextComponent (skipBtn);
+        check (nextComp != nullptr && (nextComp == o4 || o4->isParentOf (nextComp)), "Tab a partir de 'Pular' continua dentro do overlay: "_u + (nextComp ? nextComp->getName() : juce::String ("nenhum")));
+        auto* last = findButton (*o4, "Continuar");
+        // no último, o JUCE volta ao primeiro do contêiner de foco (Component::moveKeyboardFocusToSibling)
+        const auto inside = trav->getAllComponents (last->findKeyboardFocusContainer());
+        check (trav->getNextComponent (last) == nullptr && last->findKeyboardFocusContainer() == o4 && ! inside.empty() && o4->isParentOf (inside.front()),
+               "Tab no último botão volta para o primeiro do overlay, sem ir para o editor");
+        fourth.reset();
+        resetPrefs (true);
+    }
 }
 
 int main (int argc, char** argv)
@@ -984,6 +1886,13 @@ int main (int argc, char** argv)
     const juce::File dir (argc > 1 ? juce::String (argv[1]) : juce::String ("/tmp/timbrex-ui"));
     dir.createDirectory();
 
+    // Preferências de teste: nunca o arquivo do usuário. Editor sem a primeira abertura, salvo nos testes dela.
+    prefsFile = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("timbrex-ui-gallery-prefs.settings");
+    ui::Preferences::useFile (prefsFile);
+    libraryDir = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("timbrex-ui-gallery-library");
+    libraryDir.deleteRecursively();
+    resetPrefs (true);
+
     testBehaviour();
     std::cout << "Imagens\n";
     buildComponentsBoard (dir);
@@ -991,6 +1900,15 @@ int main (int argc, char** argv)
     buildTokensBoard (dir);
     buildEditorShots (dir);
     testInteractions (dir);
+    testCalibration();
+    testPreferences();
+    testScale (dir);
+    testShortcuts();
+    testFocusAndAccessibility (dir);
+    testOnboarding (dir);
+    testPresets (dir);
+    prefsFile.deleteFile();
+    libraryDir.deleteRecursively();
 
     juce::LookAndFeel::setDefaultLookAndFeel (nullptr);
     std::cout << (failures == 0 ? "Galeria: tudo certo\n" : "Galeria: " + juce::String (failures) + " falha(s)\n");

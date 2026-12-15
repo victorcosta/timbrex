@@ -46,6 +46,7 @@ public:
     size_t getNumHeldChains() const noexcept { return owned.size(); }
     uint64_t getActiveGeneration() const noexcept { return activeGeneration.load(); }
     uint64_t getLastPublishedGeneration() const noexcept { return nextGeneration - 1; }   // thread da interface
+    int getLastPublishedSize() const noexcept { return owned.empty() ? 0 : owned.back()->size; }   // thread da interface
 
 private:
     void adopt() noexcept;

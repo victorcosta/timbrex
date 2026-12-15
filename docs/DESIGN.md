@@ -14,7 +14,7 @@ Três princípios guiam cada decisão:
 
 ## 2. Estrutura da tela
 
-Janela padrão de 1280×800, mínima de 960×600, redimensionável, com escala de 75% a 200%.
+Janela padrão de 1280×800 na tela (escala 100%), redimensionável, com escala de 75% a 200% (engrenagem, ou Cmd/Ctrl + / − / 0; fica salva nas preferências). O mínimo é de 960×600 de área da interface: muda a escala, a janela na tela acompanha (em 200%, 1920×1200). Ao mudar a escala a janela mantém o tamanho na tela, até o mínimo.
 
 ```
 ┌──────────────────────────────────────────────────────────────────────────┐
@@ -151,10 +151,16 @@ Fonte **Inter** (licença OFL), embutida no binário via `juce_add_binary_data`.
 | Desfazer / refazer | Cmd/Ctrl+Z / Shift+Cmd/Ctrl+Z |
 | Afinador | T |
 | Comparar A/B | botão A/B; mantém duas versões do preset atual |
+| Reordenar sem o mouse | Alt+← / Alt+→ com o bloco selecionado |
+| Escala da interface | Cmd/Ctrl + (aumenta), − (diminui), 0 (100%) |
+| Selecionar / ligar com o cartão em foco | Enter seleciona; Espaço liga/desliga |
+| Fechar primeira abertura / afinador | Esc |
+
+Salvar, desfazer/refazer e trocar preset por ← → dependem da API de presets e de desfazer (TBX-206/307) e ainda não estão ligados.
 
 ## 6. Facilidade de uso
 
-- **Primeira abertura:** três passos curtos. 1) escolher interface de áudio e canal de entrada; 2) calibrar a entrada ("toque o mais forte que puder por 5 segundos", e o ganho é ajustado para pico perto de -12 dBFS); 3) escolher um preset inicial. Dá para pular e refazer depois em Configurações.
+- **Primeira abertura:** três passos curtos. 1) escolher interface de áudio e canal de entrada; 2) calibrar a entrada ("toque o mais forte que puder por 5 segundos", e o ganho é ajustado para pico perto de -12 dBFS); 3) escolher um preset inicial. Dá para pular (botão ou Esc) e refazer depois em Configurações (engrenagem). O passo 1 mostra o nível de entrada ao vivo, para confirmar interface e canal; escolher o dispositivo é no menu Options do app ou no host do plugin. A calibração só ajusta o parâmetro global de ganho de entrada; sem sinal, não muda nada e orienta voltar ao passo 1. O passo 3 lista os presets iniciais quando o navegador de presets existir (TBX-307).
 - **Sem captura carregada**, o bloco de amp mostra um estado vazio convidativo: "Arraste um arquivo .nam aqui ou escolha na biblioteca", com link para o TONE3000.
 - **Taxa diferente da captura:** aviso no toast e no status, sem bloquear.
 - **Mensagens** sempre em português simples, dizendo o que aconteceu e o que fazer.
@@ -164,7 +170,8 @@ Fonte **Inter** (licença OFL), embutida no binário via `juce_add_binary_data`.
 - Tudo alcançável por teclado, com ordem de Tab lógica (barra superior → cadeia → painel) e anel de foco visível em `focus`.
 - Todo controle tem nome e valor acessíveis (handlers de acessibilidade do JUCE), para leitores de tela.
 - Contraste de texto de pelo menos 4,5:1.
-- Opção "Reduzir movimento" desliga as animações.
+- Opção "Reduzir movimento" (Configurações) desliga as animações e fica salva nas preferências.
+- Tab e Shift+Tab percorrem barra superior, cadeia (um foco por cartão) e painel, da esquerda para a direita. As sobreposições (afinador, primeira abertura) prendem o foco enquanto abertas.
 
 ## 8. Movimento
 

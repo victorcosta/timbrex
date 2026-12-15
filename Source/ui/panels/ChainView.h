@@ -12,7 +12,8 @@ namespace ui
     Lê a cadeia do processor (refresh, no timer do editor) e manda adicionar/remover/ligar por ele.
     Arrastar o cartão reordena (processor.moveBlock) e soltar um arquivo no amp (.nam) ou no gabinete (IR) o carrega. */
 class ChainView final : public juce::Component,
-                          public juce::FileDragAndDropTarget
+                          public juce::FileDragAndDropTarget,
+                          private juce::FocusChangeListener
 {
 public:
     explicit ChainView (TimbrexProcessor&);
@@ -44,6 +45,9 @@ public:
     void mouseUp (const juce::MouseEvent&) override;
 
 private:
+    /** Foco do teclado num cartão fora da vista: rola até ele. */
+    void globalFocusChanged (juce::Component*) override;
+
     struct Strip final : juce::Component   // conteúdo rolável: o cabo atrás dos cartões
     {
         void paint (juce::Graphics&) override;

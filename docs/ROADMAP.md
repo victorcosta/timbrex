@@ -252,6 +252,21 @@ Tudo aqui segue `docs/DESIGN.md` e o `docs/design/mockup.html`.
   - PNGs (offscreen, `/tmp/timbrex-ui/`, vistos com Read): `arrastar-meio.png` (Gate a meio caminho, linha âmbar no vão antes do Reverb), `soltar-nam-por-cima.png` (Amp selecionado com a borda tracejada), `chorus.png` (Realimentação apagada, trilho do atraso tracejado abaixo de 5 ms), `flanger.png` (atraso em 20 ms: arco apagado na faixa sem efeito, "10 ms (limite)").
   - Não verificado: arrastar e soltar com o mouse e o Finder de verdade (os testes chamam os handlers com eventos sintéticos; o roteamento do JUCE até `FileDragAndDropTarget` não foi exercitado), animação de soltar (o cartão encaixa direto; sem animação), cancelar o arraste com Esc, auto-rolagem (a cadeia de 6 cartões cabe na janela de 1280), soltar arquivo no painel do arquivo à direita (só os cartões aceitam; o "Arraste um arquivo .nam aqui" do DESIGN §6 fica para o TBX-306).
 
+### TBX-312: Volume de saída na interface
+- **Modelo:** Sonnet · **Papel:** designer-ui
+- **Objetivo:** o parâmetro `outputGain` (já existe no processor, -40 a +12 dB, padrão -6 dB) ganha um controle visível e sempre acessível na interface; hoje só é ajustável pelo host (automação) ou pelo preset.
+- **Notas:** reutilizar o `Knob` (TBX-303) e o padrão de `SliderAttachment` ao `apvts`; a posição na tela (ao lado do medidor OUT, na barra superior ou outro lugar) fica a critério do designer-ui, seguindo os princípios do DESIGN.md §1 e §2 (sinal da esquerda para a direita, sem menu escondido para controle principal). Atualizar `docs/DESIGN.md` com a decisão de layout. `inputGain` já tem seu próprio uso (calibração do onboarding, TBX-308) e não faz parte desta tarefa.
+- **Aceite:**
+  - [x] knob de volume de saída visível sem precisar selecionar um bloco, ligado a `ParamIDs::outputGain` (arraste, Shift fino, duplo clique volta ao padrão, clique direito digita valor, foco de teclado e nome acessível, como os demais knobs)
+  - [x] rótulo mostra o valor em dB ao interagir ou passar o mouse, como os outros knobs
+  - [x] não quebra a automação do host nem o estado salvo (preset e sessão do host continuam controlando o mesmo parâmetro)
+  - [x] `docs/DESIGN.md` atualizado com a posição escolhida
+- **Evidências:**
+  - Posição: ponta OUT da `ChainView`, knob S imediatamente antes do medidor de saída (sinal L→R; TopBar já densa). Cor Dinâmica. `SliderAttachment` em `ParamIDs::outputGain`, mesmo padrão do `BlockPanel` (vírgula decimal, duplo clique = −6 dB).
+  - `docs/DESIGN.md` §2: diagrama e texto da cadeia atualizados (VOL + OUT).
+  - `ctest --test-dir build-ui`: 5/5 verdes. `TimbrexUiGallery`: binding bidirecional UI↔APVTS, a11y do volume, contagens de knobs do delay filtradas. PNGs em `/tmp/timbrex-ui/editor.png`, `editor-delay.png`, `editor-960x600.png` (rótulo "VOLUME DE SAÍDA" legível em 960×600).
+  - Sem commit (pedido do usuário). Sem `inputGain` / thread de áudio.
+
 ### TBX-306: Biblioteca de capturas e IRs
 - **Modelo:** Sonnet · **Papel:** designer-ui + developer
 - **Aceite:**

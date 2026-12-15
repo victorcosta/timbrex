@@ -7,7 +7,8 @@ namespace ui
 
 namespace
 {
-    constexpr int sideColumn = 44;                   // medidores nas pontas
+    constexpr int sideColumn = 44;                   // coluna do medidor de entrada; e a do medidor dentro da coluna de saída
+    constexpr int outGainGap = Space::m;             // vão entre o knob de volume de saída e o medidor OUT (TBX-312)
     constexpr int cardGap = 28, stripPadding = 24;   // entre cartões e nas pontas (mockup)
     constexpr int addSize = 44;
     constexpr int meterLabelGap = 8, meterLabelHeight = 12;
@@ -74,10 +75,23 @@ ChainView::ChainView (TimbrexProcessor& p) : processor (p)
     addAndMakeVisible (viewport);
     addAndMakeVisible (inMeter);
     addAndMakeVisible (outMeter);
-    // Tab: medidor de entrada, cartões e ＋, medidor de saída (a ordem padrão do JUCE olharia só a posição vertical)
+
+    // Volume de saída (ParamIDs::outputGain): sempre visível, ao lado do medidor OUT (DESIGN.md §2).
+    outGainKnob.setCategory (Category::dynamics);
+    if (auto* param = processor.apvts.getParameter (ParamIDs::outputGain))
+    {
+        outGainAttachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (processor.apvts, ParamIDs::outputGain, outGainKnob);
+        outGainKnob.textFromValueFunction = [from = outGainKnob.textFromValueFunction] (double v) { return decimalComma (from (v)); };
+        outGainKnob.valueFromTextFunction = [to = outGainKnob.valueFromTextFunction] (const juce::String& t) { return to (t.replaceCharacter (',', '.')); };
+        outGainKnob.setDoubleClickReturnValue (true, param->convertFrom0to1 (param->getDefaultValue()));
+    }
+    addAndMakeVisible (outGainKnob);
+
+    // Tab: medidor de entrada, cartões e ＋, volume de saída, medidor de saída (esquerda para a direita, como o sinal anda)
     inMeter.setExplicitFocusOrder (1);
     viewport.setExplicitFocusOrder (2);
-    outMeter.setExplicitFocusOrder (3);
+    outGainKnob.setExplicitFocusOrder (3);
+    outMeter.setExplicitFocusOrder (4);
     juce::Desktop::getInstance().addFocusChangeListener (this);
 
     add.onClick = [this] { showAddMenu(); };
@@ -415,7 +429,12 @@ void ChainView::resized()
                          .withCentre ({ column.getCentreX(), column.getCentreY() - h / 2 + m.getHeight() / 2 }));
     };
     placeMeter (inMeter, r.removeFromLeft (sideColumn));
-    placeMeter (outMeter, r.removeFromRight (sideColumn));
+
+    // ponta direita: o knob de volume antes do medidor de saída, na ordem em que o sinal passa por eles
+    const auto knobSize = outGainKnob.getPreferredSize();
+    auto rightColumn = r.removeFromRight (2 * outGainGap + knobSize.x + sideColumn);
+    placeMeter (outMeter, rightColumn.removeFromRight (sideColumn));
+    outGainKnob.setBounds (juce::Rectangle<int> (knobSize.x, knobSize.y).withCentre (rightColumn.getCentre()));
 
     viewport.setBounds (r);
     layoutStrip();

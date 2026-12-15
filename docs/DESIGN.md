@@ -19,10 +19,10 @@ Janela padrão de 1280×800 na tela (escala 100%), redimensionável, com escala 
 ```
 ┌──────────────────────────────────────────────────────────────────────────┐
 │ BARRA SUPERIOR (56)  logo · ◀ preset ▶ · salvar · A/B · ↶ ↷ · afinador · ⚙ │
-├────┬───────────────────────────────────────────────────────────────┬─────┤
-│ IN │  CADEIA (240)                                                 │ OUT │
-│ ▮  │  [Gate]──[Drive]──[Amp NAM]──[Gabinete]──[Delay]──[Reverb]──＋ │  ▮  │
-├────┴───────────────────────────────────────────────────────────────┴─────┤
+├────┬──────────────────────────────────────────────────────┬─────┬────────┤
+│ IN │  CADEIA (240)                                        │ VOL │  OUT   │
+│ ▮  │  [Gate]──[Drive]──[Amp NAM]──[Gabinete]──[Delay]──＋  │  ◠  │   ▮    │
+├────┴──────────────────────────────────────────────────────┴─────┴────────┤
 │ PAINEL DO BLOCO SELECIONADO (resto da altura)                            │
 │  título + liga/desliga  │  controles grandes  │  navegador (amp/gabinete)  │
 ├──────────────────────────────────────────────────────────────────────────┤
@@ -31,7 +31,7 @@ Janela padrão de 1280×800 na tela (escala 100%), redimensionável, com escala 
 ```
 
 - **Barra superior:** marca, seletor de preset (setas para anterior e próximo; clique no nome abre o navegador), indicador de modificado (ponto âmbar), salvar, comparação A/B, desfazer/refazer, afinador e configurações de áudio.
-- **Cadeia:** cartões de bloco ligados por um "cabo". Os medidores de entrada e saída ficam nas pontas, onde o sinal entra e sai. O botão ＋ no fim (e entre blocos, ao passar o mouse) adiciona um bloco.
+- **Cadeia:** cartões de bloco ligados por um "cabo". O medidor de entrada fica na ponta esquerda. Na ponta direita, o **volume de saída** (`outputGain`, knob S, categoria Dinâmica) fica imediatamente antes do medidor OUT — último controle pelo qual o sinal passa, sempre visível, sem precisar selecionar um bloco. O botão ＋ no fim da faixa (e entre blocos, ao passar o mouse) adiciona um bloco.
 - **Painel do bloco:** controles do bloco selecionado, em tamanho confortável. No amp e no gabinete, o lado direito vira o navegador de arquivos (capturas `.nam`, IRs `.wav`).
 - **Status:** informação técnica discreta e mensagens não bloqueantes.
 

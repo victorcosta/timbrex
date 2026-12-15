@@ -1,0 +1,25 @@
+# Build
+build/
+build-*/
+cmake-build-*/
+out/
+
+# IDEs
+.idea/
+.vs/
+*.user
+.DS_Store
+
+# VS Code: mantém só a configuração compartilhada
+.vscode/*
+!.vscode/settings.json
+!.vscode/tasks.json
+!.vscode/launch.json
+!.vscode/extensions.json
+
+# Claude Code: configuração local não vai para o repositório
+.claude/settings.local.json
+
+# Capturas e IRs pessoais (use a pasta de biblioteca fora do repo)
+*.nam
+!Resources/**/*.nam

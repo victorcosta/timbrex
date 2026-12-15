@@ -1,0 +1,60 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: macOS,   os: macos-latest }
+          - { name: Windows, os: windows-latest }
+          - { name: Linux,   os: ubuntu-latest }
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Dependências do Linux
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build libasound2-dev libfreetype-dev libfontconfig1-dev \
+            libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxcomposite-dev libxext-dev libgl1-mesa-dev
+
+      - name: Cache das dependências (JUCE, NAM)
+        uses: actions/cache@v4
+        with:
+          path: build/_deps
+          key: deps-${{ runner.os }}-${{ hashFiles('CMakeLists.txt') }}
+
+      - name: Configurar
+        run: cmake -B build -DCMAKE_BUILD_TYPE=Release -DTIMBREX_BUILD_TESTS=ON
+
+      - name: Compilar
+        run: cmake --build build --config Release --parallel
+
+      - name: Testar
+        run: ctest --test-dir build -C Release --output-on-failure
+
+      - name: Artefatos
+        uses: actions/upload-artifact@v4
+        with:
+          name: timbrex-${{ runner.os }}
+          path: |
+            build/Timbrex_artefacts/Release/Standalone
+            build/Timbrex_artefacts/Release/VST3
+            build/Timbrex_artefacts/Release/AU
+          if-no-files-found: ignore

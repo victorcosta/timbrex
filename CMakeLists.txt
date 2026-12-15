@@ -1,0 +1,144 @@
+cmake_minimum_required(VERSION 3.22)
+
+project(Timbrex VERSION 0.1.0 LANGUAGES C CXX)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+if(APPLE)
+    # Universal binary (Apple Silicon + Intel). Remova x86_64 para compilar mais rápido.
+    set(CMAKE_OSX_ARCHITECTURES "arm64;x86_64" CACHE STRING "")
+    set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "")
+endif()
+
+include(FetchContent)
+
+# ---------------------------------------------------------------------------
+# Dependências
+# ---------------------------------------------------------------------------
+FetchContent_Declare(
+    JUCE
+    GIT_REPOSITORY https://github.com/juce-framework/JUCE.git
+    GIT_TAG        8.0.15
+    GIT_SHALLOW    ON
+)
+
+FetchContent_Declare(
+    NeuralAmpModelerCore
+    GIT_REPOSITORY https://github.com/sdatkinson/NeuralAmpModelerCore.git
+    GIT_TAG        v0.6.2
+    GIT_SHALLOW    ON
+    GIT_SUBMODULES Dependencies/eigen
+)
+
+FetchContent_MakeAvailable(JUCE)
+
+# O CMakeLists do NAM Core só compila as ferramentas de linha de comando,
+# então baixamos o código e montamos a biblioteca aqui.
+FetchContent_GetProperties(NeuralAmpModelerCore)
+if(NOT neuralampmodelercore_POPULATED)
+    FetchContent_Populate(NeuralAmpModelerCore)
+endif()
+
+set(NAM_DIR ${neuralampmodelercore_SOURCE_DIR})
+file(GLOB NAM_SOURCES_TOP CONFIGURE_DEPENDS "${NAM_DIR}/NAM/*.cpp")
+file(GLOB NAM_SOURCES_SUB CONFIGURE_DEPENDS "${NAM_DIR}/NAM/*/*.cpp")
+
+# OBJECT (e não STATIC): o NAM registra as arquiteturas (WaveNet, LSTM, A2...) em
+# inicializadores estáticos. Numa biblioteca estática o linker descarta esses
+# objetos e nenhuma captura carrega ("No config parser registered").
+add_library(nam_core OBJECT ${NAM_SOURCES_TOP} ${NAM_SOURCES_SUB})
+# SYSTEM: esconde os avisos de compilação do código de terceiros (NAM, Eigen, json.hpp)
+target_include_directories(nam_core SYSTEM PUBLIC
+    ${NAM_DIR}
+    ${NAM_DIR}/NAM
+    ${NAM_DIR}/Dependencies/eigen
+    ${NAM_DIR}/Dependencies/nlohmann
+)
+target_compile_definitions(nam_core PUBLIC NAM_SAMPLE_FLOAT NAM_ENABLE_A2_FAST)
+set_target_properties(nam_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
+if(MSVC)
+    target_compile_definitions(nam_core PUBLIC NOMINMAX WIN32_LEAN_AND_MEAN)
+    target_compile_options(nam_core PRIVATE $<$<CONFIG:Release>:/O2>)
+else()
+    target_compile_options(nam_core PRIVATE $<$<CONFIG:Release>:-O3>)
+endif()
+
+# ---------------------------------------------------------------------------
+# Plugin / app standalone
+# ---------------------------------------------------------------------------
+set(TIMBREX_FORMATS Standalone VST3)
+if(APPLE)
+    list(APPEND TIMBREX_FORMATS AU)
+endif()
+
+juce_add_plugin(Timbrex
+    COMPANY_NAME                "Timbrex"
+    PRODUCT_NAME                "Timbrex"
+    BUNDLE_ID                   "dev.timbrex.app"
+    PLUGIN_MANUFACTURER_CODE    Tmbx
+    PLUGIN_CODE                 Tbx1
+    IS_SYNTH                    FALSE
+    NEEDS_MIDI_INPUT            FALSE
+    NEEDS_MIDI_OUTPUT           FALSE
+    IS_MIDI_EFFECT              FALSE
+    EDITOR_WANTS_KEYBOARD_FOCUS FALSE
+    MICROPHONE_PERMISSION_ENABLED TRUE
+    MICROPHONE_PERMISSION_TEXT  "O Timbrex precisa da entrada de áudio para processar sua guitarra."
+    COPY_PLUGIN_AFTER_BUILD     FALSE
+    FORMATS                     ${TIMBREX_FORMATS}
+)
+
+target_sources(Timbrex PRIVATE
+    Source/PluginProcessor.cpp
+    Source/PluginEditor.cpp
+    Source/dsp/NamAmp.cpp
+    Source/dsp/Delay.cpp
+)
+
+target_include_directories(Timbrex PRIVATE Source)
+
+target_compile_definitions(Timbrex PUBLIC
+    JUCE_WEB_BROWSER=0
+    JUCE_USE_CURL=0
+    JUCE_VST3_CAN_REPLACE_VST2=0
+    JUCE_DISPLAY_SPLASH_SCREEN=0
+)
+
+target_link_libraries(Timbrex
+    PRIVATE
+        nam_core
+        juce::juce_audio_utils
+        juce::juce_dsp
+    PUBLIC
+        juce::juce_recommended_config_flags
+        juce::juce_recommended_lto_flags
+        juce::juce_recommended_warning_flags
+)
+
+# ---------------------------------------------------------------------------
+# Testes (cmake -DTIMBREX_BUILD_TESTS=ON)
+# ---------------------------------------------------------------------------
+option(TIMBREX_BUILD_TESTS "Compila os testes de linha de comando" OFF)
+if(TIMBREX_BUILD_TESTS)
+    juce_add_console_app(TimbrexTests PRODUCT_NAME "TimbrexTests")
+    target_sources(TimbrexTests PRIVATE
+        Tests/TestMain.cpp
+        Source/dsp/NamAmp.cpp
+        Source/dsp/Delay.cpp
+    )
+    target_include_directories(TimbrexTests PRIVATE Source)
+    target_compile_definitions(TimbrexTests PRIVATE
+        JUCE_WEB_BROWSER=0
+        JUCE_USE_CURL=0
+        TIMBREX_EXAMPLE_MODELS="${NAM_DIR}/example_models"
+    )
+    target_link_libraries(TimbrexTests PRIVATE
+        nam_core
+        juce::juce_dsp
+        juce::juce_recommended_config_flags
+    )
+    enable_testing()
+    add_test(NAME TimbrexTests COMMAND TimbrexTests)
+endif()

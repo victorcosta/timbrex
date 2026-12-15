@@ -1,0 +1,419 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Timbrex · mockup da interface</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource-variable/inter@5/index.min.css">
+<style>
+  /* Tokens: espelham docs/DESIGN.md §3 e Source/ui/Theme.h */
+  :root {
+    --bg-sunken:#0D0E10; --bg-base:#121316; --bg-raised:#1B1D22; --bg-panel:#23262D; --line:#2E323A;
+    --text-primary:#ECEDEF; --text-secondary:#A3A8B3; --text-muted:#6B717D;
+    --accent:#F2A93B; --accent-hover:#FFBE5C; --danger:#E5534B; --success:#3FB950; --focus:#8AB4FF;
+    --c-dyn:#8B95A7; --c-drive:#E8743B; --c-amp:#F2A93B; --c-cab:#C4956A; --c-eq:#4FB7C9;
+    --c-mod:#3FB6A8; --c-delay:#5B8DEF; --c-reverb:#9D7CF2; --c-pitch:#E05D9C;
+    --r-ctl:6px; --r-card:10px; --r-panel:14px;
+    --ease:cubic-bezier(.2,.8,.2,1);
+  }
+  * { box-sizing:border-box; }
+  html,body { margin:0; height:100%; background:#08090a; }
+  body {
+    font-family:"Inter Variable", Inter, -apple-system, "Segoe UI", sans-serif;
+    color:var(--text-primary); font-size:14px; -webkit-font-smoothing:antialiased;
+    display:grid; place-items:center; min-height:100vh; padding:24px;
+  }
+  .num { font-variant-numeric:tabular-nums; }
+  .label { font-size:12px; font-weight:500; letter-spacing:.06em; text-transform:uppercase; color:var(--text-secondary); }
+
+  .app {
+    width:1280px; max-width:100%; height:800px; background:var(--bg-base);
+    border-radius:12px; overflow:hidden; display:grid;
+    grid-template-rows:56px 240px 1fr 28px; border:1px solid var(--line);
+    box-shadow:0 30px 80px rgba(0,0,0,.6);
+  }
+
+  /* ---------- Barra superior ---------- */
+  .topbar { display:flex; align-items:center; gap:16px; padding:0 16px; background:var(--bg-raised); border-bottom:1px solid var(--line); }
+  .wordmark { font-weight:600; font-size:20px; letter-spacing:-.02em; margin-right:8px; user-select:none; }
+  .wordmark b { color:var(--accent); font-weight:600; }
+  .preset { display:flex; align-items:center; gap:4px; background:var(--bg-panel); border:1px solid var(--line); border-radius:var(--r-ctl); height:36px; padding:0 4px; }
+  .preset .name { min-width:260px; text-align:center; font-size:15px; font-weight:600; padding:0 8px; cursor:pointer; display:flex; align-items:center; justify-content:center; gap:8px; }
+  .preset .name small { color:var(--text-muted); font-weight:400; font-size:12px; }
+  .dot { width:7px; height:7px; border-radius:50%; background:var(--accent); box-shadow:0 0 8px var(--accent); }
+  .icon-btn { width:32px; height:32px; display:grid; place-items:center; border-radius:var(--r-ctl); border:1px solid transparent; background:transparent; color:var(--text-secondary); cursor:pointer; transition:background .12s var(--ease), color .12s var(--ease); }
+  .icon-btn:hover { background:var(--bg-panel); color:var(--text-primary); }
+  .icon-btn:focus-visible, .btn:focus-visible, .card:focus-visible, .knob:focus-visible, .fs:focus-visible { outline:2px solid var(--focus); outline-offset:2px; }
+  .btn { height:32px; padding:0 12px; border-radius:var(--r-ctl); border:1px solid var(--line); background:var(--bg-panel); color:var(--text-primary); font:inherit; font-size:13px; font-weight:500; cursor:pointer; display:flex; align-items:center; gap:6px; }
+  .btn:hover { border-color:#3d424c; }
+  .btn.primary { background:var(--accent); color:#1a1206; border-color:var(--accent); }
+  .btn.primary:hover { background:var(--accent-hover); }
+  .seg { display:flex; border:1px solid var(--line); border-radius:var(--r-ctl); overflow:hidden; }
+  .seg button { height:30px; width:34px; border:0; background:var(--bg-panel); color:var(--text-muted); font:inherit; font-weight:600; font-size:12px; cursor:pointer; }
+  .seg button.on { background:#2c3038; color:var(--accent); }
+  .spacer { flex:1; }
+  .sep { width:1px; height:24px; background:var(--line); }
+
+  /* ---------- Cadeia ---------- */
+  .chainrow { display:grid; grid-template-columns:44px 1fr 44px; border-bottom:1px solid var(--line);
+    background: radial-gradient(1200px 200px at 50% 120%, rgba(242,169,59,.06), transparent 60%), var(--bg-base); }
+  .meterwrap { display:flex; flex-direction:column; align-items:center; justify-content:center; gap:8px; }
+  .meter { width:10px; height:150px; background:var(--bg-sunken); border-radius:3px; position:relative; overflow:hidden; }
+  .meter .rms, .meter .peak { position:absolute; left:0; right:0; bottom:0; border-radius:3px; }
+  .meter .rms { background:linear-gradient(to top, #c98a2e, var(--accent) 75%, var(--danger) 96%); opacity:.55; }
+  .meter .peak { height:2px; background:var(--text-primary); }
+  .chain { position:relative; display:flex; align-items:center; gap:28px; padding:0 24px; overflow-x:auto; }
+  .cable { position:absolute; left:0; right:0; top:50%; height:2px; background:linear-gradient(90deg, transparent, #3a3f48 4%, #3a3f48 96%, transparent); z-index:0; }
+  .card {
+    position:relative; z-index:1; flex:none; width:132px; height:176px; border-radius:var(--r-card);
+    background:linear-gradient(180deg, #20232a, var(--bg-raised)); border:1px solid var(--line);
+    box-shadow:0 2px 8px rgba(0,0,0,.4); padding:14px 12px 12px; display:flex; flex-direction:column; align-items:center;
+    cursor:pointer; transition:transform .15s var(--ease), border-color .15s var(--ease), box-shadow .15s var(--ease), opacity .2s;
+    user-select:none;
+  }
+  .card::before { content:""; position:absolute; left:10px; right:10px; top:0; height:4px; border-radius:0 0 4px 4px; background:var(--cat); }
+  .card:hover { transform:translateY(-1px); border-color:#3d424c; }
+  .card.sel { border:1.5px solid var(--cat); box-shadow:0 0 0 4px color-mix(in srgb, var(--cat) 16%, transparent), 0 6px 18px rgba(0,0,0,.5); }
+  .card.off { opacity:.5; }
+  .card.dragging { opacity:.85; transform:rotate(3deg) scale(1.03); box-shadow:0 14px 30px rgba(0,0,0,.6); }
+  .card.drop-before { box-shadow:-16px 0 0 -14px var(--accent); }
+  .card .ic { width:28px; height:28px; color:var(--cat); margin-top:6px; }
+  .card .ttl { margin-top:10px; font-weight:600; font-size:14px; }
+  .card .val { margin-top:4px; font-size:12px; color:var(--text-secondary); text-align:center; line-height:1.3; height:32px; overflow:hidden; }
+  .fs { margin-top:auto; width:30px; height:30px; border-radius:50%; border:1px solid #3a3f48; background:radial-gradient(circle at 40% 35%, #3a3e46, #1a1c20); display:grid; place-items:center; cursor:pointer; }
+  .led { width:8px; height:8px; border-radius:50%; background:#2a2d33; transition:background .08s, box-shadow .2s; }
+  .card:not(.off) .led { background:var(--cat); box-shadow:0 0 10px var(--cat), 0 0 2px var(--cat); }
+  .add { position:relative; z-index:1; flex:none; width:44px; height:44px; border-radius:50%; border:1.5px dashed #444a55; background:var(--bg-base); color:var(--text-secondary); display:grid; place-items:center; cursor:pointer; font-size:22px; }
+  .add:hover { border-color:var(--accent); color:var(--accent); }
+  .io { font-size:10px; font-weight:600; letter-spacing:.08em; color:var(--text-muted); }
+
+  /* ---------- Painel do bloco ---------- */
+  .panel { display:grid; grid-template-columns:1fr 360px; gap:16px; padding:16px; min-height:0; }
+  .panel.nobrowser { grid-template-columns:1fr; }
+  .controls { background:var(--bg-panel); border-radius:var(--r-panel); border:1px solid var(--line); padding:20px 24px; display:flex; flex-direction:column; min-height:0; }
+  .phead { display:flex; align-items:center; gap:14px; }
+  .phead .chip { width:36px; height:36px; border-radius:9px; display:grid; place-items:center; color:var(--cat); background:color-mix(in srgb, var(--cat) 14%, transparent); }
+  .phead h2 { margin:0; font-size:28px; font-weight:600; letter-spacing:-.01em; }
+  .phead .sub { color:var(--text-secondary); font-size:13px; margin-top:2px; }
+  .knobs { flex:1; display:flex; align-items:center; justify-content:center; gap:44px; flex-wrap:wrap; }
+  .knob { width:96px; display:flex; flex-direction:column; align-items:center; gap:10px; cursor:ns-resize; outline:none; }
+  .knob svg { width:72px; height:72px; overflow:visible; }
+  .knob .kl { height:16px; }
+  .knob .kv { display:none; font-size:13px; font-weight:500; color:var(--text-primary); }
+  .knob:hover .kl, .knob.active .kl, .knob:focus-visible .kl { display:none; }
+  .knob:hover .kv, .knob.active .kv, .knob:focus-visible .kv { display:block; }
+  .toggle { display:flex; align-items:center; gap:10px; color:var(--text-secondary); font-size:13px; cursor:pointer; }
+  .sw { width:34px; height:20px; border-radius:10px; background:#3a3f48; position:relative; transition:background .15s; }
+  .sw::after { content:""; position:absolute; top:2px; left:2px; width:16px; height:16px; border-radius:50%; background:#d9dbe0; transition:transform .15s var(--ease); }
+  .toggle.on .sw { background:var(--accent); }
+  .toggle.on .sw::after { transform:translateX(14px); }
+  .pfoot { display:flex; gap:24px; align-items:center; border-top:1px solid var(--line); padding-top:14px; }
+
+  .browser { background:var(--bg-panel); border-radius:var(--r-panel); border:1px solid var(--line); display:flex; flex-direction:column; min-height:0; overflow:hidden; }
+  .bhead { padding:14px 14px 10px; display:flex; flex-direction:column; gap:10px; }
+  .search { height:34px; border-radius:var(--r-ctl); border:1px solid var(--line); background:var(--bg-sunken); color:var(--text-primary); padding:0 10px 0 32px; font:inherit; font-size:13px; width:100%;
+    background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' fill='none' stroke='%236B717D' stroke-width='2'%3E%3Ccircle cx='7' cy='7' r='5'/%3E%3Cpath d='m11 11 3 3'/%3E%3C/svg%3E"); background-repeat:no-repeat; background-position:10px 50%; }
+  .search:focus { outline:2px solid var(--focus); outline-offset:-1px; }
+  .tabs { display:flex; gap:6px; }
+  .tabs span { font-size:12px; padding:4px 10px; border-radius:20px; color:var(--text-secondary); background:var(--bg-raised); cursor:pointer; }
+  .tabs span.on { color:#1a1206; background:var(--accent); font-weight:600; }
+  .list { overflow:auto; padding:0 6px 8px; }
+  .item { display:grid; grid-template-columns:20px 1fr auto; align-items:center; gap:10px; padding:9px 8px; border-radius:8px; cursor:pointer; }
+  .item:hover { background:#2a2e36; }
+  .item.on { background:color-mix(in srgb, var(--accent) 12%, transparent); }
+  .item .star { color:var(--text-muted); font-size:13px; }
+  .item .star.fav { color:var(--accent); }
+  .item .nm { font-size:14px; }
+  .item .meta { font-size:11px; color:var(--text-muted); margin-top:2px; }
+  .badge { font-size:10px; font-weight:600; padding:2px 6px; border-radius:4px; background:#2c3038; color:var(--text-secondary); }
+  .badge.a2 { color:var(--accent); background:color-mix(in srgb, var(--accent) 14%, transparent); }
+
+  /* ---------- Status ---------- */
+  .status { display:flex; align-items:center; gap:18px; padding:0 16px; background:var(--bg-raised); border-top:1px solid var(--line); font-size:11px; color:var(--text-muted); }
+  .status b { color:var(--text-secondary); font-weight:500; }
+  .ok { width:6px; height:6px; border-radius:50%; background:var(--success); display:inline-block; margin-right:6px; }
+
+  /* ---------- Afinador ---------- */
+  .tuner { position:absolute; inset:0; z-index:10; background:rgba(8,9,10,.86); backdrop-filter:blur(6px); display:none; place-items:center; border-radius:12px; }
+  .tuner.show { display:grid; }
+  .tbox { text-align:center; }
+  .tnote { font-size:120px; font-weight:600; line-height:1; letter-spacing:-.04em; transition:color .15s; }
+  .tcents { margin-top:6px; color:var(--text-secondary); }
+  .tscale { position:relative; width:520px; height:40px; margin:28px auto 0; }
+  .tscale .ticks { position:absolute; inset:14px 0; background:repeating-linear-gradient(90deg, #3a3f48 0 1px, transparent 1px 26px); }
+  .tscale .center { position:absolute; left:50%; top:4px; bottom:4px; width:2px; background:var(--text-secondary); }
+  .tscale .needle { position:absolute; top:0; bottom:0; width:4px; border-radius:2px; background:var(--accent); transition:left .12s var(--ease), background .15s; }
+  .tclose { margin-top:28px; color:var(--text-muted); font-size:12px; }
+
+  .toast { position:absolute; z-index:11; right:20px; bottom:44px; background:#2a2e36; border:1px solid var(--line); border-left:3px solid var(--accent); padding:10px 14px; border-radius:8px; font-size:13px; box-shadow:0 8px 24px rgba(0,0,0,.5); max-width:380px; transition:opacity .2s, transform .2s var(--ease); }
+  .toast.hide { opacity:0; transform:translateY(8px); pointer-events:none; }
+  .wrap { position:relative; }
+  .note { color:var(--text-muted); font-size:12px; text-align:center; margin-top:14px; }
+  @media (prefers-reduced-motion: reduce) { * { transition:none !important; } }
+</style>
+</head>
+<body>
+<div>
+<div class="wrap">
+<div class="app" id="app">
+
+  <!-- Barra superior -->
+  <header class="topbar">
+    <div class="wordmark">timbre<b>x</b></div>
+    <div class="preset" role="group" aria-label="Preset">
+      <button class="icon-btn" aria-label="Preset anterior" onclick="stepPreset(-1)"><svg width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="m10 3-5 5 5 5"/></svg></button>
+      <div class="name" id="presetName" title="Abrir navegador de presets"><span id="presetLabel">Crunch Britânico</span><span class="dot" id="dirty" title="Modificado, não salvo"></span></div>
+      <button class="icon-btn" aria-label="Próximo preset" onclick="stepPreset(1)"><svg width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 3 5 5-5 5"/></svg></button>
+    </div>
+    <button class="btn primary" onclick="save()"><svg width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 2h8l2 2v8H2z"/><path d="M4 2v3h5V2M4 12V8h6v4"/></svg>Salvar</button>
+    <div class="seg" role="group" aria-label="Comparar A/B"><button class="on" onclick="ab(this)">A</button><button onclick="ab(this)">B</button></div>
+    <div class="sep"></div>
+    <button class="icon-btn" aria-label="Desfazer"><svg width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 4 2 7l3 3"/><path d="M2 7h8a4 4 0 0 1 0 8H7"/></svg></button>
+    <button class="icon-btn" aria-label="Refazer"><svg width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="m11 4 3 3-3 3"/><path d="M14 7H6a4 4 0 0 0 0 8h3"/></svg></button>
+    <div class="spacer"></div>
+    <button class="btn" onclick="tuner(true)" title="Afinador (T)"><svg width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 11a6 6 0 0 1 12 0"/><path d="m8 11 3-5"/></svg>Afinador</button>
+    <button class="icon-btn" aria-label="Configurações de áudio"><svg width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="8" cy="8" r="2.2"/><path d="M8 1v2M8 13v2M1 8h2M13 8h2M3 3l1.4 1.4M11.6 11.6 13 13M3 13l1.4-1.4M11.6 4.4 13 3"/></svg></button>
+  </header>
+
+  <!-- Cadeia -->
+  <section class="chainrow" aria-label="Cadeia de efeitos">
+    <div class="meterwrap"><div class="meter" aria-label="Entrada"><div class="rms" id="inRms"></div><div class="peak" id="inPeak"></div></div><span class="io">IN</span></div>
+    <div class="chain" id="chain"><div class="cable"></div></div>
+    <div class="meterwrap"><div class="meter" aria-label="Saída"><div class="rms" id="outRms"></div><div class="peak" id="outPeak"></div></div><span class="io">OUT</span></div>
+  </section>
+
+  <!-- Painel do bloco selecionado -->
+  <section class="panel" id="panel"></section>
+
+  <!-- Status -->
+  <footer class="status num">
+    <span><span class="ok"></span><b>Áudio ativo</b></span>
+    <span>48 kHz</span><span>128 amostras</span><span>Latência <b>5,3 ms</b></span><span>CPU <b id="cpu">11%</b></span>
+    <span class="spacer"></span><span>Espaço liga/desliga · T afinador · ← → presets</span>
+  </footer>
+</div>
+
+<!-- Afinador -->
+<div class="tuner" id="tuner" role="dialog" aria-label="Afinador">
+  <div class="tbox">
+    <div class="label">Afinador · saída silenciada</div>
+    <div class="tnote" id="tnote">E</div>
+    <div class="tcents num" id="tcents">−3 cents</div>
+    <div class="tscale"><div class="ticks"></div><div class="center"></div><div class="needle" id="needle"></div></div>
+    <div class="tclose">Esc ou T para fechar</div>
+  </div>
+</div>
+
+<div class="toast hide" id="toast"></div>
+</div>
+<p class="note">Mockup de referência do Timbrex (docs/DESIGN.md). Clique nos blocos, arraste para reordenar, gire os knobs (duplo clique volta ao padrão), Espaço liga/desliga, T abre o afinador.</p>
+</div>
+
+<script>
+const ICONS = {
+  gate:'<path d="M4 20V10M10 20V4M16 20v-8M22 20v-5" stroke-linecap="round"/>',
+  drive:'<path d="M3 14c3 0 3-8 6-8s3 12 6 12 3-8 6-8" stroke-linecap="round"/>',
+  amp:'<rect x="3" y="5" width="22" height="16" rx="3"/><circle cx="9" cy="15" r="2"/><circle cx="15" cy="15" r="2"/><circle cx="21" cy="15" r="2"/><path d="M6 9h16"/>',
+  cab:'<rect x="4" y="3" width="20" height="22" rx="2"/><circle cx="10" cy="10" r="3"/><circle cx="18" cy="10" r="3"/><circle cx="10" cy="18" r="3"/><circle cx="18" cy="18" r="3"/>',
+  delay:'<circle cx="7" cy="14" r="3"/><circle cx="15" cy="14" r="2.2" opacity=".7"/><circle cx="21" cy="14" r="1.5" opacity=".45"/>',
+  reverb:'<path d="M4 14a10 10 0 0 1 20 0M8 14a6 6 0 0 1 12 0M12 14a2 2 0 0 1 4 0" stroke-linecap="round"/>',
+};
+const dec = (v,d) => v.toFixed(d).replace('.', ',').replace('-', '−');
+const icon = (k) => `<svg viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="1.8">${ICONS[k]}</svg>`;
+
+const blocks = [
+  { id:'gate', name:'Gate', cat:'--c-dyn', icon:'gate', on:true, sub:'Noise gate', params:[
+    { n:'Limiar', v:-62, min:-100, max:0, def:-80, f:v=>dec(v,1)+' dB' },
+    { n:'Release', v:80, min:5, max:500, def:80, f:v=>Math.round(v)+' ms' } ], key:p=>p[0].f(p[0].v) },
+  { id:'drive', name:'Drive', cat:'--c-drive', icon:'drive', on:true, sub:'Overdrive', params:[
+    { n:'Drive', v:4.2, min:0, max:10, def:5, f:v=>dec(v,1) },
+    { n:'Tone', v:55, min:0, max:100, def:50, f:v=>Math.round(v)+'%' },
+    { n:'Nível', v:0, min:-12, max:12, def:0, f:v=>(v>0?'+':'')+dec(v,1)+' dB' } ], key:p=>'Drive '+p[0].f(p[0].v) },
+  { id:'amp', name:'Amp', cat:'--c-amp', icon:'amp', on:true, sub:'Captura NAM', browser:'amp', file:'JCM800 Crunch', params:[
+    { n:'Entrada', v:0, min:-24, max:24, def:0, f:v=>(v>0?'+':'')+dec(v,1)+' dB' },
+    { n:'Saída', v:-3, min:-40, max:12, def:0, f:v=>(v>0?'+':'')+dec(v,1)+' dB' } ], key:b=>b.file },
+  { id:'cab', name:'Gabinete', cat:'--c-cab', icon:'cab', on:true, sub:'IR', browser:'cab', file:'4x12 V30 · SM57', params:[
+    { n:'Low cut', v:80, min:20, max:300, def:80, f:v=>Math.round(v)+' Hz' },
+    { n:'High cut', v:8000, min:2000, max:20000, def:8000, f:v=>dec(v/1000,1)+' kHz' },
+    { n:'Mix', v:100, min:0, max:100, def:100, f:v=>Math.round(v)+'%' } ], key:b=>b.file },
+  { id:'delay', name:'Delay', cat:'--c-delay', icon:'delay', on:true, sub:'Delay digital', params:[
+    { n:'Tempo', v:380, min:10, max:1500, def:380, f:v=>Math.round(v)+' ms' },
+    { n:'Repetições', v:35, min:0, max:90, def:35, f:v=>Math.round(v)+'%' },
+    { n:'Tone', v:60, min:0, max:100, def:60, f:v=>Math.round(v)+'%' },
+    { n:'Mix', v:22, min:0, max:100, def:0, f:v=>Math.round(v)+'%' } ], key:p=>p[0].f(p[0].v)+' · '+p[3].f(p[3].v) },
+  { id:'reverb', name:'Reverb', cat:'--c-reverb', icon:'reverb', on:false, sub:'Hall', params:[
+    { n:'Tamanho', v:50, min:0, max:100, def:50, f:v=>Math.round(v)+'%' },
+    { n:'Pré-delay', v:20, min:0, max:200, def:20, f:v=>Math.round(v)+' ms' },
+    { n:'Abafamento', v:40, min:0, max:100, def:40, f:v=>Math.round(v)+'%' },
+    { n:'Mix', v:18, min:0, max:100, def:0, f:v=>Math.round(v)+'%' } ], key:p=>'Hall · '+p[3].f(p[3].v) },
+];
+const LIB = {
+  amp:[ ['JCM800 Crunch','Marshall JCM800 · crunch','A2',true], ['Plexi Lead','Marshall Super Lead · lead','A2',true],
+        ['Deluxe Clean','Fender Deluxe Reverb · limpo','A1',false], ['5150 Rhythm','Peavey 5150 · high gain','A2',false],
+        ['AC30 Top Boost','Vox AC30 · chimey','A1',true], ['Dumble Smooth','ODS clone · edge','A2',false],
+        ['Recto Modern','Mesa Dual Rectifier · high gain','A1',false] ],
+  cab:[ ['4x12 V30 · SM57','Celestion V30 · 200 ms','IR',true], ['2x12 Blue · R121','Celestion Blue · 170 ms','IR',false],
+        ['1x12 Jensen · Mix','Jensen C12N · 200 ms','IR',true], ['4x12 Greenback · 414','Celestion G12M · 500 ms','IR',false] ],
+};
+const PRESETS = ['Limpo Brilhante','Crunch Britânico','High Gain Moderno','Ambiente','Solo Lírico'];
+let presetIdx = 1, selected = 'amp', dragId = null, tab = 'Todas';
+
+const $ = s => document.querySelector(s);
+const cssVar = v => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+const keyText = b => b.file ? b.key(b) : b.key(b.params);
+
+function renderChain() {
+  const chain = $('#chain');
+  chain.innerHTML = '<div class="cable"></div>';
+  blocks.forEach(b => {
+    const el = document.createElement('div');
+    el.className = 'card' + (b.id===selected?' sel':'') + (b.on?'':' off');
+    el.style.setProperty('--cat', `var(${b.cat})`);
+    el.tabIndex = 0; el.draggable = true; el.dataset.id = b.id;
+    el.setAttribute('role','button'); el.setAttribute('aria-label', `${b.name}, ${b.on?'ligado':'desligado'}`);
+    el.innerHTML = `<div class="ic">${icon(b.icon)}</div><div class="ttl">${b.name}</div><div class="val num">${keyText(b)}</div>
+      <div class="fs" title="Liga/desliga (Espaço)"><div class="led"></div></div>`;
+    el.onclick = e => { if (e.target.closest('.fs')) { b.on=!b.on; markDirty(); } selected=b.id; render(); };
+    el.ondragstart = () => { dragId=b.id; setTimeout(()=>el.classList.add('dragging')); };
+    el.ondragend = () => { dragId=null; render(); };
+    el.ondragover = e => { e.preventDefault(); document.querySelectorAll('.drop-before').forEach(x=>x.classList.remove('drop-before')); if (dragId!==b.id) el.classList.add('drop-before'); };
+    el.ondrop = e => { e.preventDefault(); const from=blocks.findIndex(x=>x.id===dragId); const [m]=blocks.splice(from,1); blocks.splice(blocks.findIndex(x=>x.id===b.id),0,m); markDirty(); render(); };
+    chain.appendChild(el);
+  });
+  const add = document.createElement('button');
+  add.className='add'; add.setAttribute('aria-label','Adicionar bloco'); add.textContent='+';
+  add.onclick = () => toast('Abriria o menu de blocos por categoria: Dinâmica, Drive, EQ, Modulação, Delay, Reverb, Pitch.');
+  chain.appendChild(add);
+}
+
+function knobSVG(p, color) {
+  const a0=-135, a1=135, t=(p.v-p.min)/(p.max-p.min), ang=a0+t*(a1-a0);
+  const r=30, cx=36, cy=36;
+  const pt = a => { const rad=(a-90)*Math.PI/180; return [cx+r*Math.cos(rad), cy+r*Math.sin(rad)]; };
+  const arc = (s,e) => { const [x0,y0]=pt(s),[x1,y1]=pt(e); return `M${x0} ${y0}A${r} ${r} 0 ${e-s>180?1:0} 1 ${x1} ${y1}`; };
+  const td=(p.def-p.min)/(p.max-p.min), [dx,dy]=pt(a0+td*(a1-a0));
+  const prad=(ang-90)*Math.PI/180;
+  return `<svg viewBox="0 0 72 72">
+    <defs><radialGradient id="kb" cx="40%" cy="35%"><stop offset="0" stop-color="#3b3f47"/><stop offset="1" stop-color="#1b1d22"/></radialGradient></defs>
+    <path d="${arc(a0,a1)}" stroke="#0D0E10" stroke-width="5" fill="none" stroke-linecap="round"/>
+    ${t>0.001?`<path d="${arc(a0,ang)}" stroke="${color}" stroke-width="5" fill="none" stroke-linecap="round"/>`:''}
+    <circle cx="${dx}" cy="${dy}" r="1.6" fill="#6B717D"/>
+    <circle cx="36" cy="36" r="22" fill="url(#kb)" stroke="#3a3f48"/>
+    <line x1="${36+8*Math.cos(prad)}" y1="${36+8*Math.sin(prad)}" x2="${36+18*Math.cos(prad)}" y2="${36+18*Math.sin(prad)}" stroke="#ECEDEF" stroke-width="2.5" stroke-linecap="round"/>
+  </svg>`;
+}
+
+function renderPanel() {
+  const b = blocks.find(x=>x.id===selected), color = cssVar(b.cat);
+  const panel = $('#panel');
+  panel.className = 'panel' + (b.browser?'':' nobrowser');
+  panel.style.setProperty('--cat', `var(${b.cat})`);
+  const extra = b.id==='amp'
+    ? `<div class="pfoot"><span class="toggle on" onclick="this.classList.toggle('on')"><span class="sw"></span>Normalizar volume</span><span class="toggle" onclick="this.classList.toggle('on')"><span class="sw"></span>Reamostrar para 48 kHz</span></div>`
+    : `<div class="pfoot"><span class="toggle ${b.on?'on':''}" onclick="toggleSel()"><span class="sw"></span>${b.on?'Ligado':'Desligado'}</span></div>`;
+  panel.innerHTML = `
+    <div class="controls">
+      <div class="phead"><div class="chip">${icon(b.icon)}</div><div><h2>${b.name}${b.file?` <span style="color:var(--text-secondary);font-weight:400;font-size:20px">· ${b.file}</span>`:''}</h2><div class="sub">${b.sub}</div></div></div>
+      <div class="knobs">${b.params.map((p,i)=>`
+        <div class="knob" tabindex="0" data-i="${i}" role="slider" aria-label="${p.n}" aria-valuetext="${p.f(p.v)}">
+          ${knobSVG(p,color)}<div class="kl label">${p.n}</div><div class="kv num">${p.f(p.v)}</div>
+        </div>`).join('')}</div>
+      ${extra}
+    </div>
+    ${b.browser ? `<div class="browser">
+      <div class="bhead"><input class="search" placeholder="Buscar ${b.browser==='amp'?'capturas':'IRs'}…" oninput="filterList(this.value)">
+        <div class="tabs">${['Todas','Favoritas','Recentes'].map(t=>`<span class="${t===tab?'on':''}" onclick="tab='${t}';renderPanel()">${t}</span>`).join('')}</div></div>
+      <div class="list" id="list"></div></div>` : ''}`;
+  panel.querySelectorAll('.knob').forEach(k => bindKnob(k, b));
+  if (b.browser) renderList(b, '');
+}
+
+function renderList(b, q) {
+  const list = $('#list'); if (!list) return;
+  let items = LIB[b.browser].filter(x => x[0].toLowerCase().includes(q.toLowerCase()) || x[1].toLowerCase().includes(q.toLowerCase()));
+  if (tab==='Favoritas') items = items.filter(x=>x[3]);
+  list.innerHTML = items.map(([n,m,arch,fav]) => `
+    <div class="item ${n===b.file?'on':''}" data-n="${n}">
+      <span class="star ${fav?'fav':''}">${fav?'★':'☆'}</span>
+      <div><div class="nm">${n}</div><div class="meta">${m}</div></div>
+      <span class="badge ${arch==='A2'?'a2':''}">${arch}</span>
+    </div>`).join('') || '<div class="item" style="cursor:default;color:var(--text-muted)">Nada encontrado</div>';
+  list.querySelectorAll('.item[data-n]').forEach(it => it.onclick = () => { b.file = it.dataset.n; markDirty(); render(); toast(`${b.browser==='amp'?'Captura':'IR'} carregada: ${b.file}`); });
+}
+function filterList(q) { renderList(blocks.find(x=>x.id===selected), q); }
+
+function bindKnob(el, b) {
+  const p = b.params[+el.dataset.i];
+  const update = () => { renderPanelKnob(el, p, cssVar(b.cat)); renderChainVals(); };
+  el.onpointerdown = e => {
+    el.setPointerCapture(e.pointerId); el.classList.add('active');
+    let y=e.clientY, x=e.clientX;
+    el.onpointermove = ev => { const d=(y-ev.clientY)+(ev.clientX-x); y=ev.clientY; x=ev.clientX;
+      const k=(ev.shiftKey?0.001:0.006)*(p.max-p.min); p.v=Math.min(p.max,Math.max(p.min,p.v+d*k)); markDirty(); update(); };
+    el.onpointerup = () => { el.onpointermove=null; el.classList.remove('active'); };
+  };
+  el.ondblclick = () => { p.v=p.def; update(); };
+  el.onwheel = e => { e.preventDefault(); p.v=Math.min(p.max,Math.max(p.min,p.v-Math.sign(e.deltaY)*(p.max-p.min)/100)); markDirty(); update(); };
+  el.onkeydown = e => { const s=(p.max-p.min)/(e.shiftKey?500:50);
+    if (e.key==='ArrowUp'||e.key==='ArrowRight') { p.v=Math.min(p.max,p.v+s); update(); e.preventDefault(); e.stopPropagation(); }
+    if (e.key==='ArrowDown'||e.key==='ArrowLeft') { p.v=Math.max(p.min,p.v-s); update(); e.preventDefault(); e.stopPropagation(); } };
+}
+function renderPanelKnob(el, p, color) {
+  el.querySelector('svg').outerHTML = knobSVG(p, color);
+  el.querySelector('.kv').textContent = p.f(p.v);
+  el.setAttribute('aria-valuetext', p.f(p.v));
+}
+function renderChainVals() { document.querySelectorAll('.card').forEach(c => { const b=blocks.find(x=>x.id===c.dataset.id); c.querySelector('.val').textContent=keyText(b); }); }
+
+function render() { renderChain(); renderPanel(); }
+function toggleSel() { const b=blocks.find(x=>x.id===selected); b.on=!b.on; markDirty(); render(); }
+function markDirty() { $('#dirty').style.display='block'; }
+function save() { $('#dirty').style.display='none'; toast('Preset salvo: '+PRESETS[presetIdx]); }
+function stepPreset(d) { presetIdx=(presetIdx+d+PRESETS.length)%PRESETS.length; $('#presetLabel').textContent=PRESETS[presetIdx]; $('#dirty').style.display='none'; }
+function ab(btn) { btn.parentElement.querySelectorAll('button').forEach(b=>b.classList.toggle('on', b===btn)); }
+
+let toastTimer;
+function toast(msg) { const t=$('#toast'); t.textContent=msg; t.classList.remove('hide'); clearTimeout(toastTimer); toastTimer=setTimeout(()=>t.classList.add('hide'),4000); }
+
+// Medidores e CPU simulados
+let inLvl=0, outLvl=0, inPk=0, outPk=0;
+function meters() {
+  const now=performance.now()/1000;
+  const strum = Math.max(0, Math.sin(now*1.7))**6;
+  inLvl = 0.25+0.45*strum+Math.random()*0.05; outLvl = Math.min(1, inLvl*1.15+0.05);
+  inPk=Math.max(inLvl+0.08, inPk*0.97); outPk=Math.max(outLvl+0.08, outPk*0.97);
+  $('#inRms').style.height=(inLvl*100)+'%'; $('#outRms').style.height=(outLvl*100)+'%';
+  $('#inPeak').style.bottom=(Math.min(inPk,1)*100)+'%'; $('#outPeak').style.bottom=(Math.min(outPk,1)*100)+'%';
+  requestAnimationFrame(meters);
+}
+setInterval(()=>{ $('#cpu').textContent=(10+Math.round(Math.random()*4))+'%'; }, 1000);
+
+// Afinador simulado
+let tunerTimer;
+function tuner(show) {
+  $('#tuner').classList.toggle('show', show); clearInterval(tunerTimer);
+  if (!show) return;
+  let c=-18;
+  tunerTimer=setInterval(()=>{ c += (0-c)*0.15 + (Math.random()-0.5)*2; const v=Math.round(c);
+    $('#tcents').textContent=(v>0?'+':v<0?'−':'')+Math.abs(v)+' cents';
+    const inTune=Math.abs(v)<=2; const col=inTune?cssVar('--success'):cssVar('--accent');
+    $('#needle').style.left=`calc(${50+v}% - 2px)`; $('#needle').style.background=col; $('#tnote').style.color=inTune?col:'';
+  }, 120);
+}
+
+document.addEventListener('keydown', e => {
+  if (e.target.tagName==='INPUT') return;
+  if (e.key===' ') { e.preventDefault(); toggleSel(); }
+  else if (e.key==='t'||e.key==='T') tuner(!$('#tuner').classList.contains('show'));
+  else if (e.key==='Escape') tuner(false);
+  else if (e.key==='ArrowLeft' && !e.target.closest('.knob')) stepPreset(-1);
+  else if (e.key==='ArrowRight' && !e.target.closest('.knob')) stepPreset(1);
+  else if ((e.metaKey||e.ctrlKey) && e.key==='s') { e.preventDefault(); save(); }
+});
+
+$('#dirty').style.display='none';
+render(); meters();
+setTimeout(()=>toast('Captura em 48 kHz e áudio em 48 kHz: tudo certo.'), 600);
+</script>
+</body>
+</html>

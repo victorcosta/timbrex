@@ -1,0 +1,171 @@
+# Timbrex: design da interface
+
+Referência visual navegável: `docs/design/mockup.html` (abra no navegador). Este documento é a fonte de verdade; o mockup é a ilustração. Se os dois divergirem, vale este documento.
+
+## 1. Conceito: "palco à meia-luz"
+
+O Timbrex parece uma pedaleira montada num palco escuro: fundo grafite, peças com leve relevo e o brilho âmbar de válvula marcando o que está ligado. Nada de foto realista de pedal, couro ou parafuso. A sensação de equipamento vem da cor, da luz e de controles que respondem bem ao toque.
+
+Três princípios guiam cada decisão:
+
+1. **O som primeiro.** A tela nunca disputa atenção com o que o guitarrista está ouvindo. Cor forte só onde há sinal ou ação.
+2. **Entendível em 5 segundos.** O sinal anda da esquerda para a direita, como num pedalboard de verdade. Clicou num bloco, os controles dele aparecem embaixo. Sem menus escondidos para as tarefas principais.
+3. **Nunca perder um timbre.** Desfazer sempre disponível, preset modificado sinalizado e confirmação antes de descartar.
+
+## 2. Estrutura da tela
+
+Janela padrão de 1280×800, mínima de 960×600, redimensionável, com escala de 75% a 200%.
+
+```
+┌──────────────────────────────────────────────────────────────────────────┐
+│ BARRA SUPERIOR (56)  logo · ◀ preset ▶ · salvar · A/B · ↶ ↷ · afinador · ⚙ │
+├────┬───────────────────────────────────────────────────────────────┬─────┤
+│ IN │  CADEIA (240)                                                 │ OUT │
+│ ▮  │  [Gate]──[Drive]──[Amp NAM]──[Gabinete]──[Delay]──[Reverb]──＋ │  ▮  │
+├────┴───────────────────────────────────────────────────────────────┴─────┤
+│ PAINEL DO BLOCO SELECIONADO (resto da altura)                            │
+│  título + liga/desliga  │  controles grandes  │  navegador (amp/gabinete)  │
+├──────────────────────────────────────────────────────────────────────────┤
+│ STATUS (28)  48 kHz · 128 amostras · 5,3 ms · CPU 12% · mensagens         │
+└──────────────────────────────────────────────────────────────────────────┘
+```
+
+- **Barra superior:** marca, seletor de preset (setas para anterior e próximo; clique no nome abre o navegador), indicador de modificado (ponto âmbar), salvar, comparação A/B, desfazer/refazer, afinador e configurações de áudio.
+- **Cadeia:** cartões de bloco ligados por um "cabo". Os medidores de entrada e saída ficam nas pontas, onde o sinal entra e sai. O botão ＋ no fim (e entre blocos, ao passar o mouse) adiciona um bloco.
+- **Painel do bloco:** controles do bloco selecionado, em tamanho confortável. No amp e no gabinete, o lado direito vira o navegador de arquivos (capturas `.nam`, IRs `.wav`).
+- **Status:** informação técnica discreta e mensagens não bloqueantes.
+
+## 3. Tokens
+
+Todos os valores vivem em `Source/ui/Theme.h`. Nenhum componente usa cor, fonte ou medida fora do tema.
+
+### Cores de base
+
+| Token | Hex | Uso |
+|---|---|---|
+| `bg.sunken` | `#0D0E10` | trilhos de knob, fundo dos medidores |
+| `bg.base` | `#121316` | fundo da janela |
+| `bg.raised` | `#1B1D22` | barra superior, status, cartões |
+| `bg.panel` | `#23262D` | painel do bloco, campos |
+| `line` | `#2E323A` | bordas e divisórias (1 px) |
+| `text.primary` | `#ECEDEF` | títulos e valores |
+| `text.secondary` | `#A3A8B3` | rótulos |
+| `text.muted` | `#6B717D` | dicas e itens desligados |
+| `accent` | `#F2A93B` | âmbar de válvula: ligado, selecionado, foco principal |
+| `accent.hover` | `#FFBE5C` | hover do acento |
+| `danger` | `#E5534B` | clip, erro |
+| `success` | `#3FB950` | afinador afinado, tudo certo |
+| `focus` | `#8AB4FF` | anel de foco do teclado (2 px) |
+
+### Cores por categoria de bloco
+
+Cada bloco tem uma cor que aparece na faixa do cartão, no arco dos knobs e no LED. Ajuda a achar o bloco de olho.
+
+| Categoria | Hex | Blocos |
+|---|---|---|
+| Dinâmica | `#8B95A7` | gate, compressor |
+| Drive | `#E8743B` | overdrive, boost, fuzz |
+| Amp | `#F2A93B` | captura NAM |
+| Gabinete | `#C4956A` | IR |
+| EQ e filtros | `#4FB7C9` | EQ, wah |
+| Modulação | `#3FB6A8` | chorus, flanger, phaser, tremolo |
+| Delay | `#5B8DEF` | delay |
+| Reverb | `#9D7CF2` | reverb |
+| Pitch | `#E05D9C` | pitch shift, oitavador |
+
+Texto sobre fundo escuro precisa de contraste de pelo menos 4,5:1. As cores de categoria servem para arcos, faixas e LEDs, não para texto pequeno.
+
+### Tipografia
+
+Fonte **Inter** (licença OFL), embutida no binário via `juce_add_binary_data`. Valores numéricos usam algarismos tabulares, para o número não "dançar" enquanto o knob gira.
+
+| Token | Tamanho / peso | Uso |
+|---|---|---|
+| `type.display` | 28 / 600 | nome do bloco no painel |
+| `type.title` | 18 / 600 | nome do preset |
+| `type.body` | 14 / 400 | texto geral, itens de lista |
+| `type.label` | 12 / 500, caixa alta, espaçamento +6% | rótulos de knob, títulos de seção |
+| `type.value` | 13 / 500, tabular | valores de parâmetro |
+| `type.small` | 11 / 400 | status, dicas |
+
+### Espaçamento, raios e sombras
+
+- Grade de 4 px: `4, 8, 12, 16, 24, 32, 48`.
+- Raios: `6` (botões e campos), `10` (cartões), `14` (painéis).
+- Relevo: cartão com gradiente vertical sutil (`bg.raised` +3% no topo) e sombra `0 2 8 #000 40%`. Bloco selecionado ganha borda de 1,5 px na cor da categoria e um halo suave da mesma cor.
+
+## 4. Componentes
+
+### Knob
+- Arco de 270°, trilho em `bg.sunken` e valor na cor da categoria. Corpo circular com gradiente leve e ponteiro claro.
+- Tamanhos: `L` 72 px (painel), `S` 36 px (dentro do cartão, se houver).
+- Rótulo embaixo, em `type.label`. **Enquanto mexe ou com o mouse em cima, o rótulo vira o valor** (`-12,0 dB`, `380 ms`, `35%`).
+- Arrastar na vertical ou horizontal; Shift dá ajuste fino; rolagem funciona; duplo clique volta ao padrão; setas do teclado com foco; clique direito abre um campo para digitar o valor (e, no M5, "Aprender MIDI").
+- Ponto de padrão marcado no trilho com um tique discreto.
+
+### Footswitch (liga/desliga)
+- Botão redondo com LED. Ligado: LED na cor da categoria com brilho. Desligado: LED apagado, e o cartão inteiro fica com 50% de opacidade.
+- Atalho: Espaço liga/desliga o bloco selecionado.
+
+### Cartão de bloco
+- 132×176 px. Faixa de 4 px no topo na cor da categoria, ícone de linha (24 px), nome, valor-chave (ex.: nome da captura no amp, tempo no delay) e o footswitch.
+- Estados: normal, hover (eleva 1 px e clareia a borda), selecionado (borda e halo da categoria), desligado (50%), arrastando (sombra maior, 3° de rotação, lugar de destino marcado com linha âmbar).
+- Aceita arquivo arrastado: `.nam` no amp, `.wav`/`.aiff` no gabinete. Ao passar com o arquivo, a borda fica tracejada em `accent`.
+
+### Medidor
+- Vertical, 10 px de largura, em `bg.sunken`. Pico e RMS (RMS mais opaco). Verde-âmbar até -6 dBFS, âmbar até -1 e `danger` a partir daí, com retenção de clip de 2 s (clique zera).
+- Marcas em 0, -6, -12, -24 e -48 dB.
+
+### Seletor de preset
+- `◀  Nome do preset  ▶` com ponto âmbar quando há mudança não salva. Clique no nome abre o navegador (busca, pastas, favoritos, presets de fábrica).
+
+### Navegador de capturas e IRs
+- Lista com busca no topo, filtro por favoritos e pasta da biblioteca configurável.
+- Cada item: estrela de favorito, nome, metadados do `.nam` quando existirem (equipamento, tipo de timbre, arquitetura A1/A2, taxa) e a duração no caso de IR.
+- Clique carrega; setas ↑ ↓ trocam e já tocam, para comparar rápido.
+
+### Afinador
+- Sobreposição de tela cheia em fundo escurecido, com nota grande, desvio em cents e ponteiro. Fica verde (`success`) dentro de ±2 cents. Por padrão, silencia a saída enquanto está aberto. Atalho: T.
+
+### Toast
+- Mensagem curta no canto inferior direito, some em 4 s; erros ficam até serem fechados. Nunca usar janela modal para aviso.
+
+## 5. Interações
+
+| Ação | Como |
+|---|---|
+| Selecionar bloco | clique no cartão |
+| Ligar/desligar bloco | footswitch ou Espaço |
+| Reordenar | arrastar o cartão |
+| Adicionar bloco | ＋ no fim da cadeia ou entre blocos; abre um menu por categoria |
+| Remover bloco | Delete/Backspace com o bloco selecionado, ou menu do cartão |
+| Trocar preset | ◀ ▶ ou ← → |
+| Salvar | Cmd/Ctrl+S |
+| Desfazer / refazer | Cmd/Ctrl+Z / Shift+Cmd/Ctrl+Z |
+| Afinador | T |
+| Comparar A/B | botão A/B; mantém duas versões do preset atual |
+
+## 6. Facilidade de uso
+
+- **Primeira abertura:** três passos curtos. 1) escolher interface de áudio e canal de entrada; 2) calibrar a entrada ("toque o mais forte que puder por 5 segundos", e o ganho é ajustado para pico perto de -12 dBFS); 3) escolher um preset inicial. Dá para pular e refazer depois em Configurações.
+- **Sem captura carregada**, o bloco de amp mostra um estado vazio convidativo: "Arraste um arquivo .nam aqui ou escolha na biblioteca", com link para o TONE3000.
+- **Taxa diferente da captura:** aviso no toast e no status, sem bloquear.
+- **Mensagens** sempre em português simples, dizendo o que aconteceu e o que fazer.
+
+## 7. Acessibilidade
+
+- Tudo alcançável por teclado, com ordem de Tab lógica (barra superior → cadeia → painel) e anel de foco visível em `focus`.
+- Todo controle tem nome e valor acessíveis (handlers de acessibilidade do JUCE), para leitores de tela.
+- Contraste de texto de pelo menos 4,5:1.
+- Opção "Reduzir movimento" desliga as animações.
+
+## 8. Movimento
+
+- Duração de 120 a 180 ms, com curva ease-out. LED acende em 80 ms e apaga em 200 ms.
+- Animação só para explicar mudança de estado (selecionar, reordenar, abrir painel). Nada decorativo em loop.
+- Medidores atualizam a 30 fps com queda suave; a UI nunca pode pesar na thread de áudio.
+
+## 9. Ícone e marca
+
+- Wordmark "timbrex" em minúsculas, Inter 600, com o "x" em `accent`.
+- Ícone do app: uma válvula estilizada em linha âmbar sobre fundo grafite, legível em 16 px.

@@ -1,0 +1,33 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "Timbrex: configurar",
+      "type": "shell",
+      "command": "cmake -B build -DCMAKE_BUILD_TYPE=Release -DTIMBREX_BUILD_TESTS=ON -DCMAKE_EXPORT_COMPILE_COMMANDS=ON",
+      "problemMatcher": []
+    },
+    {
+      "label": "Timbrex: compilar",
+      "type": "shell",
+      "command": "cmake --build build -j",
+      "group": { "kind": "build", "isDefault": true },
+      "problemMatcher": ["$gcc"]
+    },
+    {
+      "label": "Timbrex: testar",
+      "type": "shell",
+      "command": "ctest --test-dir build --output-on-failure",
+      "group": { "kind": "test", "isDefault": true },
+      "dependsOn": "Timbrex: compilar",
+      "problemMatcher": []
+    },
+    {
+      "label": "Timbrex: abrir app",
+      "type": "shell",
+      "command": "open build/Timbrex_artefacts/Release/Standalone/Timbrex.app",
+      "dependsOn": "Timbrex: compilar",
+      "problemMatcher": []
+    }
+  ]
+}

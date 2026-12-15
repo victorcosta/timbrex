@@ -1,0 +1,86 @@
+# timbrex
+
+**Pedaleira virtual open source para guitarra.** Simulação de amplificador com capturas [Neural Amp Modeler](https://www.neuralampmodeler.com/) (A1 e A2), IRs de gabinete e efeitos, como app standalone e plugin VST3/AU para macOS, Windows e Linux.
+
+> 🚧 Em desenvolvimento inicial. O que já existe e o que vem pela frente estão em [`docs/ROADMAP.md`](docs/ROADMAP.md).
+
+## O que já funciona
+
+- Carregar capturas `.nam` (WaveNet, LSTM e A2) e IRs de gabinete (`.wav`/`.aiff`)
+- Noise gate, ganho de entrada, delay, reverb e volume de saída
+- App standalone (escolhe a interface de áudio) e plugin VST3 / AU
+- Estado salvo junto com o projeto do seu DAW
+
+## Compilar
+
+Requisitos: CMake 3.22+, um compilador C++20 (Xcode 15+, Visual Studio 2022 ou GCC 12+/Clang 15+) e Git. O JUCE e o NAM Core são baixados automaticamente na primeira configuração.
+
+```bash
+cmake -B build -DCMAKE_BUILD_TYPE=Release -DTIMBREX_BUILD_TESTS=ON
+cmake --build build -j
+ctest --test-dir build --output-on-failure
+```
+
+Saídas em `build/Timbrex_artefacts/Release/`:
+
+| Formato | Onde |
+|---|---|
+| App | `Standalone/Timbrex.app` (macOS) |
+| VST3 | `VST3/Timbrex.vst3` |
+| AU | `AU/Timbrex.component` (macOS) |
+
+### Durante o desenvolvimento
+
+```bash
+sh dev.sh          # compila o que mudou, fecha o app e abre de novo
+sh dev.sh test     # compila e roda os testes
+sh dev.sh clean    # build do zero
+```
+
+Só os arquivos alterados são recompilados, então cada volta leva poucos segundos. Com o [Ninja](https://ninja-build.org) instalado (`brew install ninja`), o script usa ele automaticamente e fica mais rápido.
+
+No VS Code, as tarefas **Timbrex: configurar / compilar / testar / abrir app** já estão prontas (Cmd+Shift+B compila; F5 abre com o depurador).
+
+> No Linux, instale antes: `libasound2-dev libfreetype-dev libfontconfig1-dev libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxcomposite-dev libxext-dev`.
+
+## Onde achar capturas e IRs
+
+- Capturas NAM: [TONE3000](https://www.tone3000.com/)
+- O NAM Core traz capturas de exemplo em `build/_deps/neuralampmodelercore-src/example_models/`
+
+A maioria das capturas é feita em 48 kHz. Deixe sua interface nessa taxa para o timbre ficar fiel.
+
+## Estrutura
+
+```
+Source/           código do app e do plugin
+  dsp/            blocos de áudio (NAM, delay, ...)
+Tests/            testes de linha de comando (ctest)
+docs/
+  ROADMAP.md      plano completo, tarefa por tarefa
+  ARCHITECTURE.md arquitetura e regras de tempo real
+  DESIGN.md       design system e especificação da interface
+  design/         mockup navegável da interface
+  decisions/      ADRs
+AGENTS.md         regras para agentes de IA
+CLAUDE.md         fluxo, modelos e skills para o Claude Code
+.agents/ .claude/ .github/agents/   papéis dos agentes por ferramenta
+```
+
+## Desenvolvendo com agentes de IA
+
+O projeto está preparado para continuar com agentes (Claude Code ou o chat do VS Code). As regras estão em `AGENTS.md` e `CLAUDE.md`. Cada papel indica o modelo preferido: **Opus** para orquestrar e decidir arquitetura, **Sonnet** para DSP, design, planejamento e revisão, **Haiku** para escrever código, testes e CI.
+
+Para começar, peça ao agente:
+
+> Leia o AGENTS.md e o CLAUDE.md e execute a próxima tarefa do docs/ROADMAP.md.
+
+## Licença
+
+[AGPL-3.0](LICENSE). O Timbrex usa o [JUCE](https://juce.com) sob AGPLv3.
+
+## Créditos
+
+- [Neural Amp Modeler](https://github.com/sdatkinson/NeuralAmpModelerCore), de Steven Atkinson (MIT)
+- [JUCE](https://github.com/juce-framework/JUCE) (AGPLv3)
+- [Eigen](https://eigen.tuxfamily.org) (MPL-2.0) e [nlohmann/json](https://github.com/nlohmann/json) (MIT)

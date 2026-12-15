@@ -1,0 +1,21 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Depurar Timbrex (standalone)",
+      "type": "lldb",
+      "request": "launch",
+      "program": "${workspaceFolder}/build/Timbrex_artefacts/Release/Standalone/Timbrex.app/Contents/MacOS/Timbrex",
+      "cwd": "${workspaceFolder}",
+      "preLaunchTask": "Timbrex: compilar"
+    },
+    {
+      "name": "Depurar testes",
+      "type": "lldb",
+      "request": "launch",
+      "program": "${workspaceFolder}/build/TimbrexTests_artefacts/Release/TimbrexTests",
+      "cwd": "${workspaceFolder}",
+      "preLaunchTask": "Timbrex: compilar"
+    }
+  ]
+}

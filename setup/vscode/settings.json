@@ -1,0 +1,13 @@
+{
+  "cmake.buildDirectory": "${workspaceFolder}/build",
+  "cmake.configureSettings": {
+    "CMAKE_BUILD_TYPE": "Release",
+    "TIMBREX_BUILD_TESTS": "ON",
+    "CMAKE_EXPORT_COMPILE_COMMANDS": "ON"
+  },
+  "cmake.ctest.testExplorerIntegrationEnabled": true,
+  "clangd.arguments": ["--compile-commands-dir=${workspaceFolder}/build", "--header-insertion=never"],
+  "C_Cpp.intelliSenseEngine": "disabled",
+  "files.associations": { "*.nam": "json" },
+  "editor.formatOnSave": false
+}

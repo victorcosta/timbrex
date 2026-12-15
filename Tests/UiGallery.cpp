@@ -1861,6 +1861,70 @@ int main (int argc, char** argv)
     TimbrexLookAndFeel lnf;
     juce::LookAndFeel::setDefaultLookAndFeel (&lnf);
 
+    // TimbrexUiGallery --readme <pasta>: imagens do README (faixa com a logo e print do editor com um preset de fábrica).
+    if (argc > 2 && juce::String (argv[1]) == "--readme")
+    {
+        const juce::File out (argv[2]);
+        out.createDirectory();
+        const auto write = [] (const juce::Image& image, const juce::File& file)
+        {
+            file.deleteFile();
+            juce::FileOutputStream stream (file);
+            juce::PNGImageFormat().writeImageToStream (image, stream);
+            std::cout << "  png   " << file.getFullPathName() << " (" << image.getWidth() << "x" << image.getHeight() << ")" << std::endl;
+        };
+
+        // Faixa: ícone + wordmark "timbrex" (o "x" em accent e 1,5x maior, como na barra superior) + frase.
+        {
+            constexpr int w = 1280, h = 320;
+            juce::Image banner (juce::Image::ARGB, w, h, true);
+            juce::Graphics g (banner);
+            g.setColour (Theme::Colours::bgBase);
+            g.fillRoundedRectangle (banner.getBounds().toFloat(), 28.0f);
+            const auto f = Theme::font (Theme::Type::title).withHeight (128.0f);
+            const auto fx = f.withHeight (f.getHeight() * 1.5f);
+            const float textW = juce::GlyphArrangement::getStringWidth (f, "timbre") + juce::GlyphArrangement::getStringWidth (fx, "x");
+            const float iconSize = 220.0f, gap = 36.0f, x0 = ((float) w - iconSize - gap - textW) * 0.5f;
+            ui::drawAppIcon (g, { x0, ((float) h - iconSize) * 0.5f, iconSize, iconSize });
+            const float tx = x0 + iconSize + gap, baseline = (float) h * 0.5f + 30.0f;
+            g.setFont (f);
+            g.setColour (Theme::Colours::textPrimary);
+            g.drawSingleLineText ("timbre", juce::roundToInt (tx), juce::roundToInt (baseline));
+            g.setFont (fx);
+            g.setColour (Theme::Colours::accent);
+            g.drawSingleLineText ("x", juce::roundToInt (tx + juce::GlyphArrangement::getStringWidth (f, "timbre")), juce::roundToInt (baseline));
+            g.setFont (Theme::font (Theme::Type::body).withHeight (30.0f));
+            g.setColour (Theme::Colours::textSecondary);
+            g.drawSingleLineText ("Pedaleira virtual open source para guitarra"_u, juce::roundToInt (tx + 6.0f), juce::roundToInt (baseline + 62.0f));
+            write (banner, out.getChildFile ("logo.png"));
+        }
+
+        // Print: preset de fábrica "Crunch Britânico" com uma captura de exemplo no amp e o drive selecionado.
+        {
+            TimbrexProcessor proc;
+            proc.prepareToPlay (48000.0, 128);
+            const auto result = proc.loadPresetJson (juce::String::fromUTF8 (BinaryData::crunch_timbrex, BinaryData::crunch_timbrexSize));
+            proc.loadBlockFile ("amp1", juce::File (TIMBREX_EXAMPLE_MODELS).getChildFile ("wavenet_a1_standard.nam"));
+            juce::AudioBuffer<float> buffer (2, 128);
+            juce::MidiBuffer midi;
+            for (int b = 0; b < 60; ++b)   // sinal para os medidores e a CPU
+            {
+                for (int i = 0; i < 128; ++i)
+                    buffer.setSample (0, i, 0.25f * std::sin ((float) (b * 128 + i) * 0.06f)), buffer.setSample (1, i, buffer.getSample (0, i));
+                proc.processBlock (buffer, midi);
+            }
+            std::unique_ptr<juce::AudioProcessorEditor> base (proc.createEditor());
+            auto& editor = *dynamic_cast<TimbrexEditor*> (base.get());
+            editor.setSize (1280, 800);
+            editor.selectBlock ("drive1");
+            juce::MessageManager::getInstance()->runDispatchLoopUntil (300);
+            std::cout << "  preset: " << (result.ok ? "ok" : result.error) << ", cadeia " << proc.getChain().joinIntoString (",") << std::endl;
+            write (editor.createComponentSnapshot (editor.getLocalBounds(), true, 1.0f), out.getChildFile ("screenshot.png"));
+        }
+        juce::LookAndFeel::setDefaultLookAndFeel (nullptr);
+        return 0;
+    }
+
     // TimbrexUiGallery --icon <pasta>: só gera o ícone do app (1024 px, usado no ICON_BIG) e prévias pequenas.
     if (argc > 2 && juce::String (argv[1]) == "--icon")
     {

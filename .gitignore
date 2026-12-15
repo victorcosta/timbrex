@@ -26,3 +26,7 @@ out/
 
 # Worktrees temporários dos agentes
 .claude/worktrees/
+
+# graphify (grafo de conhecimento local)
+graphify-out/
+.graphifyignore

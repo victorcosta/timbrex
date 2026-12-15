@@ -1,15 +1,21 @@
+<p align="center"><img src="docs/images/logo.png" alt="Timbrex" width="640"></p>
+
 # timbrex
 
 **Pedaleira virtual open source para guitarra.** Simulação de amplificador com capturas [Neural Amp Modeler](https://www.neuralampmodeler.com/) (A1 e A2), IRs de gabinete e efeitos, como app standalone e plugin VST3/AU para macOS, Windows e Linux.
 
-> 🚧 Em desenvolvimento inicial. O que já existe e o que vem pela frente estão em [`docs/ROADMAP.md`](docs/ROADMAP.md).
+![Timbrex com o preset Crunch Britânico: cadeia de blocos e o painel do drive](docs/images/screenshot.png)
+
+> 🚧 Em desenvolvimento. O que já existe e o que vem pela frente estão em [`docs/ROADMAP.md`](docs/ROADMAP.md).
 
 ## O que já funciona
 
-- Carregar capturas `.nam` (WaveNet, LSTM e A2) e IRs de gabinete (`.wav`/`.aiff`)
-- Noise gate, ganho de entrada, delay, reverb e volume de saída
-- App standalone (escolhe a interface de áudio) e plugin VST3 / AU
-- Estado salvo junto com o projeto do seu DAW
+- Capturas `.nam` (WaveNet, LSTM, A2/SlimmableContainer, inclusive do TONE3000), com reamostragem para a taxa da interface e volume equilibrado entre capturas
+- IRs de gabinete (`.wav`/`.aiff`)
+- Cadeia de blocos para montar, reordenar (arrastando) e ligar/desligar: gate, drive, compressor, EQ paramétrico, chorus/flanger, phaser, tremolo, wah, delay e reverb
+- Presets `.timbrex` com navegador, busca, A/B e 5 presets de fábrica; desfazer e refazer
+- Afinador cromático, calibração de entrada na primeira abertura e CPU/latência na barra de status
+- App standalone e plugin VST3 / AU, com o estado salvo no projeto do seu DAW
 
 ## Compilar
 

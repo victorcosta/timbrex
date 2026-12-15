@@ -56,6 +56,10 @@ jobs:
 
       - name: Testar (Linux, display virtual para a galeria de UI)
         if: runner.os == 'Linux'
+        # NO_AT_BRIDGE=1: sem ele o JUCE tenta registrar no AT-SPI ao criar o AccessibilityHandler
+        # e o Xvfb (sem barramento de acessibilidade) derruba o processo com BadAtom/X_ChangeProperty.
+        env:
+          NO_AT_BRIDGE: "1"
         run: xvfb-run -a ctest --test-dir build -C Release --output-on-failure
 
       - name: Artefatos

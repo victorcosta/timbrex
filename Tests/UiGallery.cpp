@@ -237,8 +237,9 @@ namespace
             check (fs.getWantsKeyboardFocus(), "footswitch aceita foco de teclado");
             acc (h != nullptr && h->getActions().invoke (juce::AccessibilityActionType::toggle) && fs.getToggleState(), "footswitch: acao 'toggle' do leitor de tela liga o bloco");
             fs.setToggleState (false, juce::dontSendNotification);
-            fs.triggerClick();
-            pump();
+            fs.triggerClick();   // postCommandMessage: assíncrono, pode levar mais de um pump() num runner carregado
+            for (int tries = 0; tries < 25 && ! fs.getToggleState(); ++tries)
+                pump();
             check (fs.getToggleState(), "footswitch: clique alterna o estado");
         }
 

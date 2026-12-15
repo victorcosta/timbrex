@@ -861,13 +861,19 @@ namespace
         a.process (tmp.data(), 256);
         a.prepare (44100.0, 256);
         check (a.getLatencySamples() == fresh.getLatencySamples(), "prepare() com taxa nova depois de loadModel: latência atualizada"_u);
-        check (render (a) == ref, "prepare() com taxa nova depois de loadModel: saída igual à de carregar já em 44,1 kHz"_u);
+        // Igualdade por dB, não bit a bit: a rede é resetada duas vezes (48 -> 44,1 kHz) em vez de uma,
+        // e isso pode diferir no último bit entre compiladores (GCC vs Clang), sem efeito audível.
+        const auto rendA = render (a);
+        const float errA = errorDb (rendA, 0, ref, 0, (int) ref.size());
+        check (errA < -80.0f, "prepare() com taxa nova depois de loadModel: saída igual à de carregar já em 44,1 kHz ("_u + juce::String (errA, 1) + " dB)");
 
         NamAmp b;   // o host muda a taxa antes de a thread de áudio pegar o modelo pendente
         b.prepare (48000.0, 256);
         b.loadModel (wavenet);
         b.prepare (44100.0, 256);
-        check (render (b) == ref, "prepare() com modelo ainda pendente: refeito na taxa nova"_u);
+        const auto rendB = render (b);
+        const float errB = errorDb (rendB, 0, ref, 0, (int) ref.size());
+        check (errB < -80.0f, "prepare() com modelo ainda pendente: refeito na taxa nova ("_u + juce::String (errB, 1) + " dB)");
 
         a.clearModel();
         a.releaseRetiredModels();

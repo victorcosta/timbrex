@@ -2,7 +2,7 @@
 
 Plano mestre do projeto. Os agentes pegam daqui a próxima tarefa aberta, na ordem, e ao concluir marcam `[x]` e preenchem as **Evidências**.
 
-**Próxima tarefa: TBX-306** (biblioteca de capturas e IRs), depois TBX-311 (revisão de design), que fecha o M3.
+**Próximas tarefas: TBX-412** (delay: figura rítmica e ping-pong fora) e **TBX-413** (reverb no modelo do blueSky), pedidas pelo usuário depois do teste. Depois TBX-306 (biblioteca de capturas e IRs) e TBX-311 (revisão de design), que fecha o M3.
 
 Legenda de modelos: **Opus** (arquitetura, decisões difíceis) · **Sonnet** (DSP, UI, planejamento, revisão) · **Haiku** (código de tarefa bem definida, testes, CI). Modelo é preferência: se o Haiku travar duas vezes, suba para o Sonnet.
 
@@ -369,6 +369,40 @@ Cada efeito é um `Block`, com teste automatizado, parâmetros suavizados e cor 
   - Evidências (DSP): `Source/dsp/Wah.*` (passa-banda ressonante 400 a 2200 Hz; modo pedal por `setPedalPosition` 0..1 e modo automático por envelope) com testes: pico de ressonância medido acompanha a posição (400, 615, 938, 1436, 2197 Hz para 0, 0,25, 0,5, 0,75, 1), o envelope abre e fecha o filtro, sem NaN/Inf, sem estalo; ~0,9 µs (pedal) e ~1,7 µs (automático) por bloco. Falta: o mapeamento de CC MIDI (TBX-502). Ligação na cadeia: `Source/chain/BlockTypes.cpp` (adaptador `Block` + linha no fim de `types`), `Tests/TestMain.cpp` `testEffectBlocks` e `testChainStress`/`testParameters` (`TimbrexTests`, `ctest` 4/4 verde): addBlock, nome no host ("Wah 1: Pedal"), saída finita, efeito com bypass desligado, bypass limpo, 0 alocações na thread de áudio na troca de cadeia. Falta: UI (cor/ícone vêm de `Source/ui/BlockStyle.h`), presets.
 - [ ] **TBX-411: Reverb por convolução** (IR de sala)
 
+### TBX-412: Delay: figura rítmica sempre valendo e ping-pong fora por enquanto
+- **Modelo:** Sonnet · **Papel:** dsp-engineer (revisão obrigatória do code-reviewer)
+- **Origem:** teste do usuário (2026-12-16) depois do TBX-407. Trocar a figura (Division) não muda o eco, porque hoje ela só vale com o Sync ligado. Com o ping-pong ligado o som fica alto demais e estoura (os testes automáticos mostram L e R equilibrados; a causa no app não foi encontrada).
+- **Decisão:** o Time (ou o Tap) passa a ser a **batida** (semínima), e a figura vale sempre sobre ela: 1/4 = batida, dotted eighth = 3/4, 1/8 = 1/2, 1/8T = 1/3, 1/16 = 1/4 (as divisões que já existem). Ex.: Time 500 ms com dotted eighth → eco a cada 375 ms. Padrão da figura: **1/4**, para presets e sessões antigos não mudarem de tempo.
+- **Aceite:**
+  - [ ] trocar a figura muda o eco na hora, sem estalo, com Sync ligado ou desligado (teste com impulso em todas as divisões)
+  - [ ] o painel mostra o tempo real do eco ou a figura de forma clara (ex.: "500 ms · 1/8 dotted = 375 ms")
+  - [ ] ping-pong removido do delay e do painel (parâmetro `delayN.pingpong` sai; presets que o trazem carregam sem ele). Antes de remover, registrar o que se sabe do problema para quando ele voltar (TBX-710)
+  - [ ] botão Sync removido do delay agora (decisão do usuário, 2026-12-16): parâmetro `delayN.sync` sai; volta com o tempo global (TBX-506)
+- **Evidências:**
+
+### TBX-413: Reverb no modelo do Strymon blueSky
+- **Modelo:** Sonnet · **Papel:** dsp-engineer + designer-ui (revisão obrigatória do code-reviewer)
+- **Origem:** teste do usuário (2026-12-16) depois do TBX-408: ao trocar o tipo, os reverbs soam iguais (parece que só muda o tamanho) e todos são graves demais. O usuário quer os parâmetros do Strymon **blueSky** e um equalizador pequeno no reverb. Hoje os tipos usam o mesmo FDN e só mudam tempos de linha, decaimento e brilho.
+- **Referência:** manual do Strymon blueSky (conferir antes de implementar). Pelo que se lembra do pedal: knobs **Decay, Pre-Delay, Mix, Low Damp, High Damp**; chave **Type** (Spring, Plate, Room); chave **Mod** (Normal, Mod, Shimmer).
+- **Decisões:**
+  - Tipos: **Room, Hall, Plate e Spring**. O Hall fica (decisão do usuário), e o Spring entra.
+  - Low Damp e High Damp são o equalizador: tiram grave e agudo da cauda. Padrões menos graves que hoje.
+  - Os ids continuam (`reverbN.size` aparece como "Decay", `reverbN.damping` como "High Damp"); `low damp` e `mod` entram como parâmetros novos. O preset não muda de formato.
+  - Shimmer só depois do pitch shifter (TBX-409); agora Mod com Normal e Mod.
+- **Aceite:**
+  - [ ] cada tipo com caráter próprio, não só tamanho: **Room** com reflexões iniciais curtas e densas; **Hall** grande, com ataque mais lento e cauda longa; **Plate** denso desde o início, brilhante, sem reflexões iniciais; **Spring** com a dispersão de mola ("boing", chirp). Comprovar com medidas (reflexões iniciais, densidade de eco no tempo, espectro e decaimento por banda) e não só pelo RT60.
+  - [ ] Low Damp e High Damp atuando na cauda (medido por banda) e padrões que tirem o excesso de grave
+  - [ ] Mod (Normal, Mod) com modulação audível e sem desafinar
+  - [ ] lei do Mix (`MixLaw.h`), L e R separados, normalização do nível e testes de estalo continuam valendo
+  - [ ] presets de fábrica revistos para os tipos e padrões novos, soando perto do que eram
+- **Evidências:**
+
+### TBX-414: Rotary (caixa Leslie)
+- **Modelo:** Sonnet · **Papel:** dsp-engineer
+- **Origem:** pedido do usuário (2026-12-16), junto do tempo global (TBX-506).
+- **Aceite:** efeito rotary com velocidade lenta e rápida e transição entre elas; pode seguir o tempo global. Critérios mínimos do M4 (abaixo).
+- **Evidências:**
+
 Para cada um, o aceite mínimo é: teste com impulso e seno; sem NaN/Inf; sem estalo ao mexer nos parâmetros; CPU medida.
 
 - **Evidências TBX-401/402/403 (DSP):** classes isoladas `Source/dsp/Drive.*`, `Compressor.*`, `ParametricEq.*` (adaptadores `Block` em `Source/chain/BlockTypes.cpp`). Testes em `Tests/EffectsTestsA.cpp` (`TimbrexEffectsTestsA`, passam no `ctest`). CPU por bloco de 128 a 48 kHz estéreo: Drive ~10 µs, Compressor ~1 µs, EQ ~2 µs (cada um < 0,5 % do bloco). Drive informa 6 amostras de latência. **Ligado na cadeia** (ids `<tipo>N.<param>`, `processBypassed` do Drive compensa a latência). **Falta:** UI (knobs/painéis), presets, bpm do host no `BlockContext` (Tremolo sync), EQ dentro do gabinete.
@@ -382,6 +416,18 @@ Para cada um, o aceite mínimo é: teste com impulso e seno; sem NaN/Inf; sem es
 - [ ] **TBX-503: Cenas por preset** (até 4 variações trocadas sem corte de som). Sonnet.
 - [ ] **TBX-504: Modo palco** (tela simplificada, nome do preset e cenas em tamanho grande). Sonnet (designer-ui).
 - [ ] **TBX-505: Looper** (gravar, sobrepor, desfazer camada). Sonnet.
+
+### TBX-506: Tempo global com tap tempo
+- **Modelo:** Opus (arquitetura) + Sonnet · **Papel:** software-architect + dsp-engineer + designer-ui
+- **Origem:** pedido do usuário (2026-12-16). Hoje, no app standalone, o Sync dos efeitos usa sempre 120 BPM (não há de onde tirar o andamento); no plugin segue a DAW.
+- **Objetivo:** um andamento (BPM) do app, com botão de tap global, que os efeitos com Sync seguem: delay, tremolo, chorus, rotary (TBX-414) e outros que tenham tempo.
+- **Aceite:**
+  - [ ] BPM global com tap (média dos toques, como o `TapTempo` do delay), visível na barra superior e salvo no preset
+  - [ ] no plugin, decidir a prioridade entre o andamento da DAW e o global (ex.: segue a DAW quando ela informa)
+  - [ ] o botão **Sync** volta junto com o tap global (saiu do delay no TBX-412) e entra em todos os efeitos em que cabe: **delay, tremolo, chorus, phaser e rotary** (TBX-414); no wah automático e no flanger, avaliar. Ligado, segue o tempo global com a figura rítmica do efeito (TBX-412); desligado, usa o próprio tempo. O Sync que o tremolo já tem (TBX-406) passa a seguir o tempo global
+  - [ ] efeitos que ganham Sync e ainda não têm figura rítmica (chorus, phaser, rotary) ganham o parâmetro Division
+  - [ ] mudar o BPM não estala nenhum efeito
+- **Evidências:**
 
 ---
 
@@ -471,6 +517,14 @@ Itens planejados para versões posteriores. A numeração identifica as tarefas.
 - **Aceite:**
   - [ ] levantar como cada painel acessa o processor e apontar duplicações (mesma consulta ou ação feita de jeitos diferentes)
   - [ ] decidir, com prós e contras, se vale uma fachada/serviço para a UI ou se o acesso direto continua (KISS); se a mudança for estrutural, ADR antes
+- **Evidências:**
+
+### TBX-710: Trazer de volta o ping-pong do delay
+- **Papel:** dsp-engineer · **Depende de:** TBX-412
+- **Origem:** o ping-pong saiu no TBX-412 porque, no app, ligado ele soava alto demais e estourava, embora os testes automáticos mostrassem L e R equilibrados (pares L/R do mesmo nível).
+- **Aceite:**
+  - [ ] reproduzir o problema no app com guitarra (entrada mono, cadeia do usuário, Mix e Feedback usados) e achar a causa antes de mudar o DSP
+  - [ ] ping-pong com volume igual ao do delay normal e alternância L/R clara de ouvido, validado pelo usuário
 - **Evidências:**
 
 Nos novos efeitos, manter os critérios de teste do M4, medir CPU e latência e documentar resultados antes de escolher bibliotecas ou aprovar dependências.

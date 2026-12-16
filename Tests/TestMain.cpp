@@ -1751,6 +1751,11 @@ namespace
         for (auto* p : a.getParameters())   // valores quaisquer em todos os parâmetros do preset (inclusive os de faixa curva e as escolhas)
             if (auto* r = dynamic_cast<juce::RangedAudioParameter*> (p); r != nullptr && r->paramID != ParamIDs::tunerMute && isInChainOrGlobal (r->paramID, chain))
                 r->setValueNotifyingHost (rng.nextFloat());
+        // O que manda no nível fica fixo (fora do padrão, para a ida e volta do global continuar testada): o sorteio
+        // muda a cada parâmetro novo e podia baixar a saída a ponto de esconder uma regressão.
+        setParam (a, ParamIDs::inputGain, 3.0f);
+        setParam (a, ParamIDs::outputGain, -3.0f);
+        setParam (a, "gate1.threshold", -60.0f);
         for (const auto* id : { "gate1", "amp1", "cab1", "drive1", "chorus1", "delay1", "reverb1" })
             a.setBlockEnabled (id, true);
         a.setBlockEnabled ("delay2", false);
@@ -1782,7 +1787,7 @@ namespace
         const auto input = makeRichSignal (96000, sr, 0.3, 1.0);
         const auto ya = renderProcessor (a, input, block);
         const auto yb = renderProcessor (b, input, block);
-        check (allFinite (ya[0]) && rms (ya[0]) > 1.0e-6f, "saída finita e com sinal"_u);   // valores sorteados: o ganho de saída pode cair a -34 dB
+        check (allFinite (ya[0]) && rms (ya[0]) > 1.0e-4f, "saída finita e com sinal (RMS "_u + juce::String (rms (ya[0]), 6) + ")");
         check (ya[0] == yb[0] && ya[1] == yb[1], "saída idêntica (bit a bit) depois de salvar e carregar, L e R"_u);
 
         // Estado do host: o mesmo JSON.

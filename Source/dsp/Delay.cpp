@@ -67,10 +67,17 @@ void Delay::process (const juce::dsp::AudioBlock<float>& buffer, double bpm) noe
     // Sem mix e sem rabo de delay tocando: economiza CPU.
     if (! mixSmoothed.isSmoothing() && mixSmoothed.getTargetValue() <= 0.0f)
     {
-        // Continua alimentando a linha para não "estalar" ao ligar.
+        // Continua alimentando a linha para não "estalar" ao ligar. O pop anda o ponteiro de leitura junto com o
+        // de escrita (o DelayLine guarda os dois separados); sem ele o atraso cresce N amostras a cada N empurradas.
         for (int i = 0; i < numSamples; ++i)
+        {
+            const float d = delaySamples.getNextValue();
             for (int ch = 0; ch < numChannels; ++ch)
+            {
+                line.popSample (ch, d);
                 line.pushSample (ch, buffer.getSample (ch, i));
+            }
+        }
         std::fill (std::begin (lowpassState), std::end (lowpassState), 0.0f);
         std::fill (std::begin (highpassState), std::end (highpassState), 0.0f);
         return;
@@ -113,7 +120,7 @@ void Delay::process (const juce::dsp::AudioBlock<float>& buffer, double bpm) noe
             continue;
         }
 
-        float dry[maxChannels], wet[maxChannels], back[maxChannels];
+        float dry[maxChannels] {}, wet[maxChannels] {}, back[maxChannels] {};
         for (int ch = 0; ch < numChannels; ++ch)
         {
             dry[ch] = buffer.getSample (ch, i);
@@ -125,7 +132,7 @@ void Delay::process (const juce::dsp::AudioBlock<float>& buffer, double bpm) noe
             back[ch] = f;
         }
 
-        if (pp != 0.0f)   // ping-pong (só estéreo): L recebe a entrada em mono + o que veio de R; R só recebe o que veio de L
+        if (pp != 0.0f && numChannels == 2)   // ping-pong (só estéreo; o suavizador pode estar descendo se o host virou mono): L recebe a entrada em mono + o que veio de R; R só recebe o que veio de L
         {
             const float mono = 0.5f * (dry[0] + dry[1]);
             line.pushSample (0, dry[0] + (mono - dry[0]) * pp + (back[0] + (back[1] - back[0]) * pp));

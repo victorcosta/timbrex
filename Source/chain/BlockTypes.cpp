@@ -30,6 +30,7 @@ namespace
 
     ParameterID pid (const String& prefix, const char* param) { return { prefix + "." + param, 2 }; }
     String pname (const String& prefix, const String& param)  { return prefix + ": " + param; }
+    int choiceIndex (const std::atomic<float>* p, int last) noexcept { return jlimit (0, last, roundToInt (p->load())); }
     std::atomic<float>* raw (AudioProcessorValueTreeState& s, const String& prefix, const char* param)
     {
         auto* p = s.getRawParameterValue (prefix + "." + param);
@@ -225,7 +226,7 @@ namespace
         {
             delay.setParameters (time->load(), feedback->load(), mix->load());
             delay.setSync (sync->load() > 0.5f);
-            delay.setDivision ((Delay::Division) jlimit (0, 6, roundToInt (division->load())));
+            delay.setDivision ((Delay::Division) choiceIndex (division, 6));
             delay.setPingPong (pingPong->load() > 0.5f);
             delay.setFilter (lowpass->load(), highpass->load());
             delay.setModulation (modRate->load(), modDepth->load());
@@ -268,7 +269,7 @@ namespace
 
         void process (dsp::ProcessContextReplacing<float>& ctx, const BlockContext&) noexcept override
         {
-            reverb.setType ((FdnReverb::Type) jlimit (0, 2, roundToInt (type->load())));
+            reverb.setType ((FdnReverb::Type) choiceIndex (type, 2));
             reverb.setSize (size->load());
             reverb.setDamping (damping->load());
             reverb.setPreDelay (preDelay->load());
@@ -289,8 +290,7 @@ namespace
 
     // --- Efeitos do M4 -------------------------------------------------------------------------
     // Todos estéreo (isMono() = false) e sem arquivo. process() só lê os atomics e chama os setters do DSP,
-    // que já suavizam. Modos/escolhas chegam como índice em float (AudioParameterChoice/Bool).
-    int choiceIndex (const std::atomic<float>* p, int last) noexcept { return jlimit (0, last, roundToInt (p->load())); }
+    // que já suavizam. Modos/escolhas chegam como índice em float (AudioParameterChoice/Bool): choiceIndex().
 
     // --- Drive (boost, overdrive, fuzz) --------------------------------------------------------
     class DriveBlock final : public Block

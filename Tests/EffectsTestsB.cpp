@@ -758,9 +758,15 @@ namespace
             const int numChannels = (int) buffer.getNumChannels(), numSamples = (int) buffer.getNumSamples();
             if (! mixSmoothed.isSmoothing() && mixSmoothed.getTargetValue() <= 0.0f)
             {
-                for (int i = 0; i < numSamples; ++i)
+                for (int i = 0; i < numSamples; ++i)   // com a correção da revisão (o pop anda a leitura)
+                {
+                    const float d = delaySamples.getNextValue();
                     for (int ch = 0; ch < numChannels; ++ch)
+                    {
+                        line.popSample (ch, d);
                         line.pushSample (ch, buffer.getSample (ch, i));
+                    }
+                }
                 return;
             }
             for (int i = 0; i < numSamples; ++i)
@@ -816,6 +822,24 @@ namespace
             auto y2 = render ([&] (auto& c) { fx2.process (c.getOutputBlock()); }, in, nullptr, [&] (int b) { fx2.setParameters (380.0f, 0.5f, b < 300 ? 0.0f : 0.5f); });
             auto ref2 = render ([&] (auto& c) { old2.process (c.getOutputBlock()); }, in, nullptr, [&] (int b) { old2.setParameters (380.0f, 0.5f, b < 300 ? 0.0f : 0.5f); });
             check (y2 == ref2, "padrões neutros: idêntico também ligando o mix no meio"_u);
+        }
+        {   // Revisão: depois de um tempo com mix 0 (o padrão), o eco continua no tempo certo
+            for (const int silentBlocks : { 1, 100, 301 })
+            {
+                Delay fx; fx.prepare (spec); fx.setParameters (100.0f, 0.5f, 0.0f);
+                juce::AudioBuffer<float> buf (2, blockSize);
+                for (int b = 0; b < silentBlocks; ++b)
+                {
+                    buf.clear();
+                    juce::dsp::AudioBlock<float> block (buf);
+                    fx.process (block);
+                }
+                fx.setParameters (100.0f, 0.5f, 1.0f);
+                const auto y = delayImpulse (fx, at, at + (int) (0.3 * sr));
+                const int T = samplesOf (100.0), p = peakNear (y, at + T);
+                check (p - at == T, "eco em 100 ms depois de " + juce::String (silentBlocks) + " blocos com mix 0 ("
+                                    + juce::String (argMax (y, at + 1, (int) y.size()) - at) + " amostras)");
+            }
         }
         {   // Impulso: repetições nos ms certos, amplitude = feedback^(n-1)
             Delay fx; fx.prepare (spec); fx.setParameters (100.0f, 0.5f, 1.0f);

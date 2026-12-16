@@ -40,7 +40,8 @@ namespace
 
     // Ganho de saída em dB (knob manual de Amp e Gabinete, sem compensação automática), suavizado em 30 ms.
     // Com 0 dB (padrão) e sem rampa não toca no sinal: presets e sessões antigos saem bit a bit iguais.
-    // `active` = false leva o alvo a 0 dB (o Gabinete sem IR passa o sinal intacto); a mudança de active segue a mesma rampa de 30 ms.
+    // `active` = false leva o ganho a 0 dB (Amp sem captura e Gabinete sem IR passam o sinal intacto). Ao ficar ativo o ganho sobe
+    // pela rampa de 30 ms; ao ficar inativo vai direto a 0 dB, porque o sinal já é o seco e uma rampa o amplificaria.
     class OutputGain
     {
     public:
@@ -56,11 +57,16 @@ namespace
         {
             smoothed.reset (sampleRate, 0.03);
             smoothed.setCurrentAndTargetValue (active ? Decibels::decibelsToGain (db->load()) : 1.0f);
+            wasActive = active;
         }
 
         void process (float* x, int numSamples, bool active = true) noexcept
         {
-            smoothed.setTargetValue (active ? Decibels::decibelsToGain (db->load()) : 1.0f);
+            if (wasActive && ! active)
+                smoothed.setCurrentAndTargetValue (1.0f);
+            else
+                smoothed.setTargetValue (active ? Decibels::decibelsToGain (db->load()) : 1.0f);
+            wasActive = active;
             if (! smoothed.isSmoothing() && smoothed.getTargetValue() == 1.0f)
                 return;
             for (int i = 0; i < numSamples; ++i)
@@ -70,6 +76,7 @@ namespace
     private:
         std::atomic<float>* db;
         SmoothedValue<float> smoothed;
+        bool wasActive = true;
     };
 
     // --- Gate ---------------------------------------------------------------------------------
@@ -124,7 +131,7 @@ namespace
         void prepare (const dsp::ProcessSpec& spec) override
         {
             nam.prepare (spec.sampleRate, (int) spec.maximumBlockSize);
-            gain.prepare (spec.sampleRate);
+            gain.prepare (spec.sampleRate, nam.hasModel());
             dryDelay.setSize (2, ringSize);
             dryDelay.clear();
             writePos = 0;
@@ -135,7 +142,7 @@ namespace
             auto& block = ctx.getOutputBlock();
             nam.setNormalizeLoudness (normalize->load() > 0.5f);
             nam.process (block.getChannelPointer (0), (int) block.getNumSamples());
-            gain.process (block.getChannelPointer (0), (int) block.getNumSamples());   // depois do "Normalize"
+            gain.process (block.getChannelPointer (0), (int) block.getNumSamples(), nam.hasModel());   // depois do "Normalize"; sem captura não atua
         }
 
         // Com reamostragem a captura atrasa o sinal; desligado, o seco sai com o mesmo atraso
@@ -194,8 +201,8 @@ namespace
             gain.prepare (spec.sampleRate, irLoaded.load());
         }
 
-        // O Gain só atua com IR carregada: sem IR o bloco passa o sinal intacto. Ao carregar ou remover a IR com o Gain
-        // fora de 0 dB, o ganho sobe ou desce pela rampa de 30 ms (sem degrau), em vez de ligar de uma vez.
+        // O Gain só atua com IR carregada: sem IR o bloco passa o sinal intacto. Ao carregar a IR com o Gain fora de 0 dB o ganho
+        // sobe pela rampa de 30 ms; ao remover vai direto a 0 dB (o sinal já é o seco).
         void process (dsp::ProcessContextReplacing<float>& ctx, const BlockContext&) noexcept override
         {
             const bool hasIr = irLoaded.load();

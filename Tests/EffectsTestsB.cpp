@@ -230,15 +230,16 @@ namespace
 
     /** Aplica cada mudança no bloco indicado e confere o maior passo de amostra nos 140 blocos seguintes. */
     template <class Proc>
-    void clickTest (const juce::String& effect, Proc&& proc, const Signal& in, const std::vector<ClickStep>& steps, float baseLimit = clickSlow)
+    void clickTest (const juce::String& effect, Proc&& proc, const Signal& in, const std::vector<ClickStep>& steps, float baseLimit = clickSlow, float limitScale = 1.0f)
     {
+        baseLimit *= limitScale;
         auto y = render (proc, in, nullptr, [&] (int b) { for (auto& st : steps) if (st.block == b) st.apply(); });
         const float base = maxStep (y, 9600, (size_t) steps.front().block * blockSize);
         check (base < baseLimit, effect + ": sem mexer, passo máx "_u + juce::String (base, 4) + " < " + juce::String (baseLimit, 3));
         for (auto& st : steps)
         {
             const float m = maxStep (y, (size_t) st.block * blockSize, (size_t) (st.block + 140) * blockSize);
-            check (m < st.limit, effect + ": " + st.name + ": passo máx "_u + juce::String (m, 4) + " < " + juce::String (st.limit, 3));
+            check (m < st.limit * limitScale, effect + ": " + st.name + ": passo máx "_u + juce::String (m, 4) + " < " + juce::String (st.limit * limitScale, 3));
         }
     }
 
@@ -248,6 +249,7 @@ namespace
         Signal s = sine (4800, 100.0f, 0.2f);
         for (size_t i = 2460; i < s.size(); ++i) s[i] = -s[i];
         check (maxStep (s, 0, s.size()) > 2.0f * clickSlow, "controle: o detector de estalo enxerga um degrau");
+        check (maxStep (s, 0, s.size()) > 2.0f * clickSlow / 0.49f, "controle: o limite escalado do mix 1,0 também enxerga o degrau"_u);
     }
 
     // ------------------------------------------------------------------------------------
@@ -1016,19 +1018,25 @@ namespace
         }
         {   // Sem estalo ao mexer nos parâmetros (seno de 100 Hz: passo natural ~0,0026)
             const Signal in = sine ((int) (5 * sr), 100.0f, 0.2f);
-            Delay fx; fx.prepare (spec); fx.setParameters (300.0f, 0.4f, 0.35f);   // mix 0,35: efeito em 0,49, o nível que o mix 0,5 da lei antiga dava
-            double bpm = 120.0;
-            clickTest ("delay", [&] (auto& c) { fx.process (c.getOutputBlock(), bpm); }, in,
-                       { { 150, [&] { fx.setParameters (330.0f, 0.4f, 0.35f); }, clickSlow, "tempo 300 -> 330 ms" },
-                         { 300, [&] { fx.setSync (true); fx.setDivision (Delay::Division::eighth); }, clickSlow, "liga o sync (1/8 a 120 bpm)" },
-                         { 450, [&] { bpm = 140.0; }, clickSlow, "bpm 120 -> 140" },
-                         { 600, [&] { fx.setDivision (Delay::Division::dottedEighth); }, clickSlow, "divisão 1/8 -> 1/8 pontuada"_u },
-                         { 750, [&] { fx.setSync (false); }, clickSlow, "desliga o sync" },
-                         { 900, [&] { fx.setFilter (1500.0f, 20.0f); }, clickSlow, "passa-baixas 20 kHz -> 1,5 kHz" },
-                         { 1050, [&] { fx.setFilter (1500.0f, 400.0f); }, clickSlow, "passa-altas 20 -> 400 Hz" },
-                         { 1200, [&] { fx.setFilter (20000.0f, 20.0f); }, clickSlow, "filtros voltam ao neutro" },
-                         { 1350, [&] { fx.setModulation (1.5f, 1.0f); }, clickSlow, "liga a modulação"_u },
-                         { 1500, [&] { fx.setModulation (6.0f, 0.2f); }, clickSlow, "taxa e profundidade da modulação"_u } });
+            // O passo cresce com o nível do wet (mix 0,35: wet 0,49; do mix 0,5 em diante, 1): os limites escalam por wet(mix) / wet(0,35).
+            for (const float startMix : { 0.35f, 0.5f, 1.0f })
+            {
+                const float scale = (startMix < 0.5f ? 4.0f * startMix * startMix : 1.0f) / 0.49f;   // lei do mix escrita aqui, sem MixLaw.h
+                Delay fx; fx.prepare (spec); fx.setParameters (300.0f, 0.4f, startMix);
+                double bpm = 120.0;
+                const auto mx = juce::String (startMix, 2);
+                clickTest ("delay (mix " + mx + ")", [&] (auto& c) { fx.process (c.getOutputBlock(), bpm); }, in,
+                           { { 150, [&] { fx.setParameters (330.0f, 0.4f, startMix); }, clickSlow, "tempo 300 -> 330 ms" },
+                             { 300, [&] { fx.setSync (true); fx.setDivision (Delay::Division::eighth); }, clickSlow, "liga o sync (1/8 a 120 bpm)" },
+                             { 450, [&] { bpm = 140.0; }, clickSlow, "bpm 120 -> 140" },
+                             { 600, [&] { fx.setDivision (Delay::Division::dottedEighth); }, clickSlow, "divisão 1/8 -> 1/8 pontuada"_u },
+                             { 750, [&] { fx.setSync (false); }, clickSlow, "desliga o sync" },
+                             { 900, [&] { fx.setFilter (1500.0f, 20.0f); }, clickSlow, "passa-baixas 20 kHz -> 1,5 kHz" },
+                             { 1050, [&] { fx.setFilter (1500.0f, 400.0f); }, clickSlow, "passa-altas 20 -> 400 Hz" },
+                             { 1200, [&] { fx.setFilter (20000.0f, 20.0f); }, clickSlow, "filtros voltam ao neutro" },
+                             { 1350, [&] { fx.setModulation (1.5f, 1.0f); }, clickSlow, "liga a modulação"_u },
+                             { 1500, [&] { fx.setModulation (6.0f, 0.2f); }, clickSlow, "taxa e profundidade da modulação"_u } }, clickSlow, scale);
+            }
 
             // Ping-pong liga/desliga: o canal que muda é o R
             Delay pp; pp.prepare (spec); pp.setParameters (300.0f, 0.5f, 1.0f);

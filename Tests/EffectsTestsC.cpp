@@ -8,6 +8,7 @@
 #include "Text.h"
 
 #include "dsp/FdnReverb.h"
+#include "dsp/MixLaw.h"
 
 #include <algorithm>
 #include <chrono>
@@ -368,7 +369,7 @@ namespace
                 }
                 const double sepDb = 10.0 * std::log10 (active / other);
                 // com o reverb somando em mono, a separação em 75% era 1,6 dB e em 100% 0,1 dB (medido antes desta mudança)
-                const double minDb = mix == 0.5f ? 8.0 : mix == 0.75f ? 4.0 : 3.0;
+                const double minDb = 8.0;   // medido: 15,8 / 12,2 / 11,9 dB em mix 50 / 75 / 100%
                 check (sepDb > minDb, "ping-pong através do reverb, mix "_u + juce::String (mix * 100.0f, 0) + "%: separação L/R = " + juce::String (sepDb, 2) + " dB (mínimo " + juce::String (minDb, 0) + ")"_u);
             }
         }
@@ -397,7 +398,7 @@ namespace
     {
         std::cout << "Nível e mix"_u << std::endl;
         const Signal in = noise ((int) (6 * sr), 0.3f);
-        {   // normalização do wet: com ruído branco contínuo e mix 100% (só o wet) o RMS é o da entrada, +-1,5 dB,
+        {   // normalização do wet: com ruído branco contínuo e mix 100% (só o wet) o RMS é o da entrada, +-1,1 dB,
             // em todos os tipos, tamanhos e abafamentos (L e R)
             const Signal noiseIn = noise ((int) (10 * sr), 0.3f);
             const size_t from = (size_t) (6 * sr);
@@ -418,8 +419,8 @@ namespace
                             if (damp == 0.4f) { loDef = std::min (loDef, db); hiDef = std::max (hiDef, db); }
                         }
                     }
-                check (lo > -1.5f && hi < 1.5f, juce::String (typeName (t)) + ": RMS do wet / entrada em ruído branco, 5 tamanhos x 3 abafamentos, L e R: "
-                       + juce::String (lo, 2) + " a " + juce::String (hi, 2) + " dB (abafamento 0,4: " + juce::String (loDef, 2) + " a " + juce::String (hiDef, 2) + " dB; +-1,5)");
+                check (lo > -1.1f && hi < 1.1f, juce::String (typeName (t)) + ": RMS do wet / entrada em ruído branco, 5 tamanhos x 3 abafamentos, L e R: "
+                       + juce::String (lo, 2) + " a " + juce::String (hi, 2) + " dB (abafamento 0,4: " + juce::String (loDef, 2) + " a " + juce::String (hiDef, 2) + " dB; +-1,1)");
             }
         }
         {   // lei do mix: o original (impulso, amostra 0) e o wet (ruído, relativo ao wet em mix 100%) em cada mix
@@ -526,24 +527,29 @@ namespace
     }
 
     // ------------------------------------------------------------------------------------
-    // Seno de 100 Hz com 0,2: passo natural ~0,0026. Começa em mix 0,3 (wet em ~-9 dB, o nível do wet que o mix 0,5
-    // da lei antiga dava: o passo de uma troca de tamanho ou tipo cresce com o nível do wet); o limite
-    // vale para o conjunto (controle: a fala abrupta de um wet de 0,1 daria um passo de ~0,1).
+    // Seno de 100 Hz com 0,2: passo natural ~0,0026. O limite escala com o ganho do wet: o passo de uma troca de tipo ou
+    // tamanho cresce com o nível do wet (no mix 0,3 o wet é 0,36; do mix 0,5 em diante é 1, ~2,8x). Limite = clickLimit x
+    // wet(mix inicial) / wet(0,3). Não dá para comparar com o passo "assentado" do mesmo sinal: o seno através do reverb cai
+    // em ressonâncias e anti-ressonâncias da cauda, então o nível assentado varia de 0,002 a 0,008 de uma configuração a outra.
     constexpr float clickLimit = 0.012f;
 
     struct ClickStep { int block; std::function<void (FdnReverb&)> apply; juce::String name; };
 
-    void clickTest (Type start, const std::vector<ClickStep>& steps)
+    float clickLimitFor (float mix) { return clickLimit * MixLaw::wet (mix) / MixLaw::wet (0.3f); }
+
+    void clickTest (Type start, const std::vector<ClickStep>& steps, float startMix = 0.3f)
     {
-        auto fx = makeFx ([&] (FdnReverb& r) { r.setType (start); r.setMix (0.3f); r.setSize (0.5f); r.setDamping (0.4f); });
+        const float limit = clickLimitFor (startMix);
+        const auto tag = " [mix inicial " + juce::String (startMix, 1) + "]";
+        auto fx = makeFx ([&] (FdnReverb& r) { r.setType (start); r.setMix (startMix); r.setSize (0.5f); r.setDamping (0.4f); });
         const auto in = sine ((int) (17 * sr), 100.0f, 0.2f);
         const auto y = render (fx, in, nullptr, [&] (int b) { for (auto& st : steps) if (st.block == b) st.apply (fx); });
         const float base = maxStep (y, (size_t) (3 * sr), (size_t) steps.front().block * blockSize);
-        check (base < clickLimit, "sem mexer: passo máx "_u + juce::String (base, 4) + " < " + juce::String (clickLimit, 3));
+        check (base < limit, "sem mexer" + tag + ": passo máx "_u + juce::String (base, 4) + " < " + juce::String (limit, 3));
         for (auto& st : steps)
         {
             const float m = maxStep (y, (size_t) st.block * blockSize, (size_t) (st.block + 500) * blockSize);
-            check (m < clickLimit, st.name + ": passo máx "_u + juce::String (m, 4) + " < " + juce::String (clickLimit, 3));
+            check (m < limit, st.name + tag + ": passo máx "_u + juce::String (m, 4) + " < " + juce::String (limit, 3));
         }
     }
 
@@ -554,22 +560,26 @@ namespace
             Signal s = sine (4800, 100.0f, 0.2f);
             for (size_t i = 2460; i < s.size(); ++i) s[i] += 0.1f;
             check (maxStep (s, 0, s.size()) > 2.0f * clickLimit, "controle: o detector de estalo enxerga um degrau");
+            check (maxStep (s, 0, s.size()) > 2.0f * clickLimitFor (1.0f), "controle: o limite escalado do mix 1,0 também enxerga o degrau"_u);
         }
         const int b0 = 1200;   // 3,2 s: a cauda do seno já está estável
-        clickTest (Type::hall, {
-            { b0,        [] (FdnReverb& r) { r.setSize (1.0f); },       "tamanho 0,5 -> 1" },
-            { b0 + 700, [] (FdnReverb& r) { r.setSize (0.0f); },       "tamanho 1 -> 0" },
-            { b0 + 1400, [] (FdnReverb& r) { r.setDamping (1.0f); },    "abafamento 0,4 -> 1" },
-            { b0 + 2100, [] (FdnReverb& r) { r.setPreDelay (150.0f); }, "pré-delay 0 -> 150 ms"_u },
-            { b0 + 2800, [] (FdnReverb& r) { r.setMix (1.0f); },        "mix 0,3 -> 1 (cruza os 50%)"_u },
-            { b0 + 3500, [] (FdnReverb& r) { r.setMix (0.0f); },        "mix 1 -> 0" },
-            { b0 + 4200, [] (FdnReverb& r) { r.setMix (0.3f); },        "mix 0 -> 0,3" } });
-        clickTest (Type::room, {
-            { b0,        [] (FdnReverb& r) { r.setType (Type::hall); },  "tipo sala -> salao" },
-            { b0 + 1000, [] (FdnReverb& r) { r.setType (Type::plate); }, "tipo salao -> placa" },
-            { b0 + 2000, [] (FdnReverb& r) { r.setType (Type::room); },  "tipo placa -> sala" },
-            { b0 + 3000, [] (FdnReverb& r) { r.setType (Type::hall); r.setType (Type::plate); r.setType (Type::room); r.setType (Type::hall); }, "vários tipos no mesmo bloco"_u },
-            { b0 + 3050, [] (FdnReverb& r) { r.setType (Type::plate); }, "tipo trocado no meio da troca anterior" } });
+        for (const float startMix : { 0.3f, 0.5f, 1.0f })
+        {
+            clickTest (Type::hall, {
+                { b0,        [] (FdnReverb& r) { r.setSize (1.0f); },       "tamanho 0,5 -> 1" },
+                { b0 + 700, [] (FdnReverb& r) { r.setSize (0.0f); },       "tamanho 1 -> 0" },
+                { b0 + 1400, [] (FdnReverb& r) { r.setDamping (1.0f); },    "abafamento 0,4 -> 1" },
+                { b0 + 2100, [] (FdnReverb& r) { r.setPreDelay (150.0f); }, "pré-delay 0 -> 150 ms"_u },
+                { b0 + 2800, [] (FdnReverb& r) { r.setMix (1.0f); },        "mix -> 1 (cruza os 50%)"_u },
+                { b0 + 3500, [] (FdnReverb& r) { r.setMix (0.0f); },        "mix 1 -> 0" },
+                { b0 + 4200, [] (FdnReverb& r) { r.setMix (0.3f); },        "mix 0 -> 0,3" } }, startMix);
+            clickTest (Type::room, {
+                { b0,        [] (FdnReverb& r) { r.setType (Type::hall); },  "tipo sala -> salao" },
+                { b0 + 1000, [] (FdnReverb& r) { r.setType (Type::plate); }, "tipo salao -> placa" },
+                { b0 + 2000, [] (FdnReverb& r) { r.setType (Type::room); },  "tipo placa -> sala" },
+                { b0 + 3000, [] (FdnReverb& r) { r.setType (Type::hall); r.setType (Type::plate); r.setType (Type::room); r.setType (Type::hall); }, "vários tipos no mesmo bloco"_u },
+                { b0 + 3050, [] (FdnReverb& r) { r.setType (Type::plate); }, "tipo trocado no meio da troca anterior" } }, startMix);
+        }
     }
 
     void testCpu()

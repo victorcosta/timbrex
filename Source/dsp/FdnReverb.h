@@ -17,7 +17,7 @@
     energia) mistura as linhas. O comprimento das linhas oscila de leve (LFO lento por linha) para a cauda
     não soar metálica. As linhas pares e ímpares são independentes na saída, o que decorrela os dois
     canais. A cauda é normalizada (modelo de energia do laço com o passa-baixas) para ter a mesma
-    energia do sinal de entrada em ruído branco contínuo, em qualquer tipo, tamanho e abafamento (+-1 dB), então
+    energia do sinal de entrada em ruído branco contínuo, em qualquer tipo, tamanho e abafamento (+-1,1 dB), então
     no mix 50% efeito e original têm o mesmo nível (lei do Mix em MixLaw.h).
 
     Tipos (Sala, Salão, Placa): tabela de comprimento das linhas, faixa de RT60, difusão, brilho e modulação.

@@ -1201,6 +1201,22 @@ namespace
             }
         }
 
+        {   // Amp: o Gain só atua com captura carregada. Sem captura o bloco passa o sinal intacto
+            auto onlyAmp = [&] (float gainDb)
+            {
+                auto p = std::make_unique<TimbrexProcessor>();
+                p->prepareToPlay (sr, block);
+                for (const auto* other : { "gate1", "cab1", "delay1", "reverb1" })
+                    p->removeBlock (other);
+                setParam (*p, "amp1.gain", gainDb);
+                juce::Thread::sleep (300);
+                return p;
+            };
+            auto flat = onlyAmp (0.0f), loud = onlyAmp (12.0f);
+            const auto yFlat = renderProcessor (*flat, rich, block)[0], yLoud = renderProcessor (*loud, rich, block)[0];
+            check (yFlat == yLoud && rms (yLoud) > 1.0e-4f, "amp1: sem captura, +12 dB não muda a saída (bit a bit)"_u);
+        }
+
         {   // Gabinete: o Gain só atua com IR carregada. Sem IR o bloco passa o sinal intacto, qualquer que seja o Gain
             auto onlyCab = [&] (float gainDb)
             {
@@ -1216,8 +1232,8 @@ namespace
             const auto yFlat = renderProcessor (*flat, rich, block)[0], yLoud = renderProcessor (*loud, rich, block)[0];
             check (yFlat == yLoud && rms (yLoud) > 1.0e-4f, "cab1: sem IR, +12 dB não muda a saída (bit a bit)"_u);
 
-            // Carregar e remover a IR com +12 dB: o ganho entra e sai pela rampa de 30 ms. O degrau máximo não passa de 1,25x
-            // o do mesmo percurso com 0 dB (o salto da própria IR) multiplicado pelos 4x do ganho.
+            // Carregar a IR com +12 dB: o ganho entra pela rampa de 30 ms. Remover: vai direto a 0 dB. O degrau máximo não passa
+            // de 1,25x o do mesmo percurso com 0 dB (o salto da própria IR) multiplicado pelos 4x do ganho.
             auto maxStepWhileSwitching = [&] (float gainDb)
             {
                 auto p = onlyCab (gainDb);
@@ -1239,6 +1255,20 @@ namespace
                                                       + ", com 0 dB x 3,98 = " + juce::String (3.981f * load0, 4));
             check (remove12 <= 1.25f * 3.981f * remove0, "cab1: remover a IR com +12 dB sem estalo: passo máx "_u + juce::String (remove12, 4)
                                                           + ", com 0 dB x 3,98 = " + juce::String (3.981f * remove0, 4));
+
+            {   // remover a IR com +24 dB: o ganho cai a 0 dB no ato, então nenhuma amostra passa do seco (sem 30 ms de seco amplificado até 16x)
+                auto p = onlyCab (24.0f);
+                check (p->loadBlockFile ("cab1", irFile).isEmpty(), "cab1: IR carregada para o teste de remoção com +24 dB"_u);
+                juce::Thread::sleep (300);
+                renderProcessor (*p, rich, block);   // ganho em +24 dB
+                p->clearBlockFile ("cab1");
+                const auto y = renderProcessor (*p, rich, block)[0];
+                const auto dry = renderProcessor (*flat, rich, block)[0];   // mesmo sinal sem IR e sem ganho
+                float peakY = 0.0f, peakDry = 0.0f;
+                for (size_t i = 0; i < y.size(); ++i) { peakY = juce::jmax (peakY, std::abs (y[i])); peakDry = juce::jmax (peakDry, std::abs (dry[i])); }
+                check (peakDry > 0.1f && peakY <= peakDry * 1.001f + 1.0e-6f, "cab1: remover a IR com +24 dB: pico "_u + juce::String (peakY, 4)
+                                                                               + " não passa do seco "_u + juce::String (peakDry, 4));
+            }
         }
         irFile.deleteFile();
     }

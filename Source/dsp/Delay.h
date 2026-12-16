@@ -8,7 +8,8 @@
     - sync: o tempo vem de uma divisão de nota e do bpm do host (as mesmas divisões do Tremolo). Se a divisão
       não cabe nos 2 s da linha (ex.: 1/1 a 60 bpm = 4 s), o tempo é dividido por 2 até caber;
     - ping-pong: a entrada vira mono e as repetições alternam L, R, L, R... em pares de mesmo nível
-      (1, 1, fb, fb, fb², fb²...): a passagem L -> R não leva o feedback, a R -> L leva;
+      (1, 1, fb, fb, fb², fb²...): a passagem L -> R não leva o feedback, a R -> L leva. Com Feedback 0 saem
+      duas repetições (uma em L e uma em R), e a cauda tem o dobro de repetições até sumir;
     - filtro passa-baixas e passa-altas de um polo no laço de feedback, então a 1ª repetição sai limpa e
       cada repetição seguinte perde mais agudos/graves;
     - modulação (wow/flutter): um LFO senoidal sobre o atraso, até +-2,5 ms, que também desafina as repetições.

@@ -6,6 +6,7 @@
 #include <juce_dsp/juce_dsp.h>
 
 #include "dsp/Delay.h"
+#include "dsp/FdnReverb.h"
 #include "dsp/NamAmp.h"
 #include "dsp/Tuner.h"
 #include "dsp/Resampler.h"
@@ -665,6 +666,8 @@ namespace
     using Stereo = std::array<std::vector<float>, 2>;
 
     // Cópia fiel do processBlock da cadeia fixa (M0/M1, antes do TBX-202), com os mesmos objetos de DSP.
+    // TBX-408: o reverb trocou do Freeverb para o FdnReverb; a cópia usa o mesmo FdnReverb (tipo Sala, pré-delay 0),
+    // então a ordem, os parâmetros e o mix continuam conferidos bit a bit. O som do reverb é testado em EffectsTestsC.
     // Os valores vêm dos parâmetros do processor testado (já arredondados pela faixa de cada um).
     struct FixedChainValues { float inDb, gateDb, delayTime, delayFb, delayMix, revSize, revDamp, revMix, outDb; bool normalize; };
 
@@ -677,7 +680,7 @@ namespace
         NamAmp amp;
         juce::dsp::Convolution cab;
         Delay delay;
-        juce::dsp::Reverb reverb;
+        FdnReverb reverb;
 
         auto loadFiles = [&]
         {
@@ -725,11 +728,12 @@ namespace
             juce::dsp::ProcessContextReplacing<float> outCtx (outBlock);
             delay.setParameters (v.delayTime, v.delayFb, v.delayMix);
             delay.process (buffer);
-            juce::dsp::Reverb::Parameters rp;
-            rp.roomSize = v.revSize; rp.damping = v.revDamp; rp.wetLevel = v.revMix * 0.6f; rp.dryLevel = 1.0f; rp.width = 1.0f;
-            reverb.setParameters (rp);
-            if (v.revMix > 0.0f)
-                reverb.process (outCtx);
+            reverb.setType (FdnReverb::Type::room);   // tipo e pré-delay padrão (o estado antigo não tem)
+            reverb.setSize (v.revSize);
+            reverb.setDamping (v.revDamp);
+            reverb.setPreDelay (0.0f);
+            reverb.setMix (v.revMix);
+            reverb.process (outCtx);
             outGain.setGainDecibels (v.outDb);
             outGain.process (outCtx);
 
@@ -1090,7 +1094,7 @@ namespace
         for (auto* p : proc.getParameters())
             if (auto* r = dynamic_cast<juce::RangedAudioParameter*> (p))
                 ids.addIfNotAlreadyThere (r->paramID);
-        check (ids.size() == proc.getParameters().size() && ids.size() == 141,
+        check (ids.size() == proc.getParameters().size() && ids.size() == 145,
                juce::String (ids.size()) + " parâmetros com id único (3 globais + 2 instâncias de 12 tipos)"_u);
 
         const auto* group = proc.getParameterTree().getGroupsForParameter (findParam (proc, "delay1.time")).getFirst();
@@ -1484,6 +1488,7 @@ namespace
 
         struct Case { const char* type; const char* paramId; const char* hostName; std::vector<std::pair<const char*, float>> setup; };
         const std::vector<Case> cases {
+            { "reverb",     "reverb1.type",        "Reverb 1: Tipo",              { { "reverb1.mix", 0.6f }, { "reverb1.type", 1.0f }, { "reverb1.predelay", 20.0f } } },
             { "drive",      "drive1.gain",         "Drive 1: Ganho",              {} },
             { "compressor", "compressor1.threshold", "Compressor 1: Limiar",      { { "compressor1.threshold", -40.0f }, { "compressor1.ratio", 10.0f } } },
             { "eq",         "eq1.b2gain",          "EQ 1: Banda 2 Ganho",         { { "eq1.b2freq", 330.0f }, { "eq1.b2gain", 12.0f } } },

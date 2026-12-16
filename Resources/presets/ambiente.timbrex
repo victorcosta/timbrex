@@ -10,6 +10,6 @@
     { "id": "eq1", "type": "eq", "params": { "lowcut": 100, "highcut": 10000, "b1freq": 100, "b1gain": -2, "b1q": 0.71, "b5freq": 6000, "b5gain": 2, "b5q": 0.71 } },
     { "id": "chorus1", "type": "chorus", "params": { "mode": 0, "rate": 0.4, "depth": 3, "delay": 14, "mix": 0.3 } },
     { "id": "delay1", "type": "delay", "params": { "time": 450, "feedback": 0.5, "mix": 0.3 } },
-    { "id": "reverb1", "type": "reverb", "params": { "size": 0.85, "damping": 0.35, "mix": 0.27 } }
+    { "id": "reverb1", "type": "reverb", "params": { "size": 0.85, "damping": 0.22, "lowdamp": 0.4, "mix": 0.27 } }
   ]
 }

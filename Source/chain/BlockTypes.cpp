@@ -294,37 +294,45 @@ namespace
     };
 
     // --- Reverb -------------------------------------------------------------------------------
-    // FDN próprio (TBX-408); os ids size/damping/mix e as faixas são os do Freeverb antigo.
+    // Modelo do Strymon blueSky (TBX-413). Os ids size/damping/mix são os do Freeverb antigo e aparecem como
+    // "Decay" e "High Damp"; lowdamp e mod entraram no TBX-413 (presets antigos carregam com os padrões).
     class ReverbBlock final : public Block
     {
     public:
         ReverbBlock (AudioProcessorValueTreeState& s, const String& instanceId)
             : Block (instanceId, raw (s, instanceId, "bypass")), type (raw (s, instanceId, "type")), size (raw (s, instanceId, "size")),
-              damping (raw (s, instanceId, "damping")), preDelay (raw (s, instanceId, "predelay")), mix (raw (s, instanceId, "mix")) {}
+              damping (raw (s, instanceId, "damping")), lowDamp (raw (s, instanceId, "lowdamp")), mod (raw (s, instanceId, "mod")),
+              preDelay (raw (s, instanceId, "predelay")), mix (raw (s, instanceId, "mix")) {}
 
         static void addParameters (AudioProcessorParameterGroup& g, const String& prefix, const String& name)
         {
             const auto pct = Attr().withStringFromValueFunction (formatPct);
-            g.addChild (std::make_unique<Float> (pid (prefix, "size"), pname (name, "Size"),
+            g.addChild (std::make_unique<Float> (pid (prefix, "size"), pname (name, "Decay"),
                                                  NormalisableRange<float> (0.0f, 1.0f, 0.01f), 0.5f, pct),
-                        std::make_unique<Float> (pid (prefix, "damping"), pname (name, "Damping"),
-                                                 NormalisableRange<float> (0.0f, 1.0f, 0.01f), 0.4f, pct),
                         std::make_unique<Float> (pid (prefix, "predelay"), pname (name, "Pre-Delay"),
                                                  NormalisableRange<float> (0.0f, FdnReverb::maxPreDelayMs, 1.0f), 0.0f,
                                                  Attr().withStringFromValueFunction (formatMs)),
                         std::make_unique<Float> (pid (prefix, "mix"), pname (name, "Mix"),
                                                  NormalisableRange<float> (0.0f, 1.0f, 0.01f), 0.0f, pct),
+                        std::make_unique<Float> (pid (prefix, "lowdamp"), pname (name, "Low Damp"),
+                                                 NormalisableRange<float> (0.0f, 1.0f, 0.01f), FdnReverb::defaultLowDamp, pct),
+                        std::make_unique<Float> (pid (prefix, "damping"), pname (name, "High Damp"),
+                                                 NormalisableRange<float> (0.0f, 1.0f, 0.01f), FdnReverb::defaultDamping, pct),
                         std::make_unique<AudioParameterChoice> (pid (prefix, "type"), pname (name, "Type"),
-                                                                StringArray { "Room", "Hall", "Plate" }, 0));
+                                                                StringArray { "Room", "Hall", "Plate", "Spring" }, 0),
+                        std::make_unique<AudioParameterChoice> (pid (prefix, "mod"), pname (name, "Mod"),
+                                                                StringArray { "Normal", "Mod" }, 0));
         }
 
         void prepare (const dsp::ProcessSpec& spec) override { reverb.prepare (spec); }
 
         void process (dsp::ProcessContextReplacing<float>& ctx, const BlockContext&) noexcept override
         {
-            reverb.setType ((FdnReverb::Type) choiceIndex (type, 2));
+            reverb.setType ((FdnReverb::Type) choiceIndex (type, 3));
             reverb.setSize (size->load());
             reverb.setDamping (damping->load());
+            reverb.setLowDamp (lowDamp->load());
+            reverb.setMod (choiceIndex (mod, 1) == 1);
             reverb.setPreDelay (preDelay->load());
             reverb.setMix (mix->load());
             reverb.process (ctx);   // com mix 0 não processa (e limpa a cauda)
@@ -336,6 +344,8 @@ namespace
         std::atomic<float>* type;
         std::atomic<float>* size;
         std::atomic<float>* damping;
+        std::atomic<float>* lowDamp;
+        std::atomic<float>* mod;
         std::atomic<float>* preDelay;
         std::atomic<float>* mix;
         FdnReverb reverb;

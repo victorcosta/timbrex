@@ -728,7 +728,9 @@ namespace
             juce::dsp::ProcessContextReplacing<float> outCtx (outBlock);
             delay.setParameters (v.delayTime, v.delayFb, v.delayMix);
             delay.process (buffer);
-            reverb.setType (FdnReverb::Type::room);   // tipo e pré-delay padrão (o estado antigo não tem)
+            reverb.setType (FdnReverb::Type::room);   // tipo, pré-delay, Low Damp e Mod padrão (o estado antigo não tem)
+            reverb.setLowDamp (FdnReverb::defaultLowDamp);
+            reverb.setMod (false);
             reverb.setSize (v.revSize);
             reverb.setDamping (v.revDamp);
             reverb.setPreDelay (0.0f);
@@ -1077,7 +1079,7 @@ namespace
         const std::pair<const char*, const char*> names[] = {
             { "delay1.time", "Delay 1: Time" }, { "delay2.mix", "Delay 2: Mix" }, { "delay1.feedback", "Delay 1: Feedback" },
             { "amp1.bypass", "Amp 1: Bypass" }, { "amp2.normalize", "Amp 2: Normalize" }, { "amp1.gain", "Amp 1: Gain" }, { "cab2.gain", "Cab 2: Gain" },
-            { "gate1.threshold", "Gate 1: Threshold" }, { "cab2.bypass", "Cab 2: Bypass" }, { "reverb2.damping", "Reverb 2: Damping" },
+            { "gate1.threshold", "Gate 1: Threshold" }, { "cab2.bypass", "Cab 2: Bypass" }, { "reverb2.damping", "Reverb 2: High Damp" }, { "reverb1.size", "Reverb 1: Decay" }, { "reverb1.lowdamp", "Reverb 1: Low Damp" }, { "reverb2.mod", "Reverb 2: Mod" },
             { "inputGain", "Input Gain" },
         };
         bool namesOk = true;
@@ -1094,7 +1096,7 @@ namespace
         for (auto* p : proc.getParameters())
             if (auto* r = dynamic_cast<juce::RangedAudioParameter*> (p))
                 ids.addIfNotAlreadyThere (r->paramID);
-        check (ids.size() == proc.getParameters().size() && ids.size() == 155,   // 141 + 14 do delay (TBX-407) + 4 do reverb (TBX-408) + 4 do ganho de Amp e Gabinete - 4 (delay: Sync e ping-pong) - 4 (tremolo: Sync e Division), TBX-412
+        check (ids.size() == proc.getParameters().size() && ids.size() == 159,   // 141 + 14 do delay (TBX-407) + 4 do reverb (TBX-408) + 4 do ganho de Amp e Gabinete - 4 (delay: Sync e ping-pong) - 4 (tremolo: Sync e Division), TBX-412 + 4 do reverb (Low Damp e Mod, TBX-413)
                juce::String (ids.size()) + " parâmetros com id único (3 globais + 2 instâncias de 12 tipos)"_u);
 
         const auto* group = proc.getParameterTree().getGroupsForParameter (findParam (proc, "delay1.time")).getFirst();

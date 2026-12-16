@@ -9,6 +9,6 @@
     { "id": "cab1", "type": "cab" },
     { "id": "eq1", "type": "eq", "params": { "lowcut": 90, "highcut": 8000, "b2freq": 800, "b2gain": 3, "b2q": 1, "b4freq": 2500, "b4gain": 2, "b4q": 1 } },
     { "id": "delay1", "type": "delay", "params": { "time": 320, "feedback": 0.25, "mix": 0.16 } },
-    { "id": "reverb1", "type": "reverb", "params": { "size": 0.35, "damping": 0.5, "mix": 0.14 } }
+    { "id": "reverb1", "type": "reverb", "params": { "size": 0.35, "damping": 0.38, "lowdamp": 0.4, "mix": 0.14 } }
   ]
 }

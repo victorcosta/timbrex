@@ -2,7 +2,7 @@
 
 Plano mestre do projeto. Os agentes pegam daqui a próxima tarefa aberta, na ordem, e ao concluir marcam `[x]` e preenchem as **Evidências**.
 
-**Próxima tarefa: TBX-413** (reverb no modelo do blueSky), pedida pelo usuário depois do teste (o TBX-412 já foi feito). Depois TBX-306 (biblioteca de capturas e IRs) e TBX-311 (revisão de design), que fecha o M3.
+**Próxima tarefa: TBX-306** (biblioteca de capturas e IRs); o TBX-413 (reverb no modelo do blueSky) já foi feito, e o som do reverb continua no TBX-415 (algoritmos de referência, depende de decisão do usuário). Depois TBX-311 (revisão de design), que fecha o M3.
 
 Legenda de modelos: **Opus** (arquitetura, decisões difíceis) · **Sonnet** (DSP, UI, planejamento, revisão) · **Haiku** (código de tarefa bem definida, testes, CI). Modelo é preferência: se o Haiku travar duas vezes, suba para o Sonnet.
 
@@ -404,17 +404,89 @@ Cada efeito é um `Block`, com teste automatizado, parâmetros suavizados e cor 
   - Os ids continuam (`reverbN.size` aparece como "Decay", `reverbN.damping` como "High Damp"); `low damp` e `mod` entram como parâmetros novos. O preset não muda de formato.
   - Shimmer só depois do pitch shifter (TBX-409); agora Mod com Normal e Mod.
 - **Aceite:**
-  - [ ] cada tipo com caráter próprio, não só tamanho: **Room** com reflexões iniciais curtas e densas; **Hall** grande, com ataque mais lento e cauda longa; **Plate** denso desde o início, brilhante, sem reflexões iniciais; **Spring** com a dispersão de mola ("boing", chirp). Comprovar com medidas (reflexões iniciais, densidade de eco no tempo, espectro e decaimento por banda) e não só pelo RT60.
-  - [ ] Low Damp e High Damp atuando na cauda (medido por banda) e padrões que tirem o excesso de grave
-  - [ ] Mod (Normal, Mod) com modulação audível e sem desafinar
-  - [ ] lei do Mix (`MixLaw.h`), L e R separados, normalização do nível e testes de estalo continuam valendo
-  - [ ] presets de fábrica revistos para os tipos e padrões novos, soando perto do que eram
-- **Evidências:**
+  - [x] cada tipo com caráter próprio, não só tamanho: **Room** com reflexões iniciais curtas e densas; **Hall** grande, com ataque mais lento e cauda longa; **Plate** denso desde o início, brilhante, sem reflexões iniciais; **Spring** com a dispersão de mola ("boing", chirp). Comprovar com medidas (reflexões iniciais, densidade de eco no tempo, espectro e decaimento por banda) e não só pelo RT60.
+  - [x] Low Damp e High Damp atuando na cauda (medido por banda) e padrões que tirem o excesso de grave
+  - [x] Mod (Normal, Mod) com modulação audível e sem desafinar
+  - [x] lei do Mix (`MixLaw.h`), L e R separados, normalização do nível e testes de estalo continuam valendo
+  - [x] presets de fábrica revistos para os tipos e padrões novos, soando perto do que eram
+- **Evidências:** (2026-12-16)
+  - Referência: manual do blueSky (strymon.net). Knobs Decay, Pre-Delay, Mix, Low Damp, High Damp; chave Mod Normal/Mod/Shimmer. O High do pedal vai de escuro a brilhante; aqui o High Damp mantém o sentido do `damping` (mais = mais escuro), como o Low Damp.
+  - Código (`Source/dsp/FdnReverb.*`, mesma classe):
+    - Room: 12 reflexões de 2 a 25 ms lidas do pré-delay.
+    - Hall: 12 reflexões de 8 a 90 ms, que crescem até ~45 ms; cauda mais escura.
+    - Plate: 8 all-pass curtos que vão direto ao wet, e laço quase sem passa-baixas.
+    - Spring: 4 linhas (2 molas por lado) com 100 all-pass esticados por linha no laço. A dispersão vai até 3 kHz, com coeficiente negativo: os agudos chegam antes e os graves depois, como na onda de flexão de uma mola.
+    - Low Damp: prateleira de 1ª ordem (250 Hz) no laço; RT dos graves = RT dos médios × 0,2^LowDamp. Na mola, a prateleira conta a volta mais lenta dos graves.
+    - Saída depois dos filtros do laço: o High Damp vale já na 1ª reflexão.
+    - Normalização: média numérica (40 frequências) do modelo de energia na banda da guitarra (100 Hz a 3 kHz), incluindo a perda da interpolação linear, sem ajuste empírico.
+    - Depois de limpar (troca de tipo, mix 0) a entrada volta em rampa de 15 ms.
+    - Bloco: `lowdamp` (padrão 0,5) e `mod` (Normal/Mod) novos. `size` aparece como "Decay" e `damping` como "High Damp" (padrão 0,4 → 0,3). "Spring" entra no fim do Type, e os índices antigos não mudam. Contagem de parâmetros de 155 para 159.
+  - `TimbrexEffectsTestsC`, padrões, impulso, mix 100%:
+
+    | Tipo | 1ª chegada | Reflexões em 30 ms | Densidade 0-20 ms | Pico do envelope | RT60 0,7-2 kHz | Agudos/médios | Graves chegam depois dos agudos |
+    |---|---|---|---|---|---|---|---|
+    | Room | 1,9 ms | 18 | 0,07 | 0 ms | 0,59 s | 3,6 dB | 0,4 ms |
+    | Hall | 8,3 ms | 4 | 0,03 | 90 ms | 2,13 s | 2,9 dB | 1,2 ms |
+    | Plate | 0 ms | (contínua) | 0,91 | 15 ms | 1,50 s | 7,5 dB | 0,9 ms |
+    | Spring | 33 ms | (contínua) | 0,77 | 35 ms | 1,15 s | -2,5 dB | 21,1 ms |
+
+    Antes, todos chegavam entre 22 e 48 ms, com densidade 0,06 a 0,23 e brilho de 4,8 a 5,8 dB.
+  - Low Damp 0 → 1, RT60 de 80-250 Hz: Room 0,69 → 0,33 s, Hall 2,65 → 1,11, Plate 1,53 → 0,53, Spring 1,70 → 0,94. Os médios mudam menos de 15%, e com Low Damp 1 os graves terminam antes dos médios em todos os tipos. Nos padrões (Hall), os graves duram 1,66 s contra 2,13 s dos médios; antes duravam mais que os médios.
+  - Mod, seno de 1 kHz: o espectro espalha 7,4 a 30 dB mais que no Normal (de 3% a 34% da energia fora de ±2 Hz), com mais de 90% da energia a ±10 cents e centro a menos de 1 Hz (1,5 cents).
+  - Nível medido com sinal de guitarra (ruído de 100 Hz a 3 kHz): wet/entrada de -0,47 a +0,49 dB em 4 tipos × 5 Decay × 3 High Damp × 3 Low Damp × Normal/Mod (tolerância ±1,1). No mix 50%, de -0,18 a -0,04 dB.
+    - A primeira versão calibrava em ruído branco e, com guitarra, o efeito saía 2 a 9 dB mais alto e diferente por tipo (Spring +7,7 dB, Plate +3 dB nos padrões). Isso apareceu no teste do usuário ("10% de mix encobre a guitarra").
+  - Sem estalo: Low Damp, Mod, trocas para e de Spring, e Decay com Mod em todos os mix iniciais. A troca Plate → Spring dava 0,0126 antes da rampa de entrada e agora dá 0,0046.
+  - CPU por bloco de 128 amostras a 48 kHz: Room, Hall e Plate ~5 µs (0,2%); Spring 46 µs (1,7%).
+  - Presets de fábrica continuam Room. O High Damp de cada um foi convertido para o mesmo corte do laço antigo (0,5 → 0,38; 0,35 → 0,22; 0,6 → 0,5; 0,45 → 0,32) e ganharam `lowdamp` 0,4.
+  - UI: painel genérico, visto no `TimbrexUiGallery` (`/tmp/timbrex-ui/editor-reverb.png`, editor real): 5 knobs na ordem do pedal, Type e Mod no rodapé. Não abri o app interativo. `ctest` 6/6.
+  - Revisão do code-reviewer, sem bloqueantes. Vieram dela:
+    - Direção do chirp da mola: estava invertida (os agudos chegavam depois) e o teste media o que o código fazia. Agora o coeficiente é negativo e o teste mede a chegada por banda.
+    - Teste de reflexões "densas" da Room.
+    - Textos: o Hall não é "escuro" (o brilho é parecido com o da Room) e o ajuste de nível era empírico (saiu com a calibração na banda da guitarra).
+    - A revisão também rodou uma sonda própria a 22,05, 44,1, 96 e 192 kHz, com blocos de 1 a 480 amostras: nível de -0,43 a +0,82 dB, sem NaN/Inf.
+  - Pendências:
+    - Sessões e presets de usuário salvos entre o TBX-408 e este mudam de som sem migração. O `damping` tem outro mapa de corte e agora vale já na 1ª reflexão (padrão de 0,4 para 0,3), e quem não tem `lowdamp` carrega com 0,5 (menos grave). Os presets de fábrica foram convertidos à mão. Migrar pela `version` do formato depende de decisão do usuário.
+    - No ouvido (usuário, 2026-12-16) o reverb ainda soa estranho: "todos parecem o mesmo algoritmo", sombrio e grave. O volume foi corrigido aqui; o algoritmo vai para o TBX-415 (algoritmos de referência). Também foi notado só por medida: a Spring não tem som direto nem reflexão antes da 1ª chegada (33 ms no Decay 0,5), e o Hall tem brilho parecido com o da Room.
+    - Margens apertadas: o Mod do Hall fica com 91,7% da energia a ±10 cents (mínimo 90%). Os testes são determinísticos.
+    - Shimmer (TBX-409) e o card da cadeia mostrando o tipo ("Hall · 18%", como no mockup) ficam para depois.
 
 ### TBX-414: Rotary (caixa Leslie)
 - **Modelo:** Sonnet · **Papel:** dsp-engineer
 - **Origem:** pedido do usuário (2026-12-16), junto do tempo global (TBX-506).
 - **Aceite:** efeito rotary com velocidade lenta e rápida e transição entre elas; pode seguir o tempo global. Critérios mínimos do M4 (abaixo).
+- **Evidências:**
+
+### TBX-415: Reverb sobre algoritmos de referência
+- **Modelo:** Opus para escolher a base (pode trazer dependência), Sonnet para implementar · **Papel:** dsp-engineer (revisão obrigatória do code-reviewer). O usuário aprova cada tipo ouvindo.
+- **Origem:** teste do usuário (2026-12-16) depois do TBX-413. O reverb ainda soa estranho, "como se todos fossem o mesmo algoritmo", sombrio e grave, e com 10% de mix encobre a guitarra.
+  - O volume foi corrigido no TBX-413: a calibração era em ruído branco e a guitarra saía 2 a 9 dB mais alta.
+  - O resto é do algoritmo próprio: Room, Hall e Plate só diferem nos primeiros ~100 ms, e a cauda é a mesma FDN de 8 linhas com um passa-baixas por volta. Os testes do TBX-413 passam, mas medem coerência interna, não qualidade de som.
+- **Ideia:** trocar o algoritmo próprio por algoritmos conhecidos, um por tipo, mantendo a interface do blueSky (Decay, Pre-Delay, Mix, Low Damp, High Damp, Type, Mod), os ids de parâmetro e a lei do Mix.
+- **Algoritmos e implementações open source conhecidos.** A licença precisa ser compatível com AGPL-3: MIT, BSD, domínio público, GPL-3 e GPL-2 "ou posterior" servem; GPL-2 "somente" não serve.
+
+  | Nome | Autor | Tipo de algoritmo | Licença |
+  |---|---|---|---|
+  | Freeverb | Jezar | Schroeder/Moorer: 8 combs + 4 all-pass. É o `juce::Reverb`; básico, metálico. | Domínio público |
+  | Plate de Dattorro (artigo "Effect Design Part 1", JAES 1997) | Jon Dattorro | Tanque em "8" com all-pass modulados. Referência clássica de plate, livre para implementar a partir do artigo. | Artigo |
+  | CloudSeed / CloudSeedCore | Valdemar Erlingsson | Algorítmico (multitap, difusores, linhas com modulação), muito bem avaliado. | MIT (CloudSeed confirmado; CloudSeedCore conferir) |
+  | Dragonfly Reverb | Michael Willis | Hall, Room, Plate e Early Reflections, sobre algoritmos do Freeverb3 | GPL-3 (confirmado) |
+  | Freeverb3 | Teru Kamogashira | Biblioteca com vários algoritmos: progenitor2 (estilo Lexicon/Griesinger), zrev2 (FDN), strev (Dattorro), nrev (CCRMA) | GPL-2 (conferir se é "ou posterior"; o Dragonfly o usa sob GPL-3) |
+  | Reverbs dos módulos Clouds, Rings e Elements | Mutable Instruments (Émilie Gillet) | Laço de all-pass no estilo Griesinger, compacto e bom | MIT (conferir no repositório) |
+  | Plateau | Valley Audio, VCV Rack | Dattorro modificado | GPL-3 (conferir; a API do GitHub não identifica) |
+  | zita-rev1 | Fons Adriaensen | FDN de 8 linhas bem afinada; há porte no Faust (`re.zita_rev1`) | GPL-3 (conferir a licença do porte Faust) |
+  | `reverbs.lib` do Faust | Faust | `dattorro_rev`, `jpverb` e `greyhole` (Julian Parker), `zita_rev1`, `freeverb` | Varia por função (conferir) |
+  | Galactic, Verbity, kCathedral e outros | airwindows (Chris Johnson) | Dezenas de reverbs pequenos e bem cuidados | MIT (confirmado) |
+  | Reverb 1, Reverb 2, Nimbus (porte do Clouds) e Spring Reverb (do ChowDSP) | Surge XT | Efeitos do sintetizador | GPL-3 (confirmado) |
+  | Spring Reverb | ChowDSP (Jatin Chowdhury), BYOD | Modelo de mola com dispersão | GPL-3 (confirmado) |
+  | JCRev, NRev, PRCRev | STK (CCRMA) | Clássicos de Schroeder/Chowning | Licença do STK, tipo MIT (conferir) |
+  | "Let's Write a Reverb" (ADC 2021) | Signalsmith (Geraint Luff) | Guia prático de FDN com difusão multicanal (Hadamard/Householder) | Conferir a licença do código de exemplo |
+  | Artigos de mola: "Parametric spring reverberation effect" (JAES 2010) e trabalhos de Bilbao e Parker | Välimäki, Parker e Abel; Bilbao e Parker | Dispersão de mola | Artigo |
+
+- **Decisões pendentes (do usuário):** usar código de terceiros, que é dependência nova e pede aprovação, ou só seguir os artigos e as referências. Qual base adotar para cada tipo.
+- **Aceite:**
+  - [ ] licença de cada código usado conferida no repositório e compatível com AGPL-3
+  - [ ] o usuário ouve e aprova cada tipo (Room, Hall, Plate, Spring) com guitarra, inclusive o mix baixo (10-20%) sem encobrir a guitarra
+  - [ ] continuam valendo os testes do TBX-413: nível com sinal de guitarra, Low e High Damp por banda, Mod sem desafinar, sem estalo, L e R, mix 0 bit a bit e CPU
 - **Evidências:**
 
 Para cada um, o aceite mínimo é: teste com impulso e seno; sem NaN/Inf; sem estalo ao mexer nos parâmetros; CPU medida.

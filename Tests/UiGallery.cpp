@@ -741,6 +741,10 @@ namespace
         savePng (editor, dir.getChildFile ("editor-delay.png"), 1.0f);
 
         proc.setBlockEnabled ("reverb1", true);
+        editor.selectBlock ("reverb1");   // TBX-413: Decay, Pre-Delay, Mix, Low Damp, High Damp; Type e Mod no rodapé
+        settle();
+        savePng (editor, dir.getChildFile ("editor-reverb.png"), 1.0f);
+
         const auto added = proc.addBlock ("delay");
         settle();
         check (added == "delay2" && findAll<ui::BlockCard> (editor).size() == 6, "delay2 adicionado aparece como 6º cartão");

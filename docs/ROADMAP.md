@@ -2,7 +2,7 @@
 
 Plano mestre do projeto. Os agentes pegam daqui a próxima tarefa aberta, na ordem, e ao concluir marcam `[x]` e preenchem as **Evidências**.
 
-**Próxima tarefa: TBX-306** (biblioteca de capturas e IRs), depois TBX-311 (revisão de design), que fecha o M3. O TBX-101 aguarda o teste de som e o VST3 num host, feitos pelo usuário.
+**Próxima tarefa: TBX-306** (biblioteca de capturas e IRs), depois TBX-311 (revisão de design), que fecha o M3.
 
 Legenda de modelos: **Opus** (arquitetura, decisões difíceis) · **Sonnet** (DSP, UI, planejamento, revisão) · **Haiku** (código de tarefa bem definida, testes, CI). Modelo é preferência: se o Haiku travar duas vezes, suba para o Sonnet.
 
@@ -29,13 +29,13 @@ Ordem dos marcos: M1 → M2 → M3 → M4 → M5 → M6. O M3 pode começar assi
 - **Aceite:**
   - [x] `cmake -B build -DCMAKE_BUILD_TYPE=Release -DTIMBREX_BUILD_TESTS=ON && cmake --build build -j` sem erro
   - [x] `ctest --test-dir build --output-on-failure` verde
-  - [ ] `Timbrex.app` abre, aparece a permissão de microfone, e com uma captura + IR o som sai sem estalos (app abre; som com guitarra: falta o usuário conferir)
-  - [x] VST3 e AU carregam num host (Logic, Reaper ou o AudioPluginHost do JUCE) (host de linha de comando com a API de hospedagem do JUCE, a mesma do AudioPluginHost; DAW com interface: falta o usuário conferir)
+  - [x] `Timbrex.app` abre, aparece a permissão de microfone, e com uma captura + IR o som sai sem estalos (som com guitarra dado como validado pelo usuário em 2026-12-16)
+  - [x] VST3 e AU carregam num host (Logic, Reaper ou o AudioPluginHost do JUCE) (host de linha de comando com a API de hospedagem do JUCE, a mesma do AudioPluginHost; DAW com interface dada como validada pelo usuário em 2026-12-16)
 - **Evidências:** macOS 26 (Apple Silicon), Xcode, CMake 4.5.1 + Ninja via Homebrew. `sh dev.sh` compila e abre o app; `ctest` 100% verde. `auval -v aufx Tbx1 Tmbx`: AU VALIDATION SUCCEEDED.
   - (2026-12-16) Sem Reaper/Logic na máquina (só GarageBand, que não abre VST3). Host mínimo fora do repositório (`/tmp/tbx101-host`, `juce_add_console_app` com o JUCE 8.0.15 de `build/_deps`, `AudioPluginFormatManager` + `createPluginInstance`, o mesmo caminho do AudioPluginHost): para 44,1, 48 e 96 kHz instancia, `prepareToPlay(256)`, processa 2 s de seno de 220 Hz a -12 dBFS e confere saída finita e não silenciosa, ida e volta do estado e editor presente.
     - **VST3** (`build/Timbrex_artefacts/Release/VST3/Timbrex.vst3`, build de 2026-12-15 com o TBX-312): carrega nas 3 taxas, 2 canais, 142 parâmetros, latência 0, pico -18,0 dBFS (-12 de entrada com o volume de saída padrão de -6 dB), estado de 1363 bytes.
     - **AU** (`aufx Tbx1 Tmbx`, o instalado em `~/Library/Audio/Plug-Ins/Components`): carrega nas 3 taxas, mas é uma cópia **antiga** (2026-12-15 00:31: 11 parâmetros, estado de 880 bytes), não o build atual. O CMake usa `COPY_PLUGIN_AFTER_BUILD FALSE`, então o AU instalado não acompanha o build: para testar no GarageBand/Logic, copiar `build/Timbrex_artefacts/Release/AU/Timbrex.component` por cima.
-  - Falta (usuário): som com guitarra no app (captura + IR, sem estalos) e abrir o VST3/AU numa DAW com interface.
+  - Som com guitarra e o plugin numa DAW com interface: o usuário deu como validados em 2026-12-16 (não houve registro do teste em si).
 
 ### TBX-102: CI no GitHub Actions
 - **Modelo:** Haiku · **Papel:** devops-engineer · **Depende de:** TBX-101

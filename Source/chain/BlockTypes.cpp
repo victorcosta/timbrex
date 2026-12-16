@@ -4,6 +4,7 @@
 #include "dsp/Compressor.h"
 #include "dsp/Delay.h"
 #include "dsp/Drive.h"
+#include "dsp/FdnReverb.h"
 #include "dsp/NamAmp.h"
 #include "dsp/ParametricEq.h"
 #include "dsp/Phaser.h"
@@ -239,11 +240,13 @@ namespace
     };
 
     // --- Reverb -------------------------------------------------------------------------------
+    // FDN próprio (TBX-408); os ids size/damping/mix e as faixas são os do Freeverb antigo.
     class ReverbBlock final : public Block
     {
     public:
         ReverbBlock (AudioProcessorValueTreeState& s, const String& instanceId)
-            : Block (instanceId, raw (s, instanceId, "bypass")), size (raw (s, instanceId, "size")), damping (raw (s, instanceId, "damping")), mix (raw (s, instanceId, "mix")) {}
+            : Block (instanceId, raw (s, instanceId, "bypass")), type (raw (s, instanceId, "type")), size (raw (s, instanceId, "size")),
+              damping (raw (s, instanceId, "damping")), preDelay (raw (s, instanceId, "predelay")), mix (raw (s, instanceId, "mix")) {}
 
         static void addParameters (AudioProcessorParameterGroup& g, const String& prefix, const String& name)
         {
@@ -252,33 +255,36 @@ namespace
                                                  NormalisableRange<float> (0.0f, 1.0f, 0.01f), 0.5f, pct),
                         std::make_unique<Float> (pid (prefix, "damping"), pname (name, "Abafamento"),
                                                  NormalisableRange<float> (0.0f, 1.0f, 0.01f), 0.4f, pct),
+                        std::make_unique<Float> (pid (prefix, "predelay"), pname (name, "Pré-delay"_u),
+                                                 NormalisableRange<float> (0.0f, FdnReverb::maxPreDelayMs, 1.0f), 0.0f,
+                                                 Attr().withStringFromValueFunction (formatMs)),
                         std::make_unique<Float> (pid (prefix, "mix"), pname (name, "Mix"),
-                                                 NormalisableRange<float> (0.0f, 1.0f, 0.01f), 0.0f, pct));
+                                                 NormalisableRange<float> (0.0f, 1.0f, 0.01f), 0.0f, pct),
+                        std::make_unique<AudioParameterChoice> (pid (prefix, "type"), pname (name, "Tipo"),
+                                                                StringArray { "Sala", "Salão"_u, "Placa" }, 0));
         }
 
         void prepare (const dsp::ProcessSpec& spec) override { reverb.prepare (spec); }
 
         void process (dsp::ProcessContextReplacing<float>& ctx, const BlockContext&) noexcept override
         {
-            const float m = mix->load();
-            dsp::Reverb::Parameters rp;
-            rp.roomSize = size->load();
-            rp.damping  = damping->load();
-            rp.wetLevel = m * 0.6f;
-            rp.dryLevel = 1.0f;
-            rp.width    = 1.0f;
-            reverb.setParameters (rp);
-            if (m > 0.0f)
-                reverb.process (ctx);
+            reverb.setType ((FdnReverb::Type) jlimit (0, 2, roundToInt (type->load())));
+            reverb.setSize (size->load());
+            reverb.setDamping (damping->load());
+            reverb.setPreDelay (preDelay->load());
+            reverb.setMix (mix->load());
+            reverb.process (ctx);   // com mix 0 não processa (e limpa a cauda)
         }
 
         void reset() noexcept override { reverb.reset(); }
 
     private:
+        std::atomic<float>* type;
         std::atomic<float>* size;
         std::atomic<float>* damping;
+        std::atomic<float>* preDelay;
         std::atomic<float>* mix;
-        dsp::Reverb reverb;
+        FdnReverb reverb;
     };
 
     // --- Efeitos do M4 -------------------------------------------------------------------------

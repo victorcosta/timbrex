@@ -84,9 +84,26 @@ BlockPanel::BlockPanel (TimbrexProcessor& p, const juce::String& instanceId)
 
     if (typeIdOf (id) == "delay")
     {
-        tapButton.setTooltip ("Toque no ritmo para definir o tempo (desliga o Sync)"_u);
+        tapButton.setTooltip ("Toque no ritmo para definir o tempo (a batida)"_u);
         tapButton.onClick = [this] { tapTempo(); };
         addAndMakeVisible (tapButton);
+
+        // O Time é a batida; o eco real (Time x figura) aparece no rodapé, ao lado do combo Division.
+        echoLabel.setFont (font (Type::value));
+        echoLabel.setColour (juce::Label::textColourId, Colours::textSecondary);
+        addAndMakeVisible (echoLabel);
+        const auto refreshEcho = [this] (float)
+        {
+            // lê o parâmetro, não o valor cru do APVTS: este pode ainda não ter sido atualizado quando o anexo é avisado
+            const auto plain = [this] (const juce::String& suffix) { auto* p = processor.apvts.getParameter (id + suffix); return p->convertFrom0to1 (p->getValue()); };
+            const auto beat = plain (".time");
+            const auto division = juce::jlimit (0, 6, juce::roundToInt (plain (".division")));
+            echoLabel.setText ("Echo: " + juce::String (juce::roundToInt (Delay::echoTimeMs (beat, (Delay::Division) division))) + " ms", juce::dontSendNotification);
+        };
+        for (auto* paramId : { ".time", ".division" })
+            echoAttachments.add (new juce::ParameterAttachment (*processor.apvts.getParameter (id + paramId), refreshEcho));
+        for (auto* a : echoAttachments)
+            a->sendInitialUpdate();
     }
 
     if (style.fileFilter.isNotEmpty())
@@ -127,8 +144,7 @@ void BlockPanel::applyChorusMode (bool flanger)
     feedbackKnob->setEnabled (flanger);
 }
 
-/** Delay: a média dos últimos toques vira o parâmetro "Time". Com o Sync ligado o tempo do parâmetro
-    não vale, então o toque desliga o sync (mais simples e previsível do que ignorar o toque). */
+/** Delay: a média dos últimos toques vira o parâmetro "Time" (a batida; a figura Division vale sobre ela). */
 void BlockPanel::tapTempo()
 {
     auto* time = processor.apvts.getParameter (id + ".time");
@@ -139,15 +155,9 @@ void BlockPanel::tapTempo()
     if (ms <= 0.0f)
         return;
 
-    const auto set = [] (juce::RangedAudioParameter& p, float plainValue)
-    {
-        p.beginChangeGesture();
-        p.setValueNotifyingHost (p.convertTo0to1 (plainValue));
-        p.endChangeGesture();
-    };
-    if (auto* sync = processor.apvts.getParameter (id + ".sync"); sync != nullptr && sync->getValue() > 0.5f)
-        set (*sync, 0.0f);
-    set (*time, ms);
+    time->beginChangeGesture();
+    time->setValueNotifyingHost (time->convertTo0to1 (ms));
+    time->endChangeGesture();
 }
 
 void BlockPanel::refreshFile()
@@ -255,6 +265,7 @@ void BlockPanel::resized()
             combos[i]->setBounds (row.removeFromLeft (comboWidth));
             row.removeFromLeft (footerGap);
         }
+        echoLabel.setBounds (row);
     }
     knobsArea = c;
 

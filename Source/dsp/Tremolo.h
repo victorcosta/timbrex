@@ -8,7 +8,8 @@
     O ganho vai de 1 (início do ciclo) até 1 - depth. O bpm é passado em cada process(); a
     mesma assinatura vale para o BlockContext do ADR-004 (o adaptador passa ctx.bpm). A fase
     do LFO roda livre: alinhar ao tempo do compasso do host precisaria da posição (ppq) no
-    BlockContext, que o ADR-004 ainda não tem. */
+    BlockContext, que o ADR-004 ainda não tem.
+    O bloco da cadeia não liga o sync por enquanto (volta com o tempo global, TBX-506); o caminho fica aqui, testado. */
 class Tremolo
 {
 public:

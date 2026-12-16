@@ -10,8 +10,8 @@
     Entrada: L e R separados, cada um com seu pré-delay e seus 4 all-pass em série (difusão, mesmos tempos nos dois
     canais) -> 8 linhas de atraso. L entra só nas linhas pares e R só nas ímpares (vetores de entrada de suportes
     disjuntos, logo ortogonais), e a saída L sai só das linhas pares e a R só das ímpares: um som só em L começa a
-    cauda em L e a matriz de Hadamard o espalha para R depois da primeira volta (o ping-pong do delay não vira mono
-    no reverb). Com L = R (mono) o comportamento e o nível são os da entrada somada.
+    cauda em L e a matriz de Hadamard o espalha para R depois da primeira volta (um som
+    alternando L e R não vira mono no reverb). Com L = R (mono) o comportamento e o nível são os da entrada somada.
     Laço: cada linha sai com ganho de absorção (decaimento RT60 do tipo e do tamanho) e um passa-baixas de um
     polo (abafamento: os agudos decaem antes dos graves); a matriz de Hadamard 8x8 (ortogonal, sem perda de
     energia) mistura as linhas. O comprimento das linhas oscila de leve (LFO lento por linha) para a cauda

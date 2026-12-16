@@ -7,7 +7,7 @@
 /** Dados da sessão que um bloco pode usar no process(). Cresce só quando um bloco precisar (ADR-004 §2). */
 struct BlockContext
 {
-    double bpm = 120.0;   // TBX-406/407 (sync)
+    double bpm = 120.0;   // andamento do host; nenhum bloco lê hoje, o tempo global (TBX-506) volta a usar
 };
 
 /**

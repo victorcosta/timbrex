@@ -247,8 +247,7 @@ namespace
     public:
         DelayBlock (AudioProcessorValueTreeState& s, const String& instanceId)
             : Block (instanceId, raw (s, instanceId, "bypass")), time (raw (s, instanceId, "time")), feedback (raw (s, instanceId, "feedback")), mix (raw (s, instanceId, "mix")),
-              sync (raw (s, instanceId, "sync")), division (raw (s, instanceId, "division")), pingPong (raw (s, instanceId, "pingpong")),
-              lowpass (raw (s, instanceId, "lowpass")), highpass (raw (s, instanceId, "highpass")),
+              division (raw (s, instanceId, "division")), lowpass (raw (s, instanceId, "lowpass")), highpass (raw (s, instanceId, "highpass")),
               modRate (raw (s, instanceId, "modrate")), modDepth (raw (s, instanceId, "moddepth")) {}
 
         static void addParameters (AudioProcessorParameterGroup& g, const String& prefix, const String& name)
@@ -262,11 +261,9 @@ namespace
                                                  NormalisableRange<float> (0.0f, 0.9f, 0.01f), 0.35f, pct),
                         std::make_unique<Float> (pid (prefix, "mix"), pname (name, "Mix"),
                                                  NormalisableRange<float> (0.0f, 1.0f, 0.01f), 0.0f, pct),
-                        std::make_unique<AudioParameterBool> (pid (prefix, "sync"), pname (name, "Sync"), false),
-                        // mesma ordem de Tremolo::Division
+                        // mesma ordem de Tremolo::Division; o Time é a batida (1/4) e a figura vale sempre sobre ela
                         std::make_unique<AudioParameterChoice> (pid (prefix, "division"), pname (name, "Division"),
-                                                                StringArray { "1/1", "1/2", "1/4", "1/8 dotted", "1/8", "1/8T", "1/16" }, 3),
-                        std::make_unique<AudioParameterBool> (pid (prefix, "pingpong"), pname (name, "Ping-Pong"), false),
+                                                                StringArray { "1/1", "1/2", "1/4", "1/8 dotted", "1/8", "1/8T", "1/16" }, 2),
                         // filtros no laço das repetições; os extremos (20 kHz e 20 Hz) são neutros
                         std::make_unique<Float> (pid (prefix, "lowpass"), pname (name, "High Cut"),
                                                  NormalisableRange<float> (500.0f, Delay::lowpassOffHz, 1.0f, 0.3f), Delay::lowpassOffHz, hz),
@@ -280,21 +277,19 @@ namespace
 
         void prepare (const dsp::ProcessSpec& spec) override { delay.prepare (spec); }
 
-        void process (dsp::ProcessContextReplacing<float>& ctx, const BlockContext& bc) noexcept override
+        void process (dsp::ProcessContextReplacing<float>& ctx, const BlockContext&) noexcept override
         {
             delay.setParameters (time->load(), feedback->load(), mix->load());
-            delay.setSync (sync->load() > 0.5f);
             delay.setDivision ((Delay::Division) choiceIndex (division, 6));
-            delay.setPingPong (pingPong->load() > 0.5f);
             delay.setFilter (lowpass->load(), highpass->load());
             delay.setModulation (modRate->load(), modDepth->load());
-            delay.process (ctx.getOutputBlock(), bc.bpm);
+            delay.process (ctx.getOutputBlock());
         }
 
         void reset() noexcept override { delay.reset(); }
 
     private:
-        std::atomic<float>*time, *feedback, *mix, *sync, *division, *pingPong, *lowpass, *highpass, *modRate, *modDepth;
+        std::atomic<float>*time, *feedback, *mix, *division, *lowpass, *highpass, *modRate, *modDepth;
         Delay delay;
     };
 
@@ -618,8 +613,7 @@ namespace
     {
     public:
         TremoloBlock (AudioProcessorValueTreeState& s, const String& instanceId)
-            : Block (instanceId, raw (s, instanceId, "bypass")), rate (raw (s, instanceId, "rate")), depth (raw (s, instanceId, "depth")), wave (raw (s, instanceId, "wave")),
-              sync (raw (s, instanceId, "sync")), division (raw (s, instanceId, "division")) {}
+            : Block (instanceId, raw (s, instanceId, "bypass")), rate (raw (s, instanceId, "rate")), depth (raw (s, instanceId, "depth")), wave (raw (s, instanceId, "wave")) {}
 
         static void addParameters (AudioProcessorParameterGroup& g, const String& prefix, const String& name)
         {
@@ -628,29 +622,23 @@ namespace
                         std::make_unique<Float> (pid (prefix, "depth"), pname (name, "Depth"),
                                                  NormalisableRange<float> (0.0f, 1.0f, 0.01f), 0.5f, Attr().withStringFromValueFunction (formatPct)),
                         std::make_unique<AudioParameterChoice> (pid (prefix, "wave"), pname (name, "Wave"),
-                                                                StringArray { "Sine", "Triangle" }, 0),
-                        std::make_unique<AudioParameterBool> (pid (prefix, "sync"), pname (name, "Sync"), false),
-                        // mesma ordem de Tremolo::Division
-                        std::make_unique<AudioParameterChoice> (pid (prefix, "division"), pname (name, "Division"),
-                                                                StringArray { "1/1", "1/2", "1/4", "1/8 dotted", "1/8", "1/8T", "1/16" }, 4));
+                                                                StringArray { "Sine", "Triangle" }, 0));   // Sync e Division voltam com o tempo global (TBX-506)
         }
 
         void prepare (const dsp::ProcessSpec& spec) override { fx.prepare (spec); }
 
-        void process (dsp::ProcessContextReplacing<float>& ctx, const BlockContext& bc) noexcept override
+        void process (dsp::ProcessContextReplacing<float>& ctx, const BlockContext&) noexcept override
         {
             fx.setRate (rate->load());
             fx.setDepth (depth->load());
             fx.setWave ((Tremolo::Wave) choiceIndex (wave, 1));
-            fx.setSync (sync->load() > 0.5f);
-            fx.setDivision ((Tremolo::Division) choiceIndex (division, 6));
-            fx.process (ctx, bc.bpm);
+            fx.process (ctx);
         }
 
         void reset() noexcept override { fx.reset(); }
 
     private:
-        std::atomic<float>*rate, *depth, *wave, *sync, *division;
+        std::atomic<float>*rate, *depth, *wave;
         Tremolo fx;
     };
 

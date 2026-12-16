@@ -2,7 +2,7 @@
 
 Plano mestre do projeto. Os agentes pegam daqui a próxima tarefa aberta, na ordem, e ao concluir marcam `[x]` e preenchem as **Evidências**.
 
-**Próximas tarefas: TBX-412** (delay: figura rítmica e ping-pong fora) e **TBX-413** (reverb no modelo do blueSky), pedidas pelo usuário depois do teste. Depois TBX-306 (biblioteca de capturas e IRs) e TBX-311 (revisão de design), que fecha o M3.
+**Próxima tarefa: TBX-413** (reverb no modelo do blueSky), pedida pelo usuário depois do teste (o TBX-412 já foi feito). Depois TBX-306 (biblioteca de capturas e IRs) e TBX-311 (revisão de design), que fecha o M3.
 
 Legenda de modelos: **Opus** (arquitetura, decisões difíceis) · **Sonnet** (DSP, UI, planejamento, revisão) · **Haiku** (código de tarefa bem definida, testes, CI). Modelo é preferência: se o Haiku travar duas vezes, suba para o Sonnet.
 
@@ -374,11 +374,25 @@ Cada efeito é um `Block`, com teste automatizado, parâmetros suavizados e cor 
 - **Origem:** teste do usuário (2026-12-16) depois do TBX-407. Trocar a figura (Division) não muda o eco, porque hoje ela só vale com o Sync ligado. Com o ping-pong ligado o som fica alto demais e estoura (os testes automáticos mostram L e R equilibrados; a causa no app não foi encontrada).
 - **Decisão:** o Time (ou o Tap) passa a ser a **batida** (semínima), e a figura vale sempre sobre ela: 1/4 = batida, dotted eighth = 3/4, 1/8 = 1/2, 1/8T = 1/3, 1/16 = 1/4 (as divisões que já existem). Ex.: Time 500 ms com dotted eighth → eco a cada 375 ms. Padrão da figura: **1/4**, para presets e sessões antigos não mudarem de tempo.
 - **Aceite:**
-  - [ ] trocar a figura muda o eco na hora, sem estalo, com Sync ligado ou desligado (teste com impulso em todas as divisões)
-  - [ ] o painel mostra o tempo real do eco ou a figura de forma clara (ex.: "500 ms · 1/8 dotted = 375 ms")
-  - [ ] ping-pong removido do delay e do painel (parâmetro `delayN.pingpong` sai; presets que o trazem carregam sem ele). Antes de remover, registrar o que se sabe do problema para quando ele voltar (TBX-710)
-  - [ ] botão Sync removido do delay agora (decisão do usuário, 2026-12-16): parâmetro `delayN.sync` sai; volta com o tempo global (TBX-506)
-- **Evidências:**
+  - [x] trocar a figura muda o eco na hora, sem estalo (teste com impulso em todas as divisões)
+  - [x] o painel mostra o tempo real do eco (rodapé do delay: "Echo: 375 ms")
+  - [x] ping-pong removido do delay e do painel (parâmetro `delayN.pingpong` sai; presets que o trazem carregam sem ele). O que se sabe do problema está no TBX-710
+  - [x] botão Sync removido do delay (decisão do usuário, 2026-12-16): parâmetro `delayN.sync` sai e volta com o tempo global (TBX-506). Também saíram `tremoloN.sync` e `tremoloN.division`; o DSP do tremolo mantém o caminho de sync, testado
+- **Evidências:** (2026-12-16)
+  - Código:
+    - `Delay::echoTimeMs` (eco = Time × fator da figura; acima de 1999 ms divide por 2 até caber; NaN vira 0), padrão da Division 1/4. `process()` não recebe mais bpm.
+    - Rodapé "Echo: N ms" no painel do delay, por dois `ParameterAttachment` (time e division). O Tap só escreve o Time, que agora é a batida.
+    - Contagem de parâmetros de 163 para 155.
+  - `TimbrexEffectsTestsB`, impulso com feedback 0 e mix 1 a 48 kHz:
+    - 480 ms em 1/4 = 23040 amostras, 500 em 1/8 pontuada = 18000 (375 ms), 480 em 1/8 = 11520, 500 em 1/8T = 8000, 400 em 1/16 = 4800, 480 em 1/2 = 46080, 480 em 1/1 = 92160.
+    - Divide por 2 até caber: 1000 em 1/1 = 48000; 1500 em 1/1 e em 1/2 = 72000.
+    - Trocar 1/4 → 1/8 pontuada no meio move o eco para 375 ms.
+  - Preset antigo sem `division` e com `sync`/`pingpong` carrega com eco = Time. Os 5 presets de fábrica não trazem `division` e não mudam. `ctest` 6/6. Revisado pelo code-reviewer, sem bloqueantes; o NaN no `echoTimeMs` e o texto "Echo" vieram dessa revisão.
+  - Pendências:
+    - Presets e sessões salvos entre o TBX-407 e este trazem `division: 3` (1/8 pontuada, o padrão de então) e passam a ecoar a Time × 0,75. Corrigir à mão (Division 1/4) ou migrar pelo formato do preset, o que depende de decisão do usuário.
+    - Trocar a figura com o eco tocando faz um glissando curto de tom, um "whoosh" de fita, porque o tempo é suavizado em 50 ms. Saltos grandes (1/16 → 1/1) ficam mais evidentes; se incomodar, usar rampa mais longa ou crossfade.
+    - O cartão da cadeia mostra o Time (a batida), não o eco.
+    - `BlockContext::bpm` continua preenchido pelo playhead sem nenhum bloco usar. O teste do bpm do host (`testHostBpm`, removido) volta no TBX-506.
 
 ### TBX-413: Reverb no modelo do Strymon blueSky
 - **Modelo:** Sonnet · **Papel:** dsp-engineer + designer-ui (revisão obrigatória do code-reviewer)
@@ -424,9 +438,10 @@ Para cada um, o aceite mínimo é: teste com impulso e seno; sem NaN/Inf; sem es
 - **Aceite:**
   - [ ] BPM global com tap (média dos toques, como o `TapTempo` do delay), visível na barra superior e salvo no preset
   - [ ] no plugin, decidir a prioridade entre o andamento da DAW e o global (ex.: segue a DAW quando ela informa)
-  - [ ] o botão **Sync** volta junto com o tap global (saiu do delay no TBX-412) e entra em todos os efeitos em que cabe: **delay, tremolo, chorus, phaser e rotary** (TBX-414); no wah automático e no flanger, avaliar. Ligado, segue o tempo global com a figura rítmica do efeito (TBX-412); desligado, usa o próprio tempo. O Sync que o tremolo já tem (TBX-406) passa a seguir o tempo global
+  - [ ] o botão **Sync** volta junto com o tap global (saiu do delay no TBX-412) e entra em todos os efeitos em que cabe: **delay, tremolo, chorus, phaser e rotary** (TBX-414); no wah automático e no flanger, avaliar. Ligado, segue o tempo global com a figura rítmica do efeito (TBX-412); desligado, usa o próprio tempo. O Sync e a Division do tremolo (TBX-406) também saíram no TBX-412, a pedido do usuário, e voltam aqui seguindo o tempo global
   - [ ] efeitos que ganham Sync e ainda não têm figura rítmica (chorus, phaser, rotary) ganham o parâmetro Division
   - [ ] mudar o BPM não estala nenhum efeito
+  - [ ] repor o teste do bpm do host (playhead da DAW: valor válido, NaN, 0, sem posição), removido no TBX-412 junto com o último uso
 - **Evidências:**
 
 ---

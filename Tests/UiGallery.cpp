@@ -704,7 +704,7 @@ namespace
             check (std::abs (delayKnobs[0]->getValue() - 300.0) < 1.5, "knob: '300,5 ms' digitado vira ~300 ms (" + juce::String (delayKnobs[0]->getValue()) + ")");
             delayKnobs[0]->setValue (380.0, juce::sendNotificationSync);
         }
-        {   // Tap tempo: toques a ~300 ms escrevem o Tempo e desligam o Sincronizar
+        {   // Tap tempo: toques a ~300 ms escrevem o Time (a batida)
             juce::TextButton* tapButton = nullptr;
             for (auto* b : findAll<juce::TextButton> (editor))
                 if (b->getButtonText() == "Tap")
@@ -712,17 +712,30 @@ namespace
             check (tapButton != nullptr && tapButton->isVisible(), "delay: botão Tap no painel"_u);
             if (tapButton != nullptr)
             {
-                proc.apvts.getParameter ("delay1.sync")->setValueNotifyingHost (1.0f);
                 for (int i = 0; i < 3; ++i)
                 {
                     tapButton->onClick();
                     juce::Thread::sleep (300);
                 }
                 const float ms = proc.apvts.getRawParameterValue ("delay1.time")->load();
-                check (ms >= 295.0f && ms < 360.0f && proc.apvts.getRawParameterValue ("delay1.sync")->load() < 0.5f,
-                       "Tap: toques a ~300 ms escrevem o Tempo (" + juce::String (ms, 0) + " ms) e desligam o Sincronizar");
+                check (ms >= 295.0f && ms < 360.0f, "Tap: toques a ~300 ms escrevem o Time (" + juce::String (ms, 0) + " ms)");
                 auto* time = proc.apvts.getParameter ("delay1.time");
                 time->setValueNotifyingHost (time->convertTo0to1 (380.0f));
+
+                // Rodapé "Echo: N ms" = Time x figura (Division)
+                auto echoText = [&]
+                {
+                    for (auto* l : findAll<juce::Label> (editor))
+                        if (l->getText().startsWith ("Echo:"))
+                            return l->getText();
+                    return juce::String();
+                };
+                const auto before = echoText();
+                auto* division = proc.apvts.getParameter ("delay1.division");
+                division->setValueNotifyingHost (division->convertTo0to1 (3.0f));   // 1/8 pontuada
+                const auto after = echoText();
+                division->setValueNotifyingHost (division->convertTo0to1 (2.0f));   // volta ao padrão 1/4
+                check (before == "Echo: 380 ms" && after == "Echo: 285 ms", "delay: rodapé mostra o eco real (\"" + before + "\" em 1/4, \"" + after + "\" em 1/8 pontuada)"_u);
             }
         }
         savePng (editor, dir.getChildFile ("editor-delay.png"), 1.0f);

@@ -793,10 +793,10 @@ namespace
         double sampleRate = 48000.0;
     };
 
-    /** Impulso em `at` (depois de o suavizador do tempo chegar no alvo); devolve L e, se pedido, R. */
-    Signal delayImpulse (Delay& fx, int at, int total, double bpm = 120.0, Signal* right = nullptr)
+    /** Impulso em `at` (depois de o suavizador do tempo chegar no alvo); devolve L. */
+    Signal delayImpulse (Delay& fx, int at, int total)
     {
-        return render ([&] (auto& c) { fx.process (c.getOutputBlock(), bpm); }, impulseAt (total, at), right);
+        return render ([&] (auto& c) { fx.process (c.getOutputBlock()); }, impulseAt (total, at));
     }
 
     /** Posição do maior pico em [centre - 3, centre + 3]; a amplitude vai em `amp`. */
@@ -855,75 +855,47 @@ namespace
             check (p1 - at == T && p2 - at == 2 * T && p3 - at == 3 * T, "impulso: repetições em 100, 200 e 300 ms ("_u + juce::String (p1 - at) + ", " + juce::String (p2 - at) + ", " + juce::String (p3 - at) + " amostras)");
             check (std::abs (a1 - 1.0f) < 0.01f && std::abs (a2 - 0.5f) < 0.01f && std::abs (a3 - 0.25f) < 0.01f, "impulso: amplitudes 1, 0,5, 0,25 (" + juce::String (a1, 3) + ", " + juce::String (a2, 3) + ", " + juce::String (a3, 3) + ")");
         }
-        {   // Sync: bpm e divisão mandam; o parâmetro de tempo é ignorado
-            struct Case { double bpm; Delay::Division div; double expectedMs; juce::String name; };
-            const Case cases[] = { { 120.0, Delay::Division::quarter, 500.0, "120 bpm 1/4" },
-                                   { 90.0, Delay::Division::eighth, 333.3333, "90 bpm 1/8" },
-                                   { 100.0, Delay::Division::dottedEighth, 450.0, "100 bpm 1/8 pontuada" },
-                                   { 120.0, Delay::Division::tripletEighth, 166.6667, "120 bpm 1/8 tercina" },
-                                   { 140.0, Delay::Division::sixteenth, 107.1429, "140 bpm 1/16" },
-                                   { 60.0, Delay::Division::whole, 2000.0 / 2.0, "60 bpm 1/1 (4 s não cabe: metade)"_u } };
+        {   // Figura rítmica: o Time é a batida e a figura vale sempre (sem Sync): eco = Time x fator
+            struct Case { Delay::Division div; double beatMs, expectedMs; juce::String name; };
+            const Case cases[] = { { Delay::Division::quarter, 480.0, 480.0, "1/4 (1x)" },
+                                   { Delay::Division::dottedEighth, 500.0, 375.0, "1/8 pontuada (0,75x)"_u },
+                                   { Delay::Division::eighth, 480.0, 240.0, "1/8 (0,5x)" },
+                                   { Delay::Division::tripletEighth, 500.0, 500.0 / 3.0, "1/8T (1/3x)" },
+                                   { Delay::Division::sixteenth, 400.0, 100.0, "1/16 (0,25x)" },
+                                   { Delay::Division::half, 480.0, 960.0, "1/2 (2x)" },
+                                   { Delay::Division::whole, 480.0, 1920.0, "1/1 (4x)" },
+                                   { Delay::Division::whole, 1000.0, 1000.0, "1/1 com Time 1000 ms (4 s não cabe: dividido por 2 até caber = 1 s)"_u },
+                                   { Delay::Division::whole, 1500.0, 1500.0, "1/1 com Time no máximo, 1500 ms (6 s -> 3 s -> 1,5 s)"_u },
+                                   { Delay::Division::half, 1500.0, 1500.0, "1/2 com Time no máximo (3 s -> 1,5 s)"_u } };
             bool ok = true;
             juce::String detail;
             for (auto& c : cases)
             {
-                Delay fx; fx.prepare (spec); fx.setParameters (100.0f, 0.0f, 1.0f); fx.setSync (true); fx.setDivision (c.div);
-                const auto y = delayImpulse (fx, at, at + (int) (1.3 * sr), c.bpm);
+                Delay fx; fx.prepare (spec); fx.setParameters ((float) c.beatMs, 0.0f, 1.0f); fx.setDivision (c.div);
+                const auto y = delayImpulse (fx, at, at + (int) (2.1 * sr));
                 const int expected = samplesOf (c.expectedMs);
                 const int p = argMax (y, at + 100, (int) y.size()) - at;
                 ok = ok && std::abs (p - expected) <= 1;
                 detail << " " << c.name << ": " << p << "/" << expected << ";";
             }
-            check (ok, "sync: repetição no tempo da divisão (medido/esperado em amostras):"_u + detail);
-        }
-        {   // Sync: o bpm muda no meio e o eco segue (sem NaN); o tempo converge para o novo
-            Delay fx; fx.prepare (spec); fx.setParameters (100.0f, 0.0f, 1.0f); fx.setSync (true); fx.setDivision (Delay::Division::quarter);
-            double bpm = 120.0;
-            const int at2 = (int) (2.0 * sr);
-            auto y = render ([&] (auto& c) { fx.process (c.getOutputBlock(), bpm); }, impulseAt (at2 + (int) (1.3 * sr), at2), nullptr, [&] (int b) { if (b == (int) (0.5 * sr / blockSize)) bpm = 60.0; });
-            const int p = argMax (y, at2 + 100, (int) y.size()) - at2;
-            check (std::abs (p - samplesOf (1000.0)) <= 1, "sync: bpm 120 -> 60 move o eco para 1/4 de 60 bpm = 1 s ("_u + juce::String (p) + " amostras)");
-        }
-        {   // Ping-pong: repetições em pares de mesmo nível, L (1), R (1), L (fb), R (fb), L (fb²), R (fb²); sem ping-pong os dois canais repetem juntos
-            Delay fx; fx.prepare (spec); fx.setParameters (100.0f, 0.5f, 1.0f); fx.setPingPong (true);
-            Signal r;
-            const auto l = delayImpulse (fx, at, at + (int) (0.7 * sr), 120.0, &r);
-            const int T = samplesOf (100.0);
-            auto a = [&] (const Signal& v, int n) { return std::abs (v[(size_t) (at + n * T)]); };
-            const float side[] { a (l, 1), a (r, 2), a (l, 3), a (r, 4), a (l, 5), a (r, 6) };   // o lado que toca em cada repetição
-            const float other[] { a (r, 1), a (l, 2), a (r, 3), a (l, 4), a (r, 5), a (l, 6) };   // o outro lado, que fica mudo
-            const float expected[] { 1.0f, 1.0f, 0.5f, 0.5f, 0.25f, 0.25f };
-            bool ok = true;
-            juce::String detail;
-            for (int k = 0; k < 6; ++k)
-            {
-                ok = ok && std::abs (side[k] - expected[k]) < 0.01f && other[k] < 0.01f;
-                detail << " " << juce::String (side[k], 2);
-            }
-            check (ok, "ping-pong: repetições L, R, L, R, L, R em pares de mesmo nível (1, 1, 0,5, 0,5, 0,25, 0,25):"_u + detail + "; o outro lado fica mudo");
+            check (ok, "figura: eco = Time x fator da divisão, sem Sync (medido/esperado em amostras):"_u + detail);
 
-            Delay nf; nf.prepare (spec); nf.setParameters (100.0f, 0.5f, 1.0f);
-            Signal r2;
-            const auto l2 = delayImpulse (nf, at, at + (int) (0.5 * sr), 120.0, &r2);
-            check (a (l2, 1) > 0.95f && a (r2, 1) > 0.95f && a (l2, 2) > 0.45f && a (r2, 2) > 0.45f, "sem ping-pong: os dois canais repetem juntos"_u);
+            Delay def; def.prepare (spec); def.setParameters (380.0f, 0.0f, 1.0f);   // padrão = 1/4: o eco é o Time, como antes da figura valer sempre
+            const auto yd = delayImpulse (def, at, at + (int) (0.6 * sr));
+            check (std::abs (argMax (yd, at + 100, (int) yd.size()) - at - samplesOf (380.0)) <= 1, "figura padrão 1/4: eco no Time (380 ms), como antes"_u);
+
+            check (std::abs (Delay::echoTimeMs (500.0f, Delay::Division::dottedEighth) - 375.0f) < 1.0e-3f && Delay::echoTimeMs (1500.0f, Delay::Division::whole) == 1500.0f
+                       && Delay::echoTimeMs (std::numeric_limits<float>::infinity(), Delay::Division::whole) <= Delay::maxEchoMs && Delay::echoTimeMs (-5.0f, Delay::Division::whole) == 0.0f
+                       && Delay::echoTimeMs (std::numeric_limits<float>::quiet_NaN(), Delay::Division::quarter) == 0.0f,
+                   "echoTimeMs (usado no painel): 500 ms em 1/8 pontuada = 375; limita e não trava com valor absurdo nem NaN"_u);
         }
-        {   // Ping-pong: o volume não salta ao ligar (ruído contínuo, só o wet) e os dois lados têm o mesmo nível
-            const Signal in = noise ((int) (10 * sr), 0.3f);
-            const size_t from = (size_t) (5 * sr);
-            auto tail = [&] (const Signal& v) { return Signal (v.begin() + (long) from, v.end()); };
-            auto db = [] (float x) { return 20.0f * std::log10 (x); };
-            for (const float fb : { 0.35f, 0.6f, 0.9f })
-            {
-                Delay off; off.prepare (spec); off.setParameters (300.0f, fb, 1.0f);
-                Delay on;  on.prepare (spec);  on.setParameters (300.0f, fb, 1.0f); on.setPingPong (true);
-                Signal rOff, rOn;
-                const auto lOff = render ([&] (auto& c) { off.process (c.getOutputBlock()); }, in, &rOff);
-                const auto lOn  = render ([&] (auto& c) { on.process (c.getOutputBlock()); }, in, &rOn);
-                const float off0 = rms (tail (lOff)), l = rms (tail (lOn)), r = rms (tail (rOn));   // mix 1: a saída é só o wet
-                check (std::abs (db (l / off0)) < 0.5f && std::abs (db (r / off0)) < 0.5f && std::abs (db (l / r)) < 0.5f,
-                       "ping-pong, feedback " + juce::String (fb, 2) + ": RMS do wet sem " + juce::String (db (off0), 1) + " dB; com L " + juce::String (db (l), 1)
-                       + " dB e R " + juce::String (db (r), 1) + " dB (diferença < 0,5 dB)");
-            }
+        {   // Trocar a figura com o eco tocando: o eco converge para o novo tempo
+            Delay fx; fx.prepare (spec); fx.setParameters (500.0f, 0.0f, 1.0f); fx.setDivision (Delay::Division::quarter);
+            const int at2 = (int) (2.0 * sr);
+            auto y = render ([&] (auto& c) { fx.process (c.getOutputBlock()); }, impulseAt (at2 + (int) (1.3 * sr), at2), nullptr,
+                             [&] (int b) { if (b == (int) (0.5 * sr / blockSize)) fx.setDivision (Delay::Division::dottedEighth); });
+            const int p = argMax (y, at2 + 100, (int) y.size()) - at2;
+            check (std::abs (p - samplesOf (375.0)) <= 1, "figura trocada no meio (1/4 -> 1/8 pontuada, Time 500): eco em 375 ms ("_u + juce::String (p) + " amostras)");
         }
         {   // Lei do Mix: o original fica em 1 até 50% e desce até zero; o efeito sobe em curva até 50% e fica em 1
             struct Case { float mix, dryExpected, wetExpected; };
@@ -998,23 +970,20 @@ namespace
             const Signal in = noise ((int) (4 * sr), 1.0f);
             juce::Random rnd (99);
             Delay fx; fx.prepare (spec);
-            double bpm = 120.0;
             Signal r;
             auto pick = [&] (float a, float b) { return rnd.nextBool() ? a : b; };
-            auto y = render ([&] (auto& c) { fx.process (c.getOutputBlock(), bpm); }, in, &r, [&] (int)
+            auto y = render ([&] (auto& c) { fx.process (c.getOutputBlock()); }, in, &r, [&] (int)
             {
                 fx.setParameters (pick (-5.0f, 1.0e6f), pick (0.0f, 9.0f), rnd.nextFloat() * 2.0f);
-                fx.setSync (rnd.nextBool()); fx.setDivision ((Delay::Division) rnd.nextInt (7)); fx.setPingPong (rnd.nextBool());
+                fx.setDivision ((Delay::Division) rnd.nextInt (7));
                 fx.setFilter (pick (-10.0f, 1.0e6f), pick (-10.0f, 1.0e6f)); fx.setModulation (pick (-5.0f, 100.0f), pick (-1.0f, 50.0f));
-                bpm = pick (0.0f, 1.0e9f) * (rnd.nextBool() ? 1.0 : -1.0);
-                if (rnd.nextInt (20) == 0) bpm = std::numeric_limits<double>::quiet_NaN();
             });
-            check (finiteAndBounded (y, 100.0f) && finiteAndBounded (r, 100.0f), "0 dBFS + parâmetros e bpm extremos: sem NaN/Inf"_u);
+            check (finiteAndBounded (y, 100.0f) && finiteAndBounded (r, 100.0f), "0 dBFS + parâmetros extremos: sem NaN/Inf"_u);
 
-            Delay worst; worst.prepare (spec); worst.setParameters (300.0f, 0.95f, 1.0f); worst.setPingPong (true); worst.setSync (true);
+            Delay worst; worst.prepare (spec); worst.setParameters (300.0f, 0.95f, 1.0f); worst.setDivision (Delay::Division::dottedEighth);
             worst.setFilter (500.0f, 1000.0f); worst.setModulation (10.0f, 1.0f);
-            auto y2 = render ([&] (auto& c) { worst.process (c.getOutputBlock(), 133.0); }, in);
-            check (finiteAndBounded (y2, 50.0f), "feedback no máximo + ping-pong + filtros + modulação: limitado"_u);
+            auto y2 = render ([&] (auto& c) { worst.process (c.getOutputBlock()); }, in);
+            check (finiteAndBounded (y2, 50.0f), "feedback no máximo + figura + filtros + modulação: limitado"_u);
         }
         {   // Sem estalo ao mexer nos parâmetros (seno de 100 Hz: passo natural ~0,0026)
             const Signal in = sine ((int) (5 * sr), 100.0f, 0.2f);
@@ -1023,27 +992,19 @@ namespace
             {
                 const float scale = (startMix < 0.5f ? 4.0f * startMix * startMix : 1.0f) / 0.49f;   // lei do mix escrita aqui, sem MixLaw.h
                 Delay fx; fx.prepare (spec); fx.setParameters (300.0f, 0.4f, startMix);
-                double bpm = 120.0;
                 const auto mx = juce::String (startMix, 2);
-                clickTest ("delay (mix " + mx + ")", [&] (auto& c) { fx.process (c.getOutputBlock(), bpm); }, in,
+                clickTest ("delay (mix " + mx + ")", [&] (auto& c) { fx.process (c.getOutputBlock()); }, in,
                            { { 150, [&] { fx.setParameters (330.0f, 0.4f, startMix); }, clickSlow, "tempo 300 -> 330 ms" },
-                             { 300, [&] { fx.setSync (true); fx.setDivision (Delay::Division::eighth); }, clickSlow, "liga o sync (1/8 a 120 bpm)" },
-                             { 450, [&] { bpm = 140.0; }, clickSlow, "bpm 120 -> 140" },
-                             { 600, [&] { fx.setDivision (Delay::Division::dottedEighth); }, clickSlow, "divisão 1/8 -> 1/8 pontuada"_u },
-                             { 750, [&] { fx.setSync (false); }, clickSlow, "desliga o sync" },
+                             { 300, [&] { fx.setDivision (Delay::Division::eighth); }, clickSlow, "figura 1/4 -> 1/8" },
+                             { 450, [&] { fx.setDivision (Delay::Division::dottedEighth); }, clickSlow, "figura 1/8 -> 1/8 pontuada"_u },
+                             { 600, [&] { fx.setDivision (Delay::Division::quarter); }, clickSlow, "figura 1/8 pontuada -> 1/4"_u },
+                             { 750, [&] { fx.setParameters (500.0f, 0.4f, startMix); fx.setDivision (Delay::Division::tripletEighth); }, clickSlow, "Time 330 -> 500 ms com 1/8T"_u },
                              { 900, [&] { fx.setFilter (1500.0f, 20.0f); }, clickSlow, "passa-baixas 20 kHz -> 1,5 kHz" },
                              { 1050, [&] { fx.setFilter (1500.0f, 400.0f); }, clickSlow, "passa-altas 20 -> 400 Hz" },
                              { 1200, [&] { fx.setFilter (20000.0f, 20.0f); }, clickSlow, "filtros voltam ao neutro" },
                              { 1350, [&] { fx.setModulation (1.5f, 1.0f); }, clickSlow, "liga a modulação"_u },
                              { 1500, [&] { fx.setModulation (6.0f, 0.2f); }, clickSlow, "taxa e profundidade da modulação"_u } }, clickSlow, scale);
             }
-
-            // Ping-pong liga/desliga: o canal que muda é o R
-            Delay pp; pp.prepare (spec); pp.setParameters (300.0f, 0.5f, 1.0f);
-            Signal r;
-            render ([&] (auto& c) { pp.process (c.getOutputBlock()); }, in, &r, [&] (int b) { if (b == 300) pp.setPingPong (true); if (b == 600) pp.setPingPong (false); });
-            check (maxStep (r, 9600, 300 * blockSize) < clickSlow && maxStep (r, 300 * blockSize, 440 * blockSize) < clickSlow && maxStep (r, 600 * blockSize, 740 * blockSize) < clickSlow,
-                   "delay: ping-pong ligado e desligado sem estalo (canal R)"_u);
         }
         {   // Tap tempo
             TapTempo t;
@@ -1067,8 +1028,8 @@ namespace
             Delay plain; plain.prepare (spec); plain.setParameters (380.0f, 0.4f, 0.5f);
             reportCpu ("delay simples (padrões)"_u, cpuMicrosPerBlock ([&] (auto& c) { plain.process (c.getOutputBlock()); }));
             Delay full; full.prepare (spec); full.setParameters (380.0f, 0.5f, 0.5f);
-            full.setSync (true); full.setPingPong (true); full.setFilter (3000.0f, 150.0f); full.setModulation (1.0f, 0.6f);
-            reportCpu ("delay completo (sync, ping-pong, filtros, modulação)"_u, cpuMicrosPerBlock ([&] (auto& c) { full.process (c.getOutputBlock(), 120.0); }));
+            full.setDivision (Delay::Division::dottedEighth); full.setFilter (3000.0f, 150.0f); full.setModulation (1.0f, 0.6f);
+            reportCpu ("delay completo (figura, filtros, modulação)"_u, cpuMicrosPerBlock ([&] (auto& c) { full.process (c.getOutputBlock()); }));
         }
     }
 
@@ -1122,15 +1083,15 @@ namespace
             }
             check (ok, tag + "wah: pico acompanha o pedal (esperado 400, 938, 2200 Hz):" + detail);
         }
-        {   // Delay: repetição em 100 ms e no sync (90 bpm, 1/4 = 666,67 ms)
+        {   // Delay: repetição em 100 ms e na figura (500 ms em 1/8 pontuada = 375 ms)
             Delay fx; fx.prepare (spec); fx.setParameters (100.0f, 0.0f, 1.0f);
             const int at = (int) (0.2 * sr);
             auto y = render ([&] (auto& c) { fx.process (c.getOutputBlock()); }, impulseAt (at + (int) (0.3 * sr), at));
             const int p = argMax (y, at + 100, (int) y.size()) - at, expected = (int) std::lround (0.100 * sr);
-            Delay sy; sy.prepare (spec); sy.setParameters (100.0f, 0.0f, 1.0f); sy.setSync (true); sy.setDivision (Delay::Division::quarter);
-            auto y2 = render ([&] (auto& c) { sy.process (c.getOutputBlock(), 90.0); }, impulseAt (at + (int) (1.0 * sr), at));
-            const int p2 = argMax (y2, at + 100, (int) y2.size()) - at, expected2 = (int) std::lround (60.0 / 90.0 * sr);
-            check (std::abs (p - expected) <= 1 && std::abs (p2 - expected2) <= 1, tag + "delay: 100 ms em " + juce::String (p) + " (esperado " + juce::String (expected) + ") e sync 90 bpm 1/4 em " + juce::String (p2) + " (esperado " + juce::String (expected2) + ")");
+            Delay sy; sy.prepare (spec); sy.setParameters (500.0f, 0.0f, 1.0f); sy.setDivision (Delay::Division::dottedEighth);
+            auto y2 = render ([&] (auto& c) { sy.process (c.getOutputBlock()); }, impulseAt (at + (int) (1.0 * sr), at));
+            const int p2 = argMax (y2, at + 100, (int) y2.size()) - at, expected2 = (int) std::lround (0.375 * sr);
+            check (std::abs (p - expected) <= 1 && std::abs (p2 - expected2) <= 1, tag + "delay: 100 ms em " + juce::String (p) + " (esperado " + juce::String (expected) + ") e 500 ms em 1/8 pontuada em " + juce::String (p2) + " (esperado " + juce::String (expected2) + ")");
         }
         {   // Extremos com 0 dBFS, todos os efeitos
             const Signal in = noise ((int) (2 * sr), 1.0f);

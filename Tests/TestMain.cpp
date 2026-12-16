@@ -1200,6 +1200,46 @@ namespace
                 check (ya[0] == yb[0] && ya[1] == yb[1] && rms (ya[0]) > 1.0e-4f, label + "desligado, +12 dB não muda a saída (bit a bit)"_u);
             }
         }
+
+        {   // Gabinete: o Gain só atua com IR carregada. Sem IR o bloco passa o sinal intacto, qualquer que seja o Gain
+            auto onlyCab = [&] (float gainDb)
+            {
+                auto p = std::make_unique<TimbrexProcessor>();
+                p->prepareToPlay (sr, block);
+                for (const auto* other : { "gate1", "amp1", "delay1", "reverb1" })
+                    p->removeBlock (other);
+                setParam (*p, "cab1.gain", gainDb);
+                juce::Thread::sleep (300);
+                return p;
+            };
+            auto flat = onlyCab (0.0f), loud = onlyCab (12.0f);
+            const auto yFlat = renderProcessor (*flat, rich, block)[0], yLoud = renderProcessor (*loud, rich, block)[0];
+            check (yFlat == yLoud && rms (yLoud) > 1.0e-4f, "cab1: sem IR, +12 dB não muda a saída (bit a bit)"_u);
+
+            // Carregar e remover a IR com +12 dB: o ganho entra e sai pela rampa de 30 ms. O degrau máximo não passa de 1,25x
+            // o do mesmo percurso com 0 dB (o salto da própria IR) multiplicado pelos 4x do ganho.
+            auto maxStepWhileSwitching = [&] (float gainDb)
+            {
+                auto p = onlyCab (gainDb);
+                const int part = (int) sr / 2;
+                auto slice = [&] (int i) { return std::vector<float> (sine.begin() + i * part, sine.begin() + (i + 1) * part); };
+                auto y = renderProcessor (*p, slice (0), block)[0];
+                check (p->loadBlockFile ("cab1", irFile).isEmpty(), "cab1: IR carregada para o teste de transição"_u);
+                juce::Thread::sleep (300);
+                const auto loaded = renderProcessor (*p, slice (0), block)[0];
+                y.insert (y.end(), loaded.begin(), loaded.end());
+                p->clearBlockFile ("cab1");
+                const auto removed = renderProcessor (*p, slice (0), block)[0];
+                y.insert (y.end(), removed.begin(), removed.end());
+                return std::pair { maxStep (y, part, 2 * part), maxStep (y, 2 * part, 3 * part) };   // carga, remoção
+            };
+            const auto [load0, remove0] = maxStepWhileSwitching (0.0f);
+            const auto [load12, remove12] = maxStepWhileSwitching (12.0f);
+            check (load12 <= 1.25f * 3.981f * load0, "cab1: carregar a IR com +12 dB sem estalo: passo máx "_u + juce::String (load12, 4)
+                                                      + ", com 0 dB x 3,98 = " + juce::String (3.981f * load0, 4));
+            check (remove12 <= 1.25f * 3.981f * remove0, "cab1: remover a IR com +12 dB sem estalo: passo máx "_u + juce::String (remove12, 4)
+                                                          + ", com 0 dB x 3,98 = " + juce::String (3.981f * remove0, 4));
+        }
         irFile.deleteFile();
     }
 

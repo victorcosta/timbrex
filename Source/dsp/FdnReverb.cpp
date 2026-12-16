@@ -15,19 +15,23 @@ namespace
     constexpr float sizeScaleMin = 0.5f, ln10x3 = 6.9077553f;
     constexpr float wetMakeup = 1.2f;   // +1,6 dB: o que o modelo de energia deixa de fora, medido (ruído branco, todos os tipos, tamanhos e abafamentos: -1,3 a -2,3 dB sem isto)
 
-    // Injeção sem ser uma linha de Hadamard (senão a matriz a concentraria numa linha só). Norma 1.
-    const std::array<float, FdnReverb::lines> injection = []
+    // Injeção sem ser uma linha de Hadamard (senão a matriz a concentraria numa linha só): L nas linhas pares, R nas
+    // ímpares (suportes disjuntos = ortogonais). Cada uma tem norma 1/sqrt(2), então com L = R a injeção total tem norma 1.
+    std::array<float, FdnReverb::lines> makeInjection (size_t parity)
     {
-        std::array<float, FdnReverb::lines> v { 1.0f, 0.7f, -0.9f, 0.5f, -0.6f, 1.0f, 0.8f, -0.4f };
+        constexpr std::array<float, FdnReverb::lines> w { 1.0f, 0.7f, -0.9f, 0.5f, -0.6f, 1.0f, 0.8f, -0.4f };
+        std::array<float, FdnReverb::lines> v {};
         float n = 0.0f;
-        for (auto x : v) n += x * x;
-        for (auto& x : v) x /= std::sqrt (n);
+        for (size_t i = parity; i < w.size(); i += 2) { v[i] = w[i]; n += w[i] * w[i]; }
+        for (auto& x : v) x /= std::sqrt (2.0f * n);
         return v;
-    }();
+    }
+    const std::array<float, FdnReverb::lines> injectionL = makeInjection (0), injectionR = makeInjection (1);
 
-    // Duas linhas ortogonais de Hadamard (e ortogonais ao vetor de uns): L e R decorrelacionados.
-    constexpr std::array<float, FdnReverb::lines> tapL { 1, 1, -1, -1, 1, 1, -1, -1 };
-    constexpr std::array<float, FdnReverb::lines> tapR { 1, -1, 1, -1, -1, 1, -1, 1 };
+    // Saída: L soma as linhas pares e R as ímpares (4 linhas cada, por isso sqrt(2) para manter a energia de 8).
+    constexpr float s2 = 1.41421356f;
+    constexpr std::array<float, FdnReverb::lines> tapL { s2, 0, s2, 0, -s2, 0, -s2, 0 };
+    constexpr std::array<float, FdnReverb::lines> tapR { 0, s2, 0, -s2, 0, s2, 0, -s2 };
 
     int nextPow2 (int v) { int p = 1; while (p < v) p <<= 1; return p; }
 }
@@ -69,10 +73,10 @@ void FdnReverb::prepare (const juce::dsp::ProcessSpec& spec)
     lineBuf.assign ((size_t) (lines * (lineMask + 1)), 0.0f);
 
     preMask = nextPow2 ((int) std::ceil (maxPreDelayMs * msToSamples) + 4) - 1;
-    preBuf.assign ((size_t) (preMask + 1), 0.0f);
+    preBuf.assign ((size_t) (2 * (preMask + 1)), 0.0f);
 
     diffCap = (int) std::ceil (diffuserMs.back() * msToSamples) + 2;
-    diffBuf.assign ((size_t) (numDiffusers * diffCap), 0.0f);
+    diffBuf.assign ((size_t) (2 * numDiffusers * diffCap), 0.0f);
 
     for (int i = 0; i < lines; ++i)
         lfoPhase[(size_t) i] = 0.8f * (float) i;
@@ -178,7 +182,7 @@ void FdnReverb::process (juce::dsp::ProcessContextReplacing<float>& context) noe
 
     float* left = out.getChannelPointer (0);
     float* right = numCh > 1 ? out.getChannelPointer (1) : nullptr;
-    const size_t lineSize = (size_t) lineMask + 1;
+    const size_t lineSize = (size_t) lineMask + 1, preSize = (size_t) preMask + 1;
 
     for (int pos = 0; pos < total;)
     {
@@ -223,27 +227,36 @@ void FdnReverb::process (juce::dsp::ProcessContextReplacing<float>& context) noe
 
         for (int k = 0; k < n; ++k)
         {
-            const float in = right != nullptr ? 0.5f * (left[pos + k] + right[pos + k]) : left[pos + k];
+            const float inL = left[pos + k], inR = right != nullptr ? right[pos + k] : inL;
 
-            // pré-delay (interpolação linear)
-            preBuf[(size_t) preWrite] = in;
+            // pré-delay (interpolação linear), um por canal
+            preBuf[(size_t) preWrite] = inL;
+            preBuf[preSize + (size_t) preWrite] = inR;
             const int pi = (int) pn;
             const float pf = pn - (float) pi;
-            const float pa = preBuf[(size_t) ((preWrite - pi) & preMask)], pb = preBuf[(size_t) ((preWrite - pi - 1) & preMask)];
-            float x = pa + pf * (pb - pa);
+            float xs[2];
+            for (size_t c = 0; c < 2; ++c)
+            {
+                const float* pb0 = preBuf.data() + c * preSize;
+                const float pa = pb0[(size_t) ((preWrite - pi) & preMask)], pb = pb0[(size_t) ((preWrite - pi - 1) & preMask)];
+                xs[c] = pa + pf * (pb - pa);
+            }
             preWrite = (preWrite + 1) & preMask;
             pn += preStep;
 
-            // difusão: Schroeder all-pass em série
+            // difusão: Schroeder all-pass em série, por canal
             for (size_t j = 0; j < (size_t) numDiffusers; ++j)
             {
-                float* b = diffBuf.data() + j * (size_t) diffCap;
-                int& dp = diffPos[j];
-                const float delayed = b[dp];
-                const float w = x + diffGain * delayed;
-                b[dp] = w;
-                x = delayed - diffGain * w;
-                if (++dp >= diffLen[j]) dp = 0;
+                const int dp = diffPos[j];
+                for (size_t c = 0; c < 2; ++c)
+                {
+                    float* b = diffBuf.data() + (c * (size_t) numDiffusers + j) * (size_t) diffCap;
+                    const float delayed = b[dp];
+                    const float w = xs[c] + diffGain * delayed;
+                    b[dp] = w;
+                    xs[c] = delayed - diffGain * w;
+                }
+                diffPos[j] = dp + 1 >= diffLen[j] ? 0 : dp + 1;
             }
 
             // saída das linhas (interpolação linear, comprimento modulado)
@@ -274,7 +287,7 @@ void FdnReverb::process (juce::dsp::ProcessContextReplacing<float>& context) noe
                     }
             constexpr float norm = 0.35355339f;   // 1 / sqrt (8)
             for (size_t i = 0; i < (size_t) lines; ++i)
-                lineBuf[i * lineSize + (size_t) writePos] = v[i] * norm + injection[i] * x;
+                lineBuf[i * lineSize + (size_t) writePos] = v[i] * norm + injectionL[i] * xs[0] + injectionR[i] * xs[1];
             writePos = (writePos + 1) & lineMask;
 
             const float mix = mixSm.getNextValue();

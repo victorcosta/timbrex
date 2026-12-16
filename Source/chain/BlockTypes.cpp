@@ -38,6 +38,39 @@ namespace
         return p;
     }
 
+    // Ganho de saída em dB (knob manual de Amp e Gabinete, sem compensação automática), suavizado em 30 ms.
+    // Com 0 dB (padrão) e sem rampa não toca no sinal: presets e sessões antigos saem bit a bit iguais.
+    class OutputGain
+    {
+    public:
+        explicit OutputGain (std::atomic<float>* dbParam) : db (dbParam) {}
+
+        static std::unique_ptr<Float> makeParameter (const String& prefix, const String& name)
+        {
+            return std::make_unique<Float> (pid (prefix, "gain"), pname (name, "Gain"),
+                                            NormalisableRange<float> (-24.0f, 24.0f, 0.1f), 0.0f, Attr().withStringFromValueFunction (formatDb));
+        }
+
+        void prepare (double sampleRate) noexcept
+        {
+            smoothed.reset (sampleRate, 0.03);
+            smoothed.setCurrentAndTargetValue (Decibels::decibelsToGain (db->load()));
+        }
+
+        void process (float* x, int numSamples) noexcept
+        {
+            smoothed.setTargetValue (Decibels::decibelsToGain (db->load()));
+            if (! smoothed.isSmoothing() && smoothed.getTargetValue() == 1.0f)
+                return;
+            for (int i = 0; i < numSamples; ++i)
+                x[i] *= smoothed.getNextValue();
+        }
+
+    private:
+        std::atomic<float>* db;
+        SmoothedValue<float> smoothed;
+    };
+
     // --- Gate ---------------------------------------------------------------------------------
     class GateBlock final : public Block
     {
@@ -79,16 +112,18 @@ namespace
     {
     public:
         AmpBlock (AudioProcessorValueTreeState& s, const String& instanceId)
-            : Block (instanceId, raw (s, instanceId, "bypass")), normalize (raw (s, instanceId, "normalize")) {}
+            : Block (instanceId, raw (s, instanceId, "bypass")), normalize (raw (s, instanceId, "normalize")), gain (raw (s, instanceId, "gain")) {}
 
         static void addParameters (AudioProcessorParameterGroup& g, const String& prefix, const String& name)
         {
-            g.addChild (std::make_unique<AudioParameterBool> (pid (prefix, "normalize"), pname (name, "Normalizar volume"), true));
+            g.addChild (std::make_unique<AudioParameterBool> (pid (prefix, "normalize"), pname (name, "Normalizar volume"), true),
+                        OutputGain::makeParameter (prefix, name));
         }
 
         void prepare (const dsp::ProcessSpec& spec) override
         {
             nam.prepare (spec.sampleRate, (int) spec.maximumBlockSize);
+            gain.prepare (spec.sampleRate);
             dryDelay.setSize (2, ringSize);
             dryDelay.clear();
             writePos = 0;
@@ -99,6 +134,7 @@ namespace
             auto& block = ctx.getOutputBlock();
             nam.setNormalizeLoudness (normalize->load() > 0.5f);
             nam.process (block.getChannelPointer (0), (int) block.getNumSamples());
+            gain.process (block.getChannelPointer (0), (int) block.getNumSamples());   // depois do "Normalizar volume"
         }
 
         // Com reamostragem a captura atrasa o sinal; desligado, o seco sai com o mesmo atraso
@@ -134,6 +170,7 @@ namespace
     private:
         static constexpr int ringSize = 4096;   // potência de 2, > latência da reamostragem (< 200 amostras)
         std::atomic<float>* normalize;
+        OutputGain gain;
         NamAmp nam;
         AudioBuffer<float> dryDelay;
         int writePos = 0;
@@ -143,16 +180,25 @@ namespace
     class CabBlock final : public Block
     {
     public:
-        CabBlock (AudioProcessorValueTreeState& s, const String& instanceId) : Block (instanceId, raw (s, instanceId, "bypass")) {}
+        CabBlock (AudioProcessorValueTreeState& s, const String& instanceId) : Block (instanceId, raw (s, instanceId, "bypass")), gain (raw (s, instanceId, "gain")) {}
 
-        static void addParameters (AudioProcessorParameterGroup&, const String&, const String&) {}
+        static void addParameters (AudioProcessorParameterGroup& g, const String& prefix, const String& name)
+        {
+            g.addChild (OutputGain::makeParameter (prefix, name));
+        }
 
-        void prepare (const dsp::ProcessSpec& spec) override { conv.prepare ({ spec.sampleRate, spec.maximumBlockSize, 1 }); }
+        void prepare (const dsp::ProcessSpec& spec) override
+        {
+            conv.prepare ({ spec.sampleRate, spec.maximumBlockSize, 1 });
+            gain.prepare (spec.sampleRate);
+        }
 
         void process (dsp::ProcessContextReplacing<float>& ctx, const BlockContext&) noexcept override
         {
             if (irLoaded.load())
                 conv.process (ctx);
+            auto& block = ctx.getOutputBlock();
+            gain.process (block.getChannelPointer (0), (int) block.getNumSamples());
         }
 
         void reset() noexcept override { conv.reset(); }
@@ -179,6 +225,7 @@ namespace
         void clearFile() override { irLoaded.store (false); }
 
     private:
+        OutputGain gain;
         dsp::Convolution conv;
         std::atomic<bool> irLoaded { false };
     };

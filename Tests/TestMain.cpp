@@ -1076,7 +1076,7 @@ namespace
 
         const std::pair<const char*, const char*> names[] = {
             { "delay1.time", "Delay 1: Tempo" }, { "delay2.mix", "Delay 2: Mix" }, { "delay1.feedback", "Delay 1: Repetições" },
-            { "amp1.bypass", "Amp 1: Desligado" }, { "amp2.normalize", "Amp 2: Normalizar volume" },
+            { "amp1.bypass", "Amp 1: Desligado" }, { "amp2.normalize", "Amp 2: Normalizar volume" }, { "amp1.gain", "Amp 1: Gain" }, { "cab2.gain", "Gabinete 2: Gain" },
             { "gate1.threshold", "Gate 1: Limiar" }, { "cab2.bypass", "Gabinete 2: Desligado" }, { "reverb2.damping", "Reverb 2: Abafamento" },
             { "inputGain", "Ganho de entrada" },
         };
@@ -1094,7 +1094,7 @@ namespace
         for (auto* p : proc.getParameters())
             if (auto* r = dynamic_cast<juce::RangedAudioParameter*> (p))
                 ids.addIfNotAlreadyThere (r->paramID);
-        check (ids.size() == proc.getParameters().size() && ids.size() == 159,   // 141 + 14 do delay (TBX-407) + 4 do reverb (TBX-408)
+        check (ids.size() == proc.getParameters().size() && ids.size() == 163,   // 141 + 14 do delay (TBX-407) + 4 do reverb (TBX-408) + 4 do ganho de Amp e Gabinete
                juce::String (ids.size()) + " parâmetros com id único (3 globais + 2 instâncias de 12 tipos)"_u);
 
         const auto* group = proc.getParameterTree().getGroupsForParameter (findParam (proc, "delay1.time")).getFirst();
@@ -1113,7 +1113,7 @@ namespace
         setNorm (findParam (proc, ParamIDs::outputGain), 0.0f);
         setNorm (time1, 10.0f);
         setNorm (fb1, 0.0f);
-        setNorm (mix1, 1.0f);
+        setNorm (mix1, 0.5f);   // lei do mix: em 50% o original e o eco têm o mesmo nível (em 100% o original sumiria do y[0])
 
         check (proc.moveBlock ("delay2", 0) && proc.getChain() == juce::StringArray { "delay2", "delay1" }, "reordenado: delay2, delay1");
         renderImpulse (proc, 200, false);   // troca de cadeia e rampas dos parâmetros
@@ -1125,6 +1125,82 @@ namespace
         renderImpulse (proc, 200, false);
         y = renderImpulse (proc, 20, true);
         check (std::abs (y[480]) < 1.0e-4f && std::abs (y[960] - 1.0f) < 0.02f, "automação de \"Delay 1: Tempo\" para 20 ms move o eco ("_u + juce::String (y[960], 3) + ")");
+    }
+
+
+    // Ganho de saída do Amp e do Gabinete: knob manual, -24 a +24 dB, padrão 0 dB, suavizado, sem efeito com o bloco desligado.
+    // (0 dB igual a antes, bit a bit, já é conferido por testChainMatchesFixedChain.)
+    void testOutputGain (const juce::File& nam)
+    {
+        std::cout << "Ganho de saida do Amp e do Gabinete" << std::endl;
+        constexpr double sr = 48000.0;
+        constexpr int block = 128;
+        const auto irFile = makeTestIr();
+        const auto rich = makeRichSignal ((int) sr, sr, 0.3, 1.0);
+        auto sine = makeSine ((int) sr, sr, 100.0);
+        for (auto& v : sine) v *= 0.4f;   // 0,2 de pico
+
+        // Processor só com o bloco `id`, com a captura/IR carregada e o gain/bypass pedidos (depois do prepare: passam pela rampa).
+        auto make = [&] (const juce::String& id, float gainDb, bool bypassed)
+        {
+            auto p = std::make_unique<TimbrexProcessor>();
+            p->prepareToPlay (sr, block);
+            for (const auto* other : { "gate1", "amp1", "cab1", "delay1", "reverb1" })
+                if (id != other) p->removeBlock (other);
+            check (p->loadBlockFile (id, id == "amp1" ? nam : irFile).isEmpty(), id + ": arquivo carregado");
+            setParam (*p, id + ".gain", gainDb);
+            setParam (*p, id + ".bypass", bypassed ? 1.0f : 0.0f);
+            juce::Thread::sleep (300);
+            renderProcessor (*p, std::vector<float> ((size_t) sr, 0.0f), block);   // deixa a rampa do ganho chegar no alvo
+            return p;
+        };
+
+        for (const juce::String id : { "amp1", "cab1" })
+        {
+            const auto label = id + ": ";
+            TimbrexProcessor probe;
+            auto* pr = dynamic_cast<juce::RangedAudioParameter*> (findParam (probe, id + ".gain"));
+            check (pr != nullptr && near (pr->convertFrom0to1 (pr->getDefaultValue()), 0.0f) && near (pr->getNormalisableRange().start, -24.0f)
+                       && near (pr->getNormalisableRange().end, 24.0f) && near (pr->getNormalisableRange().interval, 0.1f),
+                   label + "gain: padrão 0 dB, faixa -24 a +24 dB, passo 0,1");
+            check (pr != nullptr && pr->getText (pr->convertTo0to1 (6.0f), 20) == "6.0 dB" && pr->getText (pr->convertTo0to1 (-24.0f), 20) == "-24.0 dB",
+                   label + "gain: texto em dB ("_u + (pr != nullptr ? pr->getText (pr->convertTo0to1 (6.0f), 20) : juce::String()) + ")");
+
+            auto unity = make (id, 0.0f, false);
+            const auto ref = renderProcessor (*unity, rich, block)[0];
+            check (allFinite (ref) && rms (ref) > 1.0e-4f, label + "referência (0 dB) finita e com sinal");
+            for (const float gainDb : { 6.0f, -6.0f, 24.0f, -24.0f })
+            {
+                auto p = make (id, gainDb, false);
+                const auto y = renderProcessor (*p, rich, block)[0];
+                const float g = std::pow (10.0f, gainDb / 20.0f);
+                float err = 0.0f, peak = 0.0f;
+                for (size_t i = 0; i < y.size(); ++i) { err = juce::jmax (err, std::abs (y[i] - ref[i] * g)); peak = juce::jmax (peak, std::abs (y[i])); }
+                check (err < 1.0e-4f * peak + 1.0e-7f, label + juce::String (gainDb, 0) + " dB multiplica a saída por " + juce::String (g, 3) + " (RMS "_u
+                                                        + juce::String (rms (y) / rms (ref), 3) + "x, erro máx " + juce::String (err, 7) + ")");
+            }
+
+            {   // sem estalo: gain 0 -> +24 dB com a música tocando; o passo na rampa não passa do passo natural do sinal já em +24 dB
+                auto p = make (id, 0.0f, false);
+                const int half = (int) sr / 2;
+                auto first = renderProcessor (*p, std::vector<float> (sine.begin(), sine.begin() + half), block)[0];
+                setParam (*p, id + ".gain", 24.0f);
+                const auto second = renderProcessor (*p, std::vector<float> (sine.begin() + half, sine.end()), block)[0];
+                std::vector<float> y = first;
+                y.insert (y.end(), second.begin(), second.end());
+                const float inRamp = maxStep (y, half, half + 4800), settled = maxStep (y, (int) y.size() - 4800, (int) y.size());
+                check (inRamp <= 1.25f * settled, label + "gain 0 -> +24 dB sem estalo: passo máx na rampa " + juce::String (inRamp, 4)
+                                                  + ", no sinal já em +24 dB " + juce::String (settled, 4));
+            }
+
+            {   // bloco desligado: o ganho não se aplica (saída idêntica à de gain 0)
+                auto a = make (id, 0.0f, true);
+                auto b = make (id, 12.0f, true);
+                const auto ya = renderProcessor (*a, rich, block), yb = renderProcessor (*b, rich, block);
+                check (ya[0] == yb[0] && ya[1] == yb[1] && rms (ya[0]) > 1.0e-4f, label + "desligado, +12 dB não muda a saída (bit a bit)"_u);
+            }
+        }
+        irFile.deleteFile();
     }
 
     // TBX-205 -----------------------------------------------------------------------------
@@ -2467,6 +2543,7 @@ int main (int argc, char** argv)
     testChainMatchesFixedChain (wavenet, true);
     testChainStress (wavenet);
     testParameters();
+    testOutputGain (wavenet);
     testChainApi (wavenet);
     testBypassLatency (wavenet);
     testRemoveWithFile (wavenet);

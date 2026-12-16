@@ -730,7 +730,8 @@ namespace
 
     // ------------------------------------------------------------------------------------
     // O delay simples de antes do TBX-407, como referência: com os padrões dos parâmetros novos a saída
-    // do Delay tem de ser idêntica, bit a bit (presets e sessões antigos soam igual).
+    // do Delay tem de ser idêntica, bit a bit (presets e sessões antigos soam igual). A lei do Mix é a nova
+    // (0-50% efeito sobe em curva, 50-100% o original desce), escrita aqui de novo, sem usar MixLaw.h.
     class LegacyDelay
     {
     public:
@@ -772,12 +773,14 @@ namespace
             for (int i = 0; i < numSamples; ++i)
             {
                 const float d = delaySamples.getNextValue(), fb = feedbackSmoothed.getNextValue(), mix = mixSmoothed.getNextValue();
+                const float wetGain = mix < 0.5f ? (2.0f * mix) * (2.0f * mix) : 1.0f;
+                const float dryGain = mix <= 0.5f ? 1.0f : (2.0f * (1.0f - mix)) * (2.0f * (1.0f - mix));
                 for (int ch = 0; ch < numChannels; ++ch)
                 {
                     const float dry = buffer.getSample (ch, i);
                     const float wet = line.popSample (ch, d);
                     line.pushSample (ch, dry + wet * fb);
-                    buffer.setSample (ch, i, dry + wet * mix);
+                    buffer.setSample (ch, i, dry * dryGain + wet * wetGain);
                 }
             }
         }
@@ -815,7 +818,7 @@ namespace
             LegacyDelay old; old.prepare (spec); old.setParameters (250.0f, 0.4f, 0.3f);
             const auto y = render ([&] (auto& c) { fx.process (c.getOutputBlock()); }, in);
             const auto ref = render ([&] (auto& c) { old.process (c.getOutputBlock()); }, in);
-            check (y == ref, "padrões neutros: saída idêntica (bit a bit) ao delay de antes do TBX-407"_u);
+            check (y == ref, "padrões neutros: saída idêntica (bit a bit) ao delay de antes do TBX-407 (com a lei de mix nova)"_u);
 
             Delay fx2; fx2.prepare (spec);   // e com o mix a zero e depois ligando
             LegacyDelay old2; old2.prepare (spec);
@@ -879,20 +882,73 @@ namespace
             const int p = argMax (y, at2 + 100, (int) y.size()) - at2;
             check (std::abs (p - samplesOf (1000.0)) <= 1, "sync: bpm 120 -> 60 move o eco para 1/4 de 60 bpm = 1 s ("_u + juce::String (p) + " amostras)");
         }
-        {   // Ping-pong: L, R, L, ... ; sem ping-pong os dois canais repetem juntos
+        {   // Ping-pong: repetições em pares de mesmo nível, L (1), R (1), L (fb), R (fb), L (fb²), R (fb²); sem ping-pong os dois canais repetem juntos
             Delay fx; fx.prepare (spec); fx.setParameters (100.0f, 0.5f, 1.0f); fx.setPingPong (true);
             Signal r;
-            const auto l = delayImpulse (fx, at, at + (int) (0.5 * sr), 120.0, &r);
+            const auto l = delayImpulse (fx, at, at + (int) (0.7 * sr), 120.0, &r);
             const int T = samplesOf (100.0);
             auto a = [&] (const Signal& v, int n) { return std::abs (v[(size_t) (at + n * T)]); };
-            check (a (l, 1) > 0.95f && a (r, 1) < 0.01f && a (r, 2) > 0.45f && a (l, 2) < 0.01f && a (l, 3) > 0.2f && a (r, 3) < 0.01f,
-                   "ping-pong: repetições L (1,0), R (0,5), L (0,25): L "_u + juce::String (a (l, 1), 2) + "/" + juce::String (a (l, 2), 2) + "/" + juce::String (a (l, 3), 2)
-                   + ", R " + juce::String (a (r, 1), 2) + "/" + juce::String (a (r, 2), 2) + "/" + juce::String (a (r, 3), 2));
+            const float side[] { a (l, 1), a (r, 2), a (l, 3), a (r, 4), a (l, 5), a (r, 6) };   // o lado que toca em cada repetição
+            const float other[] { a (r, 1), a (l, 2), a (r, 3), a (l, 4), a (r, 5), a (l, 6) };   // o outro lado, que fica mudo
+            const float expected[] { 1.0f, 1.0f, 0.5f, 0.5f, 0.25f, 0.25f };
+            bool ok = true;
+            juce::String detail;
+            for (int k = 0; k < 6; ++k)
+            {
+                ok = ok && std::abs (side[k] - expected[k]) < 0.01f && other[k] < 0.01f;
+                detail << " " << juce::String (side[k], 2);
+            }
+            check (ok, "ping-pong: repetições L, R, L, R, L, R em pares de mesmo nível (1, 1, 0,5, 0,5, 0,25, 0,25):"_u + detail + "; o outro lado fica mudo");
 
             Delay nf; nf.prepare (spec); nf.setParameters (100.0f, 0.5f, 1.0f);
             Signal r2;
             const auto l2 = delayImpulse (nf, at, at + (int) (0.5 * sr), 120.0, &r2);
             check (a (l2, 1) > 0.95f && a (r2, 1) > 0.95f && a (l2, 2) > 0.45f && a (r2, 2) > 0.45f, "sem ping-pong: os dois canais repetem juntos"_u);
+        }
+        {   // Ping-pong: o volume não salta ao ligar (ruído contínuo, só o wet) e os dois lados têm o mesmo nível
+            const Signal in = noise ((int) (10 * sr), 0.3f);
+            const size_t from = (size_t) (5 * sr);
+            auto tail = [&] (const Signal& v) { return Signal (v.begin() + (long) from, v.end()); };
+            auto db = [] (float x) { return 20.0f * std::log10 (x); };
+            for (const float fb : { 0.35f, 0.6f, 0.9f })
+            {
+                Delay off; off.prepare (spec); off.setParameters (300.0f, fb, 1.0f);
+                Delay on;  on.prepare (spec);  on.setParameters (300.0f, fb, 1.0f); on.setPingPong (true);
+                Signal rOff, rOn;
+                const auto lOff = render ([&] (auto& c) { off.process (c.getOutputBlock()); }, in, &rOff);
+                const auto lOn  = render ([&] (auto& c) { on.process (c.getOutputBlock()); }, in, &rOn);
+                const float off0 = rms (tail (lOff)), l = rms (tail (lOn)), r = rms (tail (rOn));   // mix 1: a saída é só o wet
+                check (std::abs (db (l / off0)) < 0.5f && std::abs (db (r / off0)) < 0.5f && std::abs (db (l / r)) < 0.5f,
+                       "ping-pong, feedback " + juce::String (fb, 2) + ": RMS do wet sem " + juce::String (db (off0), 1) + " dB; com L " + juce::String (db (l), 1)
+                       + " dB e R " + juce::String (db (r), 1) + " dB (diferença < 0,5 dB)");
+            }
+        }
+        {   // Lei do Mix: o original fica em 1 até 50% e desce até zero; o efeito sobe em curva até 50% e fica em 1
+            struct Case { float mix, dryExpected, wetExpected; };
+            const Case cases[] { { 0.0f, 1.0f, 0.0f }, { 0.1f, 1.0f, 0.04f }, { 0.25f, 1.0f, 0.25f }, { 0.5f, 1.0f, 1.0f }, { 0.75f, 0.25f, 1.0f }, { 1.0f, 0.0f, 1.0f } };
+            bool ok = true;
+            juce::String detail;
+            for (auto& c : cases)
+            {
+                Delay fx; fx.prepare (spec); fx.setParameters (100.0f, 0.0f, c.mix);   // feedback 0: 1ª repetição = impulso x ganho do efeito
+                const auto y = delayImpulse (fx, at, at + (int) (0.3 * sr));
+                const float dryGot = y[(size_t) at], wetGot = y[(size_t) (at + samplesOf (100.0))];
+                ok = ok && std::abs (dryGot - c.dryExpected) < 0.002f && std::abs (wetGot - c.wetExpected) < 0.002f;
+                detail << " " << juce::String (c.mix * 100.0f, 0) << "%: original " << juce::String (dryGot, 3) << " (" << juce::String (20.0f * std::log10 (juce::jmax (dryGot, 1.0e-6f)), 1)
+                       << " dB), efeito " << juce::String (wetGot, 3) << " (" << juce::String (20.0f * std::log10 (juce::jmax (wetGot, 1.0e-6f)), 1) << " dB);";
+            }
+            check (ok, "lei do mix (impulso, feedback 0):"_u + detail);
+            Delay half; half.prepare (spec); half.setParameters (100.0f, 0.0f, 0.5f);
+            const auto y = delayImpulse (half, at, at + (int) (0.3 * sr));
+            check (std::abs (y[(size_t) (at + samplesOf (100.0))] - y[(size_t) at]) < 1.0e-4f, "mix 50%: a 1ª repetição tem o mesmo nível do original"_u);
+        }
+        {   // Mix sem estalo: varrer o mix atravessando os 50% (onde a lei muda de forma)
+            const Signal in = sine ((int) (3 * sr), 100.0f, 0.2f);
+            Delay fx; fx.prepare (spec); fx.setParameters (300.0f, 0.4f, 0.3f);
+            clickTest ("delay", [&] (auto& c) { fx.process (c.getOutputBlock()); }, in,
+                       { { 150, [&] { fx.setParameters (300.0f, 0.4f, 0.8f); }, clickSlow, "mix 30% -> 80% (cruza os 50%)"_u },
+                         { 300, [&] { fx.setParameters (300.0f, 0.4f, 0.2f); }, clickSlow, "mix 80% -> 20%" },
+                         { 450, [&] { fx.setParameters (300.0f, 0.4f, 1.0f); }, clickSlow, "mix 20% -> 100%" } });
         }
         {   // Filtros nas repetições: a 2ª repetição perde agudos (passa-baixas) ou graves (passa-altas)
             auto burstEcho = [&] (const Signal& burst, float lowpassHz, float highpassHz)
@@ -960,10 +1016,10 @@ namespace
         }
         {   // Sem estalo ao mexer nos parâmetros (seno de 100 Hz: passo natural ~0,0026)
             const Signal in = sine ((int) (5 * sr), 100.0f, 0.2f);
-            Delay fx; fx.prepare (spec); fx.setParameters (300.0f, 0.4f, 0.5f);
+            Delay fx; fx.prepare (spec); fx.setParameters (300.0f, 0.4f, 0.35f);   // mix 0,35: efeito em 0,49, o nível que o mix 0,5 da lei antiga dava
             double bpm = 120.0;
             clickTest ("delay", [&] (auto& c) { fx.process (c.getOutputBlock(), bpm); }, in,
-                       { { 150, [&] { fx.setParameters (330.0f, 0.4f, 0.5f); }, clickSlow, "tempo 300 -> 330 ms" },
+                       { { 150, [&] { fx.setParameters (330.0f, 0.4f, 0.35f); }, clickSlow, "tempo 300 -> 330 ms" },
                          { 300, [&] { fx.setSync (true); fx.setDivision (Delay::Division::eighth); }, clickSlow, "liga o sync (1/8 a 120 bpm)" },
                          { 450, [&] { bpm = 140.0; }, clickSlow, "bpm 120 -> 140" },
                          { 600, [&] { fx.setDivision (Delay::Division::dottedEighth); }, clickSlow, "divisão 1/8 -> 1/8 pontuada"_u },

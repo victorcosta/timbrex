@@ -1,5 +1,7 @@
 #include "Delay.h"
 
+#include "MixLaw.h"
+
 void Delay::prepare (const juce::dsp::ProcessSpec& spec)
 {
     jassert (spec.numChannels <= (juce::uint32) maxChannels);
@@ -96,7 +98,9 @@ void Delay::process (const juce::dsp::AudioBlock<float>& buffer, double bpm) noe
         float d         = delaySamples.getNextValue();
         const float fb  = feedbackSmoothed.getNextValue();
         const float mix = mixSmoothed.getNextValue();
+        const float dryGain = MixLaw::dry (mix), wetGain = MixLaw::wet (mix);
         const float pp  = pingPongSmoothed.getNextValue();
+        const float firstHopGain = fb + (1.0f - fb) * pp;   // ping-pong: a passagem L -> R não leva o feedback (as repetições saem em pares L, R de mesmo nível)
         const float lpA = lowpassCoef.getNextValue();
         const float hpA = highpassCoef.getNextValue();
         const float hpMix = highpassAmount.getNextValue();
@@ -115,7 +119,7 @@ void Delay::process (const juce::dsp::AudioBlock<float>& buffer, double bpm) noe
                 const float dry = buffer.getSample (ch, i);
                 const float wet = line.popSample (ch, d);
                 line.pushSample (ch, dry + wet * fb);
-                buffer.setSample (ch, i, dry + wet * mix);
+                buffer.setSample (ch, i, dry * dryGain + wet * wetGain);
             }
             continue;
         }
@@ -126,13 +130,13 @@ void Delay::process (const juce::dsp::AudioBlock<float>& buffer, double bpm) noe
             dry[ch] = buffer.getSample (ch, i);
             wet[ch] = line.popSample (ch, d);
 
-            float f = wet[ch] * fb;
+            float f = wet[ch] * (ch == 0 ? firstHopGain : fb);
             if (lowpassOn)  { lowpassState[ch]  += lpA * (f - lowpassState[ch]);  f = lowpassState[ch]; }
             if (highpassOn) { highpassState[ch] += hpA * (f - highpassState[ch]); f -= hpMix * highpassState[ch]; }
             back[ch] = f;
         }
 
-        if (pp != 0.0f && numChannels == 2)   // ping-pong (só estéreo; o suavizador pode estar descendo se o host virou mono): L recebe a entrada em mono + o que veio de R; R só recebe o que veio de L
+        if (pp != 0.0f && numChannels == 2)   // ping-pong (só estéreo; o suavizador pode estar descendo se o host virou mono): L recebe a entrada em mono + o que veio de R (com feedback); R só recebe o que veio de L (sem feedback)
         {
             const float mono = 0.5f * (dry[0] + dry[1]);
             line.pushSample (0, dry[0] + (mono - dry[0]) * pp + (back[0] + (back[1] - back[0]) * pp));
@@ -145,6 +149,6 @@ void Delay::process (const juce::dsp::AudioBlock<float>& buffer, double bpm) noe
         }
 
         for (int ch = 0; ch < numChannels; ++ch)
-            buffer.setSample (ch, i, dry[ch] + wet[ch] * mix);
+            buffer.setSample (ch, i, dry[ch] * dryGain + wet[ch] * wetGain);
     }
 }

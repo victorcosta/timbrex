@@ -1,5 +1,7 @@
 #include "FdnReverb.h"
 
+#include "MixLaw.h"
+
 #include <cmath>
 
 namespace
@@ -11,6 +13,7 @@ namespace
     constexpr std::array<float, 4> diffuserMs { 4.7f, 7.3f, 11.1f, 16.7f };
     constexpr float lfoBaseHz = 0.11f, lfoStepHz = 0.043f;   // um LFO lento por linha, todos diferentes
     constexpr float sizeScaleMin = 0.5f, ln10x3 = 6.9077553f;
+    constexpr float wetMakeup = 1.2f;   // +1,6 dB: o que o modelo de energia deixa de fora, medido (ruído branco, todos os tipos, tamanhos e abafamentos: -1,3 a -2,3 dB sem isto)
 
     // Injeção sem ser uma linha de Hadamard (senão a matriz a concentraria numa linha só). Norma 1.
     const std::array<float, FdnReverb::lines> injection = []
@@ -153,9 +156,13 @@ void FdnReverb::updateChunk (int n) noexcept
         delayStep[i] = (delayEnd[i] - delayNow[i]) / (float) n;
     }
     meanLen /= (float) lines;
-    // Energia total da resposta ~ 1 / (1 - g^2): normaliza para a cauda ter a energia da entrada.
+    // Normaliza a cauda para ter, em ruído branco contínuo, a energia da entrada (no mix 50% o wet fica no nível do
+    // seco). Energia da resposta = média em frequência de 1 / (1 - g² |H|²), com g o ganho de absorção médio e H o
+    // passa-baixas de um polo do laço (coeficiente a); a média tem forma fechada. Sem o passa-baixas dá 1 / (1 - g²).
     const float g2 = std::exp (-2.0f * ln10x3 * meanLen / (rt * sr));
-    trim = std::sqrt (std::max (1.0f - g2, 1.0e-3f));
+    const float a = lpCoef, omg = std::max (1.0f - g2, 1.0e-3f);
+    const float energy = 1.0f + g2 * (1.0f - a) / std::sqrt (omg * (1.0f + a * a - g2 * (1.0f - a) * (1.0f - a) + 2.0f * a));
+    trim = wetMakeup / std::sqrt (energy);
 
     preEnd = pre * sr * 0.001f;
     preStep = (preEnd - preNow) / (float) n;
@@ -270,10 +277,11 @@ void FdnReverb::process (juce::dsp::ProcessContextReplacing<float>& context) noe
                 lineBuf[i * lineSize + (size_t) writePos] = v[i] * norm + injection[i] * x;
             writePos = (writePos + 1) & lineMask;
 
-            const float wet = mixSm.getNextValue() * typeGainSm.getNextValue() * trim;
-            left[pos + k] += (right != nullptr ? outL : 0.5f * (outL + outR)) * wet;
+            const float mix = mixSm.getNextValue();
+            const float dryGain = MixLaw::dry (mix), wetGain = MixLaw::wet (mix) * typeGainSm.getNextValue() * trim;
+            left[pos + k] = left[pos + k] * dryGain + (right != nullptr ? outL : 0.5f * (outL + outR)) * wetGain;
             if (right != nullptr)
-                right[pos + k] += outR * wet;
+                right[pos + k] = right[pos + k] * dryGain + outR * wetGain;
         }
 
         delayNow = delayEnd;

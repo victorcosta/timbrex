@@ -9,7 +9,7 @@
     { "id": "amp1", "type": "amp", "params": { "normalize": 1 } },
     { "id": "cab1", "type": "cab" },
     { "id": "eq1", "type": "eq", "params": { "lowcut": 100, "highcut": 7000, "b2freq": 400, "b2gain": -3, "b2q": 1, "b4freq": 3000, "b4gain": 3, "b4q": 1 } },
-    { "id": "delay1", "type": "delay", "params": { "time": 400, "feedback": 0.2, "mix": 0.08 } },
-    { "id": "reverb1", "type": "reverb", "params": { "size": 0.3, "damping": 0.6, "mix": 0.08 } }
+    { "id": "delay1", "type": "delay", "params": { "time": 400, "feedback": 0.2, "mix": 0.14 } },
+    { "id": "reverb1", "type": "reverb", "params": { "size": 0.3, "damping": 0.6, "mix": 0.12 } }
   ]
 }

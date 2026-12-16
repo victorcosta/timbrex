@@ -114,13 +114,10 @@ namespace
         return out;
     }
 
-    /** Resposta ao impulso só do wet (o seco é o próprio impulso em n = 0). */
+    /** Resposta ao impulso só do wet: use com mix 100% (na lei do mix, o original some em 100%). */
     Signal wetImpulse (FdnReverb& fx, double seconds, Signal* right = nullptr)
     {
-        auto h = render (fx, impulse ((int) (seconds * sr)), right);
-        h[0] -= 1.0f;
-        if (right != nullptr) (*right)[0] -= 1.0f;
-        return h;
+        return render (fx, impulse ((int) (seconds * sr)), right);
     }
 
     /** RT60 (s) dos graves (h passa por dois passa-baixas de 500 Hz): é o que o tamanho define, sem o
@@ -313,14 +310,62 @@ namespace
     {
         std::cout << "Nível e mix"_u << std::endl;
         const Signal in = noise ((int) (6 * sr), 0.3f);
-        for (auto t : allTypes)
-        {
-            auto fx = makeFx ([&] (FdnReverb& r) { r.setType (t); r.setMix (1.0f); r.setDamping (0.0f); });
-            Signal right;
-            auto y = render (fx, in, &right);
-            for (size_t i = 0; i < y.size(); ++i) y[i] -= in[i];   // só o wet
-            const float ratio = rms (y, (size_t) (3 * sr), y.size()) / rms (in, (size_t) (3 * sr), in.size());
-            check (ratio > 0.5f && ratio < 2.0f, juce::String (typeName (t)) + ": RMS do wet / entrada em ruído = " + juce::String (ratio, 2) + " (0,5 a 2)"_u);
+        {   // normalização do wet: com ruído branco contínuo e mix 100% (só o wet) o RMS é o da entrada, +-1,5 dB,
+            // em todos os tipos, tamanhos e abafamentos (L e R)
+            const Signal noiseIn = noise ((int) (10 * sr), 0.3f);
+            const size_t from = (size_t) (6 * sr);
+            const float inRms = rms (noiseIn, from, noiseIn.size());
+            for (auto t : allTypes)
+            {
+                float lo = 99.0f, hi = -99.0f, loDef = 99.0f, hiDef = -99.0f;
+                for (const float size : { 0.0f, 0.25f, 0.5f, 0.75f, 1.0f })
+                    for (const float damp : { 0.0f, 0.4f, 1.0f })
+                    {
+                        auto fx = makeFx ([&] (FdnReverb& r) { r.setType (t); r.setMix (1.0f); r.setSize (size); r.setDamping (damp); });
+                        Signal left, right;
+                        left = render (fx, noiseIn, &right);
+                        for (const Signal* ch : { &left, &right })
+                        {
+                            const float db = 20.0f * std::log10 (rms (*ch, from, ch->size()) / inRms);
+                            lo = std::min (lo, db); hi = std::max (hi, db);
+                            if (damp == 0.4f) { loDef = std::min (loDef, db); hiDef = std::max (hiDef, db); }
+                        }
+                    }
+                check (lo > -1.5f && hi < 1.5f, juce::String (typeName (t)) + ": RMS do wet / entrada em ruído branco, 5 tamanhos x 3 abafamentos, L e R: "
+                       + juce::String (lo, 2) + " a " + juce::String (hi, 2) + " dB (abafamento 0,4: " + juce::String (loDef, 2) + " a " + juce::String (hiDef, 2) + " dB; +-1,5)");
+            }
+        }
+        {   // lei do mix: o original (impulso, amostra 0) e o wet (ruído, relativo ao wet em mix 100%) em cada mix
+            struct Case { float mix, dryExpected, wetExpectedDb; };
+            const Case cases[] { { 0.1f, 1.0f, -28.0f }, { 0.25f, 1.0f, -12.0f }, { 0.5f, 1.0f, 0.0f }, { 0.75f, 0.25f, 0.0f }, { 1.0f, 0.0f, 0.0f } };
+            auto fullFx = makeFx ([&] (FdnReverb& r) { r.setMix (1.0f); });
+            const auto wetFull = render (fullFx, in);
+            bool ok = true;
+            juce::String detail;
+            for (auto& c : cases)
+            {
+                auto fx = makeFx ([&] (FdnReverb& r) { r.setMix (c.mix); });
+                const float dryGot = render (fx, impulse ((int) (0.1 * sr)))[0];
+                auto fx2 = makeFx ([&] (FdnReverb& r) { r.setMix (c.mix); });
+                auto y = render (fx2, in);
+                for (size_t i = 0; i < y.size(); ++i) y[i] -= dryGot * in[i];   // só o wet
+                const float wetDb = 20.0f * std::log10 (std::max (rms (y, 0, y.size()), 1.0e-9f) / rms (wetFull, 0, wetFull.size()));
+                ok = ok && std::abs (dryGot - c.dryExpected) < 0.002f && std::abs (wetDb - c.wetExpectedDb) < 0.1f;
+                detail << " " << juce::String (c.mix * 100.0f, 0) << "%: original " << juce::String (dryGot, 3) << ", efeito " << juce::String (wetDb, 1) << " dB;";
+            }
+            check (ok, "lei do mix (original em ganho; efeito em dB rel. ao mix 100%; esperado 1/-28, 1/-12, 1/0, 0,25/0, 0/0):"_u + detail);
+        }
+        {   // mix 50%: com ruído branco contínuo o efeito (a cauda) tem o mesmo RMS do original, em cada tipo
+            const Signal noiseIn = noise ((int) (10 * sr), 0.3f);
+            const size_t from = (size_t) (6 * sr);
+            for (auto t : allTypes)
+            {
+                auto fx = makeFx ([&] (FdnReverb& r) { r.setType (t); r.setMix (0.5f); });
+                auto y = render (fx, noiseIn);
+                for (size_t i = 0; i < y.size(); ++i) y[i] -= noiseIn[i];   // sobra só o wet (original em ganho 1)
+                const float db = 20.0f * std::log10 (rms (y, from, y.size()) / rms (noiseIn, from, noiseIn.size()));
+                check (std::abs (db) < 1.5f, juce::String (typeName (t)) + ": mix 50%, RMS do efeito / original = " + juce::String (db, 2) + " dB (+-1,5)");
+            }
         }
         {   // mix 0: saída idêntica à entrada, bit a bit
             auto fx = makeFx ([&] (FdnReverb& r) { r.setMix (0.0f); });
@@ -394,7 +439,8 @@ namespace
     }
 
     // ------------------------------------------------------------------------------------
-    // Seno de 100 Hz com 0,2: passo natural ~0,0026. Mix 0,5 soma a cauda do próprio seno; o limite
+    // Seno de 100 Hz com 0,2: passo natural ~0,0026. Começa em mix 0,3 (wet em ~-9 dB, o nível do wet que o mix 0,5
+    // da lei antiga dava: o passo de uma troca de tamanho ou tipo cresce com o nível do wet); o limite
     // vale para o conjunto (controle: a fala abrupta de um wet de 0,1 daria um passo de ~0,1).
     constexpr float clickLimit = 0.012f;
 
@@ -402,7 +448,7 @@ namespace
 
     void clickTest (Type start, const std::vector<ClickStep>& steps)
     {
-        auto fx = makeFx ([&] (FdnReverb& r) { r.setType (start); r.setMix (0.5f); r.setSize (0.5f); r.setDamping (0.4f); });
+        auto fx = makeFx ([&] (FdnReverb& r) { r.setType (start); r.setMix (0.3f); r.setSize (0.5f); r.setDamping (0.4f); });
         const auto in = sine ((int) (17 * sr), 100.0f, 0.2f);
         const auto y = render (fx, in, nullptr, [&] (int b) { for (auto& st : steps) if (st.block == b) st.apply (fx); });
         const float base = maxStep (y, (size_t) (3 * sr), (size_t) steps.front().block * blockSize);
@@ -428,9 +474,9 @@ namespace
             { b0 + 700, [] (FdnReverb& r) { r.setSize (0.0f); },       "tamanho 1 -> 0" },
             { b0 + 1400, [] (FdnReverb& r) { r.setDamping (1.0f); },    "abafamento 0,4 -> 1" },
             { b0 + 2100, [] (FdnReverb& r) { r.setPreDelay (150.0f); }, "pré-delay 0 -> 150 ms"_u },
-            { b0 + 2800, [] (FdnReverb& r) { r.setMix (1.0f); },        "mix 0,5 -> 1" },
+            { b0 + 2800, [] (FdnReverb& r) { r.setMix (1.0f); },        "mix 0,3 -> 1 (cruza os 50%)"_u },
             { b0 + 3500, [] (FdnReverb& r) { r.setMix (0.0f); },        "mix 1 -> 0" },
-            { b0 + 4200, [] (FdnReverb& r) { r.setMix (0.5f); },        "mix 0 -> 0,5" } });
+            { b0 + 4200, [] (FdnReverb& r) { r.setMix (0.3f); },        "mix 0 -> 0,3" } });
         clickTest (Type::room, {
             { b0,        [] (FdnReverb& r) { r.setType (Type::hall); },  "tipo sala -> salao" },
             { b0 + 1000, [] (FdnReverb& r) { r.setType (Type::plate); }, "tipo salao -> placa" },

@@ -12,7 +12,9 @@
     polo (abafamento: os agudos decaem antes dos graves); a matriz de Hadamard 8x8 (ortogonal, sem perda de
     energia) mistura as linhas. O comprimento das linhas oscila de leve (LFO lento por linha) para a cauda
     não soar metálica. A saída L e R soma as linhas com duas linhas ortogonais de Hadamard, o que
-    decorrela os dois canais. A cauda é normalizada para ter a mesma energia do sinal de entrada.
+    decorrela os dois canais. A cauda é normalizada (modelo de energia do laço com o passa-baixas) para ter a mesma
+    energia do sinal de entrada em ruído branco contínuo, em qualquer tipo, tamanho e abafamento (+-1 dB), então
+    no mix 50% efeito e original têm o mesmo nível (lei do Mix em MixLaw.h).
 
     Tipos (Sala, Salão, Placa): tabela de comprimento das linhas, faixa de RT60, difusão, brilho e modulação.
     O parâmetro "tamanho" escala o comprimento das linhas (0,5x a 1,5x) e o RT60 de forma exponencial.
@@ -40,7 +42,7 @@ public:
     void setSize (float size) noexcept;          // 0 a 1 (0,5 = tamanho nominal do tipo)
     void setDamping (float damping) noexcept;    // 0 a 1 (0 = brilhante, 1 = escuro)
     void setPreDelay (float ms) noexcept;        // 0 a 200 ms
-    void setMix (float mix) noexcept;            // 0 a 1; o seco fica sempre em 1
+    void setMix (float mix) noexcept;            // 0 a 1, lei de MixLaw.h: 0-50% o efeito sobe até igualar o original, 50-100% o original some
 
     /** RT60 nominal (graves) em segundos do tipo e tamanho, para testes e para a interface. */
     static float rt60Seconds (Type type, float size) noexcept;

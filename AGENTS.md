@@ -12,7 +12,7 @@ Estas decisões são obrigatórias. Só mude com aprovação explícita do usuá
 - **Áudio em tempo real:** nada de alocação, lock bloqueante, I/O, log ou exceção na thread de áudio. Regras em `docs/ARCHITECTURE.md` §3.
 - **NAM:** `nam_core` é biblioteca OBJECT, nunca STATIC (ver `docs/decisions/ADR-002-nam-core-object.md`).
 - **Design:** toda interface segue `docs/DESIGN.md` (tokens, componentes, interações). A referência visual fica em `docs/design/mockup.html`.
-- **Idioma:** interface, docs e mensagens em português do Brasil. Código (nomes de classes, funções e variáveis) em inglês. Texto com acento no código sempre com o sufixo `"..."_u` (`Source/Text.h`); sem ele o JUCE corrompe os acentos.
+- **Idioma:** interface, docs e mensagens em português do Brasil. Exceção (decisão do usuário, 2026-12-16): nomes de blocos, nomes de parâmetros, opções dos combos e parâmetros globais ficam em inglês (ex.: "Cab", "Delay 1: Feedback", "Room/Hall/Plate", "Input Gain"), porque é o padrão que o músico já usa. Subtítulos, categorias, botões, menus e mensagens continuam em português. Código (nomes de classes, funções e variáveis) em inglês. Texto com acento no código sempre com o sufixo `"..."_u` (`Source/Text.h`); sem ele o JUCE corrompe os acentos.
 
 ## 2. Regras operacionais
 

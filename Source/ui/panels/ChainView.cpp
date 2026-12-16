@@ -394,12 +394,12 @@ void ChainView::filesDropped (const juce::StringArray& files, int x, int y)
 
     const int i = cardAt ({ x, y });
     if (i < 0)
-        return say ("Solte o arquivo em cima do Amp (.nam) ou do Gabinete (IR)."_u, true);
+        return say ("Solte o arquivo em cima do Amp (.nam) ou do Cab (IR)."_u, true);
 
     const auto id = entries[(size_t) i].id;
     const auto style = blockStyle (id);
     if (style.fileFilter.isEmpty())
-        return say (blockDisplayName (id) + " não recebe arquivos. Solte uma captura .nam no Amp ou uma IR no Gabinete."_u, true);
+        return say (blockDisplayName (id) + " não recebe arquivos. Solte uma captura .nam no Amp ou uma IR no Cab."_u, true);
 
     for (const auto& f : files)
         if (const juce::File file (f); acceptsFile (style, file))

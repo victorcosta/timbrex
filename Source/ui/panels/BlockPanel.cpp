@@ -84,7 +84,7 @@ BlockPanel::BlockPanel (TimbrexProcessor& p, const juce::String& instanceId)
 
     if (typeIdOf (id) == "delay")
     {
-        tapButton.setTooltip ("Toque no ritmo para definir o tempo (desliga o Sincronizar)"_u);
+        tapButton.setTooltip ("Toque no ritmo para definir o tempo (desliga o Sync)"_u);
         tapButton.onClick = [this] { tapTempo(); };
         addAndMakeVisible (tapButton);
     }
@@ -127,7 +127,7 @@ void BlockPanel::applyChorusMode (bool flanger)
     feedbackKnob->setEnabled (flanger);
 }
 
-/** Delay: a média dos últimos toques vira o parâmetro "Tempo". Com o Sincronizar ligado o tempo do parâmetro
+/** Delay: a média dos últimos toques vira o parâmetro "Time". Com o Sync ligado o tempo do parâmetro
     não vale, então o toque desliga o sync (mais simples e previsível do que ignorar o toque). */
 void BlockPanel::tapTempo()
 {

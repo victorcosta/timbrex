@@ -118,7 +118,7 @@ void OnboardingOverlay::finishMeasuring()
             param->setValueNotifyingHost (param->convertTo0to1 (result->gainDb));
             param->endChangeGesture();
         }
-        resultText = "Pico medido: " + dbText (result->peakDb) + ". Ganho de entrada ajustado para "
+        resultText = "Pico medido: " + dbText (result->peakDb) + ". Input Gain ajustado para "
                      + (result->gainDb < 0.0f ? "−"_u : juce::String ("+")) + juce::String (std::abs (result->gainDb), 1).replace (".", ",") + " dB."
                      + (result->limited ? " O ganho chegou ao limite: aumente o volume na interface de áudio e meça de novo."_u : juce::String());
     }

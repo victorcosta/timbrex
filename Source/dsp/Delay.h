@@ -20,7 +20,7 @@ class Delay
 public:
     using Division = Tremolo::Division;
 
-    static constexpr float minTimeMs = 10.0f, maxTimeMs = 1500.0f;   // faixa do parâmetro "Tempo"
+    static constexpr float minTimeMs = 10.0f, maxTimeMs = 1500.0f;   // faixa do parâmetro "Time"
     static constexpr float lowpassOffHz = 20000.0f, highpassOffHz = 20.0f;   // neutros: filtro desligado
     static constexpr float maxModDepthMs = 2.5f;
 

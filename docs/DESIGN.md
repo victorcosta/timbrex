@@ -21,7 +21,7 @@ Janela padrão de 1280×800 na tela (escala 100%), redimensionável, com escala 
 │ BARRA SUPERIOR (56)  logo · ◀ preset ▶ · salvar · A/B · ↶ ↷ · afinador · ⚙ │
 ├────┬──────────────────────────────────────────────────────┬─────┬────────┤
 │ IN │  CADEIA (240)                                        │ VOL │  OUT   │
-│ ▮  │  [Gate]──[Drive]──[Amp NAM]──[Gabinete]──[Delay]──＋  │  ◠  │   ▮    │
+│ ▮  │  [Gate]──[Drive]──[Amp NAM]──[Cab]───────[Delay]──＋  │  ◠  │   ▮    │
 ├────┴──────────────────────────────────────────────────────┴─────┴────────┤
 │ PAINEL DO BLOCO SELECIONADO (resto da altura)                            │
 │  título + liga/desliga  │  controles grandes  │  navegador (amp/gabinete)  │
@@ -106,7 +106,7 @@ Fonte **Inter** (licença OFL), embutida no binário via `juce_add_binary_data`.
 - Rótulo embaixo, em `type.label`. **Enquanto mexe ou com o mouse em cima, o rótulo vira o valor** (`-12,0 dB`, `380 ms`, `35%`).
 - Arrastar na vertical ou horizontal; Shift dá ajuste fino; rolagem funciona; duplo clique volta ao padrão; setas do teclado com foco; clique direito abre um campo para digitar o valor (e, no M5, "Aprender MIDI").
 - Ponto de padrão marcado no trilho com um tique discreto.
-- Desabilitado (parâmetro que não vale no modo atual, ex.: realimentação do chorus): trilho, arco e ponteiro apagados, sem resposta ao mouse.
+- Desabilitado (parâmetro que não vale no modo atual, ex.: Feedback do chorus): trilho, arco e ponteiro apagados, sem resposta ao mouse.
 - Faixa sem efeito (quando o limite real depende de outro controle, ex.: atraso do chorus 5 a 30 ms e do flanger 0,2 a 10 ms): essa parte do trilho fica tracejada, o arco que a cobre fica apagado e o valor mostra "(limite)" quando é cortado.
 
 ### Footswitch (liga/desliga)

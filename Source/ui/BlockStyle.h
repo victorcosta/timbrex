@@ -116,7 +116,7 @@ inline juce::String decimalComma (juce::String s)
     return s;
 }
 
-/** "Delay 1: Tempo" -> "Tempo". */
+/** "Delay 1: Time" -> "Time". */
 inline juce::String shortParameterName (const juce::RangedAudioParameter& p)
 {
     const auto full = p.getName (128);

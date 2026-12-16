@@ -666,7 +666,7 @@ namespace
     using Stereo = std::array<std::vector<float>, 2>;
 
     // Cópia fiel do processBlock da cadeia fixa (M0/M1, antes do TBX-202), com os mesmos objetos de DSP.
-    // TBX-408: o reverb trocou do Freeverb para o FdnReverb; a cópia usa o mesmo FdnReverb (tipo Sala, pré-delay 0),
+    // TBX-408: o reverb trocou do Freeverb para o FdnReverb; a cópia usa o mesmo FdnReverb (tipo Room, pré-delay 0),
     // então a ordem, os parâmetros e o mix continuam conferidos bit a bit. O som do reverb é testado em EffectsTestsC.
     // Os valores vêm dos parâmetros do processor testado (já arredondados pela faixa de cada um).
     struct FixedChainValues { float inDb, gateDb, delayTime, delayFb, delayMix, revSize, revDamp, revMix, outDb; bool normalize; };
@@ -1075,10 +1075,10 @@ namespace
         TimbrexProcessor proc;
 
         const std::pair<const char*, const char*> names[] = {
-            { "delay1.time", "Delay 1: Tempo" }, { "delay2.mix", "Delay 2: Mix" }, { "delay1.feedback", "Delay 1: Repetições" },
-            { "amp1.bypass", "Amp 1: Desligado" }, { "amp2.normalize", "Amp 2: Normalizar volume" }, { "amp1.gain", "Amp 1: Gain" }, { "cab2.gain", "Gabinete 2: Gain" },
-            { "gate1.threshold", "Gate 1: Limiar" }, { "cab2.bypass", "Gabinete 2: Desligado" }, { "reverb2.damping", "Reverb 2: Abafamento" },
-            { "inputGain", "Ganho de entrada" },
+            { "delay1.time", "Delay 1: Time" }, { "delay2.mix", "Delay 2: Mix" }, { "delay1.feedback", "Delay 1: Feedback" },
+            { "amp1.bypass", "Amp 1: Bypass" }, { "amp2.normalize", "Amp 2: Normalize" }, { "amp1.gain", "Amp 1: Gain" }, { "cab2.gain", "Cab 2: Gain" },
+            { "gate1.threshold", "Gate 1: Threshold" }, { "cab2.bypass", "Cab 2: Bypass" }, { "reverb2.damping", "Reverb 2: Damping" },
+            { "inputGain", "Input Gain" },
         };
         bool namesOk = true;
         for (const auto& [id, name] : names)
@@ -1088,7 +1088,7 @@ namespace
             if (! ok) std::cout << "    " << id << " -> " << (p != nullptr ? p->getName (100) : juce::String ("(não existe)"_u)) << std::endl;
             namesOk &= ok;
         }
-        check (namesOk, "nomes legíveis no host (\"Delay 1: Tempo\", \"Gabinete 2: Desligado\", ...)"_u);
+        check (namesOk, "nomes legíveis no host (\"Delay 1: Time\", \"Cab 2: Bypass\", ...)"_u);
 
         juce::StringArray ids;
         for (auto* p : proc.getParameters())
@@ -1119,12 +1119,12 @@ namespace
         renderImpulse (proc, 200, false);   // troca de cadeia e rampas dos parâmetros
         auto y = renderImpulse (proc, 20, true);
         check (std::abs (y[0] - 1.0f) < 1.0e-4f && std::abs (y[480] - 1.0f) < 0.02f && std::abs (y[960]) < 1.0e-4f,
-               "depois de reordenar, \"Delay 1: Tempo\" = 10 ms põe o eco em 10 ms ("_u + juce::String (y[480], 3) + ")");
+               "depois de reordenar, \"Delay 1: Time\" = 10 ms põe o eco em 10 ms ("_u + juce::String (y[480], 3) + ")");
 
         setNorm (time1, 20.0f);   // automação chega depois da troca
         renderImpulse (proc, 200, false);
         y = renderImpulse (proc, 20, true);
-        check (std::abs (y[480]) < 1.0e-4f && std::abs (y[960] - 1.0f) < 0.02f, "automação de \"Delay 1: Tempo\" para 20 ms move o eco ("_u + juce::String (y[960], 3) + ")");
+        check (std::abs (y[480]) < 1.0e-4f && std::abs (y[960] - 1.0f) < 0.02f, "automação de \"Delay 1: Time\" para 20 ms move o eco ("_u + juce::String (y[960], 3) + ")");
     }
 
 
@@ -1224,7 +1224,7 @@ namespace
         check (! proc.moveBlock ("delay1", 99) && ! proc.moveBlock ("nada", 0), "mover para posição ou bloco inválido devolve false"_u);
 
         proc.setBlockEnabled ("reverb1", false);
-        check (param (proc, "reverb1.bypass") == 1.0f, "desligar reverb1 liga \"Reverb 1: Desligado\""_u);
+        check (param (proc, "reverb1.bypass") == 1.0f, "desligar reverb1 liga \"Reverb 1: Bypass\""_u);
         proc.setBlockEnabled ("reverb1", true);
         check (param (proc, "reverb1.bypass") == 0.0f, "religar reverb1");
 
@@ -1593,14 +1593,14 @@ namespace
 
         struct Case { const char* type; const char* paramId; const char* hostName; std::vector<std::pair<const char*, float>> setup; };
         const std::vector<Case> cases {
-            { "reverb",     "reverb1.type",        "Reverb 1: Tipo",              { { "reverb1.mix", 0.6f }, { "reverb1.type", 1.0f }, { "reverb1.predelay", 20.0f } } },
-            { "drive",      "drive1.gain",         "Drive 1: Ganho",              {} },
-            { "compressor", "compressor1.threshold", "Compressor 1: Limiar",      { { "compressor1.threshold", -40.0f }, { "compressor1.ratio", 10.0f } } },
-            { "eq",         "eq1.b2gain",          "EQ 1: Banda 2 Ganho",         { { "eq1.b2freq", 330.0f }, { "eq1.b2gain", 12.0f } } },
-            { "chorus",     "chorus1.rate",        "Chorus 1: Taxa",              {} },
-            { "phaser",     "phaser1.centre",      "Phaser 1: Frequência central", {} },
-            { "tremolo",    "tremolo1.depth",      "Tremolo 1: Profundidade",     {} },
-            { "delay",      "delay1.sync",         "Delay 1: Sincronizar",        { { "delay1.mix", 0.5f } } },
+            { "reverb",     "reverb1.type",        "Reverb 1: Type",              { { "reverb1.mix", 0.6f }, { "reverb1.type", 1.0f }, { "reverb1.predelay", 20.0f } } },
+            { "drive",      "drive1.gain",         "Drive 1: Gain",              {} },
+            { "compressor", "compressor1.threshold", "Compressor 1: Threshold",      { { "compressor1.threshold", -40.0f }, { "compressor1.ratio", 10.0f } } },
+            { "eq",         "eq1.b2gain",          "EQ 1: Band 2 Gain",         { { "eq1.b2freq", 330.0f }, { "eq1.b2gain", 12.0f } } },
+            { "chorus",     "chorus1.rate",        "Chorus 1: Rate",              {} },
+            { "phaser",     "phaser1.centre",      "Phaser 1: Center", {} },
+            { "tremolo",    "tremolo1.depth",      "Tremolo 1: Depth",     {} },
+            { "delay",      "delay1.sync",         "Delay 1: Sync",        { { "delay1.mix", 0.5f } } },
             { "wah",        "wah1.pedal",          "Wah 1: Pedal",                {} },
         };
 

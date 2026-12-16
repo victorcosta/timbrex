@@ -128,11 +128,11 @@ juce::AudioProcessorValueTreeState::ParameterLayout TimbrexProcessor::createLayo
 
     AudioProcessorValueTreeState::ParameterLayout layout;
 
-    layout.add (std::make_unique<Float> (ParameterID { ParamIDs::inputGain, 1 }, "Ganho de entrada",
+    layout.add (std::make_unique<Float> (ParameterID { ParamIDs::inputGain, 1 }, "Input Gain",
                                          NormalisableRange<float> (-24.0f, 24.0f, 0.1f), 0.0f, db));
-    layout.add (std::make_unique<Float> (ParameterID { ParamIDs::outputGain, 1 }, "Volume de saída"_u,
+    layout.add (std::make_unique<Float> (ParameterID { ParamIDs::outputGain, 1 }, "Output Volume",
                                          NormalisableRange<float> (-40.0f, 12.0f, 0.1f), -6.0f, db));
-    layout.add (std::make_unique<AudioParameterBool> (ParameterID { ParamIDs::tunerMute, 1 }, "Silenciar ao afinar", true));
+    layout.add (std::make_unique<AudioParameterBool> (ParameterID { ParamIDs::tunerMute, 1 }, "Tuner Mute", true));
 
     // Uma pasta por instância ("Delay 1"), com "<id>.bypass" e os parâmetros do tipo (ADR-004 §1).
     for (const auto& type : blockTypes())
@@ -141,7 +141,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout TimbrexProcessor::createLayo
             const auto id = type.id + String (n);
             const auto name = instanceName (type, n);
             auto group = std::make_unique<AudioProcessorParameterGroup> (id, name, " | ");
-            group->addChild (std::make_unique<AudioParameterBool> (ParameterID { id + ".bypass", 2 }, name + ": Desligado", false));
+            group->addChild (std::make_unique<AudioParameterBool> (ParameterID { id + ".bypass", 2 }, name + ": Bypass", false));
             type.addParameters (*group, id, name);
             layout.add (std::move (group));
         }

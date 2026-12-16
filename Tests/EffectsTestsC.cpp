@@ -84,7 +84,7 @@ namespace
 
     /** Processa em blocos de 128, estéreo (L e R recebem a mesma entrada). Devolve L; R em `right`.
         `onBlock` roda antes de cada bloco. */
-    Signal render (FdnReverb& fx, const Signal& in, Signal* right = nullptr, std::function<void (int)> onBlock = {})
+    Signal render (FdnReverb& fx, const Signal& in, Signal* right = nullptr, std::function<void (int)> onBlock = {}, const Signal* inRight = nullptr)
     {
         juce::ScopedNoDenormals noDenormals;
         juce::AudioBuffer<float> buf (2, blockSize);
@@ -97,7 +97,10 @@ namespace
         {
             const int n = (int) std::min<size_t> (blockSize, in.size() - pos);
             for (int ch = 0; ch < 2; ++ch)
-                std::copy (in.begin() + (long) pos, in.begin() + (long) pos + n, buf.getWritePointer (ch));
+            {
+                const Signal& src = ch == 1 && inRight != nullptr ? *inRight : in;
+                std::copy (src.begin() + (long) pos, src.begin() + (long) pos + n, buf.getWritePointer (ch));
+            }
 
             if (onBlock)
                 onBlock (blockIndex);
@@ -112,6 +115,19 @@ namespace
                 std::copy (buf.getReadPointer (1), buf.getReadPointer (1) + n, right->begin() + (long) pos);
         }
         return out;
+    }
+
+    /** Entrada estéreo com L e R diferentes. Devolve L; R em `right`. */
+    Signal renderStereo (FdnReverb& fx, const Signal& inL, const Signal& inR, Signal& right)
+    {
+        return render (fx, inL, &right, {}, &inR);
+    }
+
+    double energy (const Signal& v, size_t from, size_t to)
+    {
+        double acc = 0.0;
+        for (size_t i = from; i < std::min (to, v.size()); ++i) acc += (double) v[i] * v[i];
+        return acc;
     }
 
     /** Resposta ao impulso só do wet: use com mix 100% (na lei do mix, o original some em 100%). */
@@ -303,6 +319,77 @@ namespace
             Signal right;
             const auto left = render (fx, noise (24000, 0.5f), &right);
             check (left != right, "L e R de saída diferem com entrada igual nos dois canais"_u);
+        }
+    }
+
+    // Entrada em L e R separados (o reverb não soma mais em mono): um som só em L começa a cauda em L e se espalha.
+    void testStereoInput()
+    {
+        std::cout << "Entrada estéreo (L e R separados)"_u << std::endl;
+        const Signal silence ((size_t) (2 * sr), 0.0f);
+        for (auto t : allTypes)
+        {   // impulso só em L, mix 100%: no início da cauda L > R; depois a energia se espalha
+            auto fx = makeFx ([&] (FdnReverb& r) { r.setType (t); r.setMix (1.0f); });
+            Signal right;
+            const auto left = renderStereo (fx, impulse ((int) (2 * sr)), silence, right);
+            const size_t a = (size_t) (0.05 * sr), b = (size_t) (1.2 * sr), c = (size_t) (1.7 * sr);
+            const double early = std::min (60.0, 10.0 * std::log10 (energy (left, 0, a) / (energy (right, 0, a) + 1.0e-30)));
+            const double late = 10.0 * std::log10 (energy (left, b, c) / (energy (right, b, c) + 1.0e-30));
+            check (early > 6.0, juce::String (typeName (t)) + ": impulso só em L: energia L/R nos primeiros 50 ms = "_u + juce::String (early, 1) + " dB (mínimo 6; limitado a 60: R fica em silêncio até a primeira volta)"_u);
+            check (std::abs (late) < 3.0, juce::String (typeName (t)) + ": impulso só em L: energia L/R entre 1,2 e 1,7 s = "_u + juce::String (late, 1) + " dB (espalhou, |x| < 3)"_u);
+        }
+        {   // ruído só em L, mix 100%: R não é silencioso
+            auto fx = makeFx ([&] (FdnReverb& r) { r.setMix (1.0f); });
+            Signal right;
+            const auto in = noise ((int) (6 * sr), 0.3f);
+            const auto left = renderStereo (fx, in, Signal (in.size(), 0.0f), right);
+            const size_t from = (size_t) (2 * sr);
+            const float db = 20.0f * std::log10 (rms (right, from, right.size()) / rms (left, from, left.size()));
+            check (db > -12.0f && rms (right, from, right.size()) > 1.0e-3f, "ruído só em L: RMS de R / RMS de L = "_u + juce::String (db, 2) + " dB (R não fica mudo, > -12; as linhas pares recebem a entrada direta)"_u);
+        }
+        {   // ping-pong: rajadas de ruído de 100 ms alternando L e R a cada 400 ms. Separação = energia do canal ativo / do outro, em 150 ms
+            const int n = (int) (8 * sr), burst = (int) (0.1 * sr), period = (int) (0.4 * sr);
+            Signal inL ((size_t) n, 0.0f), inR ((size_t) n, 0.0f);
+            const auto src = noise (n, 0.3f, 5);
+            for (int k = 0, i = 0; i + burst < n; i += period, ++k)
+                std::copy (src.begin() + i, src.begin() + i + burst, (k % 2 == 0 ? inL : inR).begin() + i);
+            for (const float mix : { 0.5f, 0.75f, 1.0f })
+            {
+                auto fx = makeFx ([&] (FdnReverb& r) { r.setMix (mix); });
+                Signal right;
+                const auto left = renderStereo (fx, inL, inR, right);
+                double active = 0.0, other = 0.0;
+                for (int k = 0, i = 0; i + (int) (0.15 * sr) < n; i += period, ++k)
+                {
+                    const auto& on = k % 2 == 0 ? left : right;
+                    const auto& off = k % 2 == 0 ? right : left;
+                    active += energy (on, (size_t) i, (size_t) (i + 0.15 * sr));
+                    other += energy (off, (size_t) i, (size_t) (i + 0.15 * sr));
+                }
+                const double sepDb = 10.0 * std::log10 (active / other);
+                // com o reverb somando em mono, a separação em 75% era 1,6 dB e em 100% 0,1 dB (medido antes desta mudança)
+                const double minDb = mix == 0.5f ? 8.0 : mix == 0.75f ? 4.0 : 3.0;
+                check (sepDb > minDb, "ping-pong através do reverb, mix "_u + juce::String (mix * 100.0f, 0) + "%: separação L/R = " + juce::String (sepDb, 2) + " dB (mínimo " + juce::String (minDb, 0) + ")"_u);
+            }
+        }
+        {   // 1 canal continua funcionando
+            FdnReverb fx;
+            fx.prepare ({ sr, (juce::uint32) blockSize, 1 });
+            fx.setMix (1.0f);
+            fx.reset();
+            juce::AudioBuffer<float> buf (1, blockSize);
+            bool ok = true;
+            const auto in = noise ((int) (2 * sr), 0.3f);
+            double acc = 0.0;
+            for (size_t pos = 0; pos + blockSize <= in.size(); pos += blockSize)
+            {
+                std::copy (in.begin() + (long) pos, in.begin() + (long) pos + blockSize, buf.getWritePointer (0));
+                juce::dsp::AudioBlock<float> ab (buf);
+                juce::dsp::ProcessContextReplacing<float> ctx (ab);
+                fx.process (ctx);
+                for (int i = 0; i < blockSize; ++i) { ok = ok && std::isfinite (buf.getSample (0, i)); acc += (double) buf.getSample (0, i) * buf.getSample (0, i); }
+            }
+            check (ok && acc > 1.0, "1 canal: saída finita e com sinal"_u);
         }
     }
 
@@ -528,6 +615,7 @@ int main()
     testPreDelay();
     testDamping();
     testStereoDecorrelation();
+    testStereoInput();
     testEnergyAndLevel();
     testStability();
     testClicks();

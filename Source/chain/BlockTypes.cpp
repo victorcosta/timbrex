@@ -40,6 +40,7 @@ namespace
 
     // Ganho de saída em dB (knob manual de Amp e Gabinete, sem compensação automática), suavizado em 30 ms.
     // Com 0 dB (padrão) e sem rampa não toca no sinal: presets e sessões antigos saem bit a bit iguais.
+    // `active` = false leva o alvo a 0 dB (o Gabinete sem IR passa o sinal intacto); a mudança de active segue a mesma rampa de 30 ms.
     class OutputGain
     {
     public:
@@ -51,15 +52,15 @@ namespace
                                             NormalisableRange<float> (-24.0f, 24.0f, 0.1f), 0.0f, Attr().withStringFromValueFunction (formatDb));
         }
 
-        void prepare (double sampleRate) noexcept
+        void prepare (double sampleRate, bool active = true) noexcept
         {
             smoothed.reset (sampleRate, 0.03);
-            smoothed.setCurrentAndTargetValue (Decibels::decibelsToGain (db->load()));
+            smoothed.setCurrentAndTargetValue (active ? Decibels::decibelsToGain (db->load()) : 1.0f);
         }
 
-        void process (float* x, int numSamples) noexcept
+        void process (float* x, int numSamples, bool active = true) noexcept
         {
-            smoothed.setTargetValue (Decibels::decibelsToGain (db->load()));
+            smoothed.setTargetValue (active ? Decibels::decibelsToGain (db->load()) : 1.0f);
             if (! smoothed.isSmoothing() && smoothed.getTargetValue() == 1.0f)
                 return;
             for (int i = 0; i < numSamples; ++i)
@@ -190,15 +191,18 @@ namespace
         void prepare (const dsp::ProcessSpec& spec) override
         {
             conv.prepare ({ spec.sampleRate, spec.maximumBlockSize, 1 });
-            gain.prepare (spec.sampleRate);
+            gain.prepare (spec.sampleRate, irLoaded.load());
         }
 
+        // O Gain só atua com IR carregada: sem IR o bloco passa o sinal intacto. Ao carregar ou remover a IR com o Gain
+        // fora de 0 dB, o ganho sobe ou desce pela rampa de 30 ms (sem degrau), em vez de ligar de uma vez.
         void process (dsp::ProcessContextReplacing<float>& ctx, const BlockContext&) noexcept override
         {
-            if (irLoaded.load())
+            const bool hasIr = irLoaded.load();
+            if (hasIr)
                 conv.process (ctx);
             auto& block = ctx.getOutputBlock();
-            gain.process (block.getChannelPointer (0), (int) block.getNumSamples());
+            gain.process (block.getChannelPointer (0), (int) block.getNumSamples(), hasIr);
         }
 
         void reset() noexcept override { conv.reset(); }

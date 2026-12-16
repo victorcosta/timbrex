@@ -7,12 +7,16 @@
 
 /** Reverb de rede de atraso com realimentação (FDN, Jot 1991; matriz de Hadamard, 8 linhas).
 
-    Entrada: soma mono -> pré-delay -> 4 all-pass em série (difusão) -> 8 linhas de atraso.
+    Entrada: L e R separados, cada um com seu pré-delay e seus 4 all-pass em série (difusão, mesmos tempos nos dois
+    canais) -> 8 linhas de atraso. L entra só nas linhas pares e R só nas ímpares (vetores de entrada de suportes
+    disjuntos, logo ortogonais), e a saída L sai só das linhas pares e a R só das ímpares: um som só em L começa a
+    cauda em L e a matriz de Hadamard o espalha para R depois da primeira volta (o ping-pong do delay não vira mono
+    no reverb). Com L = R (mono) o comportamento e o nível são os da entrada somada.
     Laço: cada linha sai com ganho de absorção (decaimento RT60 do tipo e do tamanho) e um passa-baixas de um
     polo (abafamento: os agudos decaem antes dos graves); a matriz de Hadamard 8x8 (ortogonal, sem perda de
     energia) mistura as linhas. O comprimento das linhas oscila de leve (LFO lento por linha) para a cauda
-    não soar metálica. A saída L e R soma as linhas com duas linhas ortogonais de Hadamard, o que
-    decorrela os dois canais. A cauda é normalizada (modelo de energia do laço com o passa-baixas) para ter a mesma
+    não soar metálica. As linhas pares e ímpares são independentes na saída, o que decorrela os dois
+    canais. A cauda é normalizada (modelo de energia do laço com o passa-baixas) para ter a mesma
     energia do sinal de entrada em ruído branco contínuo, em qualquer tipo, tamanho e abafamento (+-1 dB), então
     no mix 50% efeito e original têm o mesmo nível (lei do Mix em MixLaw.h).
 
@@ -61,6 +65,7 @@ private:
     void applyType (Type t) noexcept;
     void updateChunk (int n) noexcept;
 
+    // preBuf e diffBuf guardam os dois canais (L, depois R); os índices e os tempos são iguais nos dois.
     std::vector<float> lineBuf, preBuf, diffBuf;
     std::array<int, numDiffusers> diffLen {}, diffPos {};
     int lineMask = 0, preMask = 0, writePos = 0, preWrite = 0, diffCap = 0;

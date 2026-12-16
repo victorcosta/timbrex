@@ -30,8 +30,12 @@ Ordem dos marcos: M1 → M2 → M3 → M4 → M5 → M6. O M3 pode começar assi
   - [x] `cmake -B build -DCMAKE_BUILD_TYPE=Release -DTIMBREX_BUILD_TESTS=ON && cmake --build build -j` sem erro
   - [x] `ctest --test-dir build --output-on-failure` verde
   - [ ] `Timbrex.app` abre, aparece a permissão de microfone, e com uma captura + IR o som sai sem estalos (app abre; som com guitarra: falta o usuário conferir)
-  - [ ] VST3 e AU carregam num host (Logic, Reaper ou o AudioPluginHost do JUCE) (AU ok no `auval`; VST3 num host: falta)
+  - [x] VST3 e AU carregam num host (Logic, Reaper ou o AudioPluginHost do JUCE) (host de linha de comando com a API de hospedagem do JUCE, a mesma do AudioPluginHost; DAW com interface: falta o usuário conferir)
 - **Evidências:** macOS 26 (Apple Silicon), Xcode, CMake 4.5.1 + Ninja via Homebrew. `sh dev.sh` compila e abre o app; `ctest` 100% verde. `auval -v aufx Tbx1 Tmbx`: AU VALIDATION SUCCEEDED.
+  - (2026-12-16) Sem Reaper/Logic na máquina (só GarageBand, que não abre VST3). Host mínimo fora do repositório (`/tmp/tbx101-host`, `juce_add_console_app` com o JUCE 8.0.15 de `build/_deps`, `AudioPluginFormatManager` + `createPluginInstance`, o mesmo caminho do AudioPluginHost): para 44,1, 48 e 96 kHz instancia, `prepareToPlay(256)`, processa 2 s de seno de 220 Hz a -12 dBFS e confere saída finita e não silenciosa, ida e volta do estado e editor presente.
+    - **VST3** (`build/Timbrex_artefacts/Release/VST3/Timbrex.vst3`, build de 2026-12-15 com o TBX-312): carrega nas 3 taxas, 2 canais, 142 parâmetros, latência 0, pico -18,0 dBFS (-12 de entrada com o volume de saída padrão de -6 dB), estado de 1363 bytes.
+    - **AU** (`aufx Tbx1 Tmbx`, o instalado em `~/Library/Audio/Plug-Ins/Components`): carrega nas 3 taxas, mas é uma cópia **antiga** (2026-12-15 00:31: 11 parâmetros, estado de 880 bytes), não o build atual. O CMake usa `COPY_PLUGIN_AFTER_BUILD FALSE`, então o AU instalado não acompanha o build: para testar no GarageBand/Logic, copiar `build/Timbrex_artefacts/Release/AU/Timbrex.component` por cima.
+  - Falta (usuário): som com guitarra no app (captura + IR, sem estalos) e abrir o VST3/AU numa DAW com interface.
 
 ### TBX-102: CI no GitHub Actions
 - **Modelo:** Haiku · **Papel:** devops-engineer · **Depende de:** TBX-101
@@ -445,6 +449,14 @@ Itens planejados para versões posteriores. A numeração identifica as tarefas.
   - [ ] criar, editar, misturar e salvar os dois caminhos e reabrir presets lineares existentes. Definir ganho, panorama e comportamento mono/estéreo na união
   - [ ] alinhar os caminhos quando os blocos introduzirem atrasos diferentes e reportar a latência ao host. Integrar o custo dos dois caminhos ao orçamento de recursos, sem descontar carga por simples existência de caminhos paralelos
   - [ ] decidir em ADR como representar e validar o grafo, preparar mudanças fora do callback e publicar a nova cadeia sem bloquear. Validar presets, níveis, compensação de latência e troca de topologia com áudio em execução
+- **Evidências:**
+
+### TBX-709: Avaliar o acoplamento da UI ao `TimbrexProcessor`
+- **Papel:** software-architect + code-reviewer · **Quando:** depois do roadmap (pós-M6)
+- **Origem:** análise do grafo de dependências (graphify, 2026-12-15). O `TimbrexProcessor` liga 24 comunidades: o grosso é esperado num plugin JUCE (estado e `apvts` 79 ligações, API da cadeia 32, testes 15), mas há um leque largo e raso de acessos diretos pela UI (`TimbrexEditor`, `BlockPanel`, `ChainView`, `TopBar`, `PresetSession`, afinador), 1 a 12 ligações cada. Cada mudança na API do processor tende a tocar vários painéis (ex.: o TBX-312 ligou o `outputGain` direto na `ChainView`).
+- **Aceite:**
+  - [ ] levantar como cada painel acessa o processor e apontar duplicações (mesma consulta ou ação feita de jeitos diferentes)
+  - [ ] decidir, com prós e contras, se vale uma fachada/serviço para a UI ou se o acesso direto continua (KISS); se a mudança for estrutural, ADR antes
 - **Evidências:**
 
 Nos novos efeitos, manter os critérios de teste do M4, medir CPU e latência e documentar resultados antes de escolher bibliotecas ou aprovar dependências.

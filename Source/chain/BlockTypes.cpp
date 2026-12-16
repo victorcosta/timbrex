@@ -186,34 +186,55 @@ namespace
     {
     public:
         DelayBlock (AudioProcessorValueTreeState& s, const String& instanceId)
-            : Block (instanceId, raw (s, instanceId, "bypass")), time (raw (s, instanceId, "time")), feedback (raw (s, instanceId, "feedback")), mix (raw (s, instanceId, "mix")) {}
+            : Block (instanceId, raw (s, instanceId, "bypass")), time (raw (s, instanceId, "time")), feedback (raw (s, instanceId, "feedback")), mix (raw (s, instanceId, "mix")),
+              sync (raw (s, instanceId, "sync")), division (raw (s, instanceId, "division")), pingPong (raw (s, instanceId, "pingpong")),
+              lowpass (raw (s, instanceId, "lowpass")), highpass (raw (s, instanceId, "highpass")),
+              modRate (raw (s, instanceId, "modrate")), modDepth (raw (s, instanceId, "moddepth")) {}
 
         static void addParameters (AudioProcessorParameterGroup& g, const String& prefix, const String& name)
         {
             const auto ms = Attr().withStringFromValueFunction (formatMs);
             const auto pct = Attr().withStringFromValueFunction (formatPct);
+            const auto hz = Attr().withStringFromValueFunction (formatHz);
             g.addChild (std::make_unique<Float> (pid (prefix, "time"), pname (name, "Tempo"),
-                                                 NormalisableRange<float> (10.0f, 1500.0f, 1.0f, 0.5f), 380.0f, ms),
+                                                 NormalisableRange<float> (Delay::minTimeMs, Delay::maxTimeMs, 1.0f, 0.5f), 380.0f, ms),
                         std::make_unique<Float> (pid (prefix, "feedback"), pname (name, "Repetições"_u),
                                                  NormalisableRange<float> (0.0f, 0.9f, 0.01f), 0.35f, pct),
                         std::make_unique<Float> (pid (prefix, "mix"), pname (name, "Mix"),
+                                                 NormalisableRange<float> (0.0f, 1.0f, 0.01f), 0.0f, pct),
+                        std::make_unique<AudioParameterBool> (pid (prefix, "sync"), pname (name, "Sincronizar"), false),
+                        // mesma ordem de Tremolo::Division
+                        std::make_unique<AudioParameterChoice> (pid (prefix, "division"), pname (name, "Divisão"_u),
+                                                                StringArray { "1/1", "1/2", "1/4", "1/8 pontuada", "1/8", "1/8 tercina", "1/16" }, 3),
+                        std::make_unique<AudioParameterBool> (pid (prefix, "pingpong"), pname (name, "Ping-pong"), false),
+                        // filtros no laço das repetições; os extremos (20 kHz e 20 Hz) são neutros
+                        std::make_unique<Float> (pid (prefix, "lowpass"), pname (name, "Passa-baixas"),
+                                                 NormalisableRange<float> (500.0f, Delay::lowpassOffHz, 1.0f, 0.3f), Delay::lowpassOffHz, hz),
+                        std::make_unique<Float> (pid (prefix, "highpass"), pname (name, "Passa-altas"),
+                                                 NormalisableRange<float> (Delay::highpassOffHz, 1000.0f, 1.0f, 0.4f), Delay::highpassOffHz, hz),
+                        std::make_unique<Float> (pid (prefix, "modrate"), pname (name, "Taxa mod."),
+                                                 NormalisableRange<float> (0.1f, 10.0f, 0.01f, 0.4f), 0.8f, hz),
+                        std::make_unique<Float> (pid (prefix, "moddepth"), pname (name, "Modulação"_u),
                                                  NormalisableRange<float> (0.0f, 1.0f, 0.01f), 0.0f, pct));
         }
 
         void prepare (const dsp::ProcessSpec& spec) override { delay.prepare (spec); }
 
-        void process (dsp::ProcessContextReplacing<float>& ctx, const BlockContext&) noexcept override
+        void process (dsp::ProcessContextReplacing<float>& ctx, const BlockContext& bc) noexcept override
         {
             delay.setParameters (time->load(), feedback->load(), mix->load());
-            delay.process (ctx.getOutputBlock());
+            delay.setSync (sync->load() > 0.5f);
+            delay.setDivision ((Delay::Division) jlimit (0, 6, roundToInt (division->load())));
+            delay.setPingPong (pingPong->load() > 0.5f);
+            delay.setFilter (lowpass->load(), highpass->load());
+            delay.setModulation (modRate->load(), modDepth->load());
+            delay.process (ctx.getOutputBlock(), bc.bpm);
         }
 
         void reset() noexcept override { delay.reset(); }
 
     private:
-        std::atomic<float>* time;
-        std::atomic<float>* feedback;
-        std::atomic<float>* mix;
+        std::atomic<float>*time, *feedback, *mix, *sync, *division, *pingPong, *lowpass, *highpass, *modRate, *modDepth;
         Delay delay;
     };
 

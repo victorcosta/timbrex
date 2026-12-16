@@ -292,6 +292,7 @@ if(TIMBREX_BUILD_TESTS)
     target_sources(TimbrexEffectsTestsB PRIVATE
         Tests/EffectsTestsB.cpp
         Source/dsp/Chorus.cpp
+        Source/dsp/Delay.cpp
         Source/dsp/Phaser.cpp
         Source/dsp/Tremolo.cpp
         Source/dsp/Wah.cpp

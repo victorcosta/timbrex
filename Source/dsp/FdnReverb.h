@@ -7,12 +7,18 @@
 
 /** Reverb de rede de atraso com realimentação (FDN, Jot 1991; matriz de Hadamard, 8 linhas).
 
-    Entrada: soma mono -> pré-delay -> 4 all-pass em série (difusão) -> 8 linhas de atraso.
+    Entrada: L e R separados, cada um com seu pré-delay e seus 4 all-pass em série (difusão, mesmos tempos nos dois
+    canais) -> 8 linhas de atraso. L entra só nas linhas pares e R só nas ímpares (vetores de entrada de suportes
+    disjuntos, logo ortogonais), e a saída L sai só das linhas pares e a R só das ímpares: um som só em L começa a
+    cauda em L e a matriz de Hadamard o espalha para R depois da primeira volta (um som
+    alternando L e R não vira mono no reverb). Com L = R (mono) o comportamento e o nível são os da entrada somada.
     Laço: cada linha sai com ganho de absorção (decaimento RT60 do tipo e do tamanho) e um passa-baixas de um
     polo (abafamento: os agudos decaem antes dos graves); a matriz de Hadamard 8x8 (ortogonal, sem perda de
     energia) mistura as linhas. O comprimento das linhas oscila de leve (LFO lento por linha) para a cauda
-    não soar metálica. A saída L e R soma as linhas com duas linhas ortogonais de Hadamard, o que
-    decorrela os dois canais. A cauda é normalizada para ter a mesma energia do sinal de entrada.
+    não soar metálica. As linhas pares e ímpares são independentes na saída, o que decorrela os dois
+    canais. A cauda é normalizada (modelo de energia do laço com o passa-baixas) para ter a mesma
+    energia do sinal de entrada em ruído branco contínuo, em qualquer tipo, tamanho e abafamento (+-1,1 dB), então
+    no mix 50% efeito e original têm o mesmo nível (lei do Mix em MixLaw.h).
 
     Tipos (Sala, Salão, Placa): tabela de comprimento das linhas, faixa de RT60, difusão, brilho e modulação.
     O parâmetro "tamanho" escala o comprimento das linhas (0,5x a 1,5x) e o RT60 de forma exponencial.
@@ -40,7 +46,7 @@ public:
     void setSize (float size) noexcept;          // 0 a 1 (0,5 = tamanho nominal do tipo)
     void setDamping (float damping) noexcept;    // 0 a 1 (0 = brilhante, 1 = escuro)
     void setPreDelay (float ms) noexcept;        // 0 a 200 ms
-    void setMix (float mix) noexcept;            // 0 a 1; o seco fica sempre em 1
+    void setMix (float mix) noexcept;            // 0 a 1, lei de MixLaw.h: 0-50% o efeito sobe até igualar o original, 50-100% o original some
 
     /** RT60 nominal (graves) em segundos do tipo e tamanho, para testes e para a interface. */
     static float rt60Seconds (Type type, float size) noexcept;
@@ -59,6 +65,7 @@ private:
     void applyType (Type t) noexcept;
     void updateChunk (int n) noexcept;
 
+    // preBuf e diffBuf guardam os dois canais (L, depois R); os índices e os tempos são iguais nos dois.
     std::vector<float> lineBuf, preBuf, diffBuf;
     std::array<int, numDiffusers> diffLen {}, diffPos {};
     int lineMask = 0, preMask = 0, writePos = 0, preWrite = 0, diffCap = 0;

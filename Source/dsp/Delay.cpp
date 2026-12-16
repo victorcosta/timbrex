@@ -1,5 +1,7 @@
 #include "Delay.h"
 
+#include "MixLaw.h"
+
 void Delay::prepare (const juce::dsp::ProcessSpec& spec)
 {
     jassert (spec.numChannels <= (juce::uint32) maxChannels);
@@ -10,7 +12,6 @@ void Delay::prepare (const juce::dsp::ProcessSpec& spec)
     delaySamples.reset (sampleRate, 0.05);
     feedbackSmoothed.reset (sampleRate, 0.02);
     mixSmoothed.reset (sampleRate, 0.02);
-    pingPongSmoothed.reset (sampleRate, 0.03);
     lowpassCoef.reset (sampleRate, 0.02);
     highpassCoef.reset (sampleRate, 0.02);
     highpassAmount.reset (sampleRate, 0.02);
@@ -36,10 +37,11 @@ void Delay::setParameters (float newTimeMs, float feedback, float mix) noexcept
     mixSmoothed.setTargetValue (juce::jlimit (0.0f, 1.0f, mix));
 }
 
-float Delay::syncedTimeMs (Division d, double bpm, float maxMs) noexcept
+float Delay::echoTimeMs (float beatMs, Division d, float maxMs) noexcept
 {
-    const double safeBpm = std::isfinite (bpm) ? juce::jlimit (20.0, 400.0, bpm) : 120.0;
-    auto ms = (float) (60000.0 / safeBpm) * Tremolo::beatsPerCycle (d);
+    if (! std::isfinite (beatMs))
+        beatMs = 0.0f;   // NaN passaria pelo jlimit e envenenaria a linha
+    auto ms = juce::jlimit (0.0f, 1.0e6f, beatMs) * Tremolo::beatsPerCycle (d);   // o limite evita laço longo com valor absurdo
     while (ms > maxMs)
         ms *= 0.5f;
     return ms;
@@ -50,15 +52,13 @@ float Delay::onePoleCoef (float hz) const noexcept
     return 1.0f - std::exp (-juce::MathConstants<float>::twoPi * juce::jlimit (1.0f, 0.45f * (float) sampleRate, hz) / (float) sampleRate);
 }
 
-void Delay::process (const juce::dsp::AudioBlock<float>& buffer, double bpm) noexcept
+void Delay::process (const juce::dsp::AudioBlock<float>& buffer) noexcept
 {
     const int numChannels = juce::jmin ((int) buffer.getNumChannels(), maxChannels);
     const int numSamples  = (int) buffer.getNumSamples();
 
     const auto maxSamples = (float) (maxDelaySeconds * sampleRate) - 1.0f;
-    const float wantedMs = sync ? syncedTimeMs (division, bpm, 1000.0f * (maxDelaySeconds - 1.0f / (float) sampleRate)) : timeMs;
-    delaySamples.setTargetValue (juce::jlimit (1.0f, maxSamples, wantedMs * 0.001f * (float) sampleRate));
-    pingPongSmoothed.setTargetValue (pingPong && numChannels == 2 ? 1.0f : 0.0f);
+    delaySamples.setTargetValue (juce::jlimit (1.0f, maxSamples, echoTimeMs (timeMs, division) * 0.001f * (float) sampleRate));
     lowpassCoef.setTargetValue (lowpassCutoff >= lowpassOffHz ? 1.0f : onePoleCoef (lowpassCutoff));
     highpassCoef.setTargetValue (onePoleCoef (juce::jmax (highpassOffHz, highpassCutoff)));
     highpassAmount.setTargetValue (highpassCutoff <= highpassOffHz ? 0.0f : 1.0f);   // mistura passa-altas/direto: liga e desliga sem degrau
@@ -96,7 +96,7 @@ void Delay::process (const juce::dsp::AudioBlock<float>& buffer, double bpm) noe
         float d         = delaySamples.getNextValue();
         const float fb  = feedbackSmoothed.getNextValue();
         const float mix = mixSmoothed.getNextValue();
-        const float pp  = pingPongSmoothed.getNextValue();
+        const float dryGain = MixLaw::dry (mix), wetGain = MixLaw::wet (mix);
         const float lpA = lowpassCoef.getNextValue();
         const float hpA = highpassCoef.getNextValue();
         const float hpMix = highpassAmount.getNextValue();
@@ -108,14 +108,14 @@ void Delay::process (const juce::dsp::AudioBlock<float>& buffer, double bpm) noe
             modPhase -= std::floor (modPhase);
         }
 
-        if (pp == 0.0f && ! lowpassOn && ! highpassOn)   // o delay simples de sempre
+        if (! lowpassOn && ! highpassOn)   // o delay simples de sempre
         {
             for (int ch = 0; ch < numChannels; ++ch)
             {
                 const float dry = buffer.getSample (ch, i);
                 const float wet = line.popSample (ch, d);
                 line.pushSample (ch, dry + wet * fb);
-                buffer.setSample (ch, i, dry + wet * mix);
+                buffer.setSample (ch, i, dry * dryGain + wet * wetGain);
             }
             continue;
         }
@@ -132,19 +132,10 @@ void Delay::process (const juce::dsp::AudioBlock<float>& buffer, double bpm) noe
             back[ch] = f;
         }
 
-        if (pp != 0.0f && numChannels == 2)   // ping-pong (só estéreo; o suavizador pode estar descendo se o host virou mono): L recebe a entrada em mono + o que veio de R; R só recebe o que veio de L
-        {
-            const float mono = 0.5f * (dry[0] + dry[1]);
-            line.pushSample (0, dry[0] + (mono - dry[0]) * pp + (back[0] + (back[1] - back[0]) * pp));
-            line.pushSample (1, dry[1] * (1.0f - pp) + (back[1] + (back[0] - back[1]) * pp));
-        }
-        else
-        {
-            for (int ch = 0; ch < numChannels; ++ch)
-                line.pushSample (ch, dry[ch] + back[ch]);
-        }
+        for (int ch = 0; ch < numChannels; ++ch)
+            line.pushSample (ch, dry[ch] + back[ch]);
 
         for (int ch = 0; ch < numChannels; ++ch)
-            buffer.setSample (ch, i, dry[ch] + wet[ch] * mix);
+            buffer.setSample (ch, i, dry[ch] * dryGain + wet[ch] * wetGain);
     }
 }

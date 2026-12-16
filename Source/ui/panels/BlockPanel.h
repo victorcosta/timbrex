@@ -51,6 +51,8 @@ private:
     double delayLo = 0.0, delayHi = 0.0;
     juce::TextButton tapButton { "Tap" };   // só no delay: escreve o tempo nos parâmetros (desfazer inclui)
     TapTempo tap;
+    juce::Label echoLabel;   // só no delay: "Eco: 375 ms" (Time x Division)
+    juce::OwnedArray<juce::ParameterAttachment> echoAttachments;
     juce::OwnedArray<juce::ToggleButton> toggles;
     juce::OwnedArray<juce::ComboBox> combos;
     juce::OwnedArray<juce::Label> comboLabels;

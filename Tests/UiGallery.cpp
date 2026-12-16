@@ -180,13 +180,13 @@ namespace
 
         // Knob
         {
-            auto k = makeKnob ("Ganho", 3.5, 0.0, Category::drive);
-            k->setTitle ("Ganho de entrada");
+            auto k = makeKnob ("Gain", 3.5, 0.0, Category::drive);
+            k->setTitle ("Input Gain");
             auto* h = handlerOf (*k);
             acc (h != nullptr, "knob tem handler de acessibilidade");
             if (h != nullptr)
             {
-                check (h->getTitle() == "Ganho de entrada", "knob: nome acessivel = " + h->getTitle());
+                check (h->getTitle() == "Input Gain", "knob: nome acessivel = " + h->getTitle());
                 check (h->getValueInterface() != nullptr && h->getValueInterface()->getCurrentValueAsString() == juce::String ("3,5 dB"),
                        "knob: valor lido pelo leitor de tela = '" + (h->getValueInterface() ? h->getValueInterface()->getCurrentValueAsString() : juce::String()) + "'");
                 check (h->getRole() == juce::AccessibilityRole::slider, "knob: papel 'slider'");
@@ -312,9 +312,9 @@ namespace
         const int y = 40;
         auto step = [&] (ui::Knob& k) { x += k.getWidth() + 16; };
 
-        auto& k1 = b.add (makeKnob ("Ganho", 3.5, 0.0, Category::amp), x, y, "normal"); step (k1);
+        auto& k1 = b.add (makeKnob ("Gain", 3.5, 0.0, Category::amp), x, y, "normal"); step (k1);
         auto& k2 = b.add (makeKnob ("Drive", 8.0, 0.0, Category::drive), x, y, "foco de teclado (rotulo vira valor)"); k2.focusGained (juce::Component::focusChangedByTabKey); step (k2);
-        auto& k3 = b.add (makeKnob ("Tempo", -24.0, 0.0, Category::delay), x, y, "no minimo"); step (k3);
+        auto& k3 = b.add (makeKnob ("Time", -24.0, 0.0, Category::delay), x, y, "no minimo"); step (k3);
         auto& k4 = b.add (makeKnob ("Mix", 24.0, 0.0, Category::reverb), x, y, "no maximo"); step (k4);
         auto& k5 = b.add (makeKnob ("Tone", -10.0, 0.0, Category::eq), x, y, "desabilitado"); k5.setEnabled (false); step (k5);
         auto& k6 = b.add (makeKnob ("Mod", 12.0, 0.0, Category::modulation, ui::Knob::Size::small), x, y + 10, "S (36 px)"); step (k6);
@@ -394,11 +394,11 @@ namespace
         c3.setSelected (true);
         auto& c4 = card ("desligado (50%)", "Reverb", Category::reverb, "Hall \u00b7 18%"_u, 480, cy);
         c4.getFootswitch().setToggleState (false, juce::sendNotification);
-        auto& c5 = card ("arrastando", "Gabinete", Category::cabinet, "4x12 V30 \u00b7 SM57"_u, 636, cy);
+        auto& c5 = card ("arrastando", "Cab", Category::cabinet, "4x12 V30 \u00b7 SM57"_u, 636, cy);
         c5.setDragging (true);
         auto& c6 = card ("foco de teclado", "Gate", Category::dynamics, "-62,0 dB", 792, cy);
         c6.focusGained (juce::Component::focusChangedByTabKey);
-        auto& c7 = card ("destino + arquivo por cima", "Gabinete", Category::cabinet, "Arraste um .wav", 948, cy);
+        auto& c7 = card ("destino + arquivo por cima", "Cab", Category::cabinet, "Arraste um .wav", 948, cy);
         c7.setDropBefore (true);
         c7.setFileDropHint (true);
         (void) c1;
@@ -662,7 +662,7 @@ namespace
 
         check (editor.getSelectedBlock() == "amp1", "amp selecionado ao abrir: '" + editor.getSelectedBlock() + "'");
         check (findAll<ui::BlockCard> (editor).size() == 5, "5 cartões na cadeia padrão");
-        check (findAll<juce::ToggleButton> (editor).size() == 1, "amp: 1 interruptor (Normalizar volume)");
+        check (findAll<juce::ToggleButton> (editor).size() == 1, "amp: 1 interruptor (Normalize)");
         const auto reverbOff = [&]
         {
             for (auto* c : findAll<ui::BlockCard> (editor))
@@ -677,7 +677,7 @@ namespace
         settle();
 
         // TBX-312: volume de saída sempre na cadeia (fora do painel), ligado a ParamIDs::outputGain
-        auto* outVol = knobNamed (editor, "Volume de saída"_u);
+        auto* outVol = knobNamed (editor, "Output Volume");
         check (outVol != nullptr, "volume de saída sempre visível na cadeia");
         if (outVol != nullptr)
         {
@@ -693,10 +693,10 @@ namespace
 
         std::vector<ui::Knob*> delayKnobs;
         for (auto* k : findAll<ui::Knob> (editor))
-            if (k->getName() != "Volume de saída"_u)
+            if (k->getName() != "Output Volume")
                 delayKnobs.push_back (k);
         check (delayKnobs.size() == 7, "delay: 7 knobs (" + juce::String ((int) delayKnobs.size()) + ")");
-        check (! delayKnobs.empty() && delayKnobs[0]->getName() == "Tempo", "delay: primeiro knob 'Tempo'");
+        check (! delayKnobs.empty() && delayKnobs[0]->getName() == "Time", "delay: primeiro knob 'Tempo'");
         check (ui::decimalComma ("-80.0 dB") == "-80,0 dB" && ui::decimalComma ("v1.2.x") == "v1,2.x", "decimalComma troca só o ponto entre algarismos");
         if (! delayKnobs.empty())
         {
@@ -704,7 +704,7 @@ namespace
             check (std::abs (delayKnobs[0]->getValue() - 300.0) < 1.5, "knob: '300,5 ms' digitado vira ~300 ms (" + juce::String (delayKnobs[0]->getValue()) + ")");
             delayKnobs[0]->setValue (380.0, juce::sendNotificationSync);
         }
-        {   // Tap tempo: toques a ~300 ms escrevem o Tempo e desligam o Sincronizar
+        {   // Tap tempo: toques a ~300 ms escrevem o Time (a batida)
             juce::TextButton* tapButton = nullptr;
             for (auto* b : findAll<juce::TextButton> (editor))
                 if (b->getButtonText() == "Tap")
@@ -712,17 +712,30 @@ namespace
             check (tapButton != nullptr && tapButton->isVisible(), "delay: botão Tap no painel"_u);
             if (tapButton != nullptr)
             {
-                proc.apvts.getParameter ("delay1.sync")->setValueNotifyingHost (1.0f);
                 for (int i = 0; i < 3; ++i)
                 {
                     tapButton->onClick();
                     juce::Thread::sleep (300);
                 }
                 const float ms = proc.apvts.getRawParameterValue ("delay1.time")->load();
-                check (ms >= 295.0f && ms < 360.0f && proc.apvts.getRawParameterValue ("delay1.sync")->load() < 0.5f,
-                       "Tap: toques a ~300 ms escrevem o Tempo (" + juce::String (ms, 0) + " ms) e desligam o Sincronizar");
+                check (ms >= 295.0f && ms < 360.0f, "Tap: toques a ~300 ms escrevem o Time (" + juce::String (ms, 0) + " ms)");
                 auto* time = proc.apvts.getParameter ("delay1.time");
                 time->setValueNotifyingHost (time->convertTo0to1 (380.0f));
+
+                // Rodapé "Echo: N ms" = Time x figura (Division)
+                auto echoText = [&]
+                {
+                    for (auto* l : findAll<juce::Label> (editor))
+                        if (l->getText().startsWith ("Echo:"))
+                            return l->getText();
+                    return juce::String();
+                };
+                const auto before = echoText();
+                auto* division = proc.apvts.getParameter ("delay1.division");
+                division->setValueNotifyingHost (division->convertTo0to1 (3.0f));   // 1/8 pontuada
+                const auto after = echoText();
+                division->setValueNotifyingHost (division->convertTo0to1 (2.0f));   // volta ao padrão 1/4
+                check (before == "Echo: 380 ms" && after == "Echo: 285 ms", "delay: rodapé mostra o eco real (\"" + before + "\" em 1/4, \"" + after + "\" em 1/8 pontuada)"_u);
             }
         }
         savePng (editor, dir.getChildFile ("editor-delay.png"), 1.0f);
@@ -884,7 +897,7 @@ namespace
         txt.replaceWithText ("nao e audio");
         check (nam.existsAsFile() && ir.existsAsFile(), "arquivos de teste existem (.nam de exemplo e IR .wav gerada)");
 
-        const auto amp = stripPoint ("Amp"), cab = stripPoint ("Gabinete"), delay = stripPoint ("Delay");
+        const auto amp = stripPoint ("Amp"), cab = stripPoint ("Cab"), delay = stripPoint ("Delay");
         const juce::StringArray namFiles { nam.getFullPathName() }, irFiles { ir.getFullPathName() };
 
         view->fileDragEnter (namFiles, amp.x, amp.y);
@@ -892,11 +905,11 @@ namespace
         settle();
         savePng (editor, dir.getChildFile ("soltar-nam-por-cima.png"), 1.0f);
         view->fileDragMove (namFiles, cab.x, cab.y);
-        check (! cardNamed (editor, "Amp")->isFileDropHint() && ! cardNamed (editor, "Gabinete")->isFileDropHint(), ".nam por cima do Gabinete: sem borda (não serve)");
+        check (! cardNamed (editor, "Amp")->isFileDropHint() && ! cardNamed (editor, "Cab")->isFileDropHint(), ".nam por cima do Gabinete: sem borda (não serve)");
         view->fileDragMove (irFiles, cab.x, cab.y);
-        check (cardNamed (editor, "Gabinete")->isFileDropHint(), "IR .wav por cima do Gabinete: borda tracejada");
+        check (cardNamed (editor, "Cab")->isFileDropHint(), "IR .wav por cima do Gabinete: borda tracejada");
         view->fileDragExit (irFiles);
-        check (! cardNamed (editor, "Gabinete")->isFileDropHint(), "arquivo saiu: borda some");
+        check (! cardNamed (editor, "Cab")->isFileDropHint(), "arquivo saiu: borda some");
 
         lastMessage = {};
         check (proc.getBlockFile ("amp1") == juce::File(), "amp1 sem captura antes de soltar");
@@ -932,9 +945,9 @@ namespace
         settle();
         editor.selectBlock (id);
         settle();
-        check (id == "chorus1" && knobNamed (editor, "Atraso") != nullptr && knobNamed (editor, "Realimentação"_u) != nullptr, "chorus1 com os knobs Atraso e Realimentação");
-        auto* feedback = knobNamed (editor, "Realimentação"_u);
-        auto* delayKnob = knobNamed (editor, "Atraso");
+        check (id == "chorus1" && knobNamed (editor, "Delay") != nullptr && knobNamed (editor, "Feedback") != nullptr, "chorus1 com os knobs Atraso e Realimentação");
+        auto* feedback = knobNamed (editor, "Feedback");
+        auto* delayKnob = knobNamed (editor, "Delay");
         check (feedback != nullptr && ! feedback->isEnabled(), "modo Chorus: Realimentação desabilitada");
         savePng (editor, dir.getChildFile ("chorus.png"), 1.0f);
 
@@ -988,7 +1001,7 @@ namespace
         for (const auto& i : items)
             names.add (i.first);
         std::cout << "  info  tipos no menu: " << names.joinIntoString (", ").toStdString() << "\n";
-        check (names.contains ("Gabinete") && names.contains ("Compressor") && names.contains ("Tremolo"), "nomes vêm do processor (Gabinete, Compressor, ...)");
+        check (names.contains ("Cab") && names.contains ("Compressor") && names.contains ("Tremolo"), "nomes vêm do processor (Gabinete, Compressor, ...)");
         check (std::all_of (items.begin(), items.end(), [] (const auto& i) { return i.second || i.first.contains ("máximo"_u); }), "com 1 instância de cada, nenhum tipo desabilitado exceto os esgotados");
         proc.addBlock ("delay");
         proc.addBlock ("delay");   // 2 delays na cadeia (já havia delay1): o 2º addBlock falha
@@ -1741,18 +1754,18 @@ namespace
                                 && value->getCurrentValueAsString() == k->getValueText() && value->getCurrentValueAsString().isNotEmpty();
                 if (! ok)
                     ++wrong;
-                if (k->getName() == "Volume de saída"_u)
+                if (k->getName() == "Output Volume")
                     outVolOk = ok;
                 else
                     ++panelKnobs;
             }
             check (panelKnobs == 7 && wrong == 0, "delay: 7 knobs com nome e valor acessíveis iguais ao que está na tela");
             check (outVolOk, "volume de saída: nome e valor acessíveis iguais ao que está na tela");
-            if (auto* time = knobNamed (*editor, "Tempo"))
+            if (auto* time = knobNamed (*editor, "Time"))
             {
                 time->setValue (250.0, juce::sendNotificationSync);
                 auto* value = time->getAccessibilityHandler()->getValueInterface();
-                check (time->getAccessibilityHandler()->getTitle() == "Tempo" && value->getCurrentValueAsString().contains ("250") && value->getCurrentValueAsString().contains ("ms"),
+                check (time->getAccessibilityHandler()->getTitle() == "Time" && value->getCurrentValueAsString().contains ("250") && value->getCurrentValueAsString().contains ("ms"),
                        "knob 'Tempo' a 250 ms: o leitor de tela lê '"_u + time->getAccessibilityHandler()->getTitle() + "' e '" + value->getCurrentValueAsString() + "'");
                 check (time->getAccessibilityHandler()->getRole() == juce::AccessibilityRole::slider, "knob: papel 'slider' para o leitor de tela");
             }
@@ -1769,7 +1782,7 @@ namespace
                 savePng (*editor, dir.getChildFile (file), 1.0f);
             };
             shot (cardNamed (*editor, "Gate"), "foco-cartao.png", "cartão Gate"_u);
-            shot (knobNamed (*editor, "Tempo"), "foco-knob.png", "knob Tempo");
+            shot (knobNamed (*editor, "Time"), "foco-knob.png", "knob Tempo");
             for (auto* b : findAll<juce::TextButton> (*editor))
                 if (b->getButtonText() == "Afinador")
                     shot (b, "foco-botao.png", "botão Afinador"_u);

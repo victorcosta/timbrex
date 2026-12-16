@@ -6,6 +6,7 @@
 #include <juce_dsp/juce_dsp.h>
 
 #include "dsp/Delay.h"
+#include "dsp/FdnReverb.h"
 #include "dsp/NamAmp.h"
 #include "dsp/Tuner.h"
 #include "dsp/Resampler.h"
@@ -665,6 +666,8 @@ namespace
     using Stereo = std::array<std::vector<float>, 2>;
 
     // Cópia fiel do processBlock da cadeia fixa (M0/M1, antes do TBX-202), com os mesmos objetos de DSP.
+    // TBX-408: o reverb trocou do Freeverb para o FdnReverb; a cópia usa o mesmo FdnReverb (tipo Sala, pré-delay 0),
+    // então a ordem, os parâmetros e o mix continuam conferidos bit a bit. O som do reverb é testado em EffectsTestsC.
     // Os valores vêm dos parâmetros do processor testado (já arredondados pela faixa de cada um).
     struct FixedChainValues { float inDb, gateDb, delayTime, delayFb, delayMix, revSize, revDamp, revMix, outDb; bool normalize; };
 
@@ -677,7 +680,7 @@ namespace
         NamAmp amp;
         juce::dsp::Convolution cab;
         Delay delay;
-        juce::dsp::Reverb reverb;
+        FdnReverb reverb;
 
         auto loadFiles = [&]
         {
@@ -725,11 +728,12 @@ namespace
             juce::dsp::ProcessContextReplacing<float> outCtx (outBlock);
             delay.setParameters (v.delayTime, v.delayFb, v.delayMix);
             delay.process (buffer);
-            juce::dsp::Reverb::Parameters rp;
-            rp.roomSize = v.revSize; rp.damping = v.revDamp; rp.wetLevel = v.revMix * 0.6f; rp.dryLevel = 1.0f; rp.width = 1.0f;
-            reverb.setParameters (rp);
-            if (v.revMix > 0.0f)
-                reverb.process (outCtx);
+            reverb.setType (FdnReverb::Type::room);   // tipo e pré-delay padrão (o estado antigo não tem)
+            reverb.setSize (v.revSize);
+            reverb.setDamping (v.revDamp);
+            reverb.setPreDelay (0.0f);
+            reverb.setMix (v.revMix);
+            reverb.process (outCtx);
             outGain.setGainDecibels (v.outDb);
             outGain.process (outCtx);
 
@@ -1090,7 +1094,7 @@ namespace
         for (auto* p : proc.getParameters())
             if (auto* r = dynamic_cast<juce::RangedAudioParameter*> (p))
                 ids.addIfNotAlreadyThere (r->paramID);
-        check (ids.size() == proc.getParameters().size() && ids.size() == 141,
+        check (ids.size() == proc.getParameters().size() && ids.size() == 159,   // 141 + 14 do delay (TBX-407) + 4 do reverb (TBX-408)
                juce::String (ids.size()) + " parâmetros com id único (3 globais + 2 instâncias de 12 tipos)"_u);
 
         const auto* group = proc.getParameterTree().getGroupsForParameter (findParam (proc, "delay1.time")).getFirst();
@@ -1420,7 +1424,7 @@ namespace
 
     void testHostBpm()
     {
-        std::cout << "Bpm do host chega aos blocos (tremolo com sync)" << std::endl;
+        std::cout << "Bpm do host chega aos blocos (tremolo e delay com sync)" << std::endl;
         constexpr double sr = 48000.0;
         constexpr int block = 128;
 
@@ -1468,12 +1472,41 @@ namespace
         host.hasPosition = false;
         host.bpm = 60.0;
         check (cycles (&host) == 4, "host sem posição: 120 bpm de reserva"_u);
+
+        // Delay com sync (1/4): o eco de um impulso cai a 500 ms a 120 bpm e a 1 s a 60 bpm (e 500 ms sem host).
+        auto echoSamples = [&] (FakePlayHead* playHead)
+        {
+            TimbrexProcessor proc;
+            for (const auto* id : { "gate1", "amp1", "cab1", "reverb1" })
+                proc.removeBlock (id);
+            setParam (proc, ParamIDs::outputGain, 0.0f);
+            setParam (proc, "delay1.mix", 1.0f);
+            setParam (proc, "delay1.feedback", 0.0f);
+            setParam (proc, "delay1.sync", 1.0f);
+            setParam (proc, "delay1.division", 2.0f);   // 1/4
+            proc.setPlayHead (playHead);
+            proc.prepareToPlay (sr, block);
+            std::vector<float> in ((size_t) (2.0 * sr), 0.0f);
+            const int at = (int) (0.3 * sr);
+            in[(size_t) at] = 0.5f;
+            const auto y = renderProcessor (proc, in, block)[0];
+            int best = at + 100;
+            for (int i = at + 100; i < (int) y.size(); ++i)
+                if (std::abs (y[(size_t) i]) > std::abs (y[(size_t) best])) best = i;
+            return best - at;
+        };
+        host.hasPosition = true;
+        host.bpm = 120.0;
+        check (std::abs (echoSamples (&host) - 24000) <= 1, "delay com sync, host a 120 bpm: eco a 500 ms"_u);
+        host.bpm = 60.0;
+        check (std::abs (echoSamples (&host) - 48000) <= 1, "delay com sync, host a 60 bpm: eco a 1 s"_u);
+        check (std::abs (echoSamples (nullptr) - 24000) <= 1, "delay com sync, sem playhead: 120 bpm de reserva"_u);
     }
 
     // TBX-401 a 406 e 410: efeitos do M4 ligados na cadeia -----------------------------------
     void testEffectBlocks()
     {
-        std::cout << "Efeitos do M4 como blocos (TBX-401 a 406, 410)" << std::endl;
+        std::cout << "Efeitos do M4 como blocos (TBX-401 a 407, 410)" << std::endl;
         constexpr double sr = 48000.0;
         constexpr int block = 128;
 
@@ -1484,12 +1517,14 @@ namespace
 
         struct Case { const char* type; const char* paramId; const char* hostName; std::vector<std::pair<const char*, float>> setup; };
         const std::vector<Case> cases {
+            { "reverb",     "reverb1.type",        "Reverb 1: Tipo",              { { "reverb1.mix", 0.6f }, { "reverb1.type", 1.0f }, { "reverb1.predelay", 20.0f } } },
             { "drive",      "drive1.gain",         "Drive 1: Ganho",              {} },
             { "compressor", "compressor1.threshold", "Compressor 1: Limiar",      { { "compressor1.threshold", -40.0f }, { "compressor1.ratio", 10.0f } } },
             { "eq",         "eq1.b2gain",          "EQ 1: Banda 2 Ganho",         { { "eq1.b2freq", 330.0f }, { "eq1.b2gain", 12.0f } } },
             { "chorus",     "chorus1.rate",        "Chorus 1: Taxa",              {} },
             { "phaser",     "phaser1.centre",      "Phaser 1: Frequência central", {} },
             { "tremolo",    "tremolo1.depth",      "Tremolo 1: Profundidade",     {} },
+            { "delay",      "delay1.sync",         "Delay 1: Sincronizar",        { { "delay1.mix", 0.5f } } },
             { "wah",        "wah1.pedal",          "Wah 1: Pedal",                {} },
         };
 
@@ -1716,6 +1751,11 @@ namespace
         for (auto* p : a.getParameters())   // valores quaisquer em todos os parâmetros do preset (inclusive os de faixa curva e as escolhas)
             if (auto* r = dynamic_cast<juce::RangedAudioParameter*> (p); r != nullptr && r->paramID != ParamIDs::tunerMute && isInChainOrGlobal (r->paramID, chain))
                 r->setValueNotifyingHost (rng.nextFloat());
+        // O que manda no nível fica fixo (fora do padrão, para a ida e volta do global continuar testada): o sorteio
+        // muda a cada parâmetro novo e podia baixar a saída a ponto de esconder uma regressão.
+        setParam (a, ParamIDs::inputGain, 3.0f);
+        setParam (a, ParamIDs::outputGain, -3.0f);
+        setParam (a, "gate1.threshold", -60.0f);
         for (const auto* id : { "gate1", "amp1", "cab1", "drive1", "chorus1", "delay1", "reverb1" })
             a.setBlockEnabled (id, true);
         a.setBlockEnabled ("delay2", false);
@@ -1747,7 +1787,7 @@ namespace
         const auto input = makeRichSignal (96000, sr, 0.3, 1.0);
         const auto ya = renderProcessor (a, input, block);
         const auto yb = renderProcessor (b, input, block);
-        check (allFinite (ya[0]) && rms (ya[0]) > 1.0e-4f, "saída finita e com sinal"_u);
+        check (allFinite (ya[0]) && rms (ya[0]) > 1.0e-4f, "saída finita e com sinal (RMS "_u + juce::String (rms (ya[0]), 6) + ")");
         check (ya[0] == yb[0] && ya[1] == yb[1], "saída idêntica (bit a bit) depois de salvar e carregar, L e R"_u);
 
         // Estado do host: o mesmo JSON.

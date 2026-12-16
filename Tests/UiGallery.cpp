@@ -695,7 +695,7 @@ namespace
         for (auto* k : findAll<ui::Knob> (editor))
             if (k->getName() != "Volume de saída"_u)
                 delayKnobs.push_back (k);
-        check (delayKnobs.size() == 3, "delay: 3 knobs (" + juce::String ((int) delayKnobs.size()) + ")");
+        check (delayKnobs.size() == 7, "delay: 7 knobs (" + juce::String ((int) delayKnobs.size()) + ")");
         check (! delayKnobs.empty() && delayKnobs[0]->getName() == "Tempo", "delay: primeiro knob 'Tempo'");
         check (ui::decimalComma ("-80.0 dB") == "-80,0 dB" && ui::decimalComma ("v1.2.x") == "v1,2.x", "decimalComma troca só o ponto entre algarismos");
         if (! delayKnobs.empty())
@@ -703,6 +703,27 @@ namespace
             delayKnobs[0]->setValue (delayKnobs[0]->valueFromTextFunction ("300,5 ms"), juce::sendNotificationSync);
             check (std::abs (delayKnobs[0]->getValue() - 300.0) < 1.5, "knob: '300,5 ms' digitado vira ~300 ms (" + juce::String (delayKnobs[0]->getValue()) + ")");
             delayKnobs[0]->setValue (380.0, juce::sendNotificationSync);
+        }
+        {   // Tap tempo: toques a ~300 ms escrevem o Tempo e desligam o Sincronizar
+            juce::TextButton* tapButton = nullptr;
+            for (auto* b : findAll<juce::TextButton> (editor))
+                if (b->getButtonText() == "Tap")
+                    tapButton = b;
+            check (tapButton != nullptr && tapButton->isVisible(), "delay: botão Tap no painel"_u);
+            if (tapButton != nullptr)
+            {
+                proc.apvts.getParameter ("delay1.sync")->setValueNotifyingHost (1.0f);
+                for (int i = 0; i < 3; ++i)
+                {
+                    tapButton->onClick();
+                    juce::Thread::sleep (300);
+                }
+                const float ms = proc.apvts.getRawParameterValue ("delay1.time")->load();
+                check (ms >= 295.0f && ms < 360.0f && proc.apvts.getRawParameterValue ("delay1.sync")->load() < 0.5f,
+                       "Tap: toques a ~300 ms escrevem o Tempo (" + juce::String (ms, 0) + " ms) e desligam o Sincronizar");
+                auto* time = proc.apvts.getParameter ("delay1.time");
+                time->setValueNotifyingHost (time->convertTo0to1 (380.0f));
+            }
         }
         savePng (editor, dir.getChildFile ("editor-delay.png"), 1.0f);
 
@@ -1725,7 +1746,7 @@ namespace
                 else
                     ++panelKnobs;
             }
-            check (panelKnobs == 3 && wrong == 0, "delay: 3 knobs com nome e valor acessíveis iguais ao que está na tela");
+            check (panelKnobs == 7 && wrong == 0, "delay: 7 knobs com nome e valor acessíveis iguais ao que está na tela");
             check (outVolOk, "volume de saída: nome e valor acessíveis iguais ao que está na tela");
             if (auto* time = knobNamed (*editor, "Tempo"))
             {

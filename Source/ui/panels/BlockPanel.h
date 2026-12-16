@@ -4,6 +4,7 @@
 #include "../components/Footswitch.h"
 #include "../components/Knob.h"
 #include "PluginProcessor.h"
+#include "dsp/TapTempo.h"
 
 namespace ui
 {
@@ -33,6 +34,7 @@ private:
     void chooseFile();
     void locateFile();
     void applyChorusMode (bool flanger);
+    void tapTempo();
 
     TimbrexProcessor& processor;
     const juce::String id, name;
@@ -47,6 +49,8 @@ private:
     Knob* feedbackKnob = nullptr;
     std::unique_ptr<juce::ParameterAttachment> modeAttachment;
     double delayLo = 0.0, delayHi = 0.0;
+    juce::TextButton tapButton { "Tap" };   // só no delay: escreve o tempo nos parâmetros (desfazer inclui)
+    TapTempo tap;
     juce::OwnedArray<juce::ToggleButton> toggles;
     juce::OwnedArray<juce::ComboBox> combos;
     juce::OwnedArray<juce::Label> comboLabels;

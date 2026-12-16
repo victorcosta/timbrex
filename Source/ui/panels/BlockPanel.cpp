@@ -1,5 +1,7 @@
 #include "BlockPanel.h"
 
+#include "dsp/Delay.h"
+
 using namespace Theme;
 
 namespace ui
@@ -80,6 +82,13 @@ BlockPanel::BlockPanel (TimbrexProcessor& p, const juce::String& instanceId)
             modeAttachment->sendInitialUpdate();
         }
 
+    if (typeIdOf (id) == "delay")
+    {
+        tapButton.setTooltip ("Toque no ritmo para definir o tempo (desliga o Sincronizar)"_u);
+        tapButton.onClick = [this] { tapTempo(); };
+        addAndMakeVisible (tapButton);
+    }
+
     if (style.fileFilter.isNotEmpty())
     {
         loadButton.onClick = [this] { chooseFile(); };
@@ -116,6 +125,29 @@ void BlockPanel::applyChorusMode (bool flanger)
     delayHi = flanger ? 10.0 : 30.0;
     delayKnob->setUsableRange (delayLo, delayHi);
     feedbackKnob->setEnabled (flanger);
+}
+
+/** Delay: a média dos últimos toques vira o parâmetro "Tempo". Com o Sincronizar ligado o tempo do parâmetro
+    não vale, então o toque desliga o sync (mais simples e previsível do que ignorar o toque). */
+void BlockPanel::tapTempo()
+{
+    auto* time = processor.apvts.getParameter (id + ".time");
+    if (time == nullptr)
+        return;
+
+    const auto ms = tap.tap (juce::Time::getMillisecondCounterHiRes(), Delay::minTimeMs, Delay::maxTimeMs);
+    if (ms <= 0.0f)
+        return;
+
+    const auto set = [] (juce::RangedAudioParameter& p, float plainValue)
+    {
+        p.beginChangeGesture();
+        p.setValueNotifyingHost (p.convertTo0to1 (plainValue));
+        p.endChangeGesture();
+    };
+    if (auto* sync = processor.apvts.getParameter (id + ".sync"); sync != nullptr && sync->getValue() > 0.5f)
+        set (*sync, 0.0f);
+    set (*time, ms);
 }
 
 void BlockPanel::refreshFile()
@@ -206,6 +238,11 @@ void BlockPanel::resized()
     {
         footerArea = c.removeFromBottom (14 + footerRow);
         auto row = footerArea.withTrimmedTop (14);
+        if (tapButton.isVisible())
+        {
+            tapButton.setBounds (row.removeFromLeft (64));
+            row.removeFromLeft (footerGap);
+        }
         for (auto* t : toggles)
         {
             const int w = 34 + Space::s + 6 + juce::GlyphArrangement::getStringWidthInt (font (Type::value), t->getButtonText());

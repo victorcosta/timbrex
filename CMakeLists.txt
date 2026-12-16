@@ -147,6 +147,7 @@ target_sources(Timbrex PRIVATE
     Source/dsp/Phaser.cpp
     Source/dsp/Tremolo.cpp
     Source/dsp/Wah.cpp
+    Source/dsp/FdnReverb.cpp
 )
 
 target_include_directories(Timbrex PRIVATE Source)
@@ -202,6 +203,7 @@ if(TIMBREX_BUILD_TESTS)
         Source/dsp/Phaser.cpp
         Source/dsp/Tremolo.cpp
         Source/dsp/Wah.cpp
+        Source/dsp/FdnReverb.cpp
         ${TIMBREX_UI_SOURCES}
     )
     target_include_directories(TimbrexTests PRIVATE Source)
@@ -255,6 +257,7 @@ if(TIMBREX_BUILD_TESTS)
         Source/dsp/Phaser.cpp
         Source/dsp/Tremolo.cpp
         Source/dsp/Wah.cpp
+        Source/dsp/FdnReverb.cpp
         ${TIMBREX_UI_SOURCES}
     )
     target_include_directories(TimbrexUiGallery PRIVATE Source)
@@ -292,6 +295,7 @@ if(TIMBREX_BUILD_TESTS)
     target_sources(TimbrexEffectsTestsB PRIVATE
         Tests/EffectsTestsB.cpp
         Source/dsp/Chorus.cpp
+        Source/dsp/Delay.cpp
         Source/dsp/Phaser.cpp
         Source/dsp/Tremolo.cpp
         Source/dsp/Wah.cpp
@@ -306,4 +310,19 @@ if(TIMBREX_BUILD_TESTS)
         juce::juce_recommended_config_flags
     )
     add_test(NAME TimbrexEffectsTestsB COMMAND TimbrexEffectsTestsB)
+    juce_add_console_app(TimbrexEffectsTestsC PRODUCT_NAME "TimbrexEffectsTestsC")
+    target_sources(TimbrexEffectsTestsC PRIVATE
+        Tests/EffectsTestsC.cpp
+        Source/dsp/FdnReverb.cpp
+    )
+    target_include_directories(TimbrexEffectsTestsC PRIVATE Source)
+    target_compile_definitions(TimbrexEffectsTestsC PRIVATE
+        JUCE_WEB_BROWSER=0
+        JUCE_USE_CURL=0
+    )
+    target_link_libraries(TimbrexEffectsTestsC PRIVATE
+        juce::juce_dsp
+        juce::juce_recommended_config_flags
+    )
+    add_test(NAME TimbrexEffectsTestsC COMMAND TimbrexEffectsTestsC)
 endif()

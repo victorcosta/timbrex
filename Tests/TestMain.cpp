@@ -1090,7 +1090,7 @@ namespace
         for (auto* p : proc.getParameters())
             if (auto* r = dynamic_cast<juce::RangedAudioParameter*> (p))
                 ids.addIfNotAlreadyThere (r->paramID);
-        check (ids.size() == proc.getParameters().size() && ids.size() == 141,
+        check (ids.size() == proc.getParameters().size() && ids.size() == 155,
                juce::String (ids.size()) + " parâmetros com id único (3 globais + 2 instâncias de 12 tipos)"_u);
 
         const auto* group = proc.getParameterTree().getGroupsForParameter (findParam (proc, "delay1.time")).getFirst();
@@ -1420,7 +1420,7 @@ namespace
 
     void testHostBpm()
     {
-        std::cout << "Bpm do host chega aos blocos (tremolo com sync)" << std::endl;
+        std::cout << "Bpm do host chega aos blocos (tremolo e delay com sync)" << std::endl;
         constexpr double sr = 48000.0;
         constexpr int block = 128;
 
@@ -1468,12 +1468,41 @@ namespace
         host.hasPosition = false;
         host.bpm = 60.0;
         check (cycles (&host) == 4, "host sem posição: 120 bpm de reserva"_u);
+
+        // Delay com sync (1/4): o eco de um impulso cai a 500 ms a 120 bpm e a 1 s a 60 bpm (e 500 ms sem host).
+        auto echoSamples = [&] (FakePlayHead* playHead)
+        {
+            TimbrexProcessor proc;
+            for (const auto* id : { "gate1", "amp1", "cab1", "reverb1" })
+                proc.removeBlock (id);
+            setParam (proc, ParamIDs::outputGain, 0.0f);
+            setParam (proc, "delay1.mix", 1.0f);
+            setParam (proc, "delay1.feedback", 0.0f);
+            setParam (proc, "delay1.sync", 1.0f);
+            setParam (proc, "delay1.division", 2.0f);   // 1/4
+            proc.setPlayHead (playHead);
+            proc.prepareToPlay (sr, block);
+            std::vector<float> in ((size_t) (2.0 * sr), 0.0f);
+            const int at = (int) (0.3 * sr);
+            in[(size_t) at] = 0.5f;
+            const auto y = renderProcessor (proc, in, block)[0];
+            int best = at + 100;
+            for (int i = at + 100; i < (int) y.size(); ++i)
+                if (std::abs (y[(size_t) i]) > std::abs (y[(size_t) best])) best = i;
+            return best - at;
+        };
+        host.hasPosition = true;
+        host.bpm = 120.0;
+        check (std::abs (echoSamples (&host) - 24000) <= 1, "delay com sync, host a 120 bpm: eco a 500 ms"_u);
+        host.bpm = 60.0;
+        check (std::abs (echoSamples (&host) - 48000) <= 1, "delay com sync, host a 60 bpm: eco a 1 s"_u);
+        check (std::abs (echoSamples (nullptr) - 24000) <= 1, "delay com sync, sem playhead: 120 bpm de reserva"_u);
     }
 
     // TBX-401 a 406 e 410: efeitos do M4 ligados na cadeia -----------------------------------
     void testEffectBlocks()
     {
-        std::cout << "Efeitos do M4 como blocos (TBX-401 a 406, 410)" << std::endl;
+        std::cout << "Efeitos do M4 como blocos (TBX-401 a 407, 410)" << std::endl;
         constexpr double sr = 48000.0;
         constexpr int block = 128;
 
@@ -1490,6 +1519,7 @@ namespace
             { "chorus",     "chorus1.rate",        "Chorus 1: Taxa",              {} },
             { "phaser",     "phaser1.centre",      "Phaser 1: Frequência central", {} },
             { "tremolo",    "tremolo1.depth",      "Tremolo 1: Profundidade",     {} },
+            { "delay",      "delay1.sync",         "Delay 1: Sincronizar",        { { "delay1.mix", 0.5f } } },
             { "wah",        "wah1.pedal",          "Wah 1: Pedal",                {} },
         };
 
@@ -1747,7 +1777,7 @@ namespace
         const auto input = makeRichSignal (96000, sr, 0.3, 1.0);
         const auto ya = renderProcessor (a, input, block);
         const auto yb = renderProcessor (b, input, block);
-        check (allFinite (ya[0]) && rms (ya[0]) > 1.0e-4f, "saída finita e com sinal"_u);
+        check (allFinite (ya[0]) && rms (ya[0]) > 1.0e-6f, "saída finita e com sinal"_u);   // valores sorteados: o ganho de saída pode cair a -34 dB
         check (ya[0] == yb[0] && ya[1] == yb[1], "saída idêntica (bit a bit) depois de salvar e carregar, L e R"_u);
 
         // Estado do host: o mesmo JSON.

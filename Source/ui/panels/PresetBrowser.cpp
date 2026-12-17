@@ -251,6 +251,7 @@ void PresetBrowser::paintListBoxItem (int row, juce::Graphics& g, int w, int h, 
     }
 
     const auto& e = session.getEntries()[(size_t) r.entry];
+    const bool highlighted = isCurrent (r.entry) || selected;   // fundo mais claro: texto secundário, não o apagado
     if (isCurrent (r.entry))
         TimbrexLookAndFeel::drawListRow (g, w, h, true);
     else if (selected)
@@ -263,7 +264,7 @@ void PresetBrowser::paintListBoxItem (int row, juce::Graphics& g, int w, int h, 
     if (search.getText().isNotEmpty())   // resultado de busca: diz de onde veio
     {
         g.setFont (font (Type::small));
-        g.setColour (textMuted);
+        g.setColour (highlighted ? textSecondary : textMuted);
         const auto where = e.isFactory() ? juce::String ("Fábrica"_u) : e.folder.isEmpty() ? juce::String ("Meus presets") : folderTitle (e.folder);
         const int tw = juce::GlyphArrangement::getStringWidthInt (font (Type::small), where);
         g.drawText (where, area.removeFromRight (tw), juce::Justification::centredRight, false);
@@ -400,7 +401,7 @@ void PresetBrowser::resized()
     row.removeFromRight (Space::s);
     nameField.setBounds (row);
 
-    openFolderButton.setBounds (footer.removeFromLeft (92));
+    openFolderButton.setBounds (footer.removeFromLeft (juce::GlyphArrangement::getStringWidthInt (font (Type::value), openFolderButton.getButtonText()) + 2 * Space::m + Space::s));
     pathArea = footer.withTrimmedLeft (Space::s);
 
     list.setBounds (r.withTrimmedBottom (Space::xs));
@@ -442,6 +443,8 @@ void PresetBrowser::paint (juce::Graphics& g)
 void PresetBrowser::paintOverChildren (juce::Graphics& g)
 {
     searchIcon.draw (g, Icons::Id::search, Colours::textMuted, juce::Rectangle<float> (16.0f, 16.0f).withCentre ({ (float) searchArea.getX() + 18.0f, (float) searchArea.getCentreY() }));
+    if (list.hasKeyboardFocus (true))   // a lista com foco do teclado também mostra o anel (DESIGN.md §7)
+        drawFocusRing (g, list.getBounds().toFloat().expanded (2.0f), Radius::control);
 }
 
 } // namespace ui

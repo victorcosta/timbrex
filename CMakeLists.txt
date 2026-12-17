@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.22)
+cmake_minimum_required(VERSION 3.24)   # o Signalsmith Stretch (TBX-409) pede 3.24
 
 project(Timbrex VERSION 0.1.0 LANGUAGES C CXX)
 
@@ -32,7 +32,29 @@ FetchContent_Declare(
     GIT_SUBMODULES Dependencies/eigen
 )
 
-FetchContent_MakeAvailable(JUCE)
+# Pitch shift (TBX-409, ADR-006). MIT, só cabeçalhos; o Stretch usa as FFTs do signalsmith-linear
+# (no macOS, a do Accelerate, que é do sistema). O nome "signalsmith-linear" é o mesmo que o Stretch declara:
+# a primeira declaração vale, então a tag fica fixada aqui.
+FetchContent_Declare(
+    signalsmith-linear
+    GIT_REPOSITORY https://github.com/Signalsmith-Audio/linear.git
+    GIT_TAG        0.6.4
+    GIT_SHALLOW    ON
+)
+FetchContent_Declare(
+    SignalsmithStretch
+    GIT_REPOSITORY https://github.com/Signalsmith-Audio/signalsmith-stretch.git
+    GIT_TAG        1.4.0
+    GIT_SHALLOW    ON
+)
+
+FetchContent_MakeAvailable(JUCE SignalsmithStretch)
+# SYSTEM (CMake 3.25+; antes é ignorado): esconde os avisos de compilação do código de terceiros
+set_target_properties(signalsmith-stretch signalsmith-linear PROPERTIES SYSTEM TRUE)
+# O MSVC precisa de /bigobj para os templates do Stretch (o CMake dele só põe a flag no próprio diretório)
+if(MSVC)
+    set_source_files_properties(Source/dsp/PitchShifter.cpp PROPERTIES COMPILE_OPTIONS /bigobj)
+endif()
 
 # O CMakeLists do NAM Core só compila as ferramentas de linha de comando,
 # então baixamos o código e montamos a biblioteca aqui.
@@ -114,6 +136,7 @@ set(TIMBREX_UI_SOURCES
     Source/ui/Theme.cpp
     Source/ui/Preferences.cpp
     Source/ui/PresetSession.cpp
+    Source/ui/LibraryIndex.cpp
     Source/ui/LookAndFeel.cpp
     Source/ui/components/Knob.cpp
     Source/ui/components/Footswitch.cpp
@@ -127,6 +150,7 @@ set(TIMBREX_UI_SOURCES
     Source/ui/panels/Tuner.cpp
     Source/ui/panels/Onboarding.cpp
     Source/ui/panels/PresetBrowser.cpp
+    Source/ui/panels/LibraryBrowser.cpp
 )
 
 target_sources(Timbrex PRIVATE
@@ -148,6 +172,8 @@ target_sources(Timbrex PRIVATE
     Source/dsp/Tremolo.cpp
     Source/dsp/Wah.cpp
     Source/dsp/FdnReverb.cpp
+    Source/dsp/PitchShifter.cpp
+    Source/dsp/Harmonizer.cpp
 )
 
 target_include_directories(Timbrex PRIVATE Source)
@@ -163,6 +189,7 @@ target_link_libraries(Timbrex
     PRIVATE
         nam_core
         TimbrexAssets
+        signalsmith-stretch
         juce::juce_audio_utils
         juce::juce_dsp
     PUBLIC
@@ -204,6 +231,8 @@ if(TIMBREX_BUILD_TESTS)
         Source/dsp/Tremolo.cpp
         Source/dsp/Wah.cpp
         Source/dsp/FdnReverb.cpp
+        Source/dsp/PitchShifter.cpp
+        Source/dsp/Harmonizer.cpp
         ${TIMBREX_UI_SOURCES}
     )
     target_include_directories(TimbrexTests PRIVATE Source)
@@ -217,6 +246,7 @@ if(TIMBREX_BUILD_TESTS)
     target_link_libraries(TimbrexTests PRIVATE
         nam_core
         TimbrexAssets
+        signalsmith-stretch
         juce::juce_audio_utils
         juce::juce_dsp
         juce::juce_recommended_config_flags
@@ -258,6 +288,8 @@ if(TIMBREX_BUILD_TESTS)
         Source/dsp/Tremolo.cpp
         Source/dsp/Wah.cpp
         Source/dsp/FdnReverb.cpp
+        Source/dsp/PitchShifter.cpp
+        Source/dsp/Harmonizer.cpp
         ${TIMBREX_UI_SOURCES}
     )
     target_include_directories(TimbrexUiGallery PRIVATE Source)
@@ -268,6 +300,7 @@ if(TIMBREX_BUILD_TESTS)
     target_link_libraries(TimbrexUiGallery PRIVATE
         nam_core
         TimbrexAssets
+        signalsmith-stretch
         juce::juce_audio_utils
         juce::juce_dsp
         juce::juce_recommended_config_flags
@@ -325,4 +358,22 @@ if(TIMBREX_BUILD_TESTS)
         juce::juce_recommended_config_flags
     )
     add_test(NAME TimbrexEffectsTestsC COMMAND TimbrexEffectsTestsC)
+    juce_add_console_app(TimbrexEffectsTestsD PRODUCT_NAME "TimbrexEffectsTestsD")
+    target_sources(TimbrexEffectsTestsD PRIVATE
+        Tests/EffectsTestsD.cpp
+        Source/dsp/PitchShifter.cpp
+        Source/dsp/Harmonizer.cpp
+        Source/dsp/Tuner.cpp
+    )
+    target_include_directories(TimbrexEffectsTestsD PRIVATE Source)
+    target_compile_definitions(TimbrexEffectsTestsD PRIVATE
+        JUCE_WEB_BROWSER=0
+        JUCE_USE_CURL=0
+    )
+    target_link_libraries(TimbrexEffectsTestsD PRIVATE
+        signalsmith-stretch
+        juce::juce_dsp
+        juce::juce_recommended_config_flags
+    )
+    add_test(NAME TimbrexEffectsTestsD COMMAND TimbrexEffectsTestsD)
 endif()

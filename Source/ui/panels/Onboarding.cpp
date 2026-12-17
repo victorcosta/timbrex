@@ -191,9 +191,13 @@ void OnboardingOverlay::drawBar (juce::Graphics& g, juce::Rectangle<float> r, bo
     g.setColour (bgSunken);
     g.fillRoundedRectangle (track, 4.0f);
 
+    // mesmas cores do medidor da cadeia (DESIGN.md §4): verde-âmbar até -6 dBFS, âmbar até -1, danger acima
     const float w = track.getWidth() * toProportion (shownDb);
-    const auto fill = shownDb > -1.0f ? danger : accent;
-    g.setColour (fill);
+    juce::ColourGradient levels (success, track.getX(), 0.0f, danger, track.getRight(), 0.0f, false);
+    levels.addColour (toProportion (-6.0f), accent);
+    levels.addColour (toProportion (-1.0f), accent);
+    levels.addColour (toProportion (-0.5f), danger);
+    g.setGradientFill (levels);
     g.fillRoundedRectangle (track.withWidth (juce::jmax (0.0f, w)), 4.0f);
 
     // marcas 0, -6, -12, -24, -48 dB (as do medidor)

@@ -5,9 +5,12 @@
 #include "dsp/Delay.h"
 #include "dsp/Drive.h"
 #include "dsp/FdnReverb.h"
+#include "dsp/Harmonizer.h"
+#include "dsp/MixLaw.h"
 #include "dsp/NamAmp.h"
 #include "dsp/ParametricEq.h"
 #include "dsp/Phaser.h"
+#include "dsp/PitchShifter.h"
 #include "dsp/Tremolo.h"
 #include "dsp/Wah.h"
 #include "Text.h"
@@ -294,37 +297,45 @@ namespace
     };
 
     // --- Reverb -------------------------------------------------------------------------------
-    // FDN próprio (TBX-408); os ids size/damping/mix e as faixas são os do Freeverb antigo.
+    // Modelo do Strymon blueSky (TBX-413). Os ids size/damping/mix são os do Freeverb antigo e aparecem como
+    // "Decay" e "High Damp"; lowdamp e mod entraram no TBX-413 (presets antigos carregam com os padrões).
     class ReverbBlock final : public Block
     {
     public:
         ReverbBlock (AudioProcessorValueTreeState& s, const String& instanceId)
             : Block (instanceId, raw (s, instanceId, "bypass")), type (raw (s, instanceId, "type")), size (raw (s, instanceId, "size")),
-              damping (raw (s, instanceId, "damping")), preDelay (raw (s, instanceId, "predelay")), mix (raw (s, instanceId, "mix")) {}
+              damping (raw (s, instanceId, "damping")), lowDamp (raw (s, instanceId, "lowdamp")), mod (raw (s, instanceId, "mod")),
+              preDelay (raw (s, instanceId, "predelay")), mix (raw (s, instanceId, "mix")) {}
 
         static void addParameters (AudioProcessorParameterGroup& g, const String& prefix, const String& name)
         {
             const auto pct = Attr().withStringFromValueFunction (formatPct);
-            g.addChild (std::make_unique<Float> (pid (prefix, "size"), pname (name, "Size"),
+            g.addChild (std::make_unique<Float> (pid (prefix, "size"), pname (name, "Decay"),
                                                  NormalisableRange<float> (0.0f, 1.0f, 0.01f), 0.5f, pct),
-                        std::make_unique<Float> (pid (prefix, "damping"), pname (name, "Damping"),
-                                                 NormalisableRange<float> (0.0f, 1.0f, 0.01f), 0.4f, pct),
                         std::make_unique<Float> (pid (prefix, "predelay"), pname (name, "Pre-Delay"),
                                                  NormalisableRange<float> (0.0f, FdnReverb::maxPreDelayMs, 1.0f), 0.0f,
                                                  Attr().withStringFromValueFunction (formatMs)),
                         std::make_unique<Float> (pid (prefix, "mix"), pname (name, "Mix"),
                                                  NormalisableRange<float> (0.0f, 1.0f, 0.01f), 0.0f, pct),
+                        std::make_unique<Float> (pid (prefix, "lowdamp"), pname (name, "Low Damp"),
+                                                 NormalisableRange<float> (0.0f, 1.0f, 0.01f), FdnReverb::defaultLowDamp, pct),
+                        std::make_unique<Float> (pid (prefix, "damping"), pname (name, "High Damp"),
+                                                 NormalisableRange<float> (0.0f, 1.0f, 0.01f), FdnReverb::defaultDamping, pct),
                         std::make_unique<AudioParameterChoice> (pid (prefix, "type"), pname (name, "Type"),
-                                                                StringArray { "Room", "Hall", "Plate" }, 0));
+                                                                StringArray { "Room", "Hall", "Plate", "Spring" }, 0),
+                        std::make_unique<AudioParameterChoice> (pid (prefix, "mod"), pname (name, "Mod"),
+                                                                StringArray { "Normal", "Mod" }, 0));
         }
 
         void prepare (const dsp::ProcessSpec& spec) override { reverb.prepare (spec); }
 
         void process (dsp::ProcessContextReplacing<float>& ctx, const BlockContext&) noexcept override
         {
-            reverb.setType ((FdnReverb::Type) choiceIndex (type, 2));
+            reverb.setType ((FdnReverb::Type) choiceIndex (type, 3));
             reverb.setSize (size->load());
             reverb.setDamping (damping->load());
+            reverb.setLowDamp (lowDamp->load());
+            reverb.setMod (choiceIndex (mod, 1) == 1);
             reverb.setPreDelay (preDelay->load());
             reverb.setMix (mix->load());
             reverb.process (ctx);   // com mix 0 não processa (e limpa a cauda)
@@ -336,6 +347,8 @@ namespace
         std::atomic<float>* type;
         std::atomic<float>* size;
         std::atomic<float>* damping;
+        std::atomic<float>* lowDamp;
+        std::atomic<float>* mod;
         std::atomic<float>* preDelay;
         std::atomic<float>* mix;
         FdnReverb reverb;
@@ -685,10 +698,125 @@ namespace
         Wah fx;
     };
 
+    // --- Pitch, Harmonizer e Octaver (TBX-409, ADR-006) ----------------------------------------
+    // Estéreo: a voz transposta sai da média de L e R e entra igual nos dois; o seco segue sem atraso e intacto.
+    // A voz chega atrasada (43 ms no Pitch/Octaver, ~29 ms no Harmonizer) e a latência informada ao host é 0.
+    String formatSemitones (float v, int) { const int s = roundToInt (v); return (s > 0 ? "+" : "") + String (s); }
+    String formatCents (float v, int)     { const int c = roundToInt (v); return (c > 0 ? "+" : "") + String (c) + " cents"; }
+
+    std::unique_ptr<Float> semitonesParameter (const String& prefix, const char* id, const String& name, float def)
+    {
+        return std::make_unique<Float> (pid (prefix, id), name, NormalisableRange<float> (-24.0f, 24.0f, 1.0f), def,
+                                        Attr().withStringFromValueFunction (formatSemitones));
+    }
+
+    std::unique_ptr<Float> levelParameter (const String& prefix, const char* id, const String& name, float def)
+    {
+        return std::make_unique<Float> (pid (prefix, id), name, NormalisableRange<float> (0.0f, 1.0f, 0.01f), def,
+                                        Attr().withStringFromValueFunction (formatPct));
+    }
+
+    class PitchBlock final : public Block
+    {
+    public:
+        PitchBlock (AudioProcessorValueTreeState& s, const String& instanceId)
+            : Block (instanceId, raw (s, instanceId, "bypass")), shift (raw (s, instanceId, "shift")), detune (raw (s, instanceId, "detune")),
+              mix (raw (s, instanceId, "mix")) {}
+
+        static void addParameters (AudioProcessorParameterGroup& g, const String& prefix, const String& name)
+        {
+            g.addChild (semitonesParameter (prefix, "shift", pname (name, "Shift"), 12.0f),
+                        std::make_unique<Float> (pid (prefix, "detune"), pname (name, "Detune"),
+                                                 NormalisableRange<float> (-50.0f, 50.0f, 1.0f), 0.0f, Attr().withStringFromValueFunction (formatCents)),
+                        levelParameter (prefix, "mix", pname (name, "Mix"), 0.5f));
+        }
+
+        void prepare (const dsp::ProcessSpec& spec) override { fx.prepare (spec.sampleRate, (int) spec.maximumBlockSize, 1); }
+
+        void process (dsp::ProcessContextReplacing<float>& ctx, const BlockContext&) noexcept override
+        {
+            const float m = mix->load();
+            fx.setVoice (0, shift->load() + detune->load() / 100.0f, MixLaw::wet (m));
+            fx.setDryGain (MixLaw::dry (m));
+            fx.process (ctx.getOutputBlock());
+        }
+
+        void reset() noexcept override { fx.reset(); }
+
+    private:
+        std::atomic<float>*shift, *detune, *mix;
+        PitchShifter fx;
+    };
+
+    class HarmonizerBlock final : public Block
+    {
+    public:
+        HarmonizerBlock (AudioProcessorValueTreeState& s, const String& instanceId)
+            : Block (instanceId, raw (s, instanceId, "bypass")), voice1 (raw (s, instanceId, "voice1")), level1 (raw (s, instanceId, "level1")),
+              voice2 (raw (s, instanceId, "voice2")), level2 (raw (s, instanceId, "level2")), mix (raw (s, instanceId, "mix")) {}
+
+        static void addParameters (AudioProcessorParameterGroup& g, const String& prefix, const String& name)
+        {
+            g.addChild (semitonesParameter (prefix, "voice1", pname (name, "Voice 1"), 4.0f),
+                        levelParameter (prefix, "level1", pname (name, "Level 1"), 1.0f),
+                        semitonesParameter (prefix, "voice2", pname (name, "Voice 2"), 7.0f),
+                        levelParameter (prefix, "level2", pname (name, "Level 2"), 0.5f),
+                        levelParameter (prefix, "mix", pname (name, "Mix"), 0.5f));
+        }
+
+        void prepare (const dsp::ProcessSpec& spec) override { fx.prepare (spec.sampleRate, (int) spec.maximumBlockSize); }
+
+        void process (dsp::ProcessContextReplacing<float>& ctx, const BlockContext&) noexcept override
+        {
+            const float m = mix->load(), wet = MixLaw::wet (m);
+            fx.setVoice (0, voice1->load(), level1->load() * wet);
+            fx.setVoice (1, voice2->load(), level2->load() * wet);
+            fx.setDryGain (MixLaw::dry (m));
+            fx.process (ctx.getOutputBlock());
+        }
+
+        void reset() noexcept override { fx.reset(); }
+
+    private:
+        std::atomic<float>*voice1, *level1, *voice2, *level2, *mix;
+        Harmonizer fx;
+    };
+
+    class OctaverBlock final : public Block
+    {
+    public:
+        OctaverBlock (AudioProcessorValueTreeState& s, const String& instanceId)
+            : Block (instanceId, raw (s, instanceId, "bypass")), down (raw (s, instanceId, "down")), up (raw (s, instanceId, "up")),
+              dry (raw (s, instanceId, "dry")) {}
+
+        static void addParameters (AudioProcessorParameterGroup& g, const String& prefix, const String& name)
+        {
+            g.addChild (levelParameter (prefix, "down", pname (name, "Down"), 0.5f),
+                        levelParameter (prefix, "up", pname (name, "Up"), 0.0f),
+                        levelParameter (prefix, "dry", pname (name, "Dry"), 1.0f));
+        }
+
+        void prepare (const dsp::ProcessSpec& spec) override { fx.prepare (spec.sampleRate, (int) spec.maximumBlockSize, 2); }
+
+        void process (dsp::ProcessContextReplacing<float>& ctx, const BlockContext&) noexcept override
+        {
+            fx.setVoice (0, -12.0f, down->load());
+            fx.setVoice (1, 12.0f, up->load());
+            fx.setDryGain (dry->load());
+            fx.process (ctx.getOutputBlock());
+        }
+
+        void reset() noexcept override { fx.reset(); }
+
+    private:
+        std::atomic<float>*down, *up, *dry;
+        PitchShifter fx;
+    };
+
     template <typename T>
     std::unique_ptr<Block> make (AudioProcessorValueTreeState& s, const String& id) { return std::make_unique<T> (s, id); }
 
-    const std::array<BlockTypeInfo, 12> types {{
+    const std::array<BlockTypeInfo, 15> types {{
         { BlockType::gate,   "gate",   "Gate",     2, GateBlock::addParameters,   make<GateBlock> },
         { BlockType::amp,    "amp",    "Amp",      2, AmpBlock::addParameters,    make<AmpBlock> },
         { BlockType::cab,    "cab",    "Cab", 2, CabBlock::addParameters,    make<CabBlock> },
@@ -701,6 +829,9 @@ namespace
         { BlockType::phaser,     "phaser",     "Phaser",        2, PhaserBlock::addParameters,     make<PhaserBlock> },
         { BlockType::tremolo,    "tremolo",    "Tremolo",       2, TremoloBlock::addParameters,    make<TremoloBlock> },
         { BlockType::wah,        "wah",        "Wah",           2, WahBlock::addParameters,        make<WahBlock> },
+        { BlockType::pitch,      "pitch",      "Pitch",         2, PitchBlock::addParameters,      make<PitchBlock> },
+        { BlockType::harmonizer, "harmonizer", "Harmonizer",    2, HarmonizerBlock::addParameters, make<HarmonizerBlock> },
+        { BlockType::octaver,    "octaver",    "Octaver",       2, OctaverBlock::addParameters,    make<OctaverBlock> },
     }};
 }
 

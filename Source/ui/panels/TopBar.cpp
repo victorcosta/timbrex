@@ -108,7 +108,7 @@ TopBar::TopBar()
     {
         b->setColour (juce::TextButton::buttonOnColourId, Colours::bgHover);
         b->setColour (juce::TextButton::textColourOnId, Colours::accent);
-        b->setColour (juce::TextButton::textColourOffId, Colours::textMuted);
+        b->setColour (juce::TextButton::textColourOffId, Colours::textSecondary);   // no hover o fundo clareia: muted ficaria abaixo de 4,5:1
         b->setRadioGroupId (1);
         b->setClickingTogglesState (true);
         b->setTooltip ("Comparar A/B: duas versões do preset atual");

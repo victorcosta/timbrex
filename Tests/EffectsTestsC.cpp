@@ -1,5 +1,5 @@
-// Testes do reverb FDN (TBX-408): RT60 por tipo, pré-delay, abafamento, decorrelação L/R, estabilidade,
-// sem estalo e CPU por bloco de 128 amostras a 48 kHz.
+// Testes do reverb (TBX-408, TBX-413): RT60 por tipo, pré-delay, Low e High Damp, Mod, caráter de cada tipo,
+// decorrelação L/R, estabilidade, sem estalo e CPU por bloco de 128 amostras a 48 kHz.
 // Rodar: cmake --build build --target TimbrexEffectsTestsC && ctest --test-dir build -R EffectsTestsC
 
 #include <juce_core/juce_core.h>
@@ -137,7 +137,7 @@ namespace
         return render (fx, impulse ((int) (seconds * sr)), right);
     }
 
-    /** RT60 (s) dos graves (h passa por dois passa-baixas de 500 Hz): é o que o tamanho define, sem o
+    /** RT60 (s) dos graves (h passa por dois passa-baixas de 500 Hz): com Low e High Damp 0 é o que o Decay define, sem o
         abafamento. Integração de Schroeder, ajuste entre -5 e -25 dB extrapolado (T20 x 3). */
     float rt60 (Signal h)
     {
@@ -234,18 +234,122 @@ namespace
         check (micros < 0.10 * budget, name + ": CPU < 10% do orçamento do bloco"_u);
     }
 
-    const char* typeName (Type t) { return t == Type::room ? "sala" : t == Type::hall ? "salao" : "placa"; }
-    const Type allTypes[] { Type::room, Type::hall, Type::plate };
+    const char* typeName (Type t) { return t == Type::room ? "sala" : t == Type::hall ? "salao" : t == Type::plate ? "placa" : "mola"; }
+    const Type allTypes[] { Type::room, Type::hall, Type::plate, Type::spring };
+
+    /** h filtrado entre lo e hi Hz (passa-altas e passa-baixas Butterworth de 2ª ordem, duas vezes cada). */
+    Signal bandPass (Signal h, float lo, float hi)
+    {
+        using C = juce::dsp::IIR::Coefficients<float>;
+        for (auto coefs : { C::makeHighPass (sr, lo), C::makeHighPass (sr, lo), C::makeLowPass (sr, hi), C::makeLowPass (sr, hi) })
+        {
+            juce::dsp::IIR::Filter<float> f (coefs);
+            for (auto& s : h) s = f.processSample (s);
+        }
+        return h;
+    }
+
+    /** RT60 (s) por Schroeder, ajuste entre -5 e -25 dB (T20 x 3). */
+    float rt60Of (const Signal& h)
+    {
+        std::vector<double> edc (h.size());
+        double acc = 0.0;
+        for (size_t i = h.size(); i-- > 0;) { acc += (double) h[i] * h[i]; edc[i] = acc; }
+        auto timeAt = [&] (double db)
+        {
+            for (size_t i = 0; i < edc.size(); ++i)
+                if (10.0 * std::log10 (edc[i] / edc[0] + 1.0e-30) <= db)
+                    return (double) i / sr;
+            return (double) h.size() / sr;
+        };
+        return (float) (3.0 * (timeAt (-25.0) - timeAt (-5.0)));
+    }
+
+    /** Densidade de eco normalizada (Abel e Huang 2006) em [from, to): fração das amostras acima do desvio padrão
+        da janela, dividida pela de uma gaussiana (0,3173). ~1 = denso como ruído; perto de 0 = reflexões isoladas. */
+    float echoDensity (const Signal& h, size_t from, size_t to)
+    {
+        double acc = 0.0;
+        for (size_t i = from; i < to; ++i) acc += (double) h[i] * h[i];
+        const double sd = std::sqrt (acc / (double) (to - from));
+        int above = 0;
+        for (size_t i = from; i < to; ++i) above += std::abs (h[i]) > sd ? 1 : 0;
+        return (float) ((double) above / (double) (to - from) / 0.3173);
+    }
+
+    /** Instante (ms) do máximo do envelope de energia (janelas de 5 ms) nos primeiros 300 ms. */
+    float envelopePeakMs (const Signal& h)
+    {
+        const size_t w = (size_t) (0.005 * sr);
+        double best = -1.0;
+        size_t at = 0;
+        for (size_t i = 0; i + w < (size_t) (0.3 * sr); i += w)
+            if (const double e = energy (h, i, i + w); e > best) { best = e; at = i; }
+        return (float) (1000.0 * (double) at / sr);
+    }
+
+    /** Instante (ms) em que |x| passa de 20% do seu máximo nos primeiros 200 ms: a chegada de uma banda. */
+    float onsetMs (const Signal& x)
+    {
+        const size_t n = std::min (x.size(), (size_t) (0.2 * sr));
+        float peak = 0.0f;
+        for (size_t i = 0; i < n; ++i) peak = std::max (peak, std::abs (x[i]));
+        for (size_t i = 0; i < n; ++i)
+            if (std::abs (x[i]) > 0.2f * peak) return (float) (1000.0 * (double) i / sr);
+        return -1.0f;
+    }
+
+    /** Reflexões separadas: máximos locais de |h| acima de 5% do máximo, em [from, to). */
+    int reflections (const Signal& h, size_t from, size_t to)
+    {
+        float peak = 0.0f;
+        for (size_t i = from; i < to; ++i) peak = std::max (peak, std::abs (h[i]));
+        int count = 0;
+        for (size_t i = from + 1; i + 1 < to; ++i)
+            if (std::abs (h[i]) > 0.05f * peak && std::abs (h[i]) > std::abs (h[i - 1]) && std::abs (h[i]) >= std::abs (h[i + 1])) ++count;
+        return count;
+    }
+
+    /** Centro de energia (ms) de h entre 0 e `toMs`. */
+    float energyCentroidMs (const Signal& h, float toMs)
+    {
+        double num = 0.0, den = 0.0;
+        for (size_t i = 0; i < (size_t) (toMs * 0.001 * sr); ++i) { num += (double) i * h[i] * h[i]; den += (double) h[i] * h[i]; }
+        return (float) (1000.0 * num / (den + 1.0e-30) / sr);
+    }
+
+    /** Espectro de potência com janela de Hann (2^16 pontos a partir de `from`); devolve a potência por bin. */
+    std::vector<double> powerSpectrum (const Signal& x, size_t from)
+    {
+        constexpr int order = 16;
+        const int n = 1 << order;
+        juce::dsp::FFT fft (order);
+        Signal d ((size_t) n * 2, 0.0f);
+        for (int i = 0; i < n && from + (size_t) i < x.size(); ++i)
+            d[(size_t) i] = x[from + (size_t) i] * (0.5f - 0.5f * std::cos (2.0f * pi * (float) i / (float) n));
+        fft.performFrequencyOnlyForwardTransform (d.data());
+        std::vector<double> p ((size_t) n / 2);
+        for (size_t k = 0; k < p.size(); ++k) p[k] = (double) d[k] * d[k];
+        return p;
+    }
+
+    double spectrumBand (const std::vector<double>& p, double lo, double hi)
+    {
+        const double binHz = sr / (double) (2 * p.size());
+        double e = 0.0;
+        for (size_t k = (size_t) std::max (0.0, std::ceil (lo / binHz)); k <= (size_t) (hi / binHz) && k < p.size(); ++k) e += p[k];
+        return e;
+    }
 
     // ------------------------------------------------------------------------------------
     void testRt60()
     {
-        std::cout << "RT60 por tipo (impulso, mix 1, abafamento 0)" << std::endl;
-        float measured[3] {};
-        for (int t = 0; t < 3; ++t)
+        std::cout << "RT60 dos médios (0,7-2 kHz) por tipo (impulso, mix 1, Low e High Damp 0)" << std::endl;
+        float measured[4] {};
+        for (int t = 0; t < 4; ++t)
         {
-            auto fx = makeFx ([&] (FdnReverb& r) { r.setType (allTypes[t]); r.setMix (1.0f); r.setDamping (0.0f); r.setSize (0.5f); });
-            const float rt = rt60 (wetImpulse (fx, 14.0));
+            auto fx = makeFx ([&] (FdnReverb& r) { r.setType (allTypes[t]); r.setMix (1.0f); r.setDamping (0.0f); r.setLowDamp (0.0f); r.setSize (0.5f); });
+            const float rt = rt60Of (bandPass (wetImpulse (fx, 14.0), 700.0f, 2000.0f));   // o Decay é o RT60 dos médios
             measured[t] = rt;
             const float nominal = FdnReverb::rt60Seconds (allTypes[t], 0.5f);
             std::cout << "  " << typeName (allTypes[t]) << ": RT60 medido " << juce::String (rt, 2).toRawUTF8() << " s, nominal "
@@ -256,7 +360,7 @@ namespace
 
         for (float size : { 0.0f, 1.0f })
         {
-            auto fx = makeFx ([&] (FdnReverb& r) { r.setType (Type::hall); r.setMix (1.0f); r.setDamping (0.0f); r.setSize (size); });
+            auto fx = makeFx ([&] (FdnReverb& r) { r.setType (Type::hall); r.setMix (1.0f); r.setDamping (0.0f); r.setLowDamp (0.0f); r.setSize (size); });
             const float rt = rt60 (wetImpulse (fx, 16.0));
             const float nominal = FdnReverb::rt60Seconds (Type::hall, size);
             std::cout << "  salao tamanho " << juce::String (size, 1).toRawUTF8() << ": RT60 medido " << juce::String (rt, 2).toRawUTF8()
@@ -279,10 +383,12 @@ namespace
                 const int arrival = firstArrival (wetImpulse (fx, 1.0));
                 if (ms == 0.0f) base = arrival;
                 const int expected = (int) std::lround (ms * sr / 1000.0);
-                ok = ok && arrival >= 0 && std::abs ((arrival - base) - expected) <= 8;   // a modulação das linhas move a 1ª reflexão alguns samples (salão: 4)
+                // a modulação das linhas move a 1ª chegada alguns samples (salão: 4); na mola, a chegada dispersa, até 16
+                const int tolerance = t == Type::spring ? 16 : 8;
+                ok = ok && arrival >= 0 && std::abs ((arrival - base) - expected) <= tolerance;
                 detail << " " << juce::String (ms, 0) << " ms -> +" << (arrival - base) << " amostras (esperado " << expected << ")";
             }
-            check (ok, juce::String (typeName (t)) + ": o wet chega atrasado pelo pré-delay (tolerância 8 amostras = 0,17 ms, a modulação das linhas):"_u + detail);
+            check (ok, juce::String (typeName (t)) + ": o wet chega atrasado pelo pré-delay (tolerância 8 amostras = 0,17 ms, na mola 16; a modulação das linhas):"_u + detail);
         }
     }
 
@@ -297,10 +403,11 @@ namespace
                 auto fx = makeFx ([&] (FdnReverb& r) { r.setType (t); r.setMix (1.0f); r.setDamping (i == 0 ? 0.0f : 1.0f); });
                 const auto h = wetImpulse (fx, 3.0);
                 const size_t from = (size_t) (0.2 * sr);   // cauda, depois das primeiras reflexões
-                ratio[i] = bandEnergy (h, from, 6000.0f, 12000.0f) / bandEnergy (h, from, 200.0f, 1000.0f);
+                const float hiLo = t == Type::spring ? 2000.0f : 6000.0f;   // a mola não passa de ~5 kHz
+                ratio[i] = bandEnergy (h, from, hiLo, 2.0f * hiLo) / bandEnergy (h, from, 200.0f, 1000.0f);
             }
             const double dropDb = 10.0 * std::log10 (ratio[1] / ratio[0]);
-            check (dropDb < -10.0, juce::String (typeName (t)) + ": agudos da cauda caem " + juce::String (-dropDb, 1) + " dB do abafamento 0 para 1 (mínimo 10 dB)"_u);
+            check (dropDb < -10.0, juce::String (typeName (t)) + ": agudos da cauda caem " + juce::String (-dropDb, 1) + " dB do High Damp 0 para 1 (mínimo 10 dB)"_u);
         }
     }
 
@@ -398,30 +505,33 @@ namespace
     {
         std::cout << "Nível e mix"_u << std::endl;
         const Signal in = noise ((int) (6 * sr), 0.3f);
-        {   // normalização do wet: com ruído branco contínuo e mix 100% (só o wet) o RMS é o da entrada, +-1,1 dB,
+        // Nível medido com sinal de guitarra: ruído entre 100 Hz e 3 kHz (a saída de um gabinete). Com ruído branco a
+        // calibração enganava: a guitarra saía 3 a 8 dB mais alta, e diferente em cada tipo (teste do usuário, TBX-413).
+        const Signal guitarIn = bandPass (noise ((int) (10 * sr), 0.3f), 100.0f, 3000.0f);
+        {   // normalização do wet: com sinal de guitarra contínuo e mix 100% (só o wet) o RMS é o da entrada, +-0,7 dB (medido: +-0,5),
             // em todos os tipos, tamanhos e abafamentos (L e R)
-            const Signal noiseIn = noise ((int) (10 * sr), 0.3f);
             const size_t from = (size_t) (6 * sr);
-            const float inRms = rms (noiseIn, from, noiseIn.size());
+            const float inRms = rms (guitarIn, from, guitarIn.size());
             for (auto t : allTypes)
-            {
-                float lo = 99.0f, hi = -99.0f, loDef = 99.0f, hiDef = -99.0f;
-                for (const float size : { 0.0f, 0.25f, 0.5f, 0.75f, 1.0f })
-                    for (const float damp : { 0.0f, 0.4f, 1.0f })
-                    {
-                        auto fx = makeFx ([&] (FdnReverb& r) { r.setType (t); r.setMix (1.0f); r.setSize (size); r.setDamping (damp); });
-                        Signal left, right;
-                        left = render (fx, noiseIn, &right);
-                        for (const Signal* ch : { &left, &right })
-                        {
-                            const float db = 20.0f * std::log10 (rms (*ch, from, ch->size()) / inRms);
-                            lo = std::min (lo, db); hi = std::max (hi, db);
-                            if (damp == 0.4f) { loDef = std::min (loDef, db); hiDef = std::max (hiDef, db); }
-                        }
-                    }
-                check (lo > -1.1f && hi < 1.1f, juce::String (typeName (t)) + ": RMS do wet / entrada em ruído branco, 5 tamanhos x 3 abafamentos, L e R: "
-                       + juce::String (lo, 2) + " a " + juce::String (hi, 2) + " dB (abafamento 0,4: " + juce::String (loDef, 2) + " a " + juce::String (hiDef, 2) + " dB; +-1,1)");
-            }
+                for (const bool mod : { false, true })
+                {
+                    float lo = 99.0f, hi = -99.0f;
+                    for (const float size : { 0.0f, 0.25f, 0.5f, 0.75f, 1.0f })
+                        for (const float damp : { 0.0f, 0.4f, 1.0f })
+                            for (const float lowDamp : { 0.0f, 0.5f, 1.0f })
+                            {
+                                auto fx = makeFx ([&] (FdnReverb& r) { r.setType (t); r.setMix (1.0f); r.setSize (size); r.setDamping (damp); r.setLowDamp (lowDamp); r.setMod (mod); });
+                                Signal left, right;
+                                left = render (fx, guitarIn, &right);
+                                for (const Signal* ch : { &left, &right })
+                                {
+                                    const float db = 20.0f * std::log10 (rms (*ch, from, ch->size()) / inRms);
+                                    lo = std::min (lo, db); hi = std::max (hi, db);
+                                }
+                            }
+                    check (lo > -0.7f && hi < 0.7f, juce::String (typeName (t)) + (mod ? " (Mod)" : "") + ": RMS do wet / entrada com sinal de guitarra, 5 Decay x 3 High Damp x 3 Low Damp, L e R: "
+                           + juce::String (lo, 2) + " a " + juce::String (hi, 2) + " dB (+-0,7)");
+                }
         }
         {   // lei do mix: o original (impulso, amostra 0) e o wet (ruído, relativo ao wet em mix 100%) em cada mix
             struct Case { float mix, dryExpected, wetExpectedDb; };
@@ -443,15 +553,14 @@ namespace
             }
             check (ok, "lei do mix (original em ganho; efeito em dB rel. ao mix 100%; esperado 1/-28, 1/-12, 1/0, 0,25/0, 0/0):"_u + detail);
         }
-        {   // mix 50%: com ruído branco contínuo o efeito (a cauda) tem o mesmo RMS do original, em cada tipo
-            const Signal noiseIn = noise ((int) (10 * sr), 0.3f);
+        {   // mix 50%: com sinal de guitarra contínuo o efeito (a cauda) tem o mesmo RMS do original, em cada tipo
             const size_t from = (size_t) (6 * sr);
             for (auto t : allTypes)
             {
                 auto fx = makeFx ([&] (FdnReverb& r) { r.setType (t); r.setMix (0.5f); });
-                auto y = render (fx, noiseIn);
-                for (size_t i = 0; i < y.size(); ++i) y[i] -= noiseIn[i];   // sobra só o wet (original em ganho 1)
-                const float db = 20.0f * std::log10 (rms (y, from, y.size()) / rms (noiseIn, from, noiseIn.size()));
+                auto y = render (fx, guitarIn);
+                for (size_t i = 0; i < y.size(); ++i) y[i] -= guitarIn[i];   // sobra só o wet (original em ganho 1)
+                const float db = 20.0f * std::log10 (rms (y, from, y.size()) / rms (guitarIn, from, guitarIn.size()));
                 check (std::abs (db) < 1.5f, juce::String (typeName (t)) + ": mix 50%, RMS do efeito / original = " + juce::String (db, 2) + " dB (+-1,5)");
             }
         }
@@ -488,17 +597,19 @@ namespace
             juce::Random rnd (21);
             const auto y = render (fx, noise ((int) (30 * sr), 1.0f), nullptr, [&] (int)
             {
-                fx.setType ((Type) rnd.nextInt (3));
+                fx.setType ((Type) rnd.nextInt (4));
                 fx.setSize (rnd.nextBool() ? 1.0f : rnd.nextBool() ? 0.0f : rnd.nextFloat());
                 fx.setDamping (rnd.nextBool() ? 0.0f : rnd.nextFloat());
+                fx.setLowDamp (rnd.nextBool() ? 0.0f : rnd.nextFloat());
+                fx.setMod (rnd.nextBool());
                 fx.setPreDelay (rnd.nextBool() ? 200.0f : rnd.nextFloat() * 200.0f);
                 fx.setMix (rnd.nextBool() ? 1.0f : rnd.nextFloat());
             });
-            check (finiteAndBounded (y), "ruído 0 dBFS, tipo/tamanho/abafamento/pré-delay/mix aleatórios por 30 s: sem NaN/Inf"_u);
+            check (finiteAndBounded (y), "ruído 0 dBFS, tipo/Decay/Low e High Damp/Mod/pré-delay/mix aleatórios por 30 s: sem NaN/Inf"_u);
         }
         {   // valores fora da faixa e NaN
             auto fx = makeFx ([&] (FdnReverb& r) { r.setMix (1.0f); });
-            fx.setSize (1.0e9f); fx.setDamping (-5.0f); fx.setPreDelay (1.0e9f); fx.setMix (std::nanf (""));
+            fx.setSize (1.0e9f); fx.setDamping (-5.0f); fx.setLowDamp (std::nanf ("")); fx.setPreDelay (1.0e9f); fx.setMix (std::nanf (""));
             fx.setType ((Type) 7);
             const auto y = render (fx, noise ((int) (2 * sr), 1.0f));
             check (finiteAndBounded (y), "parâmetros fora da faixa e NaN: saída finita"_u);
@@ -527,6 +638,114 @@ namespace
     }
 
     // ------------------------------------------------------------------------------------
+    // TBX-413: cada tipo com caráter próprio, medido na resposta ao impulso (L, mix 100%, padrões, pré-delay 0).
+    void testCharacter()
+    {
+        std::cout << "Caráter de cada tipo (padrões, impulso)"_u << std::endl;
+        struct M { float arrivalMs, density, peakMs, centroidMs, rtMid, brightDb, chirpMs; int reflections30; };
+        M m[4] {};
+        for (int t = 0; t < 4; ++t)
+        {
+            auto fx = makeFx ([&] (FdnReverb& r) { r.setType (allTypes[t]); r.setMix (1.0f); });
+            const auto h = wetImpulse (fx, 8.0);
+            const int a = std::max (0, firstArrival (h));
+            m[t].arrivalMs = (float) (1000.0 * a / sr);
+            m[t].density = echoDensity (h, (size_t) a, (size_t) a + (size_t) (0.02 * sr));
+            m[t].peakMs = envelopePeakMs (h);
+            m[t].centroidMs = energyCentroidMs (h, 150.0f);
+            m[t].rtMid = rt60Of (bandPass (h, 700.0f, 2000.0f));
+            const size_t tail = (size_t) (0.05 * sr);
+            m[t].brightDb = (float) (10.0 * std::log10 (bandEnergy (h, tail, 3000.0f, 8000.0f) / bandEnergy (h, tail, 200.0f, 1000.0f)));
+            m[t].reflections30 = reflections (h, (size_t) a, (size_t) a + (size_t) (0.03 * sr));
+            // chirp: chegada de 150-500 Hz menos a de 1,5-2,5 kHz (positivo = os graves chegam depois, como numa mola)
+            m[t].chirpMs = onsetMs (bandPass (h, 150.0f, 500.0f)) - onsetMs (bandPass (h, 1500.0f, 2500.0f));
+            std::cout << "  " << typeName (allTypes[t]) << ": 1a chegada " << juce::String (m[t].arrivalMs, 2).toRawUTF8()
+                      << " ms, densidade 0-20 ms " << juce::String (m[t].density, 2).toRawUTF8()
+                      << ", reflexões em 30 ms "_u.toRawUTF8() << m[t].reflections30
+                      << ", pico do envelope " << juce::String (m[t].peakMs, 0).toRawUTF8()
+                      << " ms, centro de energia 0-150 ms " << juce::String (m[t].centroidMs, 1).toRawUTF8()
+                      << " ms, RT60 0,7-2 kHz " << juce::String (m[t].rtMid, 2).toRawUTF8()
+                      << " s, agudos/médios da cauda " << juce::String (m[t].brightDb, 1).toRawUTF8()
+                      << " dB, chirp (chegada de 150-500 Hz menos a de 1,5-2,5 kHz) " << juce::String (m[t].chirpMs, 1).toRawUTF8() << " ms" << std::endl;
+        }
+        const M& room = m[0]; const M& hall = m[1]; const M& plate = m[2]; const M& spring = m[3];
+
+        check (room.arrivalMs < 3.0f && room.density < 0.6f && room.peakMs < 20.0f,
+               "sala: reflexões iniciais curtas e separadas (1a chegada < 3 ms, densidade 0-20 ms < 0,6, pico do envelope < 20 ms)"_u);
+        check (room.reflections30 >= 2 * hall.reflections30 && room.reflections30 >= 10,
+               "sala: reflexões iniciais densas (nos 30 ms depois da 1a chegada: "_u + juce::String (room.reflections30) + ", >= 10 e >= 2x as do salão, "_u + juce::String (hall.reflections30) + ")");
+        check (hall.peakMs >= 40.0f && hall.peakMs > room.peakMs + 20.0f && hall.centroidMs > room.centroidMs + 15.0f,
+               "salão: ataque mais lento (pico do envelope >= 40 ms e 20 ms depois da sala; centro de energia 15 ms depois)"_u);
+        check (hall.rtMid > room.rtMid && hall.rtMid > plate.rtMid && hall.rtMid > spring.rtMid, "salão: a cauda mais longa (RT60 0,7-2 kHz)"_u);
+        check (plate.arrivalMs < 1.0f && plate.density > 0.8f && plate.density > room.density && plate.density > hall.density,
+               "placa: densa desde o início, sem reflexões separadas (1a chegada < 1 ms, densidade 0-20 ms > 0,8 e maior que sala e salão)"_u);
+        check (plate.brightDb > room.brightDb + 3.0f && plate.brightDb > hall.brightDb + 3.0f && plate.brightDb > spring.brightDb + 3.0f,
+               "placa: a cauda mais brilhante (agudos/médios 3 dB acima dos outros)"_u);
+        check (spring.chirpMs > 10.0f, "mola: dispersão (150-500 Hz chegam > 10 ms depois de 1,5-2,5 kHz: o chirp que desce, como numa mola)"_u);
+        check (std::abs (room.chirpMs) < 3.0f && std::abs (hall.chirpMs) < 3.0f && std::abs (plate.chirpMs) < 3.0f,
+               "sala, salão e placa sem dispersão (|chirp| < 3 ms; os filtros de banda da medida atrasam os graves ~1-2 ms)"_u);
+    }
+
+    // Low Damp tira os graves da cauda: o RT60 de 80-250 Hz cai, o de 0,7-2 kHz fica.
+    void testLowDamp()
+    {
+        std::cout << "Low Damp" << std::endl;
+        for (auto t : allTypes)
+        {
+            float low[2] {}, mid[2] {};
+            for (int i = 0; i < 2; ++i)
+            {
+                auto fx = makeFx ([&] (FdnReverb& r) { r.setType (t); r.setMix (1.0f); r.setDamping (0.0f); r.setLowDamp ((float) i); });
+                const auto h = wetImpulse (fx, 8.0);
+                low[i] = rt60Of (bandPass (h, 80.0f, 250.0f));
+                mid[i] = rt60Of (bandPass (h, 700.0f, 2000.0f));
+            }
+            const auto s = [] (float v) { return juce::String (v, 2); };
+            const auto tag = juce::String (typeName (t)) + ": RT60 80-250 Hz " + s (low[0]) + " -> " + s (low[1]) + " s, 0,7-2 kHz " + s (mid[0]) + " -> " + s (mid[1]) + " s";
+            check (low[0] > 0.8f * mid[0], tag + " (Low Damp 0: graves não decaem antes dos médios)"_u);
+            // a mola tem graves intrinsecamente mais lentos (dispersão), então o critério comum é: cai a menos de 60% e
+            // termina antes dos médios
+            check (low[1] < 0.6f * low[0] && low[1] < mid[1], tag + " (Low Damp 1: graves caem a menos de 60% e terminam antes dos médios)"_u);
+            check (std::abs (mid[1] / mid[0] - 1.0f) < 0.15f, tag + " (médios mudam < 15%)"_u);
+        }
+        {   // padrões: a cauda tem menos grave que médio (o excesso de grave da versão anterior)
+            auto fx = makeFx ([&] (FdnReverb& r) { r.setType (Type::hall); r.setMix (1.0f); });
+            const auto h = wetImpulse (fx, 8.0);
+            const float low = rt60Of (bandPass (h, 80.0f, 250.0f)), mid = rt60Of (bandPass (h, 700.0f, 2000.0f));
+            check (low < 0.85f * mid, "padrões (salão): RT60 80-250 Hz "_u + juce::String (low, 2) + " s < 85% do de 0,7-2 kHz " + juce::String (mid, 2) + " s");
+        }
+    }
+
+    // Mod: seno de 1 kHz contínuo; o espectro do wet espalha em volta de 1 kHz (audível) sem sair do tom.
+    void testMod()
+    {
+        std::cout << "Mod" << std::endl;
+        const auto in = sine ((int) (8 * sr), 1000.0f, 0.3f);
+        for (auto t : allTypes)
+        {
+            double spread[2] {}, inTune[2] {}, centerHz[2] {};
+            for (int i = 0; i < 2; ++i)
+            {
+                auto fx = makeFx ([&] (FdnReverb& r) { r.setType (t); r.setMix (1.0f); r.setMod (i == 1); });
+                const auto p = powerSpectrum (render (fx, in), (size_t) (4 * sr));
+                const double total = spectrumBand (p, 900.0, 1100.0);
+                spread[i] = (total - spectrumBand (p, 998.0, 1002.0)) / total;
+                inTune[i] = spectrumBand (p, 994.0, 1006.0) / total;
+                double num = 0.0;   // centro de energia entre 990 e 1010 Hz: a altura média (o pico de um espectro modulado é arbitrário)
+                for (size_t k = (size_t) std::ceil (990.0 / (sr / 65536.0)); k <= (size_t) (1010.0 / (sr / 65536.0)); ++k)
+                    num += (double) k * sr / 65536.0 * p[k];
+                centerHz[i] = num / spectrumBand (p, 990.0, 1010.0);
+            }
+            const double gainDb = 10.0 * std::log10 (spread[1] / spread[0]);
+            check (gainDb > 6.0 && spread[1] > 0.02, juce::String (typeName (t)) + ": Mod espalha o espectro em volta de 1 kHz " + juce::String (gainDb, 1)
+                   + " dB a mais que Normal (fora de +-2 Hz: " + juce::String (100.0 * spread[0], 1) + "% -> " + juce::String (100.0 * spread[1], 1) + "%; mínimo 6 dB e 2% da energia)"_u);
+            check (inTune[1] > 0.9 && std::abs (centerHz[1] - 1000.0) < 1.5,   // 1,5 Hz = 2,6 cents (audível: ~5)
+                   juce::String (typeName (t)) + ": Mod sem desafinar (" + juce::String (100.0 * inTune[1], 1) + "% da energia a +-6 Hz = +-10 cents; centro em "
+                   + juce::String (centerHz[1], 2) + " Hz, +-1,5 = 2,6 cents)");
+        }
+    }
+
+    // ------------------------------------------------------------------------------------
     // Seno de 100 Hz com 0,2: passo natural ~0,0026. O limite escala com o ganho do wet: o passo de uma troca de tipo ou
     // tamanho cresce com o nível do wet (no mix 0,3 o wet é 0,36; do mix 0,5 em diante é 1, ~2,8x). Limite = clickLimit x
     // wet(mix inicial) / wet(0,3). Não dá para comparar com o passo "assentado" do mesmo sinal: o seno através do reverb cai
@@ -542,7 +761,7 @@ namespace
         const float limit = clickLimitFor (startMix);
         const auto tag = " [mix inicial " + juce::String (startMix, 1) + "]";
         auto fx = makeFx ([&] (FdnReverb& r) { r.setType (start); r.setMix (startMix); r.setSize (0.5f); r.setDamping (0.4f); });
-        const auto in = sine ((int) (17 * sr), 100.0f, 0.2f);
+        const auto in = sine ((int) (23 * sr), 100.0f, 0.2f);   // o último passo (bloco b0 + 6400) + 500 blocos cabem em 21,6 s
         const auto y = render (fx, in, nullptr, [&] (int b) { for (auto& st : steps) if (st.block == b) st.apply (fx); });
         const float base = maxStep (y, (size_t) (3 * sr), (size_t) steps.front().block * blockSize);
         check (base < limit, "sem mexer" + tag + ": passo máx "_u + juce::String (base, 4) + " < " + juce::String (limit, 3));
@@ -568,17 +787,24 @@ namespace
             clickTest (Type::hall, {
                 { b0,        [] (FdnReverb& r) { r.setSize (1.0f); },       "tamanho 0,5 -> 1" },
                 { b0 + 700, [] (FdnReverb& r) { r.setSize (0.0f); },       "tamanho 1 -> 0" },
-                { b0 + 1400, [] (FdnReverb& r) { r.setDamping (1.0f); },    "abafamento 0,4 -> 1" },
+                { b0 + 1400, [] (FdnReverb& r) { r.setDamping (1.0f); },    "High Damp 0,4 -> 1" },
                 { b0 + 2100, [] (FdnReverb& r) { r.setPreDelay (150.0f); }, "pré-delay 0 -> 150 ms"_u },
                 { b0 + 2800, [] (FdnReverb& r) { r.setMix (1.0f); },        "mix -> 1 (cruza os 50%)"_u },
                 { b0 + 3500, [] (FdnReverb& r) { r.setMix (0.0f); },        "mix 1 -> 0" },
-                { b0 + 4200, [] (FdnReverb& r) { r.setMix (0.3f); },        "mix 0 -> 0,3" } }, startMix);
+                { b0 + 4200, [] (FdnReverb& r) { r.setMix (0.3f); },        "mix 0 -> 0,3" },
+                { b0 + 4900, [] (FdnReverb& r) { r.setLowDamp (1.0f); },    "Low Damp -> 1" },
+                { b0 + 5400, [] (FdnReverb& r) { r.setLowDamp (0.0f); },    "Low Damp 1 -> 0" },
+                { b0 + 5900, [] (FdnReverb& r) { r.setMod (true); },        "Mod ligado" },
+                { b0 + 6400, [] (FdnReverb& r) { r.setMod (false); },       "Mod desligado" } }, startMix);
             clickTest (Type::room, {
                 { b0,        [] (FdnReverb& r) { r.setType (Type::hall); },  "tipo sala -> salao" },
                 { b0 + 1000, [] (FdnReverb& r) { r.setType (Type::plate); }, "tipo salao -> placa" },
                 { b0 + 2000, [] (FdnReverb& r) { r.setType (Type::room); },  "tipo placa -> sala" },
                 { b0 + 3000, [] (FdnReverb& r) { r.setType (Type::hall); r.setType (Type::plate); r.setType (Type::room); r.setType (Type::hall); }, "vários tipos no mesmo bloco"_u },
-                { b0 + 3050, [] (FdnReverb& r) { r.setType (Type::plate); }, "tipo trocado no meio da troca anterior" } }, startMix);
+                { b0 + 3050, [] (FdnReverb& r) { r.setType (Type::plate); }, "tipo trocado no meio da troca anterior" },
+                { b0 + 4000, [] (FdnReverb& r) { r.setType (Type::spring); }, "tipo placa -> mola" },
+                { b0 + 5000, [] (FdnReverb& r) { r.setSize (1.0f); r.setMod (true); }, "mola: Decay -> 1 e Mod ligado" },
+                { b0 + 6000, [] (FdnReverb& r) { r.setType (Type::room); },   "tipo mola -> sala" } }, startMix);
         }
     }
 
@@ -609,12 +835,23 @@ namespace
     {
         sr = rate;
         std::cout << "Taxa de " << juce::String (rate, 0).toRawUTF8() << " Hz" << std::endl;
-        auto fx = makeFx ([&] (FdnReverb& r) { r.setType (Type::hall); r.setMix (1.0f); r.setDamping (0.0f); }, rate);
+        auto fx = makeFx ([&] (FdnReverb& r) { r.setType (Type::hall); r.setMix (1.0f); r.setDamping (0.0f); r.setLowDamp (0.0f); }, rate);
         const float rt = rt60 (wetImpulse (fx, 14.0));
         const float nominal = FdnReverb::rt60Seconds (Type::hall, 0.5f);
         check (std::abs (rt / nominal - 1.0f) < 0.15f, "salao: RT60 " + juce::String (rt, 2) + " s, nominal " + juce::String (nominal, 2) + " s (15%)"_u);
         auto fx2 = makeFx ([&] (FdnReverb& r) { r.setMix (1.0f); r.setSize (1.0f); r.setPreDelay (200.0f); }, rate);
         check (finiteAndBounded (render (fx2, noise ((int) (4 * sr), 1.0f))), "ruído 0 dBFS, tamanho e pré-delay máximos: sem NaN/Inf"_u);
+        {   // a calibração do nível depende da taxa (grade de frequências): sinal de guitarra, padrões, cada tipo
+            const Signal in = bandPass (noise ((int) (8 * sr), 0.3f), 100.0f, 3000.0f);
+            const size_t from = (size_t) (5 * sr);
+            for (auto t : allTypes)
+            {
+                auto fx3 = makeFx ([&] (FdnReverb& r) { r.setType (t); r.setMix (1.0f); }, rate);
+                const auto y = render (fx3, in);
+                const float db = 20.0f * std::log10 (rms (y, from, y.size()) / rms (in, from, in.size()));
+                check (std::abs (db) < 0.7f, juce::String (typeName (t)) + ": RMS do wet / entrada com sinal de guitarra = " + juce::String (db, 2) + " dB (+-0,7)");
+            }
+        }
         sr = 48000.0;
     }
 }
@@ -628,6 +865,9 @@ int main()
     testStereoInput();
     testEnergyAndLevel();
     testStability();
+    testCharacter();
+    testLowDamp();
+    testMod();
     testClicks();
     testCpu();
     testSampleRate (44100.0);

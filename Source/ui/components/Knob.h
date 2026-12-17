@@ -32,6 +32,11 @@ public:
 
     /** Largura x altura para o layout (corpo + rótulo). */
     juce::Point<int> getPreferredSize() const;
+    /** Troca entre L e S (o painel usa S quando os knobs L não cabem, ex.: janela mínima). */
+    void setKnobSize (Size newSize) { if (size != newSize) { size = newSize; resized(); repaint(); } }
+    Size getKnobSize() const { return size; }
+    /** Altura de um knob do tamanho dado, com rótulo (para reservar espaço sem criar um). */
+    static int preferredHeight (Size s) { return dialTop + (s == Size::large ? Theme::Size::knobLarge : Theme::Size::knobSmall) + labelGap + labelHeight; }
 
     juce::String getValueText() { return getTextFromValue (getValue()); }
 
@@ -42,6 +47,7 @@ public:
     void mouseDown (const juce::MouseEvent&) override;
     void mouseDrag (const juce::MouseEvent&) override;
     void focusGained (FocusChangeType) override;
+    void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
     void focusLost (FocusChangeType) override;
     void enablementChanged() override { repaint(); }
 

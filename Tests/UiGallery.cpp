@@ -21,8 +21,10 @@
 #include "ui/components/Meter.h"
 #include "ui/panels/ChainView.h"
 #include "ui/panels/BlockPanel.h"
+#include "ui/panels/LibraryBrowser.h"
 #include "ui/panels/Onboarding.h"
 #include "ui/panels/PresetBrowser.h"
+#include "ui/panels/StatusBar.h"
 #include "ui/panels/TopBar.h"
 
 using namespace Theme;
@@ -677,7 +679,7 @@ namespace
         settle();
 
         // TBX-312: volume de saída sempre na cadeia (fora do painel), ligado a ParamIDs::outputGain
-        auto* outVol = knobNamed (editor, "Output Volume");
+        auto* outVol = knobNamed (editor, "Volume");
         check (outVol != nullptr, "volume de saída sempre visível na cadeia");
         if (outVol != nullptr)
         {
@@ -693,7 +695,7 @@ namespace
 
         std::vector<ui::Knob*> delayKnobs;
         for (auto* k : findAll<ui::Knob> (editor))
-            if (k->getName() != "Output Volume")
+            if (k->getName() != "Volume")
                 delayKnobs.push_back (k);
         check (delayKnobs.size() == 7, "delay: 7 knobs (" + juce::String ((int) delayKnobs.size()) + ")");
         check (! delayKnobs.empty() && delayKnobs[0]->getName() == "Time", "delay: primeiro knob 'Tempo'");
@@ -741,6 +743,10 @@ namespace
         savePng (editor, dir.getChildFile ("editor-delay.png"), 1.0f);
 
         proc.setBlockEnabled ("reverb1", true);
+        editor.selectBlock ("reverb1");   // TBX-413: Decay, Pre-Delay, Mix, Low Damp, High Damp; Type e Mod no rodapé
+        settle();
+        savePng (editor, dir.getChildFile ("editor-reverb.png"), 1.0f);
+
         const auto added = proc.addBlock ("delay");
         settle();
         check (added == "delay2" && findAll<ui::BlockCard> (editor).size() == 6, "delay2 adicionado aparece como 6º cartão");
@@ -975,6 +981,10 @@ namespace
         // --- estilos por tipo (wah, chorus) ------------------------------
         check (ui::blockStyle ("wah1").category == Category::eq && ui::categoryName (ui::blockStyle ("wah1").category) == "EQ e filtros", "wah: categoria EQ e filtros (DESIGN.md §3)");
         check (ui::blockStyle ("wah1").subtitle == "Filtro wah" && ui::blockStyle ("chorus2").subtitle == "Chorus e flanger", "subtítulos: wah e chorus");
+        check (ui::blockStyle ("pitch1").category == Category::pitch && ui::blockStyle ("harmonizer2").category == Category::pitch
+                   && ui::blockStyle ("octaver1").category == Category::pitch, "pitch, harmonizer e octaver: categoria Pitch (TBX-409)");
+        check (ui::blockStyle ("pitch1").subtitle == juce::String::fromUTF8 ("Transposição") && ui::blockStyle ("harmonizer1").subtitle == "Harmonizador"
+                   && ui::blockStyle ("octaver1").subtitle == "Oitavador", "subtítulos: transposição, harmonizador e oitavador");
 
         // --- menu do + ----------------------------------------------------
         const auto menuItems = [&]
@@ -996,7 +1006,7 @@ namespace
             return nullptr;
         };
         const auto items = menuItems();
-        check (items.size() == blockTypes().size() && items.size() == 12, "menu do +: 12 tipos (" + juce::String ((int) items.size()) + ")");
+        check (items.size() == blockTypes().size() && items.size() == 15, "menu do +: 15 tipos (" + juce::String ((int) items.size()) + ")");
         juce::StringArray names;
         for (const auto& i : items)
             names.add (i.first);
@@ -1754,7 +1764,7 @@ namespace
                                 && value->getCurrentValueAsString() == k->getValueText() && value->getCurrentValueAsString().isNotEmpty();
                 if (! ok)
                     ++wrong;
-                if (k->getName() == "Output Volume")
+                if (k->getName() == "Volume")
                     outVolOk = ok;
                 else
                     ++panelKnobs;
@@ -1912,6 +1922,351 @@ namespace
         fourth.reset();
         resetPrefs (true);
     }
+
+    // ------------------------------------------------------------------------------------
+    // TBX-306: biblioteca de capturas e IRs (índice em segundo plano, navegador no painel do amp e do gabinete)
+    void writeIr (const juce::File& f, int samples)
+    {
+        f.getParentDirectory().createDirectory();
+        f.deleteFile();
+        juce::WavAudioFormat wav;
+        std::unique_ptr<juce::AudioFormatWriter> w (wav.createWriterFor (new juce::FileOutputStream (f), 48000.0, 1, 24, {}, 0));
+        juce::AudioBuffer<float> b (1, samples);
+        b.clear();
+        b.setSample (0, 0, 1.0f);
+        if (w != nullptr)
+            w->writeFromAudioSampleBuffer (b, 0, samples);
+    }
+
+    /** Espera a varredura terminar e o aviso chegar na thread da interface. */
+    bool waitForScan (ui::LibraryIndex& index)
+    {
+        for (int i = 0; i < 100 && index.isScanning(); ++i)
+            juce::MessageManager::getInstance()->runDispatchLoopUntil (50);
+        juce::MessageManager::getInstance()->runDispatchLoopUntil (100);
+        return ! index.isScanning();
+    }
+
+    /** Texto de cada botão visível cabe inteiro (o LookAndFeel corta com "…" o que não cabe; TBX-311). */
+    void checkButtonsFit (juce::Component& root, const juce::String& where)
+    {
+        juce::StringArray cut;
+        for (auto* b : findAll<juce::TextButton> (root))
+            if (b->getWidth() > 0 && juce::GlyphArrangement::getStringWidthInt (Theme::font (Theme::Type::value), b->getButtonText()) > b->getWidth() - 2 * Theme::Space::m)
+                cut.add (b->getButtonText() + " (" + juce::String (b->getWidth()) + " px)");
+        check (cut.isEmpty(), where + ": texto dos botões cabe inteiro" + (cut.isEmpty() ? juce::String() : " — cortados: " + cut.joinIntoString (", ")));
+    }
+
+    // TBX-311: painel com muitos knobs (EQ) e o Delay na janela normal e na mínima: nada sai da área nem se sobrepõe
+    void testDensePanels (const juce::File& dir)
+    {
+        std::cout << "Painéis com muitos knobs (TBX-311)\n"_u;
+        const auto settle = [] { juce::MessageManager::getInstance()->runDispatchLoopUntil (250); };
+        Rig rig;
+        auto& proc = rig.proc;
+        const auto eq = proc.addBlock ("eq");
+        const juce::StringArray added { eq, proc.addBlock ("pitch"), proc.addBlock ("harmonizer"), proc.addBlock ("octaver") };   // TBX-409
+        auto editor = makeEditor (proc);
+        for (const auto& blockId : juce::StringArray { added[0], "delay1", added[1], added[2], added[3] })
+            for (const auto size : { juce::Point<int> (1280, 800), juce::Point<int> (960, 600) })
+            {
+                editor->setSize (size.x, size.y);
+                editor->selectBlock (blockId);
+                settle();
+                auto* panel = findAll<ui::BlockPanel> (*editor)[0];
+                const auto knobs = findAll<ui::Knob> (*panel);
+                auto* view = findAll<juce::Viewport> (*panel)[0];
+                const auto title = juce::Rectangle<int> (0, 0, panel->getWidth(), 16 + 20 + 52);   // cabeçalho: margem do painel, margem interna e 52
+                // o que aparece é o recorte da área de rolagem: ela fica dentro do painel e abaixo do título
+                bool inside = ! knobs.empty() && panel->getLocalBounds().contains (view->getBounds()) && ! view->getBounds().intersects (title);
+                bool apart = true, reachable = true;
+                for (size_t i = 0; i < knobs.size(); ++i)
+                {
+                    const auto r = knobs[i]->getBounds();   // no mesmo pai (a área rolável)
+                    reachable = reachable && view->getViewedComponent()->getLocalBounds().contains (r);
+                    for (size_t j = i + 1; j < knobs.size(); ++j)
+                        apart = apart && ! r.intersects (knobs[j]->getBounds());
+                }
+                const bool scrolls = view->getViewedComponent()->getHeight() > view->getHeight();
+                const auto tag = blockId + " em " + juce::String (size.x) + "x" + juce::String (size.y) + ": " + juce::String ((int) knobs.size()) + " knobs"
+                               + (scrolls ? " (com rolagem)" : " (sem rolagem)");
+                check (inside && apart && reachable && (! scrolls || view->isVerticalScrollBarShown()),
+                       tag + " dentro do painel, abaixo do título, sem sobreposição e todos alcançáveis"_u);
+                check (! view->getWantsKeyboardFocus(), tag + ": a área dos knobs não é uma parada de Tab"_u);
+                checkButtonsFit (*editor, tag);
+                if (scrolls)
+                {
+                    // Tab no último knob traz ele para a vista
+                    auto* last = knobs.back();
+                    last->focusGained (juce::Component::focusChangedByTabKey);
+                    const auto pos = view->getViewPosition();
+                    check (pos.y > 0 && last->getY() >= pos.y && last->getBottom() <= pos.y + view->getViewHeight(),
+                           tag + ": foco no último knob rola até ele (posição " + juce::String (pos.y) + ")"_u);
+                    // a roda sobre um knob rola o painel e não muda o valor
+                    view->setViewPosition (0, 0);
+                    auto* first = knobs.front();
+                    const double before = first->getValue();
+                    juce::MouseWheelDetails wheel { 0.0f, -0.5f, false, false, false };
+                    first->mouseWheelMove (juce::MouseEvent (juce::Desktop::getInstance().getMainMouseSource(), { 40.0f, 20.0f }, {}, 1.0f, 0, 0, 0, 0,
+                                                             first, first, juce::Time::getCurrentTime(), { 40.0f, 20.0f }, juce::Time::getCurrentTime(), 0, false), wheel);
+                    check (first->getValue() == before && view->getViewPosition().y > 0, tag + ": roda sobre o knob rola o painel e não muda o valor"_u);
+                }
+                savePng (*editor, dir.getChildFile ("painel-" + blockId + "-" + juce::String (size.x) + ".png"), 1.0f);
+            }
+
+        // amp sem captura na janela mínima: o caso mais apertado (aviso em 2 linhas) não rola por causa de 1 knob
+        proc.clearBlockFile ("amp1");
+        editor->setSize (960, 600);
+        editor->selectBlock ("amp1");
+        settle();
+        {
+            auto* panel = findAll<ui::BlockPanel> (*editor)[0];
+            auto* view = findAll<juce::Viewport> (*panel)[0];
+            check (view->getViewedComponent()->getHeight() <= view->getHeight(), "amp sem captura em 960x600: o knob Gain cabe sem rolagem");
+        }
+
+        // Esc fecha a mensagem de erro do status
+        auto* bar = findAll<ui::StatusBar> (*editor)[0];
+        bar->showMessage ("Erro de teste", true);
+        check (editor->keyPressed (key (juce::KeyPress::escapeKey)) && ! bar->hasError(), "Esc fecha o erro do status");
+
+        // navegador de presets: os botões cabem
+        editor->setSize (1280, 800);
+        editor->openPresetBrowser (false);
+        settle();
+        checkButtonsFit (editor->getPresetBrowser(), "navegador de presets");
+        editor->getPresetBrowser().close();
+    }
+
+    // DESIGN.md §4 (Toast): mensagem comum some em 4 s; erro fica até ser fechado (TBX-311)
+    void testStatusMessages()
+    {
+        std::cout << "Mensagens do status (TBX-311)\n";
+        ui::StatusBar bar;
+        bar.setSize (900, 28);
+        bar.showMessage ("Captura recusada: arquivo inválido"_u, true);
+        juce::Image img (juce::Image::ARGB, 900, 28, true);
+        { juce::Graphics g (img); bar.paintEntireComponent (g, false); }   // a pintura define a área da mensagem
+        const auto at = [&] (float x)
+        {
+            return juce::MouseEvent (juce::Desktop::getInstance().getMainMouseSource(), { x, 14.0f }, {}, 1.0f, 0, 0, 0, 0, &bar, &bar,
+                                     juce::Time::getCurrentTime(), { x, 14.0f }, juce::Time::getCurrentTime(), 1, false);
+        };
+        bar.mouseDown (at (40.0f));
+        check (bar.hasError(), "clique fora da mensagem não fecha o erro");
+        bar.mouseDown (at (890.0f));
+        check (! bar.hasError(), "clique no erro (no ×) fecha a mensagem"_u);
+    }
+
+    void testLibrary (const juce::File& dir)
+    {
+        std::cout << "Biblioteca de capturas e IRs (TBX-306)\n";
+        const auto settle = [] { juce::MessageManager::getInstance()->runDispatchLoopUntil (250); };
+        libraryDir.deleteRecursively();
+        resetPrefs (true);
+        const juce::File models (TIMBREX_EXAMPLE_MODELS);
+        using Kind = ui::LibraryItem::Kind;
+
+        // --- metadados ------------------------------------------------------------
+        {
+            const auto a1 = ui::readLibraryItem (models.getChildFile ("wavenet_a1_standard.nam"));
+            check (a1.has_value() && a1->kind == Kind::capture && a1->badge == "A1" && a1->name == "wavenet_a1_standard",
+                   "WaveNet sem metadados: selo A1 e nome do arquivo (" + (a1 ? a1->badge + ", " + a1->name : juce::String ("nada")) + ")");
+            const auto a2 = ui::readLibraryItem (models.getChildFile ("A2.nam"));
+            check (a2.has_value() && a2->badge == "A2" && a2->detail.contains ("48 kHz"),
+                   "SlimmableContainer: selo A2 e taxa no detalhe (" + (a2 ? a2->badge + ", " + a2->detail : juce::String ("nada")) + ")");
+            const auto lstm = ui::readLibraryItem (models.getChildFile ("lstm.nam"));
+            check (lstm.has_value() && lstm->badge == "LSTM" && lstm->detail.isNotEmpty(),
+                   "LSTM com metadados: selo LSTM e detalhe (" + (lstm ? lstm->name + " | " + lstm->detail : juce::String ("nada")) + ")");
+            const auto irFile = libraryDir.getChildFile ("IRs/4x12 teste.wav");
+            writeIr (irFile, 9600);
+            const auto ir = ui::readLibraryItem (irFile);
+            check (ir.has_value() && ir->kind == Kind::ir && ir->badge == "IR" && ir->detail == "200 ms · 48 kHz"_u,
+                   "IR: duração e taxa pelo cabeçalho ("_u + (ir ? ir->detail : juce::String ("nada")) + ")");
+            const auto junk = libraryDir.getChildFile ("Capturas/quebrada.nam");
+            junk.getParentDirectory().createDirectory();
+            junk.replaceWithText ("isto não é JSON");
+            check (! ui::readLibraryItem (junk).has_value() && ! ui::readLibraryItem (libraryDir.getChildFile ("leia-me.txt")).has_value(),
+                   ".nam que não é JSON e extensão estranha ficam de fora");
+
+            if (lstm)
+            {
+                const auto word = lstm->detail.upToFirstOccurrenceOf (" ", false, false);
+                check (ui::matchesSearch (*lstm, word.toUpperCase()) && ui::matchesSearch (*lstm, lstm->name.substring (0, 3) + " " + word)
+                       && ! ui::matchesSearch (*lstm, "zzzz"), "busca por palavra do detalhe, sem caixa, várias palavras; 'zzzz' não acha");
+            }
+        }
+
+        // --- índice --------------------------------------------------------------
+        for (const auto* n : { "wavenet_a1_standard.nam", "A2.nam", "lstm.nam" })
+            models.getChildFile (n).copyFileTo (libraryDir.getChildFile ("Capturas").getChildFile (n));
+        ui::LibraryIndex index;
+        index.rescan (libraryDir);
+        check (waitForScan (index), "a varredura termina");
+        check (index.getItems (Kind::capture).size() == 3 && index.getItems (Kind::ir).size() == 1,
+               "índice: 3 capturas (a quebrada fica de fora) e 1 IR, de subpastas; achou "_u
+               + juce::String ((int) index.getItems (Kind::capture).size()) + " e " + juce::String ((int) index.getItems (Kind::ir).size()));
+        libraryDir.getChildFile ("novas").createDirectory();   // copyFileTo não cria a pasta
+        models.getChildFile ("slimmable_wavenet.nam").copyFileTo (libraryDir.getChildFile ("novas/slim.nam"));
+        index.rescan (libraryDir);
+        waitForScan (index);
+        check (index.getItems (Kind::capture).size() == 4, "varrer de novo acha o arquivo novo");
+
+        const auto fav = libraryDir.getChildFile ("Capturas/A2.nam");
+        index.setFavorite (fav, true);
+        {
+            ui::LibraryIndex other;
+            check (other.isFavorite (fav) && ! other.isFavorite (libraryDir.getChildFile ("Capturas/lstm.nam")), "favorito gravado nas preferências (outro índice lê)");
+        }
+        index.setFavorite (fav, false);
+
+        // --- navegador no painel do amp ---------------------------------------------
+        Rig rig;
+        auto& proc = rig.proc;
+        auto editor = makeEditor (proc);
+        editor->setSize (1280, 800);
+        editor->selectBlock ("amp1");
+        waitForScan (editor->getLibrary());
+        settle();
+        auto browsers = findAll<ui::LibraryBrowser> (*editor);
+        check (browsers.size() == 1, "o painel do amp tem o navegador da biblioteca");
+        if (browsers.empty())
+            return;
+        auto* b = browsers[0];
+        check (b->getVisibleNames().size() == 4, "lista do amp: 4 capturas (" + b->getVisibleNames().joinIntoString (", ") + ")");
+
+        b->setSearch ("A2");
+        check (b->getVisibleNames() == juce::StringArray { "A2" }, "busca 'A2' deixa só a A2 ("_u + b->getVisibleNames().joinIntoString (", ") + ")");
+        b->setSearch ({});
+
+        const auto names = b->getVisibleNames();
+        const int a2Row = names.indexOf ("A2");
+        b->getList().selectRow (a2Row);
+        juce::MouseEvent click (juce::Desktop::getInstance().getMainMouseSource(), { 120.0f, 10.0f }, {}, 1.0f, 0, 0, 0, 0, b, b,
+                                juce::Time::getCurrentTime(), { 120.0f, 10.0f }, juce::Time::getCurrentTime(), 1, false);
+        static_cast<juce::ListBoxModel*> (b->getList().getListBoxModel())->listBoxItemClicked (a2Row, click);
+        settle();
+        check (proc.getBlockFile ("amp1") == libraryDir.getChildFile ("Capturas/A2.nam"), "clique no nome carrega a captura no amp");
+
+        b->step (+1);
+        settle();
+        const auto loaded = ui::readLibraryItem (proc.getBlockFile ("amp1"));
+        const auto afterDown = loaded ? loaded->name : juce::String();   // a lista mostra o nome dos metadados
+        check (names.indexOf (afterDown) == a2Row + 1 || (a2Row + 1 >= names.size() && afterDown == "A2"),
+               "↓ carrega a próxima da lista ("_u + afterDown + ")");
+        b->step (-1);
+        settle();
+        check (proc.getBlockFile ("amp1") == libraryDir.getChildFile ("Capturas/A2.nam"), "↑ volta para a anterior"_u);
+        check (b->keyPressed (key (juce::KeyPress::downKey), &b->getList()), "↓ na lista é tratada pelo navegador"_u);
+        settle();
+        b->step (-1);
+        settle();
+
+        // várias setas seguidas: a seleção anda, mas só a última carrega (120 ms depois)
+        const auto a2File = libraryDir.getChildFile ("Capturas/A2.nam");
+        b->step (+1);
+        b->step (+1);
+        check (proc.getBlockFile ("amp1") == a2File, "duas setas seguidas: nada carrega antes da tecla parar");
+        settle();
+        const auto two = ui::readLibraryItem (proc.getBlockFile ("amp1"));
+        check (two && names.indexOf (two->name) == juce::jmin (a2Row + 2, names.size() - 1), "depois da pausa carrega a de 2 linhas abaixo ("_u + (two ? two->name : juce::String()) + ")");
+        b->step (-2);
+        settle();
+
+        // clique direito e clique no que já está carregado não carregam
+        juce::MouseEvent rightClick (juce::Desktop::getInstance().getMainMouseSource(), { 120.0f, 10.0f }, juce::ModifierKeys (juce::ModifierKeys::rightButtonModifier),
+                                     1.0f, 0, 0, 0, 0, b, b, juce::Time::getCurrentTime(), { 120.0f, 10.0f }, juce::Time::getCurrentTime(), 1, false);
+        const int other = a2Row == 0 ? 1 : 0;
+        static_cast<juce::ListBoxModel*> (b->getList().getListBoxModel())->listBoxItemClicked (other, rightClick);
+        settle();
+        check (proc.getBlockFile ("amp1") == a2File, "clique direito não carrega");
+
+        // leitor de tela e F para favoritar pelo teclado
+        const auto spoken = b->getList().getListBoxModel()->getNameForRow (a2Row);
+        check (spoken.contains ("A2") && spoken.contains ("carregada"), "leitor de tela lê nome, selo e estado da linha (\""_u + spoken + "\")");
+        b->getList().selectRow (other);
+        const auto otherFile = editor->getLibrary().getItems (Kind::capture)[(size_t) other].file;
+        check (b->keyPressed (juce::KeyPress ('f', {}, 'f'), &b->getList()) && editor->getLibrary().isFavorite (otherFile), "F na lista marca a selecionada como favorita");
+        b->keyPressed (juce::KeyPress ('f', {}, 'f'), &b->getList());
+        check (! editor->getLibrary().isFavorite (otherFile), "F de novo desmarca");
+
+        // captura que o NAM recusa: o destaque volta para a que ficou carregada
+        const auto bad = libraryDir.getChildFile ("Capturas/ruim.nam");
+        bad.replaceWithText ("{\"architecture\":\"WaveNet\",\"config\":{},\"weights\":[]}");
+        editor->getLibrary().rescan (libraryDir);
+        waitForScan (editor->getLibrary());
+        settle();
+        const int badRow = b->getVisibleNames().indexOf ("ruim");
+        static_cast<juce::ListBoxModel*> (b->getList().getListBoxModel())->listBoxItemClicked (badRow, click);
+        settle();
+        check (badRow >= 0 && proc.getBlockFile ("amp1") == a2File && b->getList().getSelectedRow() == b->getVisibleNames().indexOf ("A2"),
+               "carga recusada: o amp fica com a A2 e o destaque volta para ela");
+        bad.deleteFile();
+        editor->getLibrary().rescan (libraryDir);
+        waitForScan (editor->getLibrary());
+        settle();
+
+        // arquivo solto sobre o painel do amp
+        auto* ampPanel = findAll<ui::BlockPanel> (*editor)[0];
+        const auto lstmFile = libraryDir.getChildFile ("Capturas/lstm.nam");
+        check (ampPanel->isInterestedInFileDrag ({ lstmFile.getFullPathName() })
+               && ! ampPanel->isInterestedInFileDrag ({ libraryDir.getChildFile ("IRs/4x12 teste.wav").getFullPathName() }),
+               "o painel do amp aceita .nam e recusa IR");
+        ampPanel->filesDropped ({ lstmFile.getFullPathName() }, 10, 10);
+        settle();
+        check (proc.getBlockFile ("amp1") == lstmFile, ".nam solto sobre o painel carrega");
+        ampPanel->filesDropped ({ a2File.getFullPathName() }, 10, 10);
+        settle();
+
+        b->toggleFavorite (a2Row);
+        check (editor->getLibrary().isFavorite (libraryDir.getChildFile ("Capturas/A2.nam")), "estrela marca a favorita");
+        b->setFavoritesOnly (true);
+        check (b->getVisibleNames() == juce::StringArray { "A2" }, "aba Favoritas mostra só as favoritas");
+        b->setFavoritesOnly (false);
+        savePng (*editor, dir.getChildFile ("biblioteca-amp.png"), 1.0f);
+
+        // --- gabinete: IRs --------------------------------------------------------------
+        editor->selectBlock ("cab1");
+        settle();
+        browsers = findAll<ui::LibraryBrowser> (*editor);
+        check (browsers.size() == 1 && browsers[0]->getVisibleNames() == juce::StringArray { "4x12 teste" }, "lista do gabinete: só as IRs");
+        savePng (*editor, dir.getChildFile ("biblioteca-cab.png"), 1.0f);
+
+        // --- amp sem captura, na janela mínima: link do TONE3000 e lista ainda utilizável ---
+        proc.clearBlockFile ("amp1");
+        editor->setSize (960, 600);
+        editor->selectBlock ("amp1");
+        settle();
+        browsers = findAll<ui::LibraryBrowser> (*editor);
+        check (browsers.size() == 1 && browsers[0]->getList().getHeight() >= 2 * ui::LibraryBrowser::rowHeight,
+               "janela mínima (960x600): a lista mostra pelo menos 2 itens (" + juce::String (browsers.empty() ? 0 : browsers[0]->getList().getHeight()) + " px)");
+        savePng (*editor, dir.getChildFile ("biblioteca-amp-vazio-960x600.png"), 1.0f);
+        editor->setSize (1280, 800);
+        settle();
+        auto* link = findAll<juce::HyperlinkButton> (*editor).empty() ? nullptr : findAll<juce::HyperlinkButton> (*editor)[0];
+        check (link != nullptr && link->isVisible() && ! link->getBounds().isEmpty(), "amp sem captura: link do TONE3000 visível (1280x800)");
+        savePng (*editor, dir.getChildFile ("biblioteca-amp-vazio.png"), 1.0f);
+        editor->setSize (960, 600);
+        settle();
+        check (link->getBounds().isEmpty(), "reduzir a janela esconde o link (não fica no lugar antigo)");
+        editor->setSize (1280, 800);
+
+        // --- outra pasta (vazia) ---------------------------------------------------------
+        const auto empty = libraryDir.getSiblingFile ("timbrex-ui-gallery-vazia");
+        empty.createDirectory();
+        editor->setLibraryFolder (empty);
+        waitForScan (editor->getLibrary());
+        settle();
+        editor->selectBlock ("amp1");
+        settle();
+        browsers = findAll<ui::LibraryBrowser> (*editor);
+        check (proc.getLibraryFolder() == empty && browsers.size() == 1 && browsers[0]->getVisibleNames().isEmpty(),
+               "trocar a pasta reindexa: pasta vazia, lista vazia");
+        savePng (*editor, dir.getChildFile ("biblioteca-vazia.png"), 1.0f);
+        empty.deleteRecursively();
+        editor.reset();
+        resetPrefs (true);
+    }
 }
 
 int main (int argc, char** argv)
@@ -2033,6 +2388,9 @@ int main (int argc, char** argv)
     testFocusAndAccessibility (dir);
     testOnboarding (dir);
     testPresets (dir);
+    testLibrary (dir);
+    testStatusMessages();
+    testDensePanels (dir);
     prefsFile.deleteFile();
     libraryDir.deleteRecursively();
 

@@ -139,10 +139,11 @@ namespace
     // para o usuário distinguir arquitetura não suportada, arquivo corrompido e leitura indisponível.
     juce::String classifyNamError (const juce::String& what)
     {
+        juce::Logger::writeToLog ("NamAmp: " + what);   // o detalhe técnico (em inglês) vai para o log, não para a tela (DESIGN.md §6)
         if (what.contains ("No config parser registered for architecture"))
-            return "A arquitetura desta captura não é suportada por esta versão do Timbrex ("_u + what + ")."_u;
+            return "A arquitetura desta captura não é suportada por esta versão do Timbrex. Atualize o Timbrex ou escolha outra captura."_u;
         if (what.contains ("unsupported version"))
-            return "A versão do formato desta captura não é suportada por esta versão do Timbrex ("_u + what + ")."_u;
+            return "A versão do formato desta captura não é suportada por esta versão do Timbrex. Atualize o Timbrex ou escolha outra captura."_u;
         if (what.contains ("file does not exist"))
             return "Arquivo não encontrado."_u;
         if (what.contains ("could not be read"))
@@ -150,8 +151,8 @@ namespace
         if (what.contains ("Could not parse") || what.contains ("missing required key") || what.contains ("must be an object")
             || what.contains ("missing weights") || what.contains ("json.exception") || what.contains ("Invalid version string")
             || what.contains ("SlimmableContainer:") || what.contains ("ContainerModel:"))
-            return "O arquivo está corrompido ou não é uma captura .nam válida ("_u + what + ")."_u;
-        return juce::String ("Não foi possível ler a captura: "_u) + what;
+            return "O arquivo está corrompido ou não é uma captura .nam válida. Baixe de novo ou escolha outro."_u;
+        return "Não foi possível ler a captura. Baixe de novo ou escolha outra."_u;
     }
 }
 

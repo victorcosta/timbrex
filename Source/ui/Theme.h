@@ -20,11 +20,11 @@ namespace Theme
         inline const juce::Colour lineStrong    { 0xff3D424C };  // borda em hover, cabo, corpo do knob
         inline const juce::Colour textPrimary   { 0xffECEDEF };
         inline const juce::Colour textSecondary { 0xffA3A8B3 };
-        inline const juce::Colour textMuted     { 0xff6B717D };
+        inline const juce::Colour textMuted     { 0xff878D99 };  // 4,5:1 sobre bgRaised e bgPanel (TBX-311); em bgHover e linha destacada, texto vai em textSecondary
         inline const juce::Colour textOnAccent  { 0xff1A1206 };  // texto sobre fundo âmbar
         inline const juce::Colour accent        { 0xffF2A93B };  // âmbar de válvula
         inline const juce::Colour accentHover   { 0xffFFBE5C };
-        inline const juce::Colour danger        { 0xffE5534B };
+        inline const juce::Colour danger        { 0xffEA716A };  // 4,5:1 como texto até sobre bgHover (TBX-311)
         inline const juce::Colour success       { 0xff3FB950 };
         inline const juce::Colour focus         { 0xff8AB4FF };  // anel de foco do teclado (2 px)
     }

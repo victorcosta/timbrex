@@ -2,7 +2,7 @@
 
 Plano mestre do projeto. Os agentes pegam daqui a próxima tarefa aberta, na ordem, e ao concluir marcam `[x]` e preenchem as **Evidências**.
 
-**Próxima tarefa: TBX-413** (reverb no modelo do blueSky), pedida pelo usuário depois do teste (o TBX-412 já foi feito). Depois TBX-306 (biblioteca de capturas e IRs) e TBX-311 (revisão de design), que fecha o M3.
+**Próxima tarefa: TBX-414** (rotary). O TBX-409 foi concluído (2026-12-17); o harmonizador com tonalidade ficou para o TBX-711. O M3 fechou com o TBX-311. O som do reverb continua no TBX-415 (algoritmos de referência, depende de decisão do usuário).
 
 Legenda de modelos: **Opus** (arquitetura, decisões difíceis) · **Sonnet** (DSP, UI, planejamento, revisão) · **Haiku** (código de tarefa bem definida, testes, CI). Modelo é preferência: se o Haiku travar duas vezes, suba para o Sonnet.
 
@@ -221,6 +221,7 @@ Tudo aqui segue `docs/DESIGN.md` e o `docs/design/mockup.html`.
   - `Source/ui/components/`: `Knob` (juce::Slider), `Footswitch` e `IconButton` (juce::Button), `Meter`, `BlockCard`, no namespace `ui` (o editor provisório ainda tem um `Knob` próprio).
   - Estados vistos em `/tmp/timbrex-ui/componentes.png`: knob (normal, foco com rótulo virando valor, mín., máx., desabilitado, S, campo de valor), footswitch (ligado, desligado, hover, pressionado, foco, desabilitado), icon button (idem + toggle), medidor (silêncio, -12/-18, -3/-9, clip com marca vermelha), cartão (normal, hover, selecionado, desligado 50%, arrastando, foco, destino + arquivo por cima). Hover/pressionado dos botões forçados chamando `paintButton` direto.
   - `./build/TimbrexUiGallery_artefacts/Release/TimbrexUiGallery /tmp/timbrex-ui` (ctest: `TimbrexUiGallery`): 0 falhas. Checa nome acessível de cada componente, valor lido pelo leitor de tela do knob (`'3,5 dB'`, papel slider), ação `toggle`/`press`, estado "selecionado" do cartão, setas, duplo clique, Shift = ajuste fino 10x (4,80 dB contra 0,50 dB), clique direito + valor digitado, escala e queda (40 dB/s), clip 2 s, Enter/Espaço.
+  - Revisão de código (2026-12-17): Viewport dos knobs sem parada de Tab; Tab rola até o knob focado; roda sobre knob rola o painel (Cmd/Ctrl mexe no valor); Esc fecha erro do status; amp vazio a 960x600 sem scrollbar; "Abrir pasta" e aviso de arquivo ausente sem corte; A/B off em text.secondary; erros NAM sem texto cru do parser.
   - Não verificado: VoiceOver de verdade, Tab entre componentes com janela real, arrastar o cartão, soltar arquivo (TBX-305), animações (galeria roda com "Reduzir movimento" ligado).
 
 ### TBX-304: Layout principal
@@ -274,9 +275,50 @@ Tudo aqui segue `docs/DESIGN.md` e o `docs/design/mockup.html`.
 ### TBX-306: Biblioteca de capturas e IRs
 - **Modelo:** Sonnet · **Papel:** designer-ui + developer
 - **Aceite:**
-  - [ ] pasta de biblioteca configurável, indexada em segundo plano
-  - [ ] busca, favoritos, metadados do `.nam`, troca rápida com ↑ ↓
-- **Evidências:**
+  - [x] pasta de biblioteca configurável, indexada em segundo plano
+  - [x] busca, favoritos, metadados do `.nam`, troca rápida com ↑ ↓
+- **Evidências:** (2026-12-17)
+  - Código:
+    - `Source/ui/LibraryIndex.*`:
+      - Varredura recursiva da pasta de biblioteca numa thread própria, a mesma pasta dos presets (preferência `libraryFolder`, padrão `~/Documents/Timbrex/Biblioteca`). Não segue ciclos de symlink e para em 20 mil arquivos vistos.
+      - Cache de metadados do processo inteiro, por data e tamanho, então reabrir a janela não relê nada. Um `rescan` não trava a interface: a varredura em andamento recomeça sozinha, e só o destrutor espera.
+      - `.nam`: JSON inteiro (a ordem das chaves varia). Mostra nome, equipamento, timbre, taxa e selo A2 (`SlimmableContainer`), A1 (`WaveNet`) ou o nome da arquitetura. IR: só o cabeçalho, com duração e taxa.
+      - Favoritos na preferência `libraryFavorites`, relida antes de gravar.
+    - `Source/ui/panels/LibraryBrowser.*`:
+      - Busca no nome, no detalhe e no selo, abas Todas e Favoritas, e lista com estrela.
+      - Clique ou Enter carrega. ↑ ↓ andam na hora e carregam 120 ms depois. F marca a favorita. O leitor de tela lê cada linha.
+      - Clique direito e o item já carregado não recarregam. Se a carga falha, o destaque volta ao que ficou.
+    - `BlockPanel`:
+      - A biblioteca ocupa o lado direito do amp e do gabinete, com "Outro arquivo…", "Remover" e "Localizar…" embaixo.
+      - Aceita o arquivo solto sobre o painel; era a pendência do TBX-305.
+      - Com o amp vazio, mostra a linha do DESIGN §6 e o link do TONE3000 (só quando a lista ainda mostra 2 itens).
+    - Editor: dono do índice; reindexa ao abrir um painel de amp ou gabinete e ao trocar a pasta.
+    - `docs/DESIGN.md` §4 com o que foi decidido. A aba Recentes do mockup ficou de fora: não está no DESIGN.md nem no aceite.
+  - `TimbrexUiGallery`, `testLibrary` (passa; `ctest` 6/6):
+    - Índice e metadados: selos A1, A2 e LSTM; IR "200 ms · 48 kHz"; `.nam` que não é JSON fica de fora; subpastas entram; varrer de novo acha arquivo novo; favorito persiste entre índices.
+    - Navegação: busca "A2"; clique carrega; ↓ e ↑; duas setas seguidas carregam só a última, depois da pausa; clique direito não carrega; leitor de tela; F marca e desmarca.
+    - Erros e arquivos: a captura recusada pelo NAM devolve o destaque à que ficou; `.nam` solto no painel carrega e IR é recusada.
+    - Telas: a aba Favoritas; o gabinete lista só IRs; na janela mínima 960x600 a lista mostra pelo menos 2 itens; o link some ao reduzir; trocar para uma pasta vazia reindexa.
+  - PNGs, vistos e comparados ao mockup (busca, abas, estrela, nome, metadados e selo; item carregado em âmbar):
+    - `/tmp/timbrex-ui/biblioteca-amp.png`, `biblioteca-cab.png`, `biblioteca-vazia.png`
+    - `biblioteca-amp-vazio.png`, `biblioteca-amp-vazio-960x600.png`
+    - `arquivo-nao-encontrado.png` (o aviso fica acima da lista)
+  - Revisão do code-reviewer, sem bloqueantes. Vieram dela:
+    - Rescan sem travar a interface (antes, `stopThread` de até 4 s na interface).
+    - Cache compartilhado pelo processo.
+    - Destaque corrigido depois de carga recusada.
+    - Pausa curta antes de carregar pelas setas.
+    - Acessibilidade: nome das linhas, seleção visível e F.
+    - Clique direito; link escondido ao reduzir a janela; texto do amp vazio (DESIGN §6); favoritos entre janelas; symlinks.
+  - Não verificado:
+    - Mouse, teclado e Finder de verdade no app aberto: os testes chamam os handlers.
+    - Desempenho com centenas de capturas reais: a primeira varredura lê cada `.nam` inteiro, de 0,3 a 0,7 MB.
+    - Escala 150%/200%.
+  - Pendências:
+    - O selo A1/A2 é heurístico (`shortcut:` no código): um WaveNet no formato A2 sai como A1.
+    - Todo `.wav` na pasta conta como IR, inclusive música.
+    - Trocar a pasta da biblioteca troca também a dos presets do usuário (`<pasta>/Presets`), como já era.
+    - Soltar no painel um arquivo que não serve não mostra mensagem: o sistema só recusa o arrasto. Nos cartões da cadeia, a mensagem aparece.
 
 ### TBX-307: Navegador de presets e presets de fábrica
 - **Modelo:** Sonnet (UI) + Haiku (presets) · **Papel:** designer-ui, developer
@@ -327,8 +369,47 @@ Tudo aqui segue `docs/DESIGN.md` e o `docs/design/mockup.html`.
 ### TBX-311: Revisão de design
 - **Modelo:** Sonnet · **Papel:** designer-ui + code-reviewer
 - **Aceite:**
-  - [ ] checklist do DESIGN.md (tokens, estados, contraste, foco, movimento) conferido em todas as telas
-- **Evidências:**
+  - [x] checklist do DESIGN.md (tokens, estados, contraste, foco, movimento) conferido em todas as telas
+- **Evidências:** (2026-12-17)
+  - Como foi feito:
+    - Contraste calculado (WCAG) para cada par de texto e fundo do tema.
+    - `grep` de cores e fontes fora do `Theme.h`.
+    - Leitura do código de foco e movimento.
+    - Revisão visual dos ~45 PNGs da galeria (todas as telas e estados) pelo designer-ui, com os desvios conferidos nos PNGs antes de corrigir.
+  - **Contraste:**
+    - `text.muted` (#6B717D) dava 2,4 a 3,9:1, e `danger` como texto dava 3,7 a 4,1:1.
+    - Ficaram #878D99 (4,5 sobre `bg.panel`) e #EA716A (4,6 sobre `bg.hover`).
+    - Nas linhas destacadas das listas, o texto secundário vai em `text.secondary`.
+    - Os demais textos passam com folga (pelo menos 4,8:1). Tabela e regra no DESIGN.md §3.
+  - **Tokens:**
+    - O polegar do interruptor (#D9DBE0) e o selo da biblioteca (#2C3038) saíram do código e usam tokens.
+    - `type.tunerNote` documentado.
+    - O app não tem mais cor fora do tema; só o ícone do app (§9), que é a marca.
+  - **Foco:** as listas dos navegadores e o link do TONE3000 ganharam o anel. Os demais já tinham.
+  - **Estados:** o quadro de componentes cobre os estados do §4. A mensagem de erro (Toast) agora tem × e fecha com clique; o DESIGN.md §4 descreve como ficou (na barra de status).
+  - **Movimento:** já conforme: tokens de 150 ms ease-out e LED de 80/200 ms; o `Fade` respeita "Reduzir movimento".
+  - **Desvios da revisão visual, corrigidos:**
+    - **Janela mínima (960x600):** os knobs do Delay quebravam de linha por cima do título e do rodapé.
+      - Agora o layout é adaptativo: L numa linha, depois linhas, depois S e, por último, rolagem vertical.
+      - O EQ, com 17 knobs, rola. O teste `testDensePanels` cobre EQ e Delay nos dois tamanhos.
+    - **Amp vazio na janela mínima:** o aviso encostava no knob. Agora quebra em 2 linhas e cede as folgas.
+    - **Volume de saída:** estava em L (o §2 e o TBX-312 pedem S). Ficou S, com o rótulo "Volume" e uma coluna estreita, a pedido do usuário, para sobrar espaço aos cartões. No host continua "Output Volume".
+    - **Texto que não cabia:** era espremido na horizontal; agora é cortado com "…" (`Font::setDefaultMinimumHorizontalScaleFactor (1.0f)`). Os knobs S mantêm 96 px de largura para o rótulo.
+    - **Erro de captura corrompida:** mostrava a mensagem crua do parser. Agora é uma frase em português ("Baixe de novo ou escolha outro"), e o detalhe vai para o log.
+    - **Cabo:** aparecia através do cartão desligado (50%); agora não passa por baixo dos cartões.
+    - **Medidor do passo 1 da primeira abertura:** âmbar sólido a -16 dBFS. Agora usa as cores do medidor da cadeia.
+    - **Textos:** subtítulo do Reverb repetia "Reverb" (virou "Reverberação"); aspas retas na biblioteca viraram curvas.
+  - `ctest` 6/6. Na galeria, testes novos de mensagem de erro (fecha no ×, não fecha fora) e de painéis densos.
+  - Não verificado:
+    - Hover e animações reais, escala de 200% e VoiceOver no app aberto.
+    - O menu da engrenagem e o do ＋, renderizados só nos quadros da galeria.
+  - Pendências (gosto, ficam para decisão do usuário ou para depois):
+    - **Cores parecidas:** o azul do Delay (#5B8DEF) é parecido com o do anel de foco (#8AB4FF).
+    - **Sinal de menos:** "-80,0 dB" usa hífen e o onboarding usa "−".
+    - **Cadeia rolável:** é cortada em seco na borda (sem esmaecimento).
+    - **Painel do amp a 1280:** fica com muito espaço vazio em volta de um único knob.
+    - **"Echo"/"Tap":** a leitura do delay e o botão Tap seguem em inglês; o "Echo" foi decidido no TBX-412.
+    - **Quadros da galeria:** as legendas estão sem acento; é texto do teste, não do app.
 
 ---
 
@@ -364,10 +445,89 @@ Cada efeito é um `Block`, com teste automatizado, parâmetros suavizados e cor 
     - Revisados pelo code-reviewer. Os testes de estalo também rodam em Mix 50% e 100%, com limite proporcional ao nível do efeito.
     - Pendências: presets salvos pelo usuário e sessões de DAW antigos soam com mais efeito (sem migração do formato; decisão do usuário pendente). A troca de tipo do reverb em Mix alto com tom puro tem passo de 0,024: passa no limite proporcional, e um fade mais longo mudaria o som da troca. Falta ouvir.
   - Mudança de som: presets e sessões com reverb passam a soar com o FDN (tipo Sala). Pendências: `ambiente.timbrex` (tamanho 0,85) talvez fique melhor como Salão; ajuste fino de timbre depende de ouvir; painel não visto rodando.
-- [ ] **TBX-409: Pitch shift, harmonizador e oitavador** (proposta: Signalsmith Stretch, MIT; precisa de aprovação por ser dependência nova)
+- [x] **TBX-409: Pitch shift, harmonizador e oitavador** (seção TBX-409 abaixo)
 - [x] **TBX-410: Wah** (automático e por pedal de expressão)
   - Evidências (DSP): `Source/dsp/Wah.*` (passa-banda ressonante 400 a 2200 Hz; modo pedal por `setPedalPosition` 0..1 e modo automático por envelope) com testes: pico de ressonância medido acompanha a posição (400, 615, 938, 1436, 2197 Hz para 0, 0,25, 0,5, 0,75, 1), o envelope abre e fecha o filtro, sem NaN/Inf, sem estalo; ~0,9 µs (pedal) e ~1,7 µs (automático) por bloco. Falta: o mapeamento de CC MIDI (TBX-502). Ligação na cadeia: `Source/chain/BlockTypes.cpp` (adaptador `Block` + linha no fim de `types`), `Tests/TestMain.cpp` `testEffectBlocks` e `testChainStress`/`testParameters` (`TimbrexTests`, `ctest` 4/4 verde): addBlock, nome no host ("Wah 1: Pedal"), saída finita, efeito com bypass desligado, bypass limpo, 0 alocações na thread de áudio na troca de cadeia. Falta: UI (cor/ícone vêm de `Source/ui/BlockStyle.h`), presets.
 - [ ] **TBX-411: Reverb por convolução** (IR de sala)
+
+### TBX-409: Pitch, Harmonizer e Octaver
+- **Modelo:** Opus (ADR), Sonnet (DSP e revisão), Haiku (CMake, ligação e UI) · **Papel:** software-architect → dsp-engineer → developer → code-reviewer (obrigatório: thread de áudio e dependência nova). O usuário aprova ouvindo.
+- **Decisões do usuário (2026-12-17):**
+  - Três blocos separados (Pitch, Harmonizer, Octaver), com intervalos fixos (cromáticos), sem tonalidade nem escala.
+  - Latência: só a voz transposta atrasa. O seco passa sem atraso e `getLatencySamples()` continua 0, como num delay.
+  - Algoritmo, escolhido ouvindo WAVs de comparação (Signalsmith com 21 e 43 ms, granular e PSOLA, numa guitarra sintetizada), depois que a medida mostrou que o Signalsmith com pouco atraso desafina as notas graves:
+    - **Harmonizer:** PSOLA próprio, com o YIN do afinador.
+    - **Pitch e Octaver:** Signalsmith Stretch 1.4.0 (MIT) com bloco de 43 ms. Dependência aprovada.
+  - Detalhes, medidas e limites: `docs/decisions/ADR-006-pitch-shift.md`.
+- **Parâmetros** (×2 instâncias; contagem de 159 para 187). Os nomes curtos cabem no rótulo do knob:
+  - **Pitch** (`pitchN`): Shift (−24 a +24 semitons, padrão +12), Detune (±50 cents), Mix (`MixLaw.h`, 50%).
+  - **Harmonizer** (`harmonizerN`): Voice 1 (+4), Level 1 (100%), Voice 2 (+7), Level 2 (50%), Mix (50%).
+  - **Octaver** (`octaverN`): Down (voz −12, 50%), Up (voz +12, 0%), Dry (100%).
+  - Os blocos são estéreo: a voz sai da média de L e R e entra igual nos dois canais; o seco fica intacto.
+- **Aceite:**
+  - [x] ADR-006 aprovado (usuário, 2026-12-17; dependência fixada por tag)
+  - [x] Pitch, Harmonizer e Octaver na cadeia, com os parâmetros acima
+  - [x] intervalos medidos a ±5 cents no Harmonizer. No Pitch e no Octaver, até 16 cents (limite do Stretch com 43 ms, aceito pelo usuário; ADR-006)
+  - [x] acordes transpostos no Pitch e no Octaver. Espalham, como medido abaixo (ADR-006). No Harmonizer, acordes não são suportados
+  - [x] seco sem atraso; latência da voz medida e anotada (43 ms no Pitch e no Octaver; 29 a 32 ms no Harmonizer); a latência informada ao host não muda
+  - [x] tempo real: 0 alocações, CPU de pior caso anotada, sem estalo, sem NaN/Inf, de 22,05 a 192 kHz
+  - [x] nível calibrado com tons harmônicos; presets antigos carregam sem mudança (tipos novos, nenhum id antigo mudou)
+  - [x] testado pelo usuário no app e dado como feito (2026-12-17). Os painéis também foram vistos na galeria com o editor real
+- **Fora do escopo:** harmonia diatônica (tonalidade e escala), Whammy e expressão (TBX-706), shimmer do reverb (o `PitchShifter` serve para ele depois), formantes.
+- **Evidências:** (2026-12-17)
+  - Código:
+    - `Source/dsp/PitchShifter.*`: um Stretch mono por voz, bloco de 43 ms e intervalo de 1/4, semente fixa.
+    - `Source/dsp/Harmonizer.*`: PSOLA. YIN a cada 5 ms com janela de 256 a 12 kHz (`YinDetector::prepare` ganhou o parâmetro de janela). Marcas ajustadas ao pico positivo da onda; grãos de 2 períodos com Hann; fonte lida em posição fracionária (Hermite).
+    - Adaptadores em `Source/chain/BlockTypes.cpp`, estilo em `Source/ui/BlockStyle.h` (subtítulos Transposição, Harmonizador e Oitavador, na categoria Pitch).
+    - CMake 3.24+, `/bigobj` no MSVC, créditos no README.
+    - O contador de alocações saiu do `TestMain` para `Tests/AllocCounter.h`.
+  - `TimbrexEffectsTestsD` (novo, 102 verificações), 48 kHz:
+    - **Afinação (YIN, mediana):**
+      - Harmonizer: −0,1 a +0,1 cents em 8 casos (82 a 330 Hz, −12 a +19).
+      - Pitch: −7,8 a +15,7 cents (o pior é 82 Hz em +12).
+    - **Acordes (tons harmônicos, +6):**
+      - 110 + 139 Hz: 37% da energia nos harmônicos transpostos e 8% nos originais.
+      - 220 + 277 Hz: 69% nos transpostos e 4% nos originais.
+      - O seco teria 2 a 3% nos alvos.
+    - **Latência da voz:** 2048 amostras (42,7 ms) no Pitch, com a voz chegando em 40,3 ms. No Harmonizer, 1375 informadas (28,6 ms), com a voz chegando em 31,6 ms a 196 Hz.
+    - **Seco:** vozes em 0 e seco em 1 dão L e R bit a bit iguais à entrada.
+    - **Nível da voz em relação à entrada** (7 notas de 82 a 440 Hz × 7 intervalos):
+      - Pitch: −1,3 a +0,5 dB.
+      - Harmonizer: −0,25 a +0,9 dB, igual em 10 fases de início da nota (antes do ajuste ao pico, −4,8 a +0,5 dB em +7).
+    - **Sem estalo:** ao mudar intervalo, nível e seco.
+    - **Troca de nota (196 → 247 Hz):** 150 ms depois, +7 a 0 cents (Harmonizer) e 3,8 cents (Pitch), sem salto de nível.
+    - **Estabilidade:** 10 s de ruído a 0 dBFS com parâmetros aleatórios dão saída finita. 22,05 a 192 kHz com blocos de 1 a 4096 também.
+    - **Alocações:** 0 em silêncio, tom, silêncio e ruído, a 22,05, 48 e 192 kHz, com blocos de 1 e 4096.
+    - **CPU por bloco de 128:**
+
+      | Bloco | Média | Pior caso |
+      |---|---|---|
+      | Pitch | 8 µs (0,3%) | 40 a 120 µs |
+      | Octaver | 16 µs (0,6%) | 75 a 180 µs |
+      | Harmonizer | 12 µs (0,45%) | 35 a 70 µs |
+  - `TimbrexTests`:
+    - 187 parâmetros; nomes no host ("Pitch 1: Shift", "Harmonizer 1: Voice 2", "Octaver 1: Down").
+    - Os 3 blocos fazem efeito, informam latência 0 e passam limpos quando desligados.
+    - 0 alocações nas 1.000 trocas de cadeia, com Shift e Voice 1 mudando durante o áudio.
+  - `TimbrexUiGallery`: menu do ＋ com 15 tipos. Painéis de Pitch (3 knobs), Harmonizer (5) e Octaver (3) a 1280×800 e 960×600, sem sobreposição e sem rótulo cortado: `/tmp/timbrex-ui/painel-{pitch1,harmonizer1,octaver1}-{1280,960}.png`.
+  - `ctest` 7/7.
+  - Revisão do code-reviewer, sem bloqueantes. Saíram dela:
+    - o ajuste das marcas ao pico (o nível variava até ~5 dB com a fase da nota);
+    - o teste de acorde refeito (o anterior não distinguia transpor de nada fazer);
+    - o contador de alocações no `EffectsTestsD`;
+    - o teste de troca de nota;
+    - `/bigobj` e CMake 3.24;
+    - os créditos;
+    - a proteção sem `prepare`;
+    - o Pitch configurando só 1 Stretch.
+  - Pendências:
+    - Harmonizador com tonalidade (Key e escala): pedido do usuário, fica para o TBX-711.
+    - O Stretch com 43 ms desafina até ~16 cents e espalha acordes graves. Se incomodar, a opção é bloco maior (86 ms: acordes de 28% para 70% nos harmônicos certos), com mais atraso.
+    - Picos de CPU do Stretch alinhados entre instâncias, que podem pesar a 192 kHz (TBX-701).
+    - O Harmonizer trata notas abaixo de 70 Hz como sem tom (Drop C, 7 cordas). Descer a 60 Hz custa ~4 ms de latência.
+    - O cartão do Octaver mostra só "50%" (o nível do Down), o que fica ambíguo.
+    - Windows e Linux só verificados pelo CI (FFT embutida, sem Accelerate).
+    - O TBX-705 (oitavador polifônico) fica parcialmente coberto pelo Octaver: o usuário decide se fecha ou mantém para o caráter do POG.
 
 ### TBX-412: Delay: figura rítmica sempre valendo e ping-pong fora por enquanto
 - **Modelo:** Sonnet · **Papel:** dsp-engineer (revisão obrigatória do code-reviewer)
@@ -404,17 +564,89 @@ Cada efeito é um `Block`, com teste automatizado, parâmetros suavizados e cor 
   - Os ids continuam (`reverbN.size` aparece como "Decay", `reverbN.damping` como "High Damp"); `low damp` e `mod` entram como parâmetros novos. O preset não muda de formato.
   - Shimmer só depois do pitch shifter (TBX-409); agora Mod com Normal e Mod.
 - **Aceite:**
-  - [ ] cada tipo com caráter próprio, não só tamanho: **Room** com reflexões iniciais curtas e densas; **Hall** grande, com ataque mais lento e cauda longa; **Plate** denso desde o início, brilhante, sem reflexões iniciais; **Spring** com a dispersão de mola ("boing", chirp). Comprovar com medidas (reflexões iniciais, densidade de eco no tempo, espectro e decaimento por banda) e não só pelo RT60.
-  - [ ] Low Damp e High Damp atuando na cauda (medido por banda) e padrões que tirem o excesso de grave
-  - [ ] Mod (Normal, Mod) com modulação audível e sem desafinar
-  - [ ] lei do Mix (`MixLaw.h`), L e R separados, normalização do nível e testes de estalo continuam valendo
-  - [ ] presets de fábrica revistos para os tipos e padrões novos, soando perto do que eram
-- **Evidências:**
+  - [x] cada tipo com caráter próprio, não só tamanho: **Room** com reflexões iniciais curtas e densas; **Hall** grande, com ataque mais lento e cauda longa; **Plate** denso desde o início, brilhante, sem reflexões iniciais; **Spring** com a dispersão de mola ("boing", chirp). Comprovar com medidas (reflexões iniciais, densidade de eco no tempo, espectro e decaimento por banda) e não só pelo RT60.
+  - [x] Low Damp e High Damp atuando na cauda (medido por banda) e padrões que tirem o excesso de grave
+  - [x] Mod (Normal, Mod) com modulação audível e sem desafinar
+  - [x] lei do Mix (`MixLaw.h`), L e R separados, normalização do nível e testes de estalo continuam valendo
+  - [x] presets de fábrica revistos para os tipos e padrões novos, soando perto do que eram
+- **Evidências:** (2026-12-16)
+  - Referência: manual do blueSky (strymon.net). Knobs Decay, Pre-Delay, Mix, Low Damp, High Damp; chave Mod Normal/Mod/Shimmer. O High do pedal vai de escuro a brilhante; aqui o High Damp mantém o sentido do `damping` (mais = mais escuro), como o Low Damp.
+  - Código (`Source/dsp/FdnReverb.*`, mesma classe):
+    - Room: 12 reflexões de 2 a 25 ms lidas do pré-delay.
+    - Hall: 12 reflexões de 8 a 90 ms, que crescem até ~45 ms; cauda mais escura.
+    - Plate: 8 all-pass curtos que vão direto ao wet, e laço quase sem passa-baixas.
+    - Spring: 4 linhas (2 molas por lado) com 100 all-pass esticados por linha no laço. A dispersão vai até 3 kHz, com coeficiente negativo: os agudos chegam antes e os graves depois, como na onda de flexão de uma mola.
+    - Low Damp: prateleira de 1ª ordem (250 Hz) no laço; RT dos graves = RT dos médios × 0,2^LowDamp. Na mola, a prateleira conta a volta mais lenta dos graves.
+    - Saída depois dos filtros do laço: o High Damp vale já na 1ª reflexão.
+    - Normalização: média numérica (40 frequências) do modelo de energia na banda da guitarra (100 Hz a 3 kHz), incluindo a perda da interpolação linear, sem ajuste empírico.
+    - Depois de limpar (troca de tipo, mix 0) a entrada volta em rampa de 15 ms.
+    - Bloco: `lowdamp` (padrão 0,5) e `mod` (Normal/Mod) novos. `size` aparece como "Decay" e `damping` como "High Damp" (padrão 0,4 → 0,3). "Spring" entra no fim do Type, e os índices antigos não mudam. Contagem de parâmetros de 155 para 159.
+  - `TimbrexEffectsTestsC`, padrões, impulso, mix 100%:
+
+    | Tipo | 1ª chegada | Reflexões em 30 ms | Densidade 0-20 ms | Pico do envelope | RT60 0,7-2 kHz | Agudos/médios | Graves chegam depois dos agudos |
+    |---|---|---|---|---|---|---|---|
+    | Room | 1,9 ms | 18 | 0,07 | 0 ms | 0,59 s | 3,6 dB | 0,4 ms |
+    | Hall | 8,3 ms | 4 | 0,03 | 90 ms | 2,13 s | 2,9 dB | 1,2 ms |
+    | Plate | 0 ms | (contínua) | 0,91 | 15 ms | 1,50 s | 7,5 dB | 0,9 ms |
+    | Spring | 33 ms | (contínua) | 0,77 | 35 ms | 1,15 s | -2,5 dB | 21,1 ms |
+
+    Antes, todos chegavam entre 22 e 48 ms, com densidade 0,06 a 0,23 e brilho de 4,8 a 5,8 dB.
+  - Low Damp 0 → 1, RT60 de 80-250 Hz: Room 0,69 → 0,33 s, Hall 2,65 → 1,11, Plate 1,53 → 0,53, Spring 1,70 → 0,94. Os médios mudam menos de 15%, e com Low Damp 1 os graves terminam antes dos médios em todos os tipos. Nos padrões (Hall), os graves duram 1,66 s contra 2,13 s dos médios; antes duravam mais que os médios.
+  - Mod, seno de 1 kHz: o espectro espalha 7,4 a 30 dB mais que no Normal (de 3% a 34% da energia fora de ±2 Hz), com mais de 90% da energia a ±10 cents e centro a menos de 1 Hz (1,5 cents).
+  - Nível medido com sinal de guitarra (ruído de 100 Hz a 3 kHz): wet/entrada de -0,47 a +0,49 dB em 4 tipos × 5 Decay × 3 High Damp × 3 Low Damp × Normal/Mod (tolerância ±1,1). No mix 50%, de -0,18 a -0,04 dB.
+    - A primeira versão calibrava em ruído branco e, com guitarra, o efeito saía 2 a 9 dB mais alto e diferente por tipo (Spring +7,7 dB, Plate +3 dB nos padrões). Isso apareceu no teste do usuário ("10% de mix encobre a guitarra").
+  - Sem estalo: Low Damp, Mod, trocas para e de Spring, e Decay com Mod em todos os mix iniciais. A troca Plate → Spring dava 0,0126 antes da rampa de entrada e agora dá 0,0046.
+  - CPU por bloco de 128 amostras a 48 kHz: Room, Hall e Plate ~5 µs (0,2%); Spring 46 µs (1,7%).
+  - Presets de fábrica continuam Room. O High Damp de cada um foi convertido para o mesmo corte do laço antigo (0,5 → 0,38; 0,35 → 0,22; 0,6 → 0,5; 0,45 → 0,32) e ganharam `lowdamp` 0,4.
+  - UI: painel genérico, visto no `TimbrexUiGallery` (`/tmp/timbrex-ui/editor-reverb.png`, editor real): 5 knobs na ordem do pedal, Type e Mod no rodapé. Não abri o app interativo. `ctest` 6/6.
+  - Revisão do code-reviewer, sem bloqueantes. Vieram dela:
+    - Direção do chirp da mola: estava invertida (os agudos chegavam depois) e o teste media o que o código fazia. Agora o coeficiente é negativo e o teste mede a chegada por banda.
+    - Teste de reflexões "densas" da Room.
+    - Textos: o Hall não é "escuro" (o brilho é parecido com o da Room) e o ajuste de nível era empírico (saiu com a calibração na banda da guitarra).
+    - A revisão também rodou uma sonda própria a 22,05, 44,1, 96 e 192 kHz, com blocos de 1 a 480 amostras: nível de -0,43 a +0,82 dB, sem NaN/Inf.
+  - Pendências:
+    - Sessões e presets de usuário salvos entre o TBX-408 e este mudam de som sem migração. O `damping` tem outro mapa de corte e agora vale já na 1ª reflexão (padrão de 0,4 para 0,3), e quem não tem `lowdamp` carrega com 0,5 (menos grave). Os presets de fábrica foram convertidos à mão. Migrar pela `version` do formato depende de decisão do usuário.
+    - No ouvido (usuário, 2026-12-16) o reverb ainda soa estranho: "todos parecem o mesmo algoritmo", sombrio e grave. O volume foi corrigido aqui; o algoritmo vai para o TBX-415 (algoritmos de referência). Também foi notado só por medida: a Spring não tem som direto nem reflexão antes da 1ª chegada (33 ms no Decay 0,5), e o Hall tem brilho parecido com o da Room.
+    - Margens apertadas: o Mod do Hall fica com 91,7% da energia a ±10 cents (mínimo 90%). Os testes são determinísticos.
+    - Shimmer (TBX-409) e o card da cadeia mostrando o tipo ("Hall · 18%", como no mockup) ficam para depois.
 
 ### TBX-414: Rotary (caixa Leslie)
 - **Modelo:** Sonnet · **Papel:** dsp-engineer
 - **Origem:** pedido do usuário (2026-12-16), junto do tempo global (TBX-506).
 - **Aceite:** efeito rotary com velocidade lenta e rápida e transição entre elas; pode seguir o tempo global. Critérios mínimos do M4 (abaixo).
+- **Evidências:**
+
+### TBX-415: Reverb sobre algoritmos de referência
+- **Modelo:** Opus para escolher a base (pode trazer dependência), Sonnet para implementar · **Papel:** dsp-engineer (revisão obrigatória do code-reviewer). O usuário aprova cada tipo ouvindo.
+- **Origem:** teste do usuário (2026-12-16) depois do TBX-413. O reverb ainda soa estranho, "como se todos fossem o mesmo algoritmo", sombrio e grave, e com 10% de mix encobre a guitarra.
+  - O volume foi corrigido no TBX-413: a calibração era em ruído branco e a guitarra saía 2 a 9 dB mais alta.
+  - O resto é do algoritmo próprio: Room, Hall e Plate só diferem nos primeiros ~100 ms, e a cauda é a mesma FDN de 8 linhas com um passa-baixas por volta. Os testes do TBX-413 passam, mas medem coerência interna, não qualidade de som.
+- **Ideia:** trocar o algoritmo próprio por algoritmos conhecidos, um por tipo, mantendo a interface do blueSky (Decay, Pre-Delay, Mix, Low Damp, High Damp, Type, Mod), os ids de parâmetro e a lei do Mix.
+- **Algoritmos e implementações open source conhecidos.** A licença precisa ser compatível com AGPL-3: MIT, BSD, domínio público, GPL-3 e GPL-2 "ou posterior" servem; GPL-2 "somente" não serve.
+
+  | Nome | Autor | Tipo de algoritmo | Licença |
+  |---|---|---|---|
+  | Freeverb | Jezar | Schroeder/Moorer: 8 combs + 4 all-pass. É o `juce::Reverb`; básico, metálico. | Domínio público |
+  | Plate de Dattorro (artigo "Effect Design Part 1", JAES 1997) | Jon Dattorro | Tanque em "8" com all-pass modulados. Referência clássica de plate, livre para implementar a partir do artigo. | Artigo |
+  | CloudSeed / CloudSeedCore | Valdemar Erlingsson | Algorítmico (multitap, difusores, linhas com modulação), muito bem avaliado. | MIT (CloudSeed confirmado; CloudSeedCore conferir) |
+  | Dragonfly Reverb | Michael Willis | Hall, Room, Plate e Early Reflections, sobre algoritmos do Freeverb3 | GPL-3 (confirmado) |
+  | Freeverb3 | Teru Kamogashira | Biblioteca com vários algoritmos: progenitor2 (estilo Lexicon/Griesinger), zrev2 (FDN), strev (Dattorro), nrev (CCRMA) | GPL-2 (conferir se é "ou posterior"; o Dragonfly o usa sob GPL-3) |
+  | Reverbs dos módulos Clouds, Rings e Elements | Mutable Instruments (Émilie Gillet) | Laço de all-pass no estilo Griesinger, compacto e bom | MIT (conferir no repositório) |
+  | Plateau | Valley Audio, VCV Rack | Dattorro modificado | GPL-3 (conferir; a API do GitHub não identifica) |
+  | zita-rev1 | Fons Adriaensen | FDN de 8 linhas bem afinada; há porte no Faust (`re.zita_rev1`) | GPL-3 (conferir a licença do porte Faust) |
+  | `reverbs.lib` do Faust | Faust | `dattorro_rev`, `jpverb` e `greyhole` (Julian Parker), `zita_rev1`, `freeverb` | Varia por função (conferir) |
+  | Galactic, Verbity, kCathedral e outros | airwindows (Chris Johnson) | Dezenas de reverbs pequenos e bem cuidados | MIT (confirmado) |
+  | Reverb 1, Reverb 2, Nimbus (porte do Clouds) e Spring Reverb (do ChowDSP) | Surge XT | Efeitos do sintetizador | GPL-3 (confirmado) |
+  | Spring Reverb | ChowDSP (Jatin Chowdhury), BYOD | Modelo de mola com dispersão | GPL-3 (confirmado) |
+  | JCRev, NRev, PRCRev | STK (CCRMA) | Clássicos de Schroeder/Chowning | Licença do STK, tipo MIT (conferir) |
+  | "Let's Write a Reverb" (ADC 2021) | Signalsmith (Geraint Luff) | Guia prático de FDN com difusão multicanal (Hadamard/Householder) | Conferir a licença do código de exemplo |
+  | Artigos de mola: "Parametric spring reverberation effect" (JAES 2010) e trabalhos de Bilbao e Parker | Välimäki, Parker e Abel; Bilbao e Parker | Dispersão de mola | Artigo |
+
+- **Decisões pendentes (do usuário):** usar código de terceiros, que é dependência nova e pede aprovação, ou só seguir os artigos e as referências. Qual base adotar para cada tipo.
+- **Aceite:**
+  - [ ] licença de cada código usado conferida no repositório e compatível com AGPL-3
+  - [ ] o usuário ouve e aprova cada tipo (Room, Hall, Plate, Spring) com guitarra, inclusive o mix baixo (10-20%) sem encobrir a guitarra
+  - [ ] continuam valendo os testes do TBX-413: nível com sinal de guitarra, Low e High Damp por banda, Mod sem desafinar, sem estalo, L e R, mix 0 bit a bit e CPU
 - **Evidências:**
 
 Para cada um, o aceite mínimo é: teste com impulso e seno; sem NaN/Inf; sem estalo ao mexer nos parâmetros; CPU medida.
@@ -540,6 +772,16 @@ Itens planejados para versões posteriores. A numeração identifica as tarefas.
 - **Aceite:**
   - [ ] reproduzir o problema no app com guitarra (entrada mono, cadeia do usuário, Mix e Feedback usados) e achar a causa antes de mudar o DSP
   - [ ] ping-pong com volume igual ao do delay normal e alternância L/R clara de ouvido, validado pelo usuário
+- **Evidências:**
+
+### TBX-711: Harmonizador diatônico (tonalidade e escala)
+- **Papel:** dsp-engineer + designer-ui · **Relacionado a:** TBX-409
+- **Origem:** pedido do usuário ao concluir o TBX-409 (2026-12-17). Ele prefere escolher a tonalidade (Key) e deixar o harmonizador resolver o intervalo, em vez de intervalos fixos em semitons.
+- **Base:** o Harmonizer (PSOLA) do TBX-409 já detecta a nota com o YIN a cada 5 ms. Falta mapear a nota tocada para o grau da escala e escolher o intervalo diatônico (ex.: terça acima vira maior ou menor conforme o grau).
+- **Aceite:**
+  - [ ] Key (12 notas) e escala (no mínimo maior e menor natural); as vozes passam a ser graus (terça, quinta, sexta...) acima ou abaixo
+  - [ ] a voz segue a escala na troca de nota, sem salto de nível nem estalo; nota fora da escala tem regra definida (ex.: usa o intervalo do grau mais próximo)
+  - [ ] presets e sessões do Harmonizer cromático (TBX-409) carregam sem mudar de som
 - **Evidências:**
 
 Nos novos efeitos, manter os critérios de teste do M4, medir CPU e latência e documentar resultados antes de escolher bibliotecas ou aprovar dependências.

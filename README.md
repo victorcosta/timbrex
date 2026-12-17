@@ -19,7 +19,7 @@
 
 ## Compilar
 
-Requisitos: CMake 3.22+, um compilador C++20 (Xcode 15+, Visual Studio 2022 ou GCC 12+/Clang 15+) e Git. O JUCE e o NAM Core são baixados automaticamente na primeira configuração.
+Requisitos: CMake 3.24+, um compilador C++20 (Xcode 15+, Visual Studio 2022 ou GCC 12+/Clang 15+) e Git. O JUCE, o NAM Core e o Signalsmith Stretch são baixados automaticamente na primeira configuração.
 
 ```bash
 cmake -B build -DCMAKE_BUILD_TYPE=Release -DTIMBREX_BUILD_TESTS=ON
@@ -90,3 +90,4 @@ Para começar, peça ao agente:
 - [Neural Amp Modeler](https://github.com/sdatkinson/NeuralAmpModelerCore), de Steven Atkinson (MIT)
 - [JUCE](https://github.com/juce-framework/JUCE) (AGPLv3)
 - [Eigen](https://eigen.tuxfamily.org) (MPL-2.0) e [nlohmann/json](https://github.com/nlohmann/json) (MIT)
+- [Signalsmith Stretch](https://github.com/Signalsmith-Audio/signalsmith-stretch) e [Signalsmith Linear](https://github.com/Signalsmith-Audio/linear), de Geraint Luff / Signalsmith Audio (MIT): transposição nos blocos Pitch e Octaver

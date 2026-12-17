@@ -28,67 +28,9 @@
 #include <cstdlib>
 #include <new>
 #include <thread>
-#if defined (_WIN32)
- #include <malloc.h>   // _aligned_malloc / _aligned_free
-#endif
 #include <vector>
 
-// TBX-203: contador de alocações. Fica ligado só na thread de áudio simulada, durante o process().
-namespace AllocCounter
-{
-    thread_local bool active = false;
-    std::atomic<int> allocs { 0 }, frees { 0 };
-
-    void* allocate (std::size_t n)
-    {
-        if (active) ++allocs;
-        return std::malloc (n == 0 ? 1 : n);
-    }
-
-    void release (void* p) noexcept
-    {
-        if (p != nullptr && active) ++frees;
-        std::free (p);
-    }
-
-    // new/delete alinhados: no MSVC não há posix_memalign, e o que _aligned_malloc devolve só sai com _aligned_free.
-    void* allocateAligned (std::size_t n, std::size_t align)
-    {
-        if (active) ++allocs;
-        if (align < sizeof (void*)) align = sizeof (void*);
-       #if defined (_WIN32)
-        return _aligned_malloc (n == 0 ? 1 : n, align);
-       #else
-        void* p = nullptr;
-        return posix_memalign (&p, align, n == 0 ? 1 : n) == 0 ? p : nullptr;
-       #endif
-    }
-
-    void releaseAligned (void* p) noexcept
-    {
-        if (p != nullptr && active) ++frees;
-       #if defined (_WIN32)
-        _aligned_free (p);
-       #else
-        std::free (p);
-       #endif
-    }
-}
-
-void* operator new (std::size_t n)                                     { if (auto* p = AllocCounter::allocate (n)) return p; throw std::bad_alloc(); }
-void* operator new[] (std::size_t n)                                   { if (auto* p = AllocCounter::allocate (n)) return p; throw std::bad_alloc(); }
-void* operator new (std::size_t n, std::align_val_t a)                 { if (auto* p = AllocCounter::allocateAligned (n, (std::size_t) a)) return p; throw std::bad_alloc(); }
-void* operator new[] (std::size_t n, std::align_val_t a)               { if (auto* p = AllocCounter::allocateAligned (n, (std::size_t) a)) return p; throw std::bad_alloc(); }
-void* operator new (std::size_t n, const std::nothrow_t&) noexcept     { return AllocCounter::allocate (n); }
-void* operator new[] (std::size_t n, const std::nothrow_t&) noexcept   { return AllocCounter::allocate (n); }
-void operator delete (void* p) noexcept                                { AllocCounter::release (p); }
-void operator delete[] (void* p) noexcept                              { AllocCounter::release (p); }
-void operator delete (void* p, std::size_t) noexcept                   { AllocCounter::release (p); }
-void operator delete[] (void* p, std::size_t) noexcept                 { AllocCounter::release (p); }
-void operator delete (void* p, std::align_val_t) noexcept              { AllocCounter::releaseAligned (p); }
-void operator delete[] (void* p, std::align_val_t) noexcept            { AllocCounter::releaseAligned (p); }
-void operator delete (void* p, std::size_t, std::align_val_t) noexcept { AllocCounter::releaseAligned (p); }
-void operator delete[] (void* p, std::size_t, std::align_val_t) noexcept { AllocCounter::releaseAligned (p); }
+#include "AllocCounter.h"   // TBX-203: substitui new/delete; ligado só durante o process()
 
 // Acesso de teste ao que o timer e a cadeia do processor fazem às escondidas (friend em PluginProcessor.h).
 struct TimbrexProcessorTestAccess
@@ -1030,6 +972,8 @@ namespace
             setParam (proc, "phaser1.stages", (float) rng.nextInt (6));
             setParam (proc, "wah1.mode", (float) rng.nextInt (2));
             setParam (proc, "tremolo1.wave", (float) rng.nextInt (2));
+            setParam (proc, "pitch1.shift", (float) (rng.nextInt (49) - 24));          // troca de intervalo no Stretch
+            setParam (proc, "harmonizer1.voice1", (float) (rng.nextInt (49) - 24));    // e no PSOLA (recalcula a norma)
 
             auto& victim = *pool[(size_t) rng.nextInt ((int) pool.size())];
             setParam (proc, victim.id + ".bypass", rng.nextBool() ? 1.0f : 0.0f);
@@ -1096,8 +1040,8 @@ namespace
         for (auto* p : proc.getParameters())
             if (auto* r = dynamic_cast<juce::RangedAudioParameter*> (p))
                 ids.addIfNotAlreadyThere (r->paramID);
-        check (ids.size() == proc.getParameters().size() && ids.size() == 159,   // 141 + 14 do delay (TBX-407) + 4 do reverb (TBX-408) + 4 do ganho de Amp e Gabinete - 4 (delay: Sync e ping-pong) - 4 (tremolo: Sync e Division), TBX-412 + 4 do reverb (Low Damp e Mod, TBX-413)
-               juce::String (ids.size()) + " parâmetros com id único (3 globais + 2 instâncias de 12 tipos)"_u);
+        check (ids.size() == proc.getParameters().size() && ids.size() == 187,   // 141 + 14 do delay (TBX-407) + 4 do reverb (TBX-408) + 4 do ganho de Amp e Gabinete - 4 (delay: Sync e ping-pong) - 4 (tremolo: Sync e Division), TBX-412 + 4 do reverb (Low Damp e Mod, TBX-413) + 28 de Pitch, Harmonizer e Octaver (TBX-409)
+               juce::String (ids.size()) + " parâmetros com id único (3 globais + 2 instâncias de 15 tipos)"_u);
 
         const auto* group = proc.getParameterTree().getGroupsForParameter (findParam (proc, "delay1.time")).getFirst();
         check (group != nullptr && group->getName() == "Delay 1", "pasta \"Delay 1\" no host"_u);
@@ -1557,7 +1501,7 @@ namespace
     // TBX-401 a 406 e 410: efeitos do M4 ligados na cadeia -----------------------------------
     void testEffectBlocks()
     {
-        std::cout << "Efeitos do M4 como blocos (TBX-401 a 407, 410)" << std::endl;
+        std::cout << "Efeitos do M4 como blocos (TBX-401 a 407, 409, 410)" << std::endl;
         constexpr double sr = 48000.0;
         constexpr int block = 128;
 
@@ -1577,6 +1521,9 @@ namespace
             { "tremolo",    "tremolo1.depth",      "Tremolo 1: Depth",     {} },
             { "delay",      "delay1.division",     "Delay 1: Division",    { { "delay1.mix", 0.5f } } },
             { "wah",        "wah1.pedal",          "Wah 1: Pedal",                {} },
+            { "pitch",      "pitch1.shift",        "Pitch 1: Shift",              {} },
+            { "harmonizer", "harmonizer1.voice2",  "Harmonizer 1: Voice 2",       {} },
+            { "octaver",    "octaver1.down",       "Octaver 1: Down",             {} },
         };
 
         const auto input = makeRichSignal ((int) sr, sr, 0.3, 0.0);

@@ -981,6 +981,10 @@ namespace
         // --- estilos por tipo (wah, chorus) ------------------------------
         check (ui::blockStyle ("wah1").category == Category::eq && ui::categoryName (ui::blockStyle ("wah1").category) == "EQ e filtros", "wah: categoria EQ e filtros (DESIGN.md §3)");
         check (ui::blockStyle ("wah1").subtitle == "Filtro wah" && ui::blockStyle ("chorus2").subtitle == "Chorus e flanger", "subtítulos: wah e chorus");
+        check (ui::blockStyle ("pitch1").category == Category::pitch && ui::blockStyle ("harmonizer2").category == Category::pitch
+                   && ui::blockStyle ("octaver1").category == Category::pitch, "pitch, harmonizer e octaver: categoria Pitch (TBX-409)");
+        check (ui::blockStyle ("pitch1").subtitle == juce::String::fromUTF8 ("Transposição") && ui::blockStyle ("harmonizer1").subtitle == "Harmonizador"
+                   && ui::blockStyle ("octaver1").subtitle == "Oitavador", "subtítulos: transposição, harmonizador e oitavador");
 
         // --- menu do + ----------------------------------------------------
         const auto menuItems = [&]
@@ -1002,7 +1006,7 @@ namespace
             return nullptr;
         };
         const auto items = menuItems();
-        check (items.size() == blockTypes().size() && items.size() == 12, "menu do +: 12 tipos (" + juce::String ((int) items.size()) + ")");
+        check (items.size() == blockTypes().size() && items.size() == 15, "menu do +: 15 tipos (" + juce::String ((int) items.size()) + ")");
         juce::StringArray names;
         for (const auto& i : items)
             names.add (i.first);
@@ -1961,11 +1965,11 @@ namespace
         Rig rig;
         auto& proc = rig.proc;
         const auto eq = proc.addBlock ("eq");
+        const juce::StringArray added { eq, proc.addBlock ("pitch"), proc.addBlock ("harmonizer"), proc.addBlock ("octaver") };   // TBX-409
         auto editor = makeEditor (proc);
-        for (const auto* id : { "eq", "delay1" })
+        for (const auto& blockId : juce::StringArray { added[0], "delay1", added[1], added[2], added[3] })
             for (const auto size : { juce::Point<int> (1280, 800), juce::Point<int> (960, 600) })
             {
-                const auto blockId = juce::String (id) == "eq" ? eq : juce::String (id);
                 editor->setSize (size.x, size.y);
                 editor->selectBlock (blockId);
                 settle();

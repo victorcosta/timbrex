@@ -43,7 +43,9 @@ inline BlockStyle blockStyle (const juce::String& instanceOrTypeId)
     if (t == "flanger" || t == "vibrato")                   return { C::modulation, "Modulação"_u };
     if (t.contains ("delay"))                               return { C::delay, "Delay digital" };
     if (t.contains ("reverb"))                              return { C::reverb, "Reverberação"_u };
-    if (t.contains ("pitch") || t.contains ("octav"))       return { C::pitch, "Pitch" };
+    if (t == "pitch")                                       return { C::pitch, "Transposição"_u };
+    if (t == "harmonizer")                                  return { C::pitch, "Harmonizador" };
+    if (t == "octaver")                                     return { C::pitch, "Oitavador" };
     return { C::dynamics, {} };
 }
 

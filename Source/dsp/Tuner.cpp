@@ -21,12 +21,12 @@ namespace
 }
 
 // ---------------------------------------------------------------------------
-void YinDetector::prepare (double sampleRate)
+void YinDetector::prepare (double sampleRate, int analysisWindow)
 {
     sr = sampleRate;
     decim = juce::jmax (1, juce::roundToInt (sr / analysisRate));
     const double sd = sr / decim;
-    window = 1024;
+    window = analysisWindow;
     tauMin = juce::jmax (2, (int) (sd / fMax));
     tauMax = (int) std::ceil (sd / fMin);
     frameSize = (window + tauMax + 2) * decim;

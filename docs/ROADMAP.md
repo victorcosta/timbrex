@@ -2,7 +2,7 @@
 
 Plano mestre do projeto. Os agentes pegam daqui a próxima tarefa aberta, na ordem, e ao concluir marcam `[x]` e preenchem as **Evidências**.
 
-**Próxima tarefa: TBX-409** (pitch shift; precisa de aprovação de dependência), ou TBX-414 (rotary) se quiser adiar o pitch. O M3 fechou com o TBX-311. O som do reverb continua no TBX-415 (algoritmos de referência, depende de decisão do usuário).
+**Próxima tarefa: TBX-414** (rotary). O TBX-409 foi concluído (2026-12-17); o harmonizador com tonalidade ficou para o TBX-711. O M3 fechou com o TBX-311. O som do reverb continua no TBX-415 (algoritmos de referência, depende de decisão do usuário).
 
 Legenda de modelos: **Opus** (arquitetura, decisões difíceis) · **Sonnet** (DSP, UI, planejamento, revisão) · **Haiku** (código de tarefa bem definida, testes, CI). Modelo é preferência: se o Haiku travar duas vezes, suba para o Sonnet.
 
@@ -445,10 +445,89 @@ Cada efeito é um `Block`, com teste automatizado, parâmetros suavizados e cor 
     - Revisados pelo code-reviewer. Os testes de estalo também rodam em Mix 50% e 100%, com limite proporcional ao nível do efeito.
     - Pendências: presets salvos pelo usuário e sessões de DAW antigos soam com mais efeito (sem migração do formato; decisão do usuário pendente). A troca de tipo do reverb em Mix alto com tom puro tem passo de 0,024: passa no limite proporcional, e um fade mais longo mudaria o som da troca. Falta ouvir.
   - Mudança de som: presets e sessões com reverb passam a soar com o FDN (tipo Sala). Pendências: `ambiente.timbrex` (tamanho 0,85) talvez fique melhor como Salão; ajuste fino de timbre depende de ouvir; painel não visto rodando.
-- [ ] **TBX-409: Pitch shift, harmonizador e oitavador** (proposta: Signalsmith Stretch, MIT; precisa de aprovação por ser dependência nova)
+- [x] **TBX-409: Pitch shift, harmonizador e oitavador** (seção TBX-409 abaixo)
 - [x] **TBX-410: Wah** (automático e por pedal de expressão)
   - Evidências (DSP): `Source/dsp/Wah.*` (passa-banda ressonante 400 a 2200 Hz; modo pedal por `setPedalPosition` 0..1 e modo automático por envelope) com testes: pico de ressonância medido acompanha a posição (400, 615, 938, 1436, 2197 Hz para 0, 0,25, 0,5, 0,75, 1), o envelope abre e fecha o filtro, sem NaN/Inf, sem estalo; ~0,9 µs (pedal) e ~1,7 µs (automático) por bloco. Falta: o mapeamento de CC MIDI (TBX-502). Ligação na cadeia: `Source/chain/BlockTypes.cpp` (adaptador `Block` + linha no fim de `types`), `Tests/TestMain.cpp` `testEffectBlocks` e `testChainStress`/`testParameters` (`TimbrexTests`, `ctest` 4/4 verde): addBlock, nome no host ("Wah 1: Pedal"), saída finita, efeito com bypass desligado, bypass limpo, 0 alocações na thread de áudio na troca de cadeia. Falta: UI (cor/ícone vêm de `Source/ui/BlockStyle.h`), presets.
 - [ ] **TBX-411: Reverb por convolução** (IR de sala)
+
+### TBX-409: Pitch, Harmonizer e Octaver
+- **Modelo:** Opus (ADR), Sonnet (DSP e revisão), Haiku (CMake, ligação e UI) · **Papel:** software-architect → dsp-engineer → developer → code-reviewer (obrigatório: thread de áudio e dependência nova). O usuário aprova ouvindo.
+- **Decisões do usuário (2026-12-17):**
+  - Três blocos separados (Pitch, Harmonizer, Octaver), com intervalos fixos (cromáticos), sem tonalidade nem escala.
+  - Latência: só a voz transposta atrasa. O seco passa sem atraso e `getLatencySamples()` continua 0, como num delay.
+  - Algoritmo, escolhido ouvindo WAVs de comparação (Signalsmith com 21 e 43 ms, granular e PSOLA, numa guitarra sintetizada), depois que a medida mostrou que o Signalsmith com pouco atraso desafina as notas graves:
+    - **Harmonizer:** PSOLA próprio, com o YIN do afinador.
+    - **Pitch e Octaver:** Signalsmith Stretch 1.4.0 (MIT) com bloco de 43 ms. Dependência aprovada.
+  - Detalhes, medidas e limites: `docs/decisions/ADR-006-pitch-shift.md`.
+- **Parâmetros** (×2 instâncias; contagem de 159 para 187). Os nomes curtos cabem no rótulo do knob:
+  - **Pitch** (`pitchN`): Shift (−24 a +24 semitons, padrão +12), Detune (±50 cents), Mix (`MixLaw.h`, 50%).
+  - **Harmonizer** (`harmonizerN`): Voice 1 (+4), Level 1 (100%), Voice 2 (+7), Level 2 (50%), Mix (50%).
+  - **Octaver** (`octaverN`): Down (voz −12, 50%), Up (voz +12, 0%), Dry (100%).
+  - Os blocos são estéreo: a voz sai da média de L e R e entra igual nos dois canais; o seco fica intacto.
+- **Aceite:**
+  - [x] ADR-006 aprovado (usuário, 2026-12-17; dependência fixada por tag)
+  - [x] Pitch, Harmonizer e Octaver na cadeia, com os parâmetros acima
+  - [x] intervalos medidos a ±5 cents no Harmonizer. No Pitch e no Octaver, até 16 cents (limite do Stretch com 43 ms, aceito pelo usuário; ADR-006)
+  - [x] acordes transpostos no Pitch e no Octaver. Espalham, como medido abaixo (ADR-006). No Harmonizer, acordes não são suportados
+  - [x] seco sem atraso; latência da voz medida e anotada (43 ms no Pitch e no Octaver; 29 a 32 ms no Harmonizer); a latência informada ao host não muda
+  - [x] tempo real: 0 alocações, CPU de pior caso anotada, sem estalo, sem NaN/Inf, de 22,05 a 192 kHz
+  - [x] nível calibrado com tons harmônicos; presets antigos carregam sem mudança (tipos novos, nenhum id antigo mudou)
+  - [x] testado pelo usuário no app e dado como feito (2026-12-17). Os painéis também foram vistos na galeria com o editor real
+- **Fora do escopo:** harmonia diatônica (tonalidade e escala), Whammy e expressão (TBX-706), shimmer do reverb (o `PitchShifter` serve para ele depois), formantes.
+- **Evidências:** (2026-12-17)
+  - Código:
+    - `Source/dsp/PitchShifter.*`: um Stretch mono por voz, bloco de 43 ms e intervalo de 1/4, semente fixa.
+    - `Source/dsp/Harmonizer.*`: PSOLA. YIN a cada 5 ms com janela de 256 a 12 kHz (`YinDetector::prepare` ganhou o parâmetro de janela). Marcas ajustadas ao pico positivo da onda; grãos de 2 períodos com Hann; fonte lida em posição fracionária (Hermite).
+    - Adaptadores em `Source/chain/BlockTypes.cpp`, estilo em `Source/ui/BlockStyle.h` (subtítulos Transposição, Harmonizador e Oitavador, na categoria Pitch).
+    - CMake 3.24+, `/bigobj` no MSVC, créditos no README.
+    - O contador de alocações saiu do `TestMain` para `Tests/AllocCounter.h`.
+  - `TimbrexEffectsTestsD` (novo, 102 verificações), 48 kHz:
+    - **Afinação (YIN, mediana):**
+      - Harmonizer: −0,1 a +0,1 cents em 8 casos (82 a 330 Hz, −12 a +19).
+      - Pitch: −7,8 a +15,7 cents (o pior é 82 Hz em +12).
+    - **Acordes (tons harmônicos, +6):**
+      - 110 + 139 Hz: 37% da energia nos harmônicos transpostos e 8% nos originais.
+      - 220 + 277 Hz: 69% nos transpostos e 4% nos originais.
+      - O seco teria 2 a 3% nos alvos.
+    - **Latência da voz:** 2048 amostras (42,7 ms) no Pitch, com a voz chegando em 40,3 ms. No Harmonizer, 1375 informadas (28,6 ms), com a voz chegando em 31,6 ms a 196 Hz.
+    - **Seco:** vozes em 0 e seco em 1 dão L e R bit a bit iguais à entrada.
+    - **Nível da voz em relação à entrada** (7 notas de 82 a 440 Hz × 7 intervalos):
+      - Pitch: −1,3 a +0,5 dB.
+      - Harmonizer: −0,25 a +0,9 dB, igual em 10 fases de início da nota (antes do ajuste ao pico, −4,8 a +0,5 dB em +7).
+    - **Sem estalo:** ao mudar intervalo, nível e seco.
+    - **Troca de nota (196 → 247 Hz):** 150 ms depois, +7 a 0 cents (Harmonizer) e 3,8 cents (Pitch), sem salto de nível.
+    - **Estabilidade:** 10 s de ruído a 0 dBFS com parâmetros aleatórios dão saída finita. 22,05 a 192 kHz com blocos de 1 a 4096 também.
+    - **Alocações:** 0 em silêncio, tom, silêncio e ruído, a 22,05, 48 e 192 kHz, com blocos de 1 e 4096.
+    - **CPU por bloco de 128:**
+
+      | Bloco | Média | Pior caso |
+      |---|---|---|
+      | Pitch | 8 µs (0,3%) | 40 a 120 µs |
+      | Octaver | 16 µs (0,6%) | 75 a 180 µs |
+      | Harmonizer | 12 µs (0,45%) | 35 a 70 µs |
+  - `TimbrexTests`:
+    - 187 parâmetros; nomes no host ("Pitch 1: Shift", "Harmonizer 1: Voice 2", "Octaver 1: Down").
+    - Os 3 blocos fazem efeito, informam latência 0 e passam limpos quando desligados.
+    - 0 alocações nas 1.000 trocas de cadeia, com Shift e Voice 1 mudando durante o áudio.
+  - `TimbrexUiGallery`: menu do ＋ com 15 tipos. Painéis de Pitch (3 knobs), Harmonizer (5) e Octaver (3) a 1280×800 e 960×600, sem sobreposição e sem rótulo cortado: `/tmp/timbrex-ui/painel-{pitch1,harmonizer1,octaver1}-{1280,960}.png`.
+  - `ctest` 7/7.
+  - Revisão do code-reviewer, sem bloqueantes. Saíram dela:
+    - o ajuste das marcas ao pico (o nível variava até ~5 dB com a fase da nota);
+    - o teste de acorde refeito (o anterior não distinguia transpor de nada fazer);
+    - o contador de alocações no `EffectsTestsD`;
+    - o teste de troca de nota;
+    - `/bigobj` e CMake 3.24;
+    - os créditos;
+    - a proteção sem `prepare`;
+    - o Pitch configurando só 1 Stretch.
+  - Pendências:
+    - Harmonizador com tonalidade (Key e escala): pedido do usuário, fica para o TBX-711.
+    - O Stretch com 43 ms desafina até ~16 cents e espalha acordes graves. Se incomodar, a opção é bloco maior (86 ms: acordes de 28% para 70% nos harmônicos certos), com mais atraso.
+    - Picos de CPU do Stretch alinhados entre instâncias, que podem pesar a 192 kHz (TBX-701).
+    - O Harmonizer trata notas abaixo de 70 Hz como sem tom (Drop C, 7 cordas). Descer a 60 Hz custa ~4 ms de latência.
+    - O cartão do Octaver mostra só "50%" (o nível do Down), o que fica ambíguo.
+    - Windows e Linux só verificados pelo CI (FFT embutida, sem Accelerate).
+    - O TBX-705 (oitavador polifônico) fica parcialmente coberto pelo Octaver: o usuário decide se fecha ou mantém para o caráter do POG.
 
 ### TBX-412: Delay: figura rítmica sempre valendo e ping-pong fora por enquanto
 - **Modelo:** Sonnet · **Papel:** dsp-engineer (revisão obrigatória do code-reviewer)
@@ -693,6 +772,16 @@ Itens planejados para versões posteriores. A numeração identifica as tarefas.
 - **Aceite:**
   - [ ] reproduzir o problema no app com guitarra (entrada mono, cadeia do usuário, Mix e Feedback usados) e achar a causa antes de mudar o DSP
   - [ ] ping-pong com volume igual ao do delay normal e alternância L/R clara de ouvido, validado pelo usuário
+- **Evidências:**
+
+### TBX-711: Harmonizador diatônico (tonalidade e escala)
+- **Papel:** dsp-engineer + designer-ui · **Relacionado a:** TBX-409
+- **Origem:** pedido do usuário ao concluir o TBX-409 (2026-12-17). Ele prefere escolher a tonalidade (Key) e deixar o harmonizador resolver o intervalo, em vez de intervalos fixos em semitons.
+- **Base:** o Harmonizer (PSOLA) do TBX-409 já detecta a nota com o YIN a cada 5 ms. Falta mapear a nota tocada para o grau da escala e escolher o intervalo diatônico (ex.: terça acima vira maior ou menor conforme o grau).
+- **Aceite:**
+  - [ ] Key (12 notas) e escala (no mínimo maior e menor natural); as vozes passam a ser graus (terça, quinta, sexta...) acima ou abaixo
+  - [ ] a voz segue a escala na troca de nota, sem salto de nível nem estalo; nota fora da escala tem regra definida (ex.: usa o intervalo do grau mais próximo)
+  - [ ] presets e sessões do Harmonizer cromático (TBX-409) carregam sem mudar de som
 - **Evidências:**
 
 Nos novos efeitos, manter os critérios de teste do M4, medir CPU e latência e documentar resultados antes de escolher bibliotecas ou aprovar dependências.

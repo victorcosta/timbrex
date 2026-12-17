@@ -93,6 +93,13 @@ TimbrexEditor::~TimbrexEditor()
     setLookAndFeel (nullptr);
 }
 
+void TimbrexEditor::setLibraryFolder (const juce::File& folder)
+{
+    processor.setLibraryFolder (folder);
+    library.rescan (folder);
+    showMessage ("Biblioteca: " + folder.getFullPathName(), false);
+}
+
 void TimbrexEditor::selectBlock (const juce::String& id)
 {
     selected = id;
@@ -103,8 +110,11 @@ void TimbrexEditor::selectBlock (const juce::String& id)
     panel.reset();
     if (id.isNotEmpty())
     {
-        panel = std::make_unique<ui::BlockPanel> (processor, id);
+        panel = std::make_unique<ui::BlockPanel> (processor, id, library);
         panel->onMessage = [this] (const juce::String& text, bool isError) { showMessage (text, isError); };
+        panel->onLibraryFolder = [this] (const juce::File& folder) { setLibraryFolder (folder); };
+        if (panel->getLibraryBrowser() != nullptr)
+            library.rescan (processor.getLibraryFolder());   // acha arquivos novos; o cache só relê o que mudou
         addAndMakeVisible (*panel);
         browser.toFront (false);
         tuner.toFront (false);

@@ -2,7 +2,7 @@
 
 Plano mestre do projeto. Os agentes pegam daqui a próxima tarefa aberta, na ordem, e ao concluir marcam `[x]` e preenchem as **Evidências**.
 
-**Próxima tarefa: TBX-306** (biblioteca de capturas e IRs); o TBX-413 (reverb no modelo do blueSky) já foi feito, e o som do reverb continua no TBX-415 (algoritmos de referência, depende de decisão do usuário). Depois TBX-311 (revisão de design), que fecha o M3.
+**Próxima tarefa: TBX-311** (revisão de design), que fecha o M3; o TBX-306 (biblioteca de capturas e IRs) já foi feito. O som do reverb continua no TBX-415 (algoritmos de referência, depende de decisão do usuário).
 
 Legenda de modelos: **Opus** (arquitetura, decisões difíceis) · **Sonnet** (DSP, UI, planejamento, revisão) · **Haiku** (código de tarefa bem definida, testes, CI). Modelo é preferência: se o Haiku travar duas vezes, suba para o Sonnet.
 
@@ -274,9 +274,50 @@ Tudo aqui segue `docs/DESIGN.md` e o `docs/design/mockup.html`.
 ### TBX-306: Biblioteca de capturas e IRs
 - **Modelo:** Sonnet · **Papel:** designer-ui + developer
 - **Aceite:**
-  - [ ] pasta de biblioteca configurável, indexada em segundo plano
-  - [ ] busca, favoritos, metadados do `.nam`, troca rápida com ↑ ↓
-- **Evidências:**
+  - [x] pasta de biblioteca configurável, indexada em segundo plano
+  - [x] busca, favoritos, metadados do `.nam`, troca rápida com ↑ ↓
+- **Evidências:** (2026-12-17)
+  - Código:
+    - `Source/ui/LibraryIndex.*`:
+      - Varredura recursiva da pasta de biblioteca numa thread própria, a mesma pasta dos presets (preferência `libraryFolder`, padrão `~/Documents/Timbrex/Biblioteca`). Não segue ciclos de symlink e para em 20 mil arquivos vistos.
+      - Cache de metadados do processo inteiro, por data e tamanho, então reabrir a janela não relê nada. Um `rescan` não trava a interface: a varredura em andamento recomeça sozinha, e só o destrutor espera.
+      - `.nam`: JSON inteiro (a ordem das chaves varia). Mostra nome, equipamento, timbre, taxa e selo A2 (`SlimmableContainer`), A1 (`WaveNet`) ou o nome da arquitetura. IR: só o cabeçalho, com duração e taxa.
+      - Favoritos na preferência `libraryFavorites`, relida antes de gravar.
+    - `Source/ui/panels/LibraryBrowser.*`:
+      - Busca no nome, no detalhe e no selo, abas Todas e Favoritas, e lista com estrela.
+      - Clique ou Enter carrega. ↑ ↓ andam na hora e carregam 120 ms depois. F marca a favorita. O leitor de tela lê cada linha.
+      - Clique direito e o item já carregado não recarregam. Se a carga falha, o destaque volta ao que ficou.
+    - `BlockPanel`:
+      - A biblioteca ocupa o lado direito do amp e do gabinete, com "Outro arquivo…", "Remover" e "Localizar…" embaixo.
+      - Aceita o arquivo solto sobre o painel; era a pendência do TBX-305.
+      - Com o amp vazio, mostra a linha do DESIGN §6 e o link do TONE3000 (só quando a lista ainda mostra 2 itens).
+    - Editor: dono do índice; reindexa ao abrir um painel de amp ou gabinete e ao trocar a pasta.
+    - `docs/DESIGN.md` §4 com o que foi decidido. A aba Recentes do mockup ficou de fora: não está no DESIGN.md nem no aceite.
+  - `TimbrexUiGallery`, `testLibrary` (passa; `ctest` 6/6):
+    - Índice e metadados: selos A1, A2 e LSTM; IR "200 ms · 48 kHz"; `.nam` que não é JSON fica de fora; subpastas entram; varrer de novo acha arquivo novo; favorito persiste entre índices.
+    - Navegação: busca "A2"; clique carrega; ↓ e ↑; duas setas seguidas carregam só a última, depois da pausa; clique direito não carrega; leitor de tela; F marca e desmarca.
+    - Erros e arquivos: a captura recusada pelo NAM devolve o destaque à que ficou; `.nam` solto no painel carrega e IR é recusada.
+    - Telas: a aba Favoritas; o gabinete lista só IRs; na janela mínima 960x600 a lista mostra pelo menos 2 itens; o link some ao reduzir; trocar para uma pasta vazia reindexa.
+  - PNGs, vistos e comparados ao mockup (busca, abas, estrela, nome, metadados e selo; item carregado em âmbar):
+    - `/tmp/timbrex-ui/biblioteca-amp.png`, `biblioteca-cab.png`, `biblioteca-vazia.png`
+    - `biblioteca-amp-vazio.png`, `biblioteca-amp-vazio-960x600.png`
+    - `arquivo-nao-encontrado.png` (o aviso fica acima da lista)
+  - Revisão do code-reviewer, sem bloqueantes. Vieram dela:
+    - Rescan sem travar a interface (antes, `stopThread` de até 4 s na interface).
+    - Cache compartilhado pelo processo.
+    - Destaque corrigido depois de carga recusada.
+    - Pausa curta antes de carregar pelas setas.
+    - Acessibilidade: nome das linhas, seleção visível e F.
+    - Clique direito; link escondido ao reduzir a janela; texto do amp vazio (DESIGN §6); favoritos entre janelas; symlinks.
+  - Não verificado:
+    - Mouse, teclado e Finder de verdade no app aberto: os testes chamam os handlers.
+    - Desempenho com centenas de capturas reais: a primeira varredura lê cada `.nam` inteiro, de 0,3 a 0,7 MB.
+    - Escala 150%/200%.
+  - Pendências:
+    - O selo A1/A2 é heurístico (`shortcut:` no código): um WaveNet no formato A2 sai como A1.
+    - Todo `.wav` na pasta conta como IR, inclusive música.
+    - Trocar a pasta da biblioteca troca também a dos presets do usuário (`<pasta>/Presets`), como já era.
+    - Soltar no painel um arquivo que não serve não mostra mensagem: o sistema só recusa o arrasto. Nos cartões da cadeia, a mensagem aparece.
 
 ### TBX-307: Navegador de presets e presets de fábrica
 - **Modelo:** Sonnet (UI) + Haiku (presets) · **Papel:** designer-ui, developer

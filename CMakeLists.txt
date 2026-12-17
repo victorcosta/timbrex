@@ -114,6 +114,7 @@ set(TIMBREX_UI_SOURCES
     Source/ui/Theme.cpp
     Source/ui/Preferences.cpp
     Source/ui/PresetSession.cpp
+    Source/ui/LibraryIndex.cpp
     Source/ui/LookAndFeel.cpp
     Source/ui/components/Knob.cpp
     Source/ui/components/Footswitch.cpp
@@ -127,6 +128,7 @@ set(TIMBREX_UI_SOURCES
     Source/ui/panels/Tuner.cpp
     Source/ui/panels/Onboarding.cpp
     Source/ui/panels/PresetBrowser.cpp
+    Source/ui/panels/LibraryBrowser.cpp
 )
 
 target_sources(Timbrex PRIVATE

@@ -13,7 +13,7 @@ namespace
     constexpr int footerRow = 28, footerGap = 24, comboWidth = 160;
 }
 
-BlockPanel::BlockPanel (TimbrexProcessor& p, const juce::String& instanceId)
+BlockPanel::BlockPanel (TimbrexProcessor& p, const juce::String& instanceId, LibraryIndex& libraryIndex)
     : processor (p), id (instanceId), name (blockDisplayName (instanceId)), style (blockStyle (instanceId)), power (name)
 {
     setTitle (name);
@@ -117,6 +117,13 @@ BlockPanel::BlockPanel (TimbrexProcessor& p, const juce::String& instanceId)
         };
         locateButton.onClick = [this] { locateFile(); };
         locateButton.setTooltip ("Escolher onde está o arquivo que o preset usava");
+        loadButton.setButtonText ("Outro arquivo…"_u);
+        loadButton.setTooltip ("Carregar um arquivo de fora da biblioteca");
+
+        library = std::make_unique<LibraryBrowser> (libraryIndex, style.category == Category::amp ? LibraryItem::Kind::capture : LibraryItem::Kind::ir);
+        library->onChoose = [this] (const juce::File& f) { loadFile (f); };
+        library->onChooseFolder = [this] { chooseLibraryFolder(); };
+        addAndMakeVisible (*library);
         addAndMakeVisible (loadButton);
         addAndMakeVisible (clearButton);
         addChildComponent (locateButton);
@@ -166,17 +173,15 @@ void BlockPanel::refreshFile()
         return;
 
     const auto now = processor.getBlockFile (id), gone = processor.getMissingFile (id);
-    if (now == file && gone == missing && loadButton.getButtonText().isNotEmpty())
+    if (now == file && gone == missing && fileRefreshed)
         return;
+    fileRefreshed = true;
 
     file = now;
     missing = gone;
     const bool has = file != juce::File(), isMissing = missing != juce::File();
-    loadButton.setButtonText ((has ? "Trocar " : "Carregar ") + style.fileNoun + "…"_u);
-    if (has || isMissing)
-        loadButton.removeColour (juce::TextButton::buttonColourId);
-    else
-        loadButton.setColour (juce::TextButton::buttonColourId, Colours::accent);   // primário no estado vazio
+    if (library != nullptr)
+        library->setCurrentFile (file);
     locateButton.setColour (juce::TextButton::buttonColourId, Colours::accent);     // e no "arquivo não encontrado"
     locateButton.setVisible (isMissing);
     clearButton.setEnabled (has || isMissing);
@@ -184,6 +189,42 @@ void BlockPanel::refreshFile()
         tone3000->setVisible (! has && ! isMissing);
     resized();
     repaint();
+}
+
+void BlockPanel::loadFile (const juce::File& f)
+{
+    bool isError = false;
+    const auto text = loadFileIntoBlock (processor, id, f, isError);
+    refreshFile();
+    if (library != nullptr)
+        library->setCurrentFile (processor.getBlockFile (id));   // se a carga falhou, o destaque volta ao que ficou
+    if (onMessage)
+        onMessage (text, isError);
+}
+
+bool BlockPanel::isInterestedInFileDrag (const juce::StringArray& files)
+{
+    return style.fileFilter.isNotEmpty() && files.size() == 1 && acceptsFile (style, juce::File (files[0]));
+}
+
+void BlockPanel::filesDropped (const juce::StringArray& files, int, int)
+{
+    fileDropHint = false;
+    repaint();
+    if (isInterestedInFileDrag (files))
+        loadFile (juce::File (files[0]));
+}
+
+void BlockPanel::chooseLibraryFolder()
+{
+    chooser = std::make_unique<juce::FileChooser> ("Pasta da biblioteca (capturas, IRs e presets)", processor.getLibraryFolder());
+    chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories,
+                          [safe = juce::Component::SafePointer<BlockPanel> (this)] (const juce::FileChooser& fc)
+                          {
+                              const auto chosen = fc.getResult();
+                              if (safe != nullptr && chosen.isDirectory() && safe->onLibraryFolder)
+                                  safe->onLibraryFolder (chosen);
+                          });
 }
 
 void BlockPanel::chooseFile()
@@ -194,14 +235,8 @@ void BlockPanel::chooseFile()
                           [safe = juce::Component::SafePointer<BlockPanel> (this)] (const juce::FileChooser& fc)
                           {
                               const auto chosen = fc.getResult();
-                              if (safe == nullptr || chosen == juce::File())
-                                  return;
-
-                              bool isError = false;
-                              const auto text = loadFileIntoBlock (safe->processor, safe->id, chosen, isError);
-                              safe->refreshFile();
-                              if (safe->onMessage)
-                                  safe->onMessage (text, isError);
+                              if (safe != nullptr && chosen != juce::File())
+                                  safe->loadFile (chosen);
                           });
 }
 
@@ -267,6 +302,9 @@ void BlockPanel::resized()
         }
         echoLabel.setBounds (row);
     }
+    emptyHintArea = {};
+    if (style.category == Category::amp && file == juce::File() && missing == juce::File())   // DESIGN.md §6
+        emptyHintArea = c.removeFromTop (Space::l + 24).withTrimmedTop (Space::l);
     knobsArea = c;
 
     juce::FlexBox flex;
@@ -282,10 +320,15 @@ void BlockPanel::resized()
 
     if (! fileArea.isEmpty())
     {
+        // de cima para baixo: aviso de arquivo ausente (se houver), biblioteca, link do TONE3000 e botões
         auto f = fileArea.reduced (Space::l);
-        fileTextArea = f.removeFromTop (16 + Space::s + 24 + 18);
-        f.removeFromTop (Space::l);
-        auto buttons = f.removeFromTop (32);
+        fileTextArea = {};
+        if (missing != juce::File())
+        {
+            fileTextArea = f.removeFromTop (16 + Space::s + 24 + 18);
+            f.removeFromTop (Space::m);
+        }
+        auto buttons = f.removeFromBottom (32);
         clearButton.setBounds (buttons.removeFromRight (86));
         buttons.removeFromRight (Space::s);
         if (missing != juce::File())
@@ -294,8 +337,20 @@ void BlockPanel::resized()
             buttons.removeFromLeft (Space::s);
         }
         loadButton.setBounds (buttons);
+        f.removeFromBottom (Space::m);
+        toneArea = {};
+        // o link do TONE3000 só entra se a lista ainda mostra 2 itens (janela mínima de 960x600)
+        const int listMin = LibraryBrowser::headerHeight + 2 * LibraryBrowser::rowHeight;
         if (tone3000 != nullptr)
-            tone3000->setBounds (f.withTrimmedTop (Space::l + 40).removeFromTop (20).withWidth (120));
+            tone3000->setBounds ({});   // sem lugar: some (não fica onde estava no layout anterior)
+        if (tone3000 != nullptr && tone3000->isVisible() && f.getHeight() - 20 - Space::s >= listMin)
+        {
+            toneArea = f.removeFromBottom (20);
+            f.removeFromBottom (Space::s);
+            tone3000->setBounds (toneArea.withTrimmedLeft (juce::GlyphArrangement::getStringWidthInt (font (Type::value), toneLabel) + Space::xs));
+        }
+        if (library != nullptr)
+            library->setBounds (f);
     }
 }
 
@@ -337,6 +392,14 @@ void BlockPanel::paint (juce::Graphics& g)
     g.setColour (textSecondary);
     g.drawText (style.subtitle, h.removeFromTop (18), juce::Justification::centredLeft, false);
 
+    if (! emptyHintArea.isEmpty())
+    {
+        g.setFont (font (Type::value));
+        g.setColour (textSecondary);
+        g.drawFittedText ("Sem captura, o amp deixa o som passar limpo. Arraste um arquivo .nam aqui ou escolha na biblioteca."_u,
+                          emptyHintArea, juce::Justification::centred, 1);
+    }
+
     if (knobs.isEmpty())
     {
         g.setFont (font (Type::body));
@@ -351,52 +414,44 @@ void BlockPanel::paint (juce::Graphics& g)
         g.fillRect (footerArea.removeFromTop (1));
     }
 
-    // arquivo do bloco (amp: captura .nam; gabinete: IR)
+    // arquivo do bloco (amp: captura .nam; gabinete: IR): a biblioteca é um filho; aqui só a caixa e os avisos
     if (! fileArea.isEmpty())
     {
         panelBox (fileArea);
-        auto t = fileTextArea;
-        g.setFont (font (Type::label));
-        g.setColour (textSecondary);
-        g.drawText (labelText (style.fileNoun), t.removeFromTop (16), juce::Justification::centredLeft, false);
-        t.removeFromTop (Space::s);
-
-        const bool has = file != juce::File(), isMissing = missing != juce::File();
-        g.setFont (font (Type::title));
-        g.setColour (has || isMissing ? textPrimary : textMuted);
-        g.drawFittedText (has ? file.getFileNameWithoutExtension() : isMissing ? missing.getFileName() : "Nenhuma " + style.fileNoun + " carregada",
-                          t.removeFromTop (24), juce::Justification::centredLeft, 1);
-        if (isMissing)
+        if (missing != juce::File())
         {
+            auto t = fileTextArea;
+            g.setFont (font (Type::label));
+            g.setColour (textSecondary);
+            g.drawText (labelText (style.fileNoun), t.removeFromTop (16), juce::Justification::centredLeft, false);
+            t.removeFromTop (Space::s);
+            g.setFont (font (Type::title));
+            g.setColour (textPrimary);
+            g.drawFittedText (missing.getFileName(), t.removeFromTop (24), juce::Justification::centredLeft, 1);
             g.setFont (font (Type::bodyStrong));
             g.setColour (danger);
-            g.drawFittedText ("Arquivo não encontrado"_u, t, juce::Justification::centredLeft, 1);
+            g.drawFittedText ("Arquivo não encontrado: localize onde ele está ou escolha outro"_u, t, juce::Justification::centredLeft, 1);
         }
-        else
-        {
-            g.setFont (font (Type::small));
-            g.setColour (textMuted);
-            g.drawFittedText (has ? file.getParentDirectory().getFullPathName() : juce::String(), t, juce::Justification::centredLeft, 1);
-        }
-
-        if (isMissing)
+        if (! toneArea.isEmpty())
         {
             g.setFont (font (Type::value));
             g.setColour (textSecondary);
-            g.drawFittedText ("O preset guarda o caminho do arquivo e ele não está mais lá. Localize onde ele está agora ou carregue outro; o preset continua igual até você trocar."_u,
-                              fileArea.reduced (Space::l).withTrimmedTop (fileTextArea.getHeight() + Space::l + 32 + Space::l).removeFromTop (72),
-                              juce::Justification::topLeft, 4);
-        }
-        else if (! has)
-        {
-            const auto hint = style.category == Category::amp ? "Sem captura, o amp deixa o sinal passar limpo. Capturas gratuitas em:"_u
-                                                              : "Sem IR, o gabinete deixa o sinal passar sem filtro."_u;
-            g.setFont (font (Type::value));
-            g.setColour (textSecondary);
-            g.drawFittedText (hint, fileArea.reduced (Space::l).withTrimmedTop (fileTextArea.getHeight() + Space::l + 32 + Space::l).removeFromTop (40),
-                              juce::Justification::topLeft, 2);
+            g.drawText (toneLabel, toneArea, juce::Justification::centredLeft, false);
         }
     }
+}
+
+void BlockPanel::paintOverChildren (juce::Graphics& g)
+{
+    if (! fileDropHint)
+        return;
+    // mesmo aviso dos cartões (DESIGN.md §4): borda tracejada em accent enquanto o arquivo passa por cima
+    juce::Path border, dashed;
+    border.addRoundedRectangle (getLocalBounds().toFloat().reduced (2.0f), Radius::panel);
+    const float dashes[] { 6.0f, 4.0f };
+    juce::PathStrokeType (2.0f).createDashedStroke (dashed, border, dashes, 2);
+    g.setColour (Colours::accent);
+    g.fillPath (dashed);
 }
 
 } // namespace ui

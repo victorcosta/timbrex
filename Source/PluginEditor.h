@@ -3,6 +3,7 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 
 #include "PluginProcessor.h"
+#include "ui/LibraryIndex.h"
 #include "ui/LookAndFeel.h"
 #include "ui/PresetSession.h"
 #include "ui/panels/BlockPanel.h"
@@ -57,6 +58,11 @@ public:
     void undoRequested();
     void redoRequested();
 
+    // --- Biblioteca de capturas e IRs (TBX-306) ---
+    ui::LibraryIndex& getLibrary() { return library; }
+    /** Troca a pasta de biblioteca (também a dos presets do usuário, <pasta>/Presets) e reindexa. */
+    void setLibraryFolder (const juce::File&);
+
 private:
     void timerCallback() override;
     void changeListenerCallback (juce::ChangeBroadcaster*) override;   // histórico de desfazer mudou
@@ -72,6 +78,7 @@ private:
     TimbrexProcessor& processor;
     ui::PresetSession session;
 
+    ui::LibraryIndex library;   // antes do painel: o navegador do painel o escuta
     ui::TopBar topBar;
     ui::ChainView chain;
     std::unique_ptr<ui::BlockPanel> panel;

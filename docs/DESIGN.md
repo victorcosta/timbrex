@@ -130,6 +130,17 @@ Fonte **Inter** (licença OFL), embutida no binário via `juce_add_binary_data`.
 - Lista com busca no topo, filtro por favoritos e pasta da biblioteca configurável.
 - Cada item: estrela de favorito, nome, metadados do `.nam` quando existirem (equipamento, tipo de timbre, arquitetura A1/A2, taxa) e a duração no caso de IR.
 - Clique carrega; setas ↑ ↓ trocam e já tocam, para comparar rápido.
+- Como ficou (TBX-306):
+  - **Topo:** busca com lupa e botão "Pasta…" ao lado. A pasta é a mesma da biblioteca de presets, e as subpastas entram também.
+  - **Abas:** Todas e Favoritas. Não há aba Recentes; a do mockup ficou de fora até alguém pedir.
+  - **Teclado:** ↑ ↓ andam na hora e carregam 120 ms depois da última tecla, para segurar a seta não empilhar cargas. F marca a favorita, e o leitor de tela lê nome, detalhe, selo e estado de cada linha.
+  - **Lista:** linha de 44 px com estrela (clique marca a favorita), nome e metadados em `text.muted`, e selo à direita. O selo A2 vai em `accent`; A1, LSTM e IR vão neutros. O item carregado fica destacado em âmbar.
+  - **Embaixo:** "Outro arquivo…" (fora da biblioteca) e "Remover". Com arquivo ausente, aparecem o aviso em cima e "Localizar…" primário embaixo.
+  - **Soltar:** arquivo solto sobre o painel do amp ou do gabinete carrega, com a mesma borda tracejada dos cartões.
+  - **Busca:** procura no nome, no detalhe e no selo ("A2" lista só as A2).
+  - **Estado vazio:** a lista explica onde pôr os arquivos.
+  - **Amp sem captura:** uma linha acima dos knobs diz que o som passa limpo e que dá para arrastar ou escolher na biblioteca (§6).
+  - **Link do TONE3000:** com o amp sem captura, aparece acima dos botões só quando a lista ainda mostra pelo menos 2 itens. Na janela mínima, a lista vem primeiro.
 
 ### Afinador
 - Sobreposição de tela cheia em fundo escurecido, com nota grande, desvio em cents e ponteiro. Fica verde (`success`) dentro de ±2 cents. Por padrão, silencia a saída enquanto está aberto. Atalho: T.

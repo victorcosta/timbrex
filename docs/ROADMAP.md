@@ -2,7 +2,7 @@
 
 Plano mestre do projeto. Os agentes pegam daqui a próxima tarefa aberta, na ordem, e ao concluir marcam `[x]` e preenchem as **Evidências**.
 
-**Próxima tarefa: TBX-311** (revisão de design), que fecha o M3; o TBX-306 (biblioteca de capturas e IRs) já foi feito. O som do reverb continua no TBX-415 (algoritmos de referência, depende de decisão do usuário).
+**Próxima tarefa: TBX-409** (pitch shift; precisa de aprovação de dependência), ou TBX-414 (rotary) se quiser adiar o pitch. O M3 fechou com o TBX-311. O som do reverb continua no TBX-415 (algoritmos de referência, depende de decisão do usuário).
 
 Legenda de modelos: **Opus** (arquitetura, decisões difíceis) · **Sonnet** (DSP, UI, planejamento, revisão) · **Haiku** (código de tarefa bem definida, testes, CI). Modelo é preferência: se o Haiku travar duas vezes, suba para o Sonnet.
 
@@ -221,6 +221,7 @@ Tudo aqui segue `docs/DESIGN.md` e o `docs/design/mockup.html`.
   - `Source/ui/components/`: `Knob` (juce::Slider), `Footswitch` e `IconButton` (juce::Button), `Meter`, `BlockCard`, no namespace `ui` (o editor provisório ainda tem um `Knob` próprio).
   - Estados vistos em `/tmp/timbrex-ui/componentes.png`: knob (normal, foco com rótulo virando valor, mín., máx., desabilitado, S, campo de valor), footswitch (ligado, desligado, hover, pressionado, foco, desabilitado), icon button (idem + toggle), medidor (silêncio, -12/-18, -3/-9, clip com marca vermelha), cartão (normal, hover, selecionado, desligado 50%, arrastando, foco, destino + arquivo por cima). Hover/pressionado dos botões forçados chamando `paintButton` direto.
   - `./build/TimbrexUiGallery_artefacts/Release/TimbrexUiGallery /tmp/timbrex-ui` (ctest: `TimbrexUiGallery`): 0 falhas. Checa nome acessível de cada componente, valor lido pelo leitor de tela do knob (`'3,5 dB'`, papel slider), ação `toggle`/`press`, estado "selecionado" do cartão, setas, duplo clique, Shift = ajuste fino 10x (4,80 dB contra 0,50 dB), clique direito + valor digitado, escala e queda (40 dB/s), clip 2 s, Enter/Espaço.
+  - Revisão de código (2026-12-17): Viewport dos knobs sem parada de Tab; Tab rola até o knob focado; roda sobre knob rola o painel (Cmd/Ctrl mexe no valor); Esc fecha erro do status; amp vazio a 960x600 sem scrollbar; "Abrir pasta" e aviso de arquivo ausente sem corte; A/B off em text.secondary; erros NAM sem texto cru do parser.
   - Não verificado: VoiceOver de verdade, Tab entre componentes com janela real, arrastar o cartão, soltar arquivo (TBX-305), animações (galeria roda com "Reduzir movimento" ligado).
 
 ### TBX-304: Layout principal
@@ -368,8 +369,47 @@ Tudo aqui segue `docs/DESIGN.md` e o `docs/design/mockup.html`.
 ### TBX-311: Revisão de design
 - **Modelo:** Sonnet · **Papel:** designer-ui + code-reviewer
 - **Aceite:**
-  - [ ] checklist do DESIGN.md (tokens, estados, contraste, foco, movimento) conferido em todas as telas
-- **Evidências:**
+  - [x] checklist do DESIGN.md (tokens, estados, contraste, foco, movimento) conferido em todas as telas
+- **Evidências:** (2026-12-17)
+  - Como foi feito:
+    - Contraste calculado (WCAG) para cada par de texto e fundo do tema.
+    - `grep` de cores e fontes fora do `Theme.h`.
+    - Leitura do código de foco e movimento.
+    - Revisão visual dos ~45 PNGs da galeria (todas as telas e estados) pelo designer-ui, com os desvios conferidos nos PNGs antes de corrigir.
+  - **Contraste:**
+    - `text.muted` (#6B717D) dava 2,4 a 3,9:1, e `danger` como texto dava 3,7 a 4,1:1.
+    - Ficaram #878D99 (4,5 sobre `bg.panel`) e #EA716A (4,6 sobre `bg.hover`).
+    - Nas linhas destacadas das listas, o texto secundário vai em `text.secondary`.
+    - Os demais textos passam com folga (pelo menos 4,8:1). Tabela e regra no DESIGN.md §3.
+  - **Tokens:**
+    - O polegar do interruptor (#D9DBE0) e o selo da biblioteca (#2C3038) saíram do código e usam tokens.
+    - `type.tunerNote` documentado.
+    - O app não tem mais cor fora do tema; só o ícone do app (§9), que é a marca.
+  - **Foco:** as listas dos navegadores e o link do TONE3000 ganharam o anel. Os demais já tinham.
+  - **Estados:** o quadro de componentes cobre os estados do §4. A mensagem de erro (Toast) agora tem × e fecha com clique; o DESIGN.md §4 descreve como ficou (na barra de status).
+  - **Movimento:** já conforme: tokens de 150 ms ease-out e LED de 80/200 ms; o `Fade` respeita "Reduzir movimento".
+  - **Desvios da revisão visual, corrigidos:**
+    - **Janela mínima (960x600):** os knobs do Delay quebravam de linha por cima do título e do rodapé.
+      - Agora o layout é adaptativo: L numa linha, depois linhas, depois S e, por último, rolagem vertical.
+      - O EQ, com 17 knobs, rola. O teste `testDensePanels` cobre EQ e Delay nos dois tamanhos.
+    - **Amp vazio na janela mínima:** o aviso encostava no knob. Agora quebra em 2 linhas e cede as folgas.
+    - **Volume de saída:** estava em L (o §2 e o TBX-312 pedem S). Ficou S, com o rótulo "Volume" e uma coluna estreita, a pedido do usuário, para sobrar espaço aos cartões. No host continua "Output Volume".
+    - **Texto que não cabia:** era espremido na horizontal; agora é cortado com "…" (`Font::setDefaultMinimumHorizontalScaleFactor (1.0f)`). Os knobs S mantêm 96 px de largura para o rótulo.
+    - **Erro de captura corrompida:** mostrava a mensagem crua do parser. Agora é uma frase em português ("Baixe de novo ou escolha outro"), e o detalhe vai para o log.
+    - **Cabo:** aparecia através do cartão desligado (50%); agora não passa por baixo dos cartões.
+    - **Medidor do passo 1 da primeira abertura:** âmbar sólido a -16 dBFS. Agora usa as cores do medidor da cadeia.
+    - **Textos:** subtítulo do Reverb repetia "Reverb" (virou "Reverberação"); aspas retas na biblioteca viraram curvas.
+  - `ctest` 6/6. Na galeria, testes novos de mensagem de erro (fecha no ×, não fecha fora) e de painéis densos.
+  - Não verificado:
+    - Hover e animações reais, escala de 200% e VoiceOver no app aberto.
+    - O menu da engrenagem e o do ＋, renderizados só nos quadros da galeria.
+  - Pendências (gosto, ficam para decisão do usuário ou para depois):
+    - **Cores parecidas:** o azul do Delay (#5B8DEF) é parecido com o do anel de foco (#8AB4FF).
+    - **Sinal de menos:** "-80,0 dB" usa hífen e o onboarding usa "−".
+    - **Cadeia rolável:** é cortada em seco na borda (sem esmaecimento).
+    - **Painel do amp a 1280:** fica com muito espaço vazio em volta de um único knob.
+    - **"Echo"/"Tap":** a leitura do delay e o botão Tap seguem em inglês; o "Echo" foi decidido no TBX-412.
+    - **Quadros da galeria:** as legendas estão sem acento; é texto do teste, não do app.
 
 ---
 

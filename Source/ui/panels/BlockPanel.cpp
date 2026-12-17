@@ -59,7 +59,7 @@ BlockPanel::BlockPanel (TimbrexProcessor& p, const juce::String& instanceId, Lib
             k->textFromValueFunction = [from = k->textFromValueFunction] (double v) { return decimalComma (from (v)); };
             k->valueFromTextFunction = [to = k->valueFromTextFunction] (const juce::String& t) { return to (t.replaceCharacter (',', '.')); };
             k->setDoubleClickReturnValue (true, param->convertFrom0to1 (param->getDefaultValue()));
-            addAndMakeVisible (k);
+            knobHolder.addAndMakeVisible (k);
             if (param->paramID == id + ".delay")
             {
                 delayKnob = k;
@@ -105,6 +105,13 @@ BlockPanel::BlockPanel (TimbrexProcessor& p, const juce::String& instanceId, Lib
         for (auto* a : echoAttachments)
             a->sendInitialUpdate();
     }
+
+    // knobs numa área com rolagem vertical: o EQ (17 knobs) não cabe na janela mínima e não pode invadir título e rodapé
+    knobView.setViewedComponent (&knobHolder, false);
+    knobView.setScrollBarsShown (true, false);
+    knobView.setWantsKeyboardFocus (false);   // só os knobs param no Tab, como na cadeia
+    knobView.setTitle ("Controles de "_u + name);
+    addAndMakeVisible (knobView);
 
     if (style.fileFilter.isNotEmpty())
     {
@@ -304,19 +311,17 @@ void BlockPanel::resized()
     }
     emptyHintArea = {};
     if (style.category == Category::amp && file == juce::File() && missing == juce::File())   // DESIGN.md §6
-        emptyHintArea = c.removeFromTop (Space::l + 24).withTrimmedTop (Space::l);
-    knobsArea = c;
-
-    juce::FlexBox flex;
-    flex.flexWrap = juce::FlexBox::Wrap::wrap;
-    flex.justifyContent = juce::FlexBox::JustifyContent::center;
-    flex.alignContent = juce::FlexBox::AlignContent::center;
-    for (auto* k : knobs)
     {
-        const auto size = k->getPreferredSize();
-        flex.items.add (juce::FlexItem (*k).withWidth ((float) size.x).withHeight ((float) size.y).withMargin ({ 8.0f, 22.0f, 8.0f, 22.0f }));
+        const bool twoLines = juce::GlyphArrangement::getStringWidthInt (font (Type::value), emptyHint) > c.getWidth();
+        const int textH = twoLines ? 36 : 20;
+        // as folgas do aviso cedem antes do knob: na janela mínima o knob S precisa caber inteiro
+        // reserva só a altura do disco+rótulo: as folgas verticais do layout cedem antes de rolar
+        const bool tight = c.getHeight() - textH - Space::l - Space::s < (knobs.isEmpty() ? 0 : Knob::preferredHeight (Knob::Size::small));
+        emptyHintArea = c.removeFromTop ((tight ? Space::xs : Space::l) + textH).withTrimmedTop (tight ? Space::xs : Space::l);
+        c.removeFromTop (tight ? 0 : Space::s);
     }
-    flex.performLayout (knobsArea);
+    knobsArea = c;
+    layoutKnobs();
 
     if (! fileArea.isEmpty())
     {
@@ -325,7 +330,7 @@ void BlockPanel::resized()
         fileTextArea = {};
         if (missing != juce::File())
         {
-            fileTextArea = f.removeFromTop (16 + Space::s + 24 + 18);
+            fileTextArea = f.removeFromTop (16 + Space::s + 24 + 36);   // aviso em até 2 linhas: a instrução não pode ser cortada
             f.removeFromTop (Space::m);
         }
         auto buttons = f.removeFromBottom (32);
@@ -352,6 +357,51 @@ void BlockPanel::resized()
         if (library != nullptr)
             library->setBounds (f);
     }
+}
+
+/** Knobs no painel (TBX-311): L numa linha só, apertando o vão (22 a 6 px); se não cabe, L em várias linhas enquanto
+    a altura deixa; senão S, do mesmo jeito; se nem S cabe (EQ na janela mínima), S com rolagem vertical. Antes eles
+    quebravam de linha e a 2ª linha invadia o título e o rodapé na janela mínima (960x600). */
+void BlockPanel::layoutKnobs()
+{
+    knobView.setBounds (knobsArea);
+    if (knobs.isEmpty())
+        return;
+    const int n = knobs.size();
+    constexpr int minGap = 6, maxGap = 22, rowGap = knobRowGap;
+    auto plan = [&] (Knob::Size s, bool force)
+    {
+        for (auto* k : knobs)
+            k->setKnobSize (s);
+        const auto pref = knobs.getFirst()->getPreferredSize();
+        const auto rowsFor = [&] (int width) { const int perRowMax = juce::jmax (1, width / (pref.x + 2 * minGap)); return (n + perRowMax - 1) / perRowMax; };
+        int width = knobsArea.getWidth(), rows = rowsFor (width);
+        // rola só quando o disco+rótulo não cabe; as folgas cedem antes (amp vazio a 960x600: 1 knob sem scrollbar)
+        const bool scroll = rows * pref.y > knobsArea.getHeight();
+        if (scroll && ! force)
+            return false;
+        if (scroll)   // a barra de rolagem ocupa a borda direita
+            rows = rowsFor (width -= knobView.getScrollBarThickness());
+        const int perRow = (n + rows - 1) / rows;   // distribui por igual (7 em 2 linhas: 4 + 3)
+        const int gap = juce::jlimit (minGap, maxGap, (width / perRow - pref.x) / 2);
+        const int height = scroll ? juce::jmax (knobsArea.getHeight(), rows * (pref.y + 2 * rowGap))
+                                  : knobsArea.getHeight();
+        const int vGap = scroll ? rowGap
+                                : juce::jlimit (0, rowGap, (height - rows * pref.y) / juce::jmax (1, 2 * rows));
+        knobHolder.setSize (width, height);
+
+        juce::FlexBox flex;
+        flex.flexWrap = juce::FlexBox::Wrap::wrap;
+        flex.justifyContent = juce::FlexBox::JustifyContent::center;
+        flex.alignContent = juce::FlexBox::AlignContent::center;
+        for (auto* k : knobs)
+            flex.items.add (juce::FlexItem (*k).withWidth ((float) pref.x).withHeight ((float) pref.y)
+                                               .withMargin ({ (float) vGap, (float) gap, (float) vGap, (float) gap }));
+        flex.performLayout (juce::Rectangle<int> (width, height).withSizeKeepingCentre (perRow * (pref.x + 2 * gap), height));
+        return true;
+    };
+    if (! plan (Knob::Size::large, false))
+        plan (Knob::Size::small, true);
 }
 
 void BlockPanel::paint (juce::Graphics& g)
@@ -396,8 +446,7 @@ void BlockPanel::paint (juce::Graphics& g)
     {
         g.setFont (font (Type::value));
         g.setColour (textSecondary);
-        g.drawFittedText ("Sem captura, o amp deixa o som passar limpo. Arraste um arquivo .nam aqui ou escolha na biblioteca."_u,
-                          emptyHintArea, juce::Justification::centred, 1);
+        g.drawFittedText (emptyHint, emptyHintArea, juce::Justification::centred, 2);
     }
 
     if (knobs.isEmpty())
@@ -430,7 +479,7 @@ void BlockPanel::paint (juce::Graphics& g)
             g.drawFittedText (missing.getFileName(), t.removeFromTop (24), juce::Justification::centredLeft, 1);
             g.setFont (font (Type::bodyStrong));
             g.setColour (danger);
-            g.drawFittedText ("Arquivo não encontrado: localize onde ele está ou escolha outro"_u, t, juce::Justification::centredLeft, 1);
+            g.drawFittedText ("Arquivo não encontrado: localize onde ele está ou escolha outro"_u, t, juce::Justification::topLeft, 2);
         }
         if (! toneArea.isEmpty())
         {
@@ -443,6 +492,8 @@ void BlockPanel::paint (juce::Graphics& g)
 
 void BlockPanel::paintOverChildren (juce::Graphics& g)
 {
+    if (tone3000 != nullptr && tone3000->isVisible() && tone3000->hasKeyboardFocus (false))   // link via Tab: anel de foco
+        drawFocusRing (g, tone3000->getBounds().toFloat().expanded (2.0f), Radius::control);
     if (! fileDropHint)
         return;
     // mesmo aviso dos cartões (DESIGN.md §4): borda tracejada em accent enquanto o arquivo passa por cima

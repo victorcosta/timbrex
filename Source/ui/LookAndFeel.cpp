@@ -23,6 +23,8 @@ namespace
 
 TimbrexLookAndFeel::TimbrexLookAndFeel()
 {
+    // texto que não cabe é cortado com "…", nunca espremido na horizontal (o JUCE aperta até 70% por padrão; TBX-311)
+    juce::Font::setDefaultMinimumHorizontalScaleFactor (1.0f);
     using namespace Theme::Colours;
 
     setDefaultSansSerifTypeface (typeface (400));
@@ -58,7 +60,7 @@ TimbrexLookAndFeel::TimbrexLookAndFeel()
 
     setColour (juce::PopupMenu::backgroundColourId, bgPanel);
     setColour (juce::PopupMenu::textColourId, textPrimary);
-    setColour (juce::PopupMenu::headerTextColourId, textSecondary);   // textMuted não chega a 4,5:1 sobre bgPanel
+    setColour (juce::PopupMenu::headerTextColourId, textSecondary);   // cabeçalho é rótulo, como os títulos de seção
     setColour (juce::PopupMenu::highlightedBackgroundColourId, bgHover);
     setColour (juce::PopupMenu::highlightedTextColourId, textPrimary);
 
@@ -163,7 +165,7 @@ void TimbrexLookAndFeel::drawToggleButton (juce::Graphics& g, juce::ToggleButton
 
     const float knobD = 16.0f;
     const float knobX = track.getX() + 2.0f + (on ? w - knobD - 4.0f : 0.0f);
-    g.setColour (juce::Colour (0xffd9dbe0).withMultipliedAlpha (alpha));
+    g.setColour (textPrimary.withMultipliedAlpha (alpha));
     g.fillEllipse (knobX, track.getCentreY() - knobD * 0.5f, knobD, knobD);
 
     g.setFont (font (Type::value));

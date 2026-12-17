@@ -318,6 +318,8 @@ bool TimbrexEditor::keyPressed (const juce::KeyPress& k)
 
     if (k == juce::KeyPress::escapeKey && tuner.isVisible())
         return setTunerOpen (false), true;
+    if (k == juce::KeyPress::escapeKey && status.hasError())   // o erro do status também fecha pelo teclado
+        return showMessage ({}, false), true;
 
     const auto mods = k.getModifiers();
     if (mods.isCommandDown())   // Cmd/Ctrl + / - / 0: escala

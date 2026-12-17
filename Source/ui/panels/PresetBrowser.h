@@ -42,6 +42,7 @@ public:
 
     void paint (juce::Graphics&) override;
     void paintOverChildren (juce::Graphics&) override;
+    void focusOfChildComponentChanged (FocusChangeType) override { repaint(); }   // o anel da lista é desenhado aqui
     void resized() override;
     void mouseDown (const juce::MouseEvent&) override;
     void mouseMove (const juce::MouseEvent&) override;

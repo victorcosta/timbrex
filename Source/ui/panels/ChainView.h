@@ -93,7 +93,9 @@ private:
     juce::Point<int> grab;
 
     Meter inMeter { "Entrada" }, outMeter { "Saída"_u };
-    Knob outGainKnob { "Output Volume" };   // ParamIDs::outputGain, sempre visível (TBX-312)
+    // ParamIDs::outputGain, sempre visível (TBX-312). Knob S com rótulo curto numa coluna estreita (DESIGN.md §2; pedido do
+    // usuário no TBX-311); no host o parâmetro continua "Output Volume".
+    Knob outGainKnob { "Volume", Knob::Size::small };
     juce::Viewport viewport;
     Strip strip;
     AddButton add;

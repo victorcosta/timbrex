@@ -33,8 +33,7 @@ void Knob::clearUsableRange()                    { hasUsableRange = false; repai
 
 juce::Point<int> Knob::getPreferredSize() const
 {
-    const int dial = (int) dialDiameter();
-    return { size == Size::large ? 96 : 64, dialTop + dial + labelGap + labelHeight };
+    return { 96, preferredHeight (size) };   // S só encolhe o disco: o rótulo ("FEEDBACK", "OUTPUT VOLUME") precisa da mesma largura
 }
 
 bool Knob::isShowingValue() const
@@ -156,7 +155,23 @@ void Knob::mouseExit (const juce::MouseEvent& e)  { juce::Slider::mouseExit (e);
 void Knob::focusGained (FocusChangeType cause)
 {
     focusVisible = cause != focusChangedByMouseClick;
+    // dentro de uma área com rolagem (painel do EQ na janela mínima): Tab traz o knob para a vista
+    if (auto* view = findParentComponentOfClass<juce::Viewport>(); view != nullptr && view->getViewedComponent() == getParentComponent())
+    {
+        const auto pos = view->getViewPosition();
+        const int top = getY() - Theme::Space::s, bottom = getBottom() + Theme::Space::s;
+        if (top < pos.y)                               view->setViewPosition (pos.x, top);
+        else if (bottom > pos.y + view->getViewHeight()) view->setViewPosition (pos.x, bottom - view->getViewHeight());
+    }
     repaint();
+}
+
+void Knob::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel)
+{
+    // num painel que rola, a roda rola o painel; com Cmd/Ctrl ela mexe no knob (senão o trackpad alteraria valores sem querer)
+    if (auto* view = findParentComponentOfClass<juce::Viewport>(); view != nullptr && view->canScrollVertically() && ! e.mods.isCommandDown())
+        return view->mouseWheelMove (e.getEventRelativeTo (view), wheel);
+    juce::Slider::mouseWheelMove (e, wheel);
 }
 
 void Knob::focusLost (FocusChangeType)

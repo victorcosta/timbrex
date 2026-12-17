@@ -243,11 +243,11 @@ void LibraryBrowser::paintListBoxItem (int row, juce::Graphics& g, int w, int h,
     area.removeFromRight (Space::m);
     if (item.badge.isNotEmpty())
     {
-        const auto badgeFont = font (Type::small).boldened();
+        const auto badgeFont = font (Type::label);
         const int bw = juce::GlyphArrangement::getStringWidthInt (badgeFont, item.badge) + 12;
         const auto badge = area.removeFromRight (bw).withSizeKeepingCentre (bw, badgeHeight).toFloat();
         const bool a2 = item.badge == "A2";
-        g.setColour (a2 ? accent.withAlpha (0.14f) : juce::Colour (0xff2c3038));
+        g.setColour (a2 ? accent.withAlpha (0.14f) : bgHover);
         g.fillRoundedRectangle (badge, 4.0f);
         g.setColour (a2 ? accent : textSecondary);
         g.setFont (badgeFont);
@@ -261,7 +261,7 @@ void LibraryBrowser::paintListBoxItem (int row, juce::Graphics& g, int w, int h,
     g.setColour (textPrimary);
     g.drawFittedText (item.name, item.detail.isEmpty() ? area : text.removeFromTop (19), juce::Justification::centredLeft, 1);
     g.setFont (font (Type::small));
-    g.setColour (textMuted);
+    g.setColour (item.file == current || selected ? textSecondary : textMuted);   // fundo destacado: 4,5:1 só com o secundário
     g.drawFittedText (item.detail, text, juce::Justification::centredLeft, 1);
 }
 
@@ -270,6 +270,8 @@ void LibraryBrowser::paintOverChildren (juce::Graphics& g)
     // por cima do campo de busca (filho), como no navegador de presets
     searchIcon.draw (g, Icons::Id::search, Colours::textMuted,
                      juce::Rectangle<float> (16.0f, 16.0f).withCentre ({ (float) searchArea.getX() + 18.0f, (float) searchArea.getCentreY() }));
+    if (list.hasKeyboardFocus (true))   // a lista com foco do teclado também mostra o anel (DESIGN.md §7)
+        drawFocusRing (g, list.getBounds().toFloat().expanded (2.0f), Radius::control);
 }
 
 void LibraryBrowser::paint (juce::Graphics& g)
@@ -284,10 +286,10 @@ void LibraryBrowser::paint (juce::Graphics& g)
     if (index.isScanning() && all.empty())
         hint = "Procurando arquivos na biblioteca…"_u;
     else if (all.empty())
-        hint = "Nenhuma " + noun + " em \"" + index.getFolder().getFileName() + "\". Coloque arquivos "
+        hint = "Nenhuma " + noun + " em “"_u + index.getFolder().getFileName() + "”. Coloque arquivos "_u
              + (captures ? ".nam" : ".wav ou .aiff") + " nessa pasta (ou em subpastas), ou escolha outra em Pasta…"_u;
     else if (search.getText().isNotEmpty())
-        hint = "Nada encontrado para \"" + search.getText() + "\".";
+        hint = "Nada encontrado para “"_u + search.getText() + "”."_u;
     else
         hint = "Nenhuma favorita ainda. Clique na estrela ao lado de uma " + noun + " para marcar.";
 

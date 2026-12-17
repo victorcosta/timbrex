@@ -45,6 +45,7 @@ public:
 
     void paint (juce::Graphics&) override;
     void paintOverChildren (juce::Graphics&) override;
+    void focusOfChildComponentChanged (FocusChangeType) override { repaint(); }   // o anel da lista é desenhado aqui
     void resized() override;
 
     static constexpr int starWidth = 30, rowHeight = 44;

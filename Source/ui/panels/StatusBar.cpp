@@ -87,8 +87,23 @@ void StatusBar::paint (juce::Graphics& g)
         item ("CPU", cpu);
     }
 
+    messageArea = {};
+    if (hasError())   // erro fica até ser fechado: × no fim, clique na mensagem fecha
+    {
+        messageArea = r.withTrimmedLeft (juce::jmax (0, r.getWidth() - juce::GlyphArrangement::getStringWidthInt (f, message) - 24))
+                       .withRight (getWidth());   // até a borda: a margem ao lado do × também fecha
+        g.setColour (textSecondary);
+        g.drawText (juce::String::fromUTF8 ("\xc3\x97"), r.removeFromRight (12), juce::Justification::centredRight, false);
+        r.removeFromRight (Space::s);
+    }
     g.setColour (message.isEmpty() ? textMuted : messageIsError ? danger : textSecondary);
     g.drawFittedText (message.isEmpty() ? hints : message, r, juce::Justification::centredRight, 1);
+}
+
+void StatusBar::mouseDown (const juce::MouseEvent& e)
+{
+    if (hasError() && messageArea.contains (e.getPosition()))
+        showMessage ({}, false);
 }
 
 } // namespace ui

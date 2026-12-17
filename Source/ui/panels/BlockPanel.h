@@ -48,6 +48,9 @@ private:
     void chooseLibraryFolder();
     void locateFile();
     void applyChorusMode (bool flanger);
+    void layoutKnobs();
+    static constexpr int knobRowGap = 8;   // folga em cima e embaixo de cada linha de knobs
+    void focusOfChildComponentChanged (FocusChangeType) override { repaint(); }   // anel do link do TONE3000, desenhado aqui
     void tapTempo();
 
     TimbrexProcessor& processor;
@@ -58,6 +61,8 @@ private:
     Footswitch power;
     std::unique_ptr<juce::ParameterAttachment> powerAttachment;
 
+    juce::Viewport knobView;     // antes dos knobs: é destruído depois deles
+    juce::Component knobHolder;
     juce::OwnedArray<Knob> knobs;
     Knob* delayKnob = nullptr;      // só no chorus: a faixa do atraso e a realimentação dependem do modo
     Knob* feedbackKnob = nullptr;
@@ -84,6 +89,7 @@ private:
     Icons::Cached chipIcon;
     juce::Rectangle<int> controlsArea, fileArea, headerArea, knobsArea, footerArea, fileTextArea, toneArea, emptyHintArea;
     const juce::String toneLabel { "Capturas gratuitas em" };
+    const juce::String emptyHint { "Sem captura, o amp deixa o som passar limpo. Arraste um arquivo .nam aqui ou escolha na biblioteca."_u };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (BlockPanel)
 };

@@ -24,6 +24,9 @@ void ChainView::Strip::paint (juce::Graphics& g)
     cable.addColour (0.04, Colours::lineStrong);
     cable.addColour (0.96, Colours::lineStrong);
     g.setGradientFill (cable);
+    for (auto* child : getChildren())   // o cabo passa por trás dos cartões: não aparece no cartão desligado (50%)
+        if (dynamic_cast<BlockCard*> (child) != nullptr)
+            g.excludeClipRegion (child->getBounds().reduced (BlockCard::padding));
     g.fillRect (0.0f, y, (float) getWidth(), 2.0f);
 }
 
@@ -431,7 +434,10 @@ void ChainView::resized()
     placeMeter (inMeter, r.removeFromLeft (sideColumn));
 
     // ponta direita: o knob de volume antes do medidor de saída, na ordem em que o sinal passa por eles
-    const auto knobSize = outGainKnob.getPreferredSize();
+    // coluna estreita: só o disco S e o rótulo "VOLUME" (mais espaço para os cartões; pedido do usuário, TBX-311)
+    auto knobSize = outGainKnob.getPreferredSize();
+    knobSize.x = juce::jmax (Theme::Size::knobSmall + 2 * Space::m,
+                             juce::GlyphArrangement::getStringWidthInt (font (Type::label), labelText (outGainKnob.getName())) + Space::s);
     auto rightColumn = r.removeFromRight (2 * outGainGap + knobSize.x + sideColumn);
     placeMeter (outMeter, rightColumn.removeFromRight (sideColumn));
     outGainKnob.setBounds (juce::Rectangle<int> (knobSize.x, knobSize.y).withCentre (rightColumn.getCentre()));

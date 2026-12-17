@@ -31,7 +31,7 @@ Janela padrão de 1280×800 na tela (escala 100%), redimensionável, com escala 
 ```
 
 - **Barra superior:** marca, seletor de preset (setas para anterior e próximo; clique no nome abre o navegador), indicador de modificado (ponto âmbar), salvar, comparação A/B, desfazer/refazer, afinador e configurações de áudio.
-- **Cadeia:** cartões de bloco ligados por um "cabo". O medidor de entrada fica na ponta esquerda. Na ponta direita, o **volume de saída** (`outputGain`, knob S, categoria Dinâmica) fica imediatamente antes do medidor OUT — último controle pelo qual o sinal passa, sempre visível, sem precisar selecionar um bloco. O botão ＋ no fim da faixa (e entre blocos, ao passar o mouse) adiciona um bloco.
+- **Cadeia:** cartões de bloco ligados por um "cabo". O medidor de entrada fica na ponta esquerda. Na ponta direita, o **volume de saída** (`outputGain`, knob S com rótulo "Volume" numa coluna estreita, categoria Dinâmica; no host o parâmetro se chama "Output Volume") fica imediatamente antes do medidor OUT — último controle pelo qual o sinal passa, sempre visível, sem precisar selecionar um bloco. O botão ＋ no fim da faixa (e entre blocos, ao passar o mouse) adiciona um bloco.
 - **Painel do bloco:** controles do bloco selecionado, em tamanho confortável. No amp e no gabinete, o lado direito vira o navegador de arquivos (capturas `.nam`, IRs `.wav`).
 - **Status:** informação técnica discreta e mensagens não bloqueantes.
 
@@ -52,11 +52,11 @@ Todos os valores vivem em `Source/ui/Theme.h`. Nenhum componente usa cor, fonte 
 | `line.strong` | `#3D424C` | borda em hover, cabo, corpo de knob e footswitch |
 | `text.primary` | `#ECEDEF` | títulos e valores |
 | `text.secondary` | `#A3A8B3` | rótulos |
-| `text.muted` | `#6B717D` | dicas e itens desligados |
+| `text.muted` | `#878D99` | dicas e itens desligados, sobre `bg.raised` ou `bg.panel` (sobre `bg.hover` ou linha destacada, use `text.secondary`) |
 | `text.onAccent` | `#1A1206` | texto sobre fundo `accent` (botão primário) |
 | `accent` | `#F2A93B` | âmbar de válvula: ligado, selecionado, foco principal |
 | `accent.hover` | `#FFBE5C` | hover do acento |
-| `danger` | `#E5534B` | clip, erro |
+| `danger` | `#EA716A` | clip, erro (passa 4,5:1 como texto até sobre `bg.hover`) |
 | `success` | `#3FB950` | afinador afinado, tudo certo |
 | `focus` | `#8AB4FF` | anel de foco do teclado (2 px) |
 
@@ -78,6 +78,11 @@ Cada bloco tem uma cor que aparece na faixa do cartão, no arco dos knobs e no L
 
 Texto sobre fundo escuro precisa de contraste de pelo menos 4,5:1. As cores de categoria servem para arcos, faixas e LEDs, não para texto pequeno.
 
+Contraste medido na revisão de design (TBX-311, WCAG):
+- `text.primary` e `text.secondary`: pelo menos 4,8:1 sobre qualquer fundo do tema, inclusive a linha destacada em âmbar.
+- `accent`: pelo menos 5,8:1 sobre qualquer fundo; `text.onAccent` sobre `accent`, 9,3:1.
+- `text.muted` (4,5 sobre `bg.panel`) e `danger` (4,6 sobre `bg.hover`) foram clareados nessa revisão. Antes davam 3,1 e 3,7.
+
 ### Tipografia
 
 Fonte **Inter** (licença OFL), embutida no binário via `juce_add_binary_data`. Valores numéricos usam algarismos tabulares, para o número não "dançar" enquanto o knob gira.
@@ -91,6 +96,7 @@ Fonte **Inter** (licença OFL), embutida no binário via `juce_add_binary_data`.
 | `type.label` | 12 / 500, caixa alta, espaçamento +6% | rótulos de knob, títulos de seção |
 | `type.value` | 13 / 500, tabular | valores de parâmetro |
 | `type.small` | 11 / 400 | status, dicas |
+| `type.tunerNote` | 120 / 600 | nota do afinador |
 
 ### Espaçamento, raios e sombras
 
@@ -147,6 +153,10 @@ Fonte **Inter** (licença OFL), embutida no binário via `juce_add_binary_data`.
 
 ### Toast
 - Mensagem curta no canto inferior direito, some em 4 s; erros ficam até serem fechados. Nunca usar janela modal para aviso.
+- Como ficou (TBX-311):
+  - A mensagem aparece no lado direito da barra de status, não num cartão flutuante, para não cobrir nenhum controle.
+  - Aviso comum em `text.secondary`, some em 4 s. Erro em `danger`, com × no fim, e fica até ser fechado com clique ou trocado por outra mensagem.
+  - Sem mensagem, o lugar mostra as dicas de atalho em `text.muted`.
 
 ## 5. Interações
 

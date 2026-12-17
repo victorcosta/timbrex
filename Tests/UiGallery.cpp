@@ -24,6 +24,7 @@
 #include "ui/panels/LibraryBrowser.h"
 #include "ui/panels/Onboarding.h"
 #include "ui/panels/PresetBrowser.h"
+#include "ui/panels/StatusBar.h"
 #include "ui/panels/TopBar.h"
 
 using namespace Theme;
@@ -678,7 +679,7 @@ namespace
         settle();
 
         // TBX-312: volume de saída sempre na cadeia (fora do painel), ligado a ParamIDs::outputGain
-        auto* outVol = knobNamed (editor, "Output Volume");
+        auto* outVol = knobNamed (editor, "Volume");
         check (outVol != nullptr, "volume de saída sempre visível na cadeia");
         if (outVol != nullptr)
         {
@@ -694,7 +695,7 @@ namespace
 
         std::vector<ui::Knob*> delayKnobs;
         for (auto* k : findAll<ui::Knob> (editor))
-            if (k->getName() != "Output Volume")
+            if (k->getName() != "Volume")
                 delayKnobs.push_back (k);
         check (delayKnobs.size() == 7, "delay: 7 knobs (" + juce::String ((int) delayKnobs.size()) + ")");
         check (! delayKnobs.empty() && delayKnobs[0]->getName() == "Time", "delay: primeiro knob 'Tempo'");
@@ -1759,7 +1760,7 @@ namespace
                                 && value->getCurrentValueAsString() == k->getValueText() && value->getCurrentValueAsString().isNotEmpty();
                 if (! ok)
                     ++wrong;
-                if (k->getName() == "Output Volume")
+                if (k->getName() == "Volume")
                     outVolOk = ok;
                 else
                     ++panelKnobs;
@@ -1940,6 +1941,117 @@ namespace
             juce::MessageManager::getInstance()->runDispatchLoopUntil (50);
         juce::MessageManager::getInstance()->runDispatchLoopUntil (100);
         return ! index.isScanning();
+    }
+
+    /** Texto de cada botão visível cabe inteiro (o LookAndFeel corta com "…" o que não cabe; TBX-311). */
+    void checkButtonsFit (juce::Component& root, const juce::String& where)
+    {
+        juce::StringArray cut;
+        for (auto* b : findAll<juce::TextButton> (root))
+            if (b->getWidth() > 0 && juce::GlyphArrangement::getStringWidthInt (Theme::font (Theme::Type::value), b->getButtonText()) > b->getWidth() - 2 * Theme::Space::m)
+                cut.add (b->getButtonText() + " (" + juce::String (b->getWidth()) + " px)");
+        check (cut.isEmpty(), where + ": texto dos botões cabe inteiro" + (cut.isEmpty() ? juce::String() : " — cortados: " + cut.joinIntoString (", ")));
+    }
+
+    // TBX-311: painel com muitos knobs (EQ) e o Delay na janela normal e na mínima: nada sai da área nem se sobrepõe
+    void testDensePanels (const juce::File& dir)
+    {
+        std::cout << "Painéis com muitos knobs (TBX-311)\n"_u;
+        const auto settle = [] { juce::MessageManager::getInstance()->runDispatchLoopUntil (250); };
+        Rig rig;
+        auto& proc = rig.proc;
+        const auto eq = proc.addBlock ("eq");
+        auto editor = makeEditor (proc);
+        for (const auto* id : { "eq", "delay1" })
+            for (const auto size : { juce::Point<int> (1280, 800), juce::Point<int> (960, 600) })
+            {
+                const auto blockId = juce::String (id) == "eq" ? eq : juce::String (id);
+                editor->setSize (size.x, size.y);
+                editor->selectBlock (blockId);
+                settle();
+                auto* panel = findAll<ui::BlockPanel> (*editor)[0];
+                const auto knobs = findAll<ui::Knob> (*panel);
+                auto* view = findAll<juce::Viewport> (*panel)[0];
+                const auto title = juce::Rectangle<int> (0, 0, panel->getWidth(), 16 + 20 + 52);   // cabeçalho: margem do painel, margem interna e 52
+                // o que aparece é o recorte da área de rolagem: ela fica dentro do painel e abaixo do título
+                bool inside = ! knobs.empty() && panel->getLocalBounds().contains (view->getBounds()) && ! view->getBounds().intersects (title);
+                bool apart = true, reachable = true;
+                for (size_t i = 0; i < knobs.size(); ++i)
+                {
+                    const auto r = knobs[i]->getBounds();   // no mesmo pai (a área rolável)
+                    reachable = reachable && view->getViewedComponent()->getLocalBounds().contains (r);
+                    for (size_t j = i + 1; j < knobs.size(); ++j)
+                        apart = apart && ! r.intersects (knobs[j]->getBounds());
+                }
+                const bool scrolls = view->getViewedComponent()->getHeight() > view->getHeight();
+                const auto tag = blockId + " em " + juce::String (size.x) + "x" + juce::String (size.y) + ": " + juce::String ((int) knobs.size()) + " knobs"
+                               + (scrolls ? " (com rolagem)" : " (sem rolagem)");
+                check (inside && apart && reachable && (! scrolls || view->isVerticalScrollBarShown()),
+                       tag + " dentro do painel, abaixo do título, sem sobreposição e todos alcançáveis"_u);
+                check (! view->getWantsKeyboardFocus(), tag + ": a área dos knobs não é uma parada de Tab"_u);
+                checkButtonsFit (*editor, tag);
+                if (scrolls)
+                {
+                    // Tab no último knob traz ele para a vista
+                    auto* last = knobs.back();
+                    last->focusGained (juce::Component::focusChangedByTabKey);
+                    const auto pos = view->getViewPosition();
+                    check (pos.y > 0 && last->getY() >= pos.y && last->getBottom() <= pos.y + view->getViewHeight(),
+                           tag + ": foco no último knob rola até ele (posição " + juce::String (pos.y) + ")"_u);
+                    // a roda sobre um knob rola o painel e não muda o valor
+                    view->setViewPosition (0, 0);
+                    auto* first = knobs.front();
+                    const double before = first->getValue();
+                    juce::MouseWheelDetails wheel { 0.0f, -0.5f, false, false, false };
+                    first->mouseWheelMove (juce::MouseEvent (juce::Desktop::getInstance().getMainMouseSource(), { 40.0f, 20.0f }, {}, 1.0f, 0, 0, 0, 0,
+                                                             first, first, juce::Time::getCurrentTime(), { 40.0f, 20.0f }, juce::Time::getCurrentTime(), 0, false), wheel);
+                    check (first->getValue() == before && view->getViewPosition().y > 0, tag + ": roda sobre o knob rola o painel e não muda o valor"_u);
+                }
+                savePng (*editor, dir.getChildFile ("painel-" + blockId + "-" + juce::String (size.x) + ".png"), 1.0f);
+            }
+
+        // amp sem captura na janela mínima: o caso mais apertado (aviso em 2 linhas) não rola por causa de 1 knob
+        proc.clearBlockFile ("amp1");
+        editor->setSize (960, 600);
+        editor->selectBlock ("amp1");
+        settle();
+        {
+            auto* panel = findAll<ui::BlockPanel> (*editor)[0];
+            auto* view = findAll<juce::Viewport> (*panel)[0];
+            check (view->getViewedComponent()->getHeight() <= view->getHeight(), "amp sem captura em 960x600: o knob Gain cabe sem rolagem");
+        }
+
+        // Esc fecha a mensagem de erro do status
+        auto* bar = findAll<ui::StatusBar> (*editor)[0];
+        bar->showMessage ("Erro de teste", true);
+        check (editor->keyPressed (key (juce::KeyPress::escapeKey)) && ! bar->hasError(), "Esc fecha o erro do status");
+
+        // navegador de presets: os botões cabem
+        editor->setSize (1280, 800);
+        editor->openPresetBrowser (false);
+        settle();
+        checkButtonsFit (editor->getPresetBrowser(), "navegador de presets");
+        editor->getPresetBrowser().close();
+    }
+
+    // DESIGN.md §4 (Toast): mensagem comum some em 4 s; erro fica até ser fechado (TBX-311)
+    void testStatusMessages()
+    {
+        std::cout << "Mensagens do status (TBX-311)\n";
+        ui::StatusBar bar;
+        bar.setSize (900, 28);
+        bar.showMessage ("Captura recusada: arquivo inválido"_u, true);
+        juce::Image img (juce::Image::ARGB, 900, 28, true);
+        { juce::Graphics g (img); bar.paintEntireComponent (g, false); }   // a pintura define a área da mensagem
+        const auto at = [&] (float x)
+        {
+            return juce::MouseEvent (juce::Desktop::getInstance().getMainMouseSource(), { x, 14.0f }, {}, 1.0f, 0, 0, 0, 0, &bar, &bar,
+                                     juce::Time::getCurrentTime(), { x, 14.0f }, juce::Time::getCurrentTime(), 1, false);
+        };
+        bar.mouseDown (at (40.0f));
+        check (bar.hasError(), "clique fora da mensagem não fecha o erro");
+        bar.mouseDown (at (890.0f));
+        check (! bar.hasError(), "clique no erro (no ×) fecha a mensagem"_u);
     }
 
     void testLibrary (const juce::File& dir)
@@ -2273,6 +2385,8 @@ int main (int argc, char** argv)
     testOnboarding (dir);
     testPresets (dir);
     testLibrary (dir);
+    testStatusMessages();
+    testDensePanels (dir);
     prefsFile.deleteFile();
     libraryDir.deleteRecursively();
 

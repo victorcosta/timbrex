@@ -28,7 +28,7 @@ namespace ParamIDs
     entrada -> ganho -> [mono para estéreo] -> cadeia de blocos (ChainRunner) -> volume de saída
 
     Os blocos vêm de um pool fixo (todas as instâncias de blockTypes(), criadas no construtor);
-    a cadeia padrão é gate1, amp1, cab1, delay1, reverb1 (ADR-004).
+    a cadeia padrão é gate1, amp1, cab1, delay1, room1 (ADR-004; o reverb virou um bloco por tipo no TBX-415).
 */
 class TimbrexProcessor final : public juce::AudioProcessor,
                                  private juce::Timer

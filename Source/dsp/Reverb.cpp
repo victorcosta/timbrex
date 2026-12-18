@@ -26,12 +26,12 @@ namespace
     // ---- Tabelas medidas: geradas pelo TimbrexReverbCalibration (Tests/ReverbCalibration.cpp) -------------------------
     // RT60: impulso, banda de 0,7 a 2 kHz, Schroeder T20 x 3, Low e High Damp 0, Mod Normal, 48 kHz.
     // Nível: ruído de 100 Hz a 3 kHz (sinal de guitarra), RMS do wet (L e R) igual ao da entrada, Mod Normal, 48 kHz.
-    constexpr DecayPoint roomDecay[] { { 0.0800f, 0.355f }, { 0.1200f, 0.404f }, { 0.1800f, 0.547f }, { 0.2700f, 0.705f }, { 0.4000f, 0.934f }, { 0.6000f, 1.232f }, { 0.9000f, 1.404f }, { 1.3500f, 1.516f }, { 2.0000f, 1.867f } };
+    constexpr DecayPoint roomDecay[] { { 0.0800f, 0.352f }, { 0.1200f, 0.406f }, { 0.1800f, 0.534f }, { 0.2700f, 0.702f }, { 0.4000f, 0.927f }, { 0.6000f, 1.213f }, { 0.9000f, 1.397f }, { 1.3500f, 1.505f }, { 2.0000f, 1.888f } };
     constexpr float roomTrim[] { 16.44f, 16.54f, 17.35f, 16.44f, 16.54f, 17.35f, 16.46f, 16.56f, 17.37f,
-                                 16.38f, 16.48f, 17.29f, 16.38f, 16.48f, 17.29f, 16.42f, 16.52f, 17.34f,
-                                 16.16f, 16.26f, 17.08f, 16.17f, 16.26f, 17.08f, 16.29f, 16.39f, 17.23f,
-                                 15.74f, 15.84f, 16.66f, 15.75f, 15.85f, 16.68f, 16.04f, 16.14f, 17.01f,
-                                 14.56f, 14.66f, 15.47f, 14.58f, 14.67f, 15.52f, 15.28f, 15.39f, 16.34f };
+                                 16.37f, 16.46f, 17.28f, 16.37f, 16.47f, 17.28f, 16.42f, 16.51f, 17.34f,
+                                 16.15f, 16.25f, 17.07f, 16.16f, 16.25f, 17.07f, 16.29f, 16.38f, 17.23f,
+                                 15.72f, 15.82f, 16.64f, 15.73f, 15.83f, 16.65f, 16.03f, 16.13f, 17.00f,
+                                 14.54f, 14.64f, 15.47f, 14.56f, 14.66f, 15.50f, 15.28f, 15.39f, 16.34f };
     constexpr DecayPoint hallDecay[] { { 0.6000f, 0.624f }, { 0.9000f, 0.857f }, { 1.3000f, 1.306f }, { 2.0000f, 1.985f }, { 3.0000f, 2.991f }, { 4.5000f, 4.523f }, { 6.5000f, 6.492f }, { 9.5000f, 9.396f } };
     constexpr float hallTrim[] { 9.16f, 9.50f, 9.81f, 9.24f, 9.58f, 9.90f, 9.51f, 9.87f, 10.20f,
                                  8.20f, 8.53f, 8.83f, 8.27f, 8.60f, 8.91f, 8.51f, 8.85f, 9.17f,

@@ -5,7 +5,7 @@
 
 namespace
 {
-    const juce::StringArray defaultChain { "gate1", "amp1", "cab1", "delay1", "reverb1" };
+    const juce::StringArray defaultChain { "gate1", "amp1", "cab1", "delay1", "room1" };
 
     juce::String formatDb (float v, int) { return juce::String (v, 1) + " dB"; }
 

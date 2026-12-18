@@ -99,7 +99,6 @@ endif()
 
 # A mola usa JUCE e os módulos do chowdsp, que são compilados por alvo: entra direto em cada alvo que tem o reverb.
 set(TIMBREX_REVERB_SOURCES
-    Source/dsp/FdnReverb.cpp
     Source/dsp/Reverb.cpp
     Source/dsp/ReverbEngines.cpp
     Source/dsp/ReverbEnginesFreeverb3.cpp

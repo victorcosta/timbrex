@@ -240,6 +240,15 @@ class _FV3_(noisegen_pink_frac)
     mute();
   }
   
+  /* patch (Timbrex): gerador próprio por instância no lugar do std::rand(), que roda na thread de áudio (estado global
+     compartilhado com o resto do programa; na glibc, com trava). Mesma distribuição: uniforme em [0, 1]. */
+  _fv3_float_t pfn1_uniform()
+  {
+    pfn1_rng = pfn1_rng * 1664525u + 1013904223u;
+    return (_fv3_float_t)(pfn1_rng >> 8) / (_fv3_float_t)16777215.0;
+  }
+  unsigned int pfn1_rng = 1;
+
   void mute()
   {
     pfn1_slot.mute();
@@ -298,7 +307,7 @@ class _FV3_(noisegen_pink_frac)
 	for (c = 0; c < k; c++)
 	  {
 	    v[c*l + l/2] = (v[c*l] + v[((c+1) * l) % N]) / 2.0
-	      + 2.0 * r * ((_fv3_float_t)std::rand() - (_fv3_float_t)RAND_MAX/2.0) / (_fv3_float_t)RAND_MAX;
+	      + 2.0 * r * (pfn1_uniform() - 0.5);
 	    if(v[c*l + l/2] < -1.) v[c*l + l/2] = -1.;
 	    if(v[c*l + l/2] >  1.) v[c*l + l/2] =  1.;
 	  }
@@ -338,7 +347,7 @@ class _FV3_(noisegen_pink_frac)
 	  }
 	long pfn1_i = pfn1_gc*pfn1_gl + pfn1_gl/2;
 	pfn1_gen[pfn1_i] = (pfn1_gen[pfn1_gc*pfn1_gl] + pfn1_gen[((pfn1_gc+1) * pfn1_gl) % pfn1_length]) / 2.0
-	  + 2.0 * pfn1_gr * ((_fv3_float_t)std::rand() - (_fv3_float_t)RAND_MAX/2.0) / (_fv3_float_t)RAND_MAX;
+	  + 2.0 * pfn1_gr * (pfn1_uniform() - 0.5);
 	if(pfn1_gen[pfn1_i] < -1.) pfn1_gen[pfn1_i] = -1.;
 	if(pfn1_gen[pfn1_i] >  1.) pfn1_gen[pfn1_i] =  1.;
 	pfn1_gc ++;

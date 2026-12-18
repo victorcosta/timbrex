@@ -74,7 +74,8 @@ Cada bloco:
 ### Versão
 
 - Qualquer mudança no formato sobe `version` e ganha uma função de migração da versão anterior, com teste que lê um arquivo da versão antiga.
-- Mudança prevista: cenas do TBX-503 (versão 2, com migração "sem cenas → uma cena com os valores atuais").
+- Versão 2 (TBX-415, ADR-007): o bloco `reverb` com seletor de tipo virou um bloco por tipo (`room`, `hall`, `plate`, `spring`, `cloud`). `migrateV1toV2` troca `reverbN` de tipo t por `<t>N`, com os mesmos parâmetros; vale também para o estado antigo em XML.
+- Mudança prevista: cenas do TBX-503 (versão 3, com migração "sem cenas → uma cena com os valores atuais").
 
 ### Exemplo completo (versão 1)
 

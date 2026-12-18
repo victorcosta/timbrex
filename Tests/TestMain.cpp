@@ -6,7 +6,7 @@
 #include <juce_dsp/juce_dsp.h>
 
 #include "dsp/Delay.h"
-#include "dsp/FdnReverb.h"
+#include "dsp/Reverb.h"
 #include "dsp/NamAmp.h"
 #include "dsp/Tuner.h"
 #include "dsp/Resampler.h"
@@ -608,8 +608,9 @@ namespace
     using Stereo = std::array<std::vector<float>, 2>;
 
     // Cópia fiel do processBlock da cadeia fixa (M0/M1, antes do TBX-202), com os mesmos objetos de DSP.
-    // TBX-408: o reverb trocou do Freeverb para o FdnReverb; a cópia usa o mesmo FdnReverb (tipo Room, pré-delay 0),
-    // então a ordem, os parâmetros e o mix continuam conferidos bit a bit. O som do reverb é testado em EffectsTestsC.
+    // TBX-408/TBX-415: o reverb trocou do Freeverb para o FdnReverb e depois para o Reverb de referência; o estado antigo
+    // vira o bloco Room, e a cópia usa o mesmo Reverb (Room, pré-delay 0), então a ordem, os parâmetros e o mix continuam
+    // conferidos bit a bit. O som do reverb é testado em EffectsTestsC.
     // Os valores vêm dos parâmetros do processor testado (já arredondados pela faixa de cada um).
     struct FixedChainValues { float inDb, gateDb, delayTime, delayFb, delayMix, revSize, revDamp, revMix, outDb; bool normalize; };
 
@@ -622,7 +623,7 @@ namespace
         NamAmp amp;
         juce::dsp::Convolution cab;
         Delay delay;
-        FdnReverb reverb;
+        Reverb reverb (Reverb::Type::room);
 
         auto loadFiles = [&]
         {
@@ -670,8 +671,7 @@ namespace
             juce::dsp::ProcessContextReplacing<float> outCtx (outBlock);
             delay.setParameters (v.delayTime, v.delayFb, v.delayMix);
             delay.process (buffer);
-            reverb.setType (FdnReverb::Type::room);   // tipo, pré-delay, Low Damp e Mod padrão (o estado antigo não tem)
-            reverb.setLowDamp (FdnReverb::defaultLowDamp);
+            reverb.setLowDamp (Reverb::defaultLowDamp);   // pré-delay, Low Damp e Mod padrão (o estado antigo não tem)
             reverb.setMod (false);
             reverb.setSize (v.revSize);
             reverb.setDamping (v.revDamp);
@@ -749,9 +749,9 @@ namespace
             setParam (proc, "delay1.time", 250.0f);
             setParam (proc, "delay1.feedback", 0.4f);
             setParam (proc, "delay1.mix", 0.3f);
-            setParam (proc, "reverb1.size", 0.6f);
-            setParam (proc, "reverb1.damping", 0.3f);
-            setParam (proc, "reverb1.mix", 0.25f);
+            setParam (proc, "room1.size", 0.6f);
+            setParam (proc, "room1.damping", 0.3f);
+            setParam (proc, "room1.mix", 0.25f);
             setParam (proc, ParamIDs::outputGain, -3.0f);
             check (proc.loadBlockFile ("amp1", nam).isEmpty() && proc.loadBlockFile ("cab1", irFile).isEmpty(), "captura e IR carregadas");
         }
@@ -759,8 +759,8 @@ namespace
 
         const FixedChainValues v { param (proc, ParamIDs::inputGain), param (proc, "gate1.threshold"),
                                    param (proc, "delay1.time"), param (proc, "delay1.feedback"),
-                                   param (proc, "delay1.mix"), param (proc, "reverb1.size"),
-                                   param (proc, "reverb1.damping"), param (proc, "reverb1.mix"),
+                                   param (proc, "delay1.mix"), param (proc, "room1.size"),
+                                   param (proc, "room1.damping"), param (proc, "room1.mix"),
                                    param (proc, ParamIDs::outputGain), param (proc, "amp1.normalize") > 0.5f };
         check (near (v.delayMix, 0.3f) && near (v.gateDb, -60.0f) && near (v.outDb, -3.0f), "valores aplicados (delay mix 0,3, gate -60 dB, saída -3 dB)"_u);
 
@@ -913,7 +913,7 @@ namespace
             if (b->id == "amp1") b->loadFile (nam);
             else if (b->id == "cab1") b->loadFile (irFile);
         setParam (proc, "delay1.mix", 0.3f);
-        setParam (proc, "reverb1.mix", 0.3f);
+        setParam (proc, "room1.mix", 0.3f);
 
         ChainRunner runner;
         auto first = std::make_unique<Chain>();
@@ -1023,7 +1023,7 @@ namespace
         const std::pair<const char*, const char*> names[] = {
             { "delay1.time", "Delay 1: Time" }, { "delay2.mix", "Delay 2: Mix" }, { "delay1.feedback", "Delay 1: Feedback" },
             { "amp1.bypass", "Amp 1: Bypass" }, { "amp2.normalize", "Amp 2: Normalize" }, { "amp1.gain", "Amp 1: Gain" }, { "cab2.gain", "Cab 2: Gain" },
-            { "gate1.threshold", "Gate 1: Threshold" }, { "cab2.bypass", "Cab 2: Bypass" }, { "reverb2.damping", "Reverb 2: High Damp" }, { "reverb1.size", "Reverb 1: Decay" }, { "reverb1.lowdamp", "Reverb 1: Low Damp" }, { "reverb2.mod", "Reverb 2: Mod" },
+            { "gate1.threshold", "Gate 1: Threshold" }, { "cab2.bypass", "Cab 2: Bypass" }, { "room2.damping", "Room 2: High Damp" }, { "room1.size", "Room 1: Decay" }, { "room1.lowdamp", "Room 1: Low Damp" }, { "room2.mod", "Room 2: Mod" },
             { "inputGain", "Input Gain" },
         };
         bool namesOk = true;
@@ -1040,7 +1040,7 @@ namespace
         for (auto* p : proc.getParameters())
             if (auto* r = dynamic_cast<juce::RangedAudioParameter*> (p))
                 ids.addIfNotAlreadyThere (r->paramID);
-        check (ids.size() == proc.getParameters().size() && ids.size() == 187,   // 141 + 14 do delay (TBX-407) + 4 do reverb (TBX-408) + 4 do ganho de Amp e Gabinete - 4 (delay: Sync e ping-pong) - 4 (tremolo: Sync e Division), TBX-412 + 4 do reverb (Low Damp e Mod, TBX-413) + 28 de Pitch, Harmonizer e Octaver (TBX-409)
+        check (ids.size() == proc.getParameters().size() && ids.size() == 239,   // 141 + 14 do delay (TBX-407) + 4 do reverb (TBX-408) + 4 do ganho de Amp e Gabinete - 4 (delay: Sync e ping-pong) - 4 (tremolo: Sync e Division), TBX-412 + 4 do reverb (Low Damp e Mod, TBX-413) + 28 de Pitch, Harmonizer e Octaver (TBX-409) + 52 do reverb virando um bloco por tipo (TBX-415: 2 x (7 + 7 + 7 + 5 + 8) - 16)
                juce::String (ids.size()) + " parâmetros com id único (3 globais + 2 instâncias de 15 tipos)"_u);
 
         const auto* group = proc.getParameterTree().getGroupsForParameter (findParam (proc, "delay1.time")).getFirst();
@@ -1049,7 +1049,7 @@ namespace
         // Automação: o host guarda o objeto/índice do parâmetro; ele precisa seguir mandando no mesmo delay depois de reordenar.
         constexpr double sr = 48000.0;
         proc.prepareToPlay (sr, 128);
-        for (const auto* id : { "gate1", "amp1", "cab1", "reverb1" })
+        for (const auto* id : { "gate1", "amp1", "cab1", "room1" })
             proc.removeBlock (id);
         check (proc.addBlock ("delay") == "delay2", "segundo delay = delay2");
         auto* time1 = findParam (proc, "delay1.time");
@@ -1091,7 +1091,7 @@ namespace
         {
             auto p = std::make_unique<TimbrexProcessor>();
             p->prepareToPlay (sr, block);
-            for (const auto* other : { "gate1", "amp1", "cab1", "delay1", "reverb1" })
+            for (const auto* other : { "gate1", "amp1", "cab1", "delay1", "room1" })
                 if (id != other) p->removeBlock (other);
             check (p->loadBlockFile (id, id == "amp1" ? nam : irFile).isEmpty(), id + ": arquivo carregado");
             setParam (*p, id + ".gain", gainDb);
@@ -1152,7 +1152,7 @@ namespace
             {
                 auto p = std::make_unique<TimbrexProcessor>();
                 p->prepareToPlay (sr, block);
-                for (const auto* other : { "gate1", "cab1", "delay1", "reverb1" })
+                for (const auto* other : { "gate1", "cab1", "delay1", "room1" })
                     p->removeBlock (other);
                 setParam (*p, "amp1.gain", gainDb);
                 juce::Thread::sleep (300);
@@ -1168,7 +1168,7 @@ namespace
             {
                 auto p = std::make_unique<TimbrexProcessor>();
                 p->prepareToPlay (sr, block);
-                for (const auto* other : { "gate1", "amp1", "delay1", "reverb1" })
+                for (const auto* other : { "gate1", "amp1", "delay1", "room1" })
                     p->removeBlock (other);
                 setParam (*p, "cab1.gain", gainDb);
                 juce::Thread::sleep (300);
@@ -1224,7 +1224,7 @@ namespace
     {
         std::cout << "API da cadeia no processor (TBX-205)" << std::endl;
         TimbrexProcessor proc;
-        check (proc.getChain() == juce::StringArray { "gate1", "amp1", "cab1", "delay1", "reverb1" }, "cadeia padrão = ordem da cadeia fixa");
+        check (proc.getChain() == juce::StringArray { "gate1", "amp1", "cab1", "delay1", "room1" }, "cadeia padrão = ordem da cadeia fixa");
 
         check (proc.addBlock ("delay") == "delay2" && proc.getChain()[5] == "delay2", "adicionar delay: delay2 no fim");
         check (proc.addBlock ("delay").isEmpty(), "terceiro delay recusado (máximo 2)"_u);
@@ -1239,10 +1239,10 @@ namespace
         check (proc.moveBlock ("delay1", 3) && proc.getChain().indexOf ("delay1") == 3, "mover delay1 para a posição 3"_u);
         check (! proc.moveBlock ("delay1", 99) && ! proc.moveBlock ("nada", 0), "mover para posição ou bloco inválido devolve false"_u);
 
-        proc.setBlockEnabled ("reverb1", false);
-        check (param (proc, "reverb1.bypass") == 1.0f, "desligar reverb1 liga \"Reverb 1: Bypass\""_u);
-        proc.setBlockEnabled ("reverb1", true);
-        check (param (proc, "reverb1.bypass") == 0.0f, "religar reverb1");
+        proc.setBlockEnabled ("room1", false);
+        check (param (proc, "room1.bypass") == 1.0f, "desligar room1 liga \"Room 1: Bypass\""_u);
+        proc.setBlockEnabled ("room1", true);
+        check (param (proc, "room1.bypass") == 0.0f, "religar room1");
 
         check (proc.loadBlockFile ("amp1", nam).isEmpty() && proc.getBlockFile ("amp1") == nam, "carregar captura no amp1");
         check (proc.loadBlockFile ("delay1", nam).isNotEmpty(), "bloco sem arquivo recusa arquivo");
@@ -1253,7 +1253,7 @@ namespace
         constexpr int block = 128, blocks = 375, toggleAt = 150, moveAt = 260;
         TimbrexProcessor p2;
         p2.prepareToPlay (sr, block);
-        for (const auto* id : { "gate1", "amp1", "cab1", "reverb1" })
+        for (const auto* id : { "gate1", "amp1", "cab1", "room1" })
             p2.removeBlock (id);
         setParam (p2, ParamIDs::outputGain, 0.0f);
         setParam (p2, "delay1.time", 10.0f);
@@ -1266,7 +1266,7 @@ namespace
         for (int b = 0; b < blocks; ++b)
         {
             if (b == toggleAt) p2.setBlockEnabled ("delay1", false);
-            if (b == moveAt) p2.addBlock ("reverb", 0);   // reverb com mix 0: só muda a estrutura
+            if (b == moveAt) p2.addBlock ("hall", 0);   // reverb com mix 0: só muda a estrutura
             buffer.copyFrom (0, 0, x.data() + b * block, block);
             buffer.copyFrom (1, 0, x.data() + b * block, block);
             p2.processBlock (buffer, midi);
@@ -1286,7 +1286,7 @@ namespace
         std::cout << "Amp desligado com reamostragem: seco atrasado pela latencia" << std::endl;
         TimbrexProcessor proc;
         proc.prepareToPlay (44100.0, 128);   // captura de 48 kHz
-        for (const auto* id : { "gate1", "cab1", "delay1", "reverb1" })
+        for (const auto* id : { "gate1", "cab1", "delay1", "room1" })
             proc.removeBlock (id);
         setParam (proc, ParamIDs::outputGain, 0.0f);
         proc.loadBlockFile ("amp1", nam);
@@ -1328,7 +1328,7 @@ namespace
         {
             TimbrexProcessor proc;
             proc.prepareToPlay (sr, block);
-            for (const auto* id : { "gate1", "amp1", "cab1", "delay1", "reverb1" })
+            for (const auto* id : { "gate1", "amp1", "cab1", "delay1", "room1" })
                 if (target != id)
                     proc.removeBlock (id);
             setParam (proc, ParamIDs::outputGain, 0.0f);
@@ -1359,7 +1359,7 @@ namespace
         {
             TimbrexProcessor proc;
             proc.prepareToPlay (sr, block);
-            for (const auto* id : { "gate1", "cab1", "delay1", "reverb1" })
+            for (const auto* id : { "gate1", "cab1", "delay1", "room1" })
                 proc.removeBlock (id);
             setParam (proc, ParamIDs::outputGain, 0.0f);
             proc.loadBlockFile ("amp1", nam);
@@ -1383,7 +1383,7 @@ namespace
         auto makeProc = [&] (TimbrexProcessor& proc, bool enabled)
         {
             proc.prepareToPlay (44100.0, 128);   // captura de 48 kHz: reamostra
-            for (const auto* id : { "gate1", "cab1", "delay1", "reverb1" })
+            for (const auto* id : { "gate1", "cab1", "delay1", "room1" })
                 proc.removeBlock (id);
             setParam (proc, ParamIDs::outputGain, 0.0f);
             proc.setBlockEnabled ("amp1", enabled);
@@ -1426,7 +1426,7 @@ namespace
         proc.loadBlockFile ("cab1", irFile);
         juce::Thread::sleep (300);   // a IR é montada numa thread do JUCE
         setParam (proc, "delay1.mix", 0.3f);
-        setParam (proc, "reverb1.mix", 0.3f);
+        setParam (proc, "room1.mix", 0.3f);
 
         std::atomic<bool> uiDone { false }, finite { true };
         std::atomic<int> blocksRun { 0 };
@@ -1512,7 +1512,11 @@ namespace
 
         struct Case { const char* type; const char* paramId; const char* hostName; std::vector<std::pair<const char*, float>> setup; };
         const std::vector<Case> cases {
-            { "reverb",     "reverb1.type",        "Reverb 1: Type",              { { "reverb1.mix", 0.6f }, { "reverb1.type", 1.0f }, { "reverb1.predelay", 20.0f } } },
+            { "room",       "room1.mod",           "Room 1: Mod",                 { { "room1.mix", 0.6f }, { "room1.mod", 1.0f }, { "room1.predelay", 20.0f } } },
+            { "hall",       "hall1.lowdamp",       "Hall 1: Low Damp",            { { "hall1.mix", 0.6f } } },
+            { "plate",      "plate1.damping",      "Plate 1: High Damp",          { { "plate1.mix", 0.6f } } },
+            { "spring",     "spring1.spin",        "Spring 1: Spin",              { { "spring1.mix", 0.6f }, { "spring1.spin", 0.9f } } },
+            { "cloud",      "cloud1.diffusion",    "Cloud 1: Diffusion",          { { "cloud1.mix", 0.6f }, { "cloud1.diffusion", 0.4f } } },
             { "drive",      "drive1.gain",         "Drive 1: Gain",              {} },
             { "compressor", "compressor1.threshold", "Compressor 1: Threshold",      { { "compressor1.threshold", -40.0f }, { "compressor1.ratio", 10.0f } } },
             { "eq",         "eq1.b2gain",          "EQ 1: Band 2 Gain",         { { "eq1.b2freq", 330.0f }, { "eq1.b2gain", 12.0f } } },
@@ -1640,7 +1644,7 @@ namespace
             TimbrexProcessor a;
             a.removeBlock ("gate1");
             a.addBlock ("delay", 0);
-            a.moveBlock ("reverb1", 1);
+            a.moveBlock ("room1", 1);
             setParam (a, "delay2.time", 123.0f);
             a.setBlockEnabled ("cab1", false);
             a.loadBlockFile ("amp1", nam);
@@ -1656,13 +1660,13 @@ namespace
         // Estado antigo sobre um processor mexido: tudo que o estado antigo não traz volta ao padrão.
         const auto ir = makeTestIr();
         TimbrexProcessor c;
-        c.removeBlock ("reverb1");
+        c.removeBlock ("room1");
         c.setBlockEnabled ("delay1", false);
         setParam (c, "delay2.mix", 0.5f);
         const auto legacy = makeLegacyState (nam, ir);
         c.setStateInformation (legacy.getData(), (int) legacy.getSize());
-        check (c.getChain() == juce::StringArray { "gate1", "amp1", "cab1", "delay1", "reverb1" }, "estado antigo: cadeia fixa gate1, amp1, cab1, delay1, reverb1");
-        check (near (param (c, "gate1.threshold"), -60.0f) && near (param (c, "delay1.time"), 250.0f) && near (param (c, "reverb1.mix"), 0.25f)
+        check (c.getChain() == juce::StringArray { "gate1", "amp1", "cab1", "delay1", "room1" }, "estado antigo: cadeia fixa gate1, amp1, cab1, delay1, room1");
+        check (near (param (c, "gate1.threshold"), -60.0f) && near (param (c, "delay1.time"), 250.0f) && near (param (c, "room1.mix"), 0.25f)
                    && near (param (c, "inputGain"), 3.0f) && param (c, "amp1.normalize") == 1.0f,
                "estado antigo: ids convertidos (gateThreshold -> gate1.threshold, ...)");
         check (param (c, "delay1.bypass") == 0.0f && near (param (c, "delay2.mix"), 0.0f), "estado antigo: o resto volta ao padrão"_u);
@@ -1743,7 +1747,7 @@ namespace
         a.addBlock ("drive", 1);
         a.addBlock ("delay");
         a.addBlock ("chorus", 5);
-        a.moveBlock ("reverb1", 3);
+        a.moveBlock ("room1", 3);
         juce::Random rng (7);
         const auto chain = a.getChain();
         for (auto* p : a.getParameters())   // valores quaisquer em todos os parâmetros do preset (inclusive os de faixa curva e as escolhas)
@@ -1754,7 +1758,7 @@ namespace
         setParam (a, ParamIDs::inputGain, 3.0f);
         setParam (a, ParamIDs::outputGain, -3.0f);
         setParam (a, "gate1.threshold", -60.0f);
-        for (const auto* id : { "gate1", "amp1", "cab1", "drive1", "chorus1", "delay1", "reverb1" })
+        for (const auto* id : { "gate1", "amp1", "cab1", "drive1", "chorus1", "delay1", "room1" })
             a.setBlockEnabled (id, true);
         a.setBlockEnabled ("delay2", false);
         check (a.loadBlockFile ("amp1", nam).isEmpty() && a.loadBlockFile ("cab1", ir).isEmpty(), "captura e IR carregadas"_u);
@@ -1762,7 +1766,7 @@ namespace
         check (a.getPresetName() == "Crunch britânico"_u, "nome do preset = nome do arquivo"_u);
 
         const auto text = file.loadFileAsString();
-        check (juce::JSON::parse (text)["version"] == juce::var (1) && juce::JSON::parse (text)["format"] == juce::var ("timbrex"), "arquivo traz format e version"_u);
+        check (juce::JSON::parse (text)["version"] == juce::var (preset::currentVersion) && juce::JSON::parse (text)["format"] == juce::var ("timbrex"), "arquivo traz format e version"_u);
         check (text.contains ("\"global\"") && text.contains ("\"inputGain\"") && text.contains ("\"outputGain\""), "arquivo traz global (inputGain, outputGain)"_u);
         check (jsonBlock (text, "amp1")["file"]["absolute"].toString() == nam.getFullPathName().replace ("\\", "/"), "amp: caminho absoluto de reserva"_u);
         check (! jsonBlock (text, "amp1")["file"].hasProperty ("library"), "amp fora da biblioteca: sem caminho relativo"_u);
@@ -1798,11 +1802,11 @@ namespace
         check (c.getPresetJson() == a.getPresetJson(), "estado do host: ida e volta idêntica"_u);
 
         // Preset sem global: ganho e volume no padrão; instâncias fora da cadeia no padrão.
-        setParam (c, "reverb2.mix", 0.9f);
+        setParam (c, "room2.mix", 0.9f);
         setParam (c, ParamIDs::inputGain, 7.0f);
         c.loadPresetJson (oneBlockPreset ("delay1", "delay", {}, {}));
         check (near (param (c, ParamIDs::inputGain), 0.0f) && near (param (c, ParamIDs::outputGain), -6.0f), "sem global: ganho e volume no padrão"_u);
-        check (near (param (c, "reverb2.mix"), 0.0f) && c.getChain() == juce::StringArray { "delay1" }, "instância fora da cadeia volta ao padrão"_u);
+        check (near (param (c, "room2.mix"), 0.0f) && c.getChain() == juce::StringArray { "delay1" }, "instância fora da cadeia volta ao padrão"_u);
 
         {   // TBX-412: preset antigo (sem division; com sync e pingpong, que saíram) mantém o tempo do eco = Time e carrega sem os parâmetros removidos
             preset::Preset old;
@@ -1916,7 +1920,7 @@ namespace
             const auto legacy = makeLegacyState (nam, ir);
             p.setStateInformation (legacy.getData(), (int) legacy.getSize());
             const auto text = p.getPresetJson();
-            check (juce::JSON::parse (text)["version"] == juce::var (1) && p.getChain() == juce::StringArray { "gate1", "amp1", "cab1", "delay1", "reverb1" },
+            check (juce::JSON::parse (text)["version"] == juce::var (preset::currentVersion) && p.getChain() == juce::StringArray { "gate1", "amp1", "cab1", "delay1", "room1" },
                    "v0: vira a versão 1 com a cadeia fixa"_u);
             check (near (param (p, ParamIDs::inputGain), 3.0f) && near (param (p, "delay1.time"), 250.0f) && near (param (p, "gate1.threshold"), -60.0f), "v0: parâmetros convertidos"_u);
             check (jsonBlock (text, "amp1")["file"]["absolute"].toString() == nam.getFullPathName().replace ("\\", "/")
@@ -1933,7 +1937,7 @@ namespace
             xml.setAttribute ("chain", "amp1,delay2,gate1");
             xml.setAttribute ("file_amp1", nam.getFullPathName());
             for (const auto& [id, value] : std::initializer_list<std::pair<const char*, float>> {
-                     { "delay2.time", 321.0f }, { "delay2.bypass", 1.0f }, { "gate1.threshold", -50.0f }, { "reverb1.mix", 0.7f },
+                     { "delay2.time", 321.0f }, { "delay2.bypass", 1.0f }, { "gate1.threshold", -50.0f }, { "room1.mix", 0.7f },
                      { "inputGain", 2.0f }, { "outputGain", -9.0f } })
             {
                 auto* e = xml.createNewChildElement ("PARAM");
@@ -1952,28 +1956,46 @@ namespace
                        && near (param (p, ParamIDs::inputGain), 2.0f) && near (param (p, ParamIDs::outputGain), -9.0f),
                    "provisório: parâmetros, bypass e global"_u);
             check (p.getBlockFile ("amp1") == nam, "provisório: arquivo do amp1"_u);
-            check (near (param (p, "reverb1.mix"), 0.0f) && near (param (p, "delay2.mix"), 0.0f), "provisório: o que não está na cadeia ou no estado volta ao padrão"_u);
+            check (near (param (p, "room1.mix"), 0.0f) && near (param (p, "delay2.mix"), 0.0f), "provisório: o que não está na cadeia ou no estado volta ao padrão"_u);
         }
 
         // Leitura tolerante (ADR-005 §Leitura).
         {
             TimbrexProcessor p;
             useTempSettings (p, tmp);
-            setParam (p, "reverb1.mix", 0.9f);
+            setParam (p, "room1.mix", 0.9f);
             const auto& delayTime = p.apvts.getParameter ("delay1.time")->getNormalisableRange();
             const auto& delayFb = p.apvts.getParameter ("delay1.feedback")->getNormalisableRange();
             const auto result = p.loadPresetJson (
-                R"({ "format": "timbrex", "version": 2, "futuro": true, "chain": [
+                R"({ "format": "timbrex", "version": 3, "futuro": true, "chain": [
                      { "id": "delay1", "type": "delay", "params": { "time": 99999, "feedback": -5, "inexistente": 3 } },
                      { "id": "flanger9000", "type": "flanger9000" },
                      { "id": "delay1", "type": "delay", "params": { "mix": 0.5 } },
                      { "id": "delay1", "type": "delay" },
-                     { "id": "reverb7", "type": "reverb", "params": { "mix": 0.3 } } ] })");
+                     { "id": "room7", "type": "room", "params": { "mix": 0.3 } } ] })");
             check (result.ok, "preset de versão mais nova com blocos estranhos carrega"_u);
-            check (p.getChain() == juce::StringArray { "delay1", "delay2", "reverb1" }, "tipo desconhecido pulado; id repetido/inválido usa a instância livre, sem vaga é pulado: "_u + p.getChain().joinIntoString (","));
+            check (p.getChain() == juce::StringArray { "delay1", "delay2", "room1" }, "tipo desconhecido pulado; id repetido/inválido usa a instância livre, sem vaga é pulado: "_u + p.getChain().joinIntoString (","));
             check (param (p, "delay1.time") == delayTime.end && param (p, "delay1.feedback") == delayFb.start, "valor fora da faixa é limitado"_u);
-            check (near (param (p, "delay2.mix"), 0.5f) && near (param (p, "reverb1.mix"), 0.3f), "os outros blocos valem"_u);
+            check (near (param (p, "delay2.mix"), 0.5f) && near (param (p, "room1.mix"), 0.3f), "os outros blocos valem"_u);
             check (result.warnings.size() >= 3, "avisos: versão nova, tipo desconhecido e sem instância livre ("_u + juce::String (result.warnings.size()) + ")");
+        }
+
+        // TBX-415: preset da versão 1 com o bloco Reverb (seletor de tipo) abre no bloco do tipo, com os parâmetros e o bypass;
+        // o que o tipo novo não tem (pré-delay na mola) é ignorado, e sem "type" é Room
+        {
+            TimbrexProcessor p;
+            useTempSettings (p, tmp);
+            const auto result = p.loadPresetJson (
+                R"({ "format": "timbrex", "version": 1, "chain": [
+                     { "id": "reverb1", "type": "reverb", "bypass": true, "params": { "type": 1, "size": 0.7, "mix": 0.3, "predelay": 40, "mod": 1 } },
+                     { "id": "reverb2", "type": "reverb", "params": { "type": 3, "mix": 0.2, "damping": 0.6, "predelay": 50 } },
+                     { "id": "reverb1", "type": "reverb", "params": { "mix": 0.1, "lowdamp": 0.9 } } ] })");
+            check (result.ok && p.getChain() == juce::StringArray { "hall1", "spring2", "room1" },
+                   "preset v1: Reverb Hall, Spring e sem tipo viram hall1, spring2 e room1: "_u + p.getChain().joinIntoString (","));
+            check (near (param (p, "hall1.size"), 0.7f) && near (param (p, "hall1.mix"), 0.3f) && near (param (p, "hall1.predelay"), 40.0f)
+                   && param (p, "hall1.mod") == 1.0f && param (p, "hall1.bypass") == 1.0f, "preset v1: parâmetros e bypass passam para o Hall"_u);
+            check (near (param (p, "spring2.mix"), 0.2f) && near (param (p, "spring2.damping"), 0.6f)
+                   && near (param (p, "room1.mix"), 0.1f) && near (param (p, "room1.lowdamp"), 0.9f), "preset v1: Spring e Room com os parâmetros que têm"_u);
         }
 
         // JSON inválido: nada muda e a mensagem diz por quê.
@@ -2011,7 +2033,7 @@ namespace
         {
             TimbrexProcessor proc;
             proc.prepareToPlay (sr, block);
-            for (const auto* id : { "gate1", "cab1", "delay1", "reverb1" })
+            for (const auto* id : { "gate1", "cab1", "delay1", "room1" })
                 proc.removeBlock (id);
             setParam (proc, ParamIDs::outputGain, 0.0f);
             check (proc.loadBlockFile ("amp1", nam).isEmpty(), "amp1: captura carregada"_u);
@@ -2141,10 +2163,10 @@ namespace
             check (p.getChain().size() == 5, "(delay2 fora da cadeia: remover não faz nada)"_u);
             p.getUndoManager().clearUndoHistory();
             const auto id = p.addBlock ("delay", 1);
-            check (id == "delay2" && p.getChain() == juce::StringArray { "gate1", "delay2", "amp1", "cab1", "delay1", "reverb1" }, "adicionar: delay2 na posição 1"_u);
+            check (id == "delay2" && p.getChain() == juce::StringArray { "gate1", "delay2", "amp1", "cab1", "delay1", "room1" }, "adicionar: delay2 na posição 1"_u);
             check (near (param (p, "delay2.time"), 380.0f), "instância adicionada no padrão"_u);
             p.undo();
-            check (p.getChain() == juce::StringArray { "gate1", "amp1", "cab1", "delay1", "reverb1" } && near (param (p, "delay2.time"), 700.0f), "desfazer: sai da cadeia e devolve os parâmetros de antes"_u);
+            check (p.getChain() == juce::StringArray { "gate1", "amp1", "cab1", "delay1", "room1" } && near (param (p, "delay2.time"), 700.0f), "desfazer: sai da cadeia e devolve os parâmetros de antes"_u);
             p.redo();
             check (p.getChain().contains ("delay2") && near (param (p, "delay2.time"), 380.0f), "refazer: volta no padrão"_u);
             p.undo();
@@ -2154,12 +2176,12 @@ namespace
         {
             p.getUndoManager().clearUndoHistory();
             const auto before = p.getChain();
-            check (p.moveBlock ("reverb1", 0), "mover"_u);
-            check (p.getChain()[0] == "reverb1", "reverb1 foi para o começo"_u);
+            check (p.moveBlock ("room1", 0), "mover"_u);
+            check (p.getChain()[0] == "room1", "room1 foi para o começo"_u);
             p.undo();
             check (p.getChain() == before, "desfazer: ordem de antes"_u);
             p.redo();
-            check (p.getChain()[0] == "reverb1", "refazer: de novo no começo"_u);
+            check (p.getChain()[0] == "room1", "refazer: de novo no começo"_u);
             p.undo();
             const bool had = p.canUndo();
             p.moveBlock ("gate1", 0);   // mesmo lugar
@@ -2206,7 +2228,7 @@ namespace
             const auto j0 = q.getPresetJson();
             q.addBlock ("drive", 1);
             q.addBlock ("delay");
-            q.moveBlock ("reverb1", 0);
+            q.moveBlock ("room1", 0);
             auto* t = q.apvts.getParameter ("delay2.time");
             t->beginChangeGesture();
             for (float v : { 120.0f, 130.0f, 140.0f, 150.0f })
@@ -2306,12 +2328,12 @@ namespace
                 const auto r = p.loadPresetJson (R"({ "format": "timbrex", "version": )" + juce::String (v) + R"(, "chain": [] })");
                 check (! r.ok && r.error.isNotEmpty(), "version "_u + v + " recusada"_u);
             }
-            const auto r = p.loadPresetJson (R"({ "format": "timbrex", "version": 2, "chain": [] })");
+            const auto r = p.loadPresetJson (R"({ "format": "timbrex", "version": 3, "chain": [] })");
             check (r.ok && r.newerVersion && p.isPresetFromNewerVersion(), "versão mais nova: LoadResult::newerVersion e isPresetFromNewerVersion()"_u);
             check (p.loadPresetJson (p.getPresetJson()).newerVersion == false && ! p.isPresetFromNewerVersion(), "preset da versão atual: sem a marca"_u);
             p.loadPresetJson (R"({ "format": "timbrex", "version": 3, "chain": [] })");
             const auto f = tmp.dir.getChildFile ("novo.timbrex");
-            check (p.savePreset (f).isEmpty() && ! p.isPresetFromNewerVersion() && juce::JSON::parse (f.loadFileAsString())["version"] == juce::var (1), "salvar grava a versão atual e tira a marca"_u);
+            check (p.savePreset (f).isEmpty() && ! p.isPresetFromNewerVersion() && juce::JSON::parse (f.loadFileAsString())["version"] == juce::var (preset::currentVersion), "salvar grava a versão atual e tira a marca"_u);
         }
 
         // 6) Floats sem ruído no arquivo, e a ida e volta continua exata.
@@ -2371,7 +2393,7 @@ namespace
         TimbrexProcessor proc;
         proc.prepareToPlay (sr, block);
         setParam (proc, "delay1.mix", 0.3f);
-        setParam (proc, "reverb1.mix", 0.25f);
+        setParam (proc, "room1.mix", 0.25f);
         const auto error = proc.loadBlockFile ("amp1", nam) + proc.loadBlockFile ("cab1", irFile);
         if (error.isNotEmpty())
         {

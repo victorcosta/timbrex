@@ -9,6 +9,7 @@
 
 1. `throw(std::bad_alloc)` removido de todas as declarações e definições: especificação dinâmica de exceção não existe em C++17/20. O código continua igual; os `catch (std::bad_alloc&)` ficaram.
 2. `earlyref::mute()` zera também os filtros de saída (`out1_lpf`, `out2_lpf`, `out1_hpf` e `out2_hpf`). Sem isso, depois do `mute()` sobrava uma cauda de ~-50 dB que decaía devagar (achado nos testes do TBX-415).
+3. `noisegen_pink_frac` (Room): gerador LCG por instância no lugar de `std::rand()` no caminho de áudio. O `std::rand` global compartilha estado com o resto do programa e, na glibc, usa trava — quebrava a cadeia fixa bit a bit e não é seguro em tempo real.
 
 ## Cuidados no uso (não são mudanças)
 

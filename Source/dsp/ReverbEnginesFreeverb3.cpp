@@ -151,9 +151,10 @@ namespace
             late.setrt60 (s.decay);
             late.setrt60_factor_low (geo (1.3f, 0.5f, s.lowDamp));    // 0,5 -> 0,81 (a audição usou 0,8)
             late.setrt60_factor_high (geo (1.0f, 0.2f, s.damping));   // 0,3 -> 0,62 (a audição usou 0,6)
-            // Mod: spin e modulação perto de 1/3 do que dá para pôr sem desafinar (com o dobro, 22% da energia sai de +-10 cents)
-            late.setspin (2.9f + 0.3f * s.mod);
-            const float m = 0.15f + 0.1f * s.mod;
+            // Mod: o Normal (o da audição) já modula; o Mod soma o que dá sem desafinar. Medido num seno de 1 kHz (janela de
+            // 10,9 s): ~94% da energia a +-10 cents (com 2x isto, 74%)
+            late.setspin (2.9f + 0.45f * s.mod);
+            const float m = 0.15f + 0.15f * s.mod;
             late.setspinfactor (m);
             late.setlfofactor (m);
         }

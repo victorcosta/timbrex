@@ -100,6 +100,10 @@ endif()
 # A mola usa JUCE e os módulos do chowdsp, que são compilados por alvo: entra direto em cada alvo que tem o reverb.
 set(TIMBREX_REVERB_SOURCES
     Source/dsp/FdnReverb.cpp
+    Source/dsp/Reverb.cpp
+    Source/dsp/ReverbEngines.cpp
+    Source/dsp/ReverbEnginesFreeverb3.cpp
+    Source/dsp/ReverbEngineSpring.cpp
     ThirdParty/byod-spring/SpringReverb.cpp
 )
 # juce_audio_processors: o chowdsp_dsp_utils usa quando o módulo está disponível
@@ -413,6 +417,12 @@ if(TIMBREX_BUILD_TESTS)
         juce::juce_recommended_config_flags
     )
     add_test(NAME TimbrexEffectsTestsC COMMAND TimbrexEffectsTestsC)
+    # Calibração dos reverbs (TBX-415): imprime as tabelas de Source/dsp/Reverb.cpp. Ferramenta, fora do ctest.
+    juce_add_console_app(TimbrexReverbCalibration PRODUCT_NAME "TimbrexReverbCalibration")
+    target_sources(TimbrexReverbCalibration PRIVATE Tests/ReverbCalibration.cpp ${TIMBREX_REVERB_SOURCES})
+    target_include_directories(TimbrexReverbCalibration PRIVATE Source)
+    target_compile_definitions(TimbrexReverbCalibration PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
+    target_link_libraries(TimbrexReverbCalibration PRIVATE ${TIMBREX_REVERB_LIBS} juce::juce_dsp juce::juce_recommended_config_flags)
     juce_add_console_app(TimbrexEffectsTestsD PRODUCT_NAME "TimbrexEffectsTestsD")
     target_sources(TimbrexEffectsTestsD PRIVATE
         Tests/EffectsTestsD.cpp

@@ -21,6 +21,11 @@ public:
 
     void setParams (const Params& params);
 
+    // patch (Timbrex): zera o estado sem alocar, em partes de 0 a resetParts - 1 (o reset() do RebufferedProcessor só zera
+    // os buffers de reblocagem); a parte 0 é o estado pequeno, e as outras, uma linha de reflexão cada
+    static constexpr int resetParts = 5;
+    void resetStatePart (int part);
+
     int prepareRebuffering (const dsp::ProcessSpec& spec) override;
     void processRebufferedBlock (const chowdsp::BufferView<float>& buffer) override;
 

@@ -22,8 +22,17 @@ public:
 
     void reset()
     {
-        for (auto& d : delays)
-            d.reset();
+        for (int i = 0; i < 4; ++i)
+            resetDelay (i);
+    }
+
+    // patch (Timbrex): zera uma linha por vez (o reset() do DelayLine não zera as amostras, pch.h); a linha 0 leva junto o
+    // filtro de prateleira, que o prepare zerava e o reset não
+    void resetDelay (int i)
+    {
+        clearDelayLine (delays[(size_t) i]);
+        if (i == 0)
+            shelfFilter.reset();
     }
 
     void setParams (float reverbSize, float t60, float mix, float damping)

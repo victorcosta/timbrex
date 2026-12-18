@@ -8,7 +8,10 @@
 ## Mudanças
 
 1. `throw(std::bad_alloc)` removido de todas as declarações e definições: especificação dinâmica de exceção não existe em C++17/20. O código continua igual; os `catch (std::bad_alloc&)` ficaram.
+2. `earlyref::mute()` zera também os filtros de saída (`out1_lpf`, `out2_lpf`, `out1_hpf` e `out2_hpf`). Sem isso, depois do `mute()` sobrava uma cauda de ~-50 dB que decaía devagar (achado nos testes do TBX-415).
 
 ## Cuidados no uso (não são mudanças)
 
 - `setSampleRate`, `setRSFactor` (tamanho da sala), `setPreDelay` e o wander do Hall realocam: chame só no `prepare`.
+- `fv3_defs.h` define macros (`isfinite`, `isnormal`, `fpclassify`, `M_PI`...) que quebram cabeçalhos padrão incluídos depois: inclua o Freeverb3 por último e num arquivo só dele (`Source/dsp/ReverbEnginesFreeverb3.cpp`).
+- A 22,05 kHz a Room sai ~20% mais curta que a 48 kHz (a calibração é a 48 kHz).

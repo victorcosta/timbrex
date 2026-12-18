@@ -691,11 +691,44 @@ Cada efeito é um `Block`, com teste automatizado, parâmetros suavizados e cor 
        - CloudSeed corrigido contra o original, partindo do mesmo programa completo: mesma saída dentro do arredondamento de `float` (diferença relativa de 1,5e-5 a 4,5e-5, de 44,1 a 192 kHz). No laço de áudio, mexendo em Decay, Mod, difusão e prateleiras, foram 0 alocações; o original fez de 2.016 a 8.652.
        - Achado para o passo 3: o CloudSeed precisa de todos os parâmetros definidos antes de tocar. Parâmetro nunca definido fica em 0 *já escalado*; com `LateDiffuseDelay` em 0 o atraso vira o tamanho do buffer e a cauda cresce (`ThirdParty/cloudseed/PATCHES.md`).
        - A mola do BYOD aceita estéreo (2 canais no registro SIMD), não só mono; o passo 3 decide se usa.
-  3. **`Source/dsp/Reverb.*`** (Sonnet, dsp-engineer):
+  3. [x] **`Source/dsp/Reverb.*`** (Sonnet, dsp-engineer):
      - Substitui o `FdnReverb`: a parte comum (pré-delay, lei do Mix, nível do wet) e um motor por base.
      - Nível calibrado com sinal de guitarra, por tipo e por Decay, e mix 0 bit a bit.
-     - O `FdnReverb` sai do projeto.
-  4. **Calibração** (Sonnet): tabelas de Decay → RT60 por tipo, nível do wet por tipo e por Decay, e faixas de Low e High Damp medidas por banda.
+     - O `FdnReverb` sai do projeto (fica para o passo 5, junto com o `ReverbBlock` que o usa).
+  4. [x] **Calibração** (Sonnet): tabelas de Decay → RT60 por tipo, nível do wet por tipo e por Decay, e faixas de Low e High Damp medidas por banda.
+     - Evidências dos passos 3 e 4 (2026-12-18):
+       - `Source/dsp/Reverb.*` (parte comum) e `ReverbEngines*.cpp` (um motor por base; Freeverb3 e mola em arquivos separados por causa de macros e do `using namespace juce`). O `FdnReverb` sai junto com o `ReverbBlock`, no passo 5.
+       - `TimbrexReverbCalibration` (`Tests/ReverbCalibration.cpp`, fora do ctest; as medidas ficam em `Tests/ReverbMeasures.h`, as mesmas do teste) mede os motores e imprime as tabelas: Decay → RT60 dos médios por impulso; nível do wet com sinal de guitarra em 5 Decay × 3 High Damp × 3 Low Damp (ou Spin); e, no Cloud, a correção do RT60 pela difusão.
+       - Desvios do plano: o mínimo da Room subiu de 0,3 para 0,4 s, porque as reflexões e a difusão do Dragonfly não deixam a cauda abaixo de ~0,36 s. No Mod do Cloud não vale o "90% a ±10 cents": o Normal, que é o da audição, já tem 78 a 87%. O teste exige que o Mod module mais (47%) sem mudar a altura média.
+       - Achados corrigidos com patch (`PATCHES.md` de cada pasta):
+         - O `mute()` do Freeverb3 deixava os filtros de saída das reflexões com estado.
+         - O `reset()` do `chowdsp::DelayLine` não zerava as amostras, e a cauda da mola voltava ~0,2 s depois de um reset.
+         - O RT60 da mola mudava com a taxa (1,2 a 2,1 s).
+         - As linhas de reflexão da mola tinham 4 vezes a memória necessária.
+         - O CloudSeed e a mola ganharam limpeza em partes.
+       - Revisão (code-reviewer): nada bloqueante. Corrigidos:
+         - A limpeza de uma vez da Spring levava de 600 a 1040 µs a 192 kHz e estourava o bloco de 128; agora limpa em 5 partes. Room e Hall limpam em 2 partes, e o pré-delay é uma parte separada.
+         - A grade da difusão do Cloud não tinha o ponto padrão (0,8).
+         - O teste de nível ganhou pontos fora da grade, outro ruído e blocos de 32.
+         - Agora há teste de estalo com o mix voltando durante a limpeza e CPU a 192 kHz.
+         - Faltavam `_u` em alguns literais com acento.
+       - `EffectsTestsC` reescrito para o `Reverb`, com 154 verificações passando:
+         - RT60 nos 5 tipos × Decay 0, 0,5 e 1, dentro de 8,4% (Spring no Decay 0,5 dá 1,68 s para 1,55; Plate no Decay 0 dá 0,55 s para 0,60). O Cloud também foi conferido com difusão 0 e 1. De 44,1 a 192 kHz fica dentro de 15%.
+         - Nível de -0,19 a +0,37 dB (critério ±1,5) na grade, fora dela, com Mod, difusão e blocos de 32.
+         - Mix 0 bit a bit, lei do Mix exata e pré-delay de 100 ms com erro de até 0,17 ms.
+         - High e Low Damp encurtam o RT60 da banda em 35 a 88%; na Room, o Low Damp tira 8 dB de graves na entrada.
+         - Mod sem desafinar: 96 a 99% da energia a ±10 cents.
+         - L e R com correlação abaixo de 0,4 (a mola é mono).
+         - Sem estalo ao mexer nos controles: maior passo de 0,0076 (critério 0,012).
+         - Reset e mix 0 deixam silêncio exato.
+         - Cloud no máximo por 2 min, a 48 e 192 kHz: estável, e a cauda cai de 73 a 86 dB em 60 s.
+         - 0 alocações (`new`) a 22,05, 48 e 192 kHz, com blocos de 1 e 4096, inclusive com reset. A revisão conferiu também `malloc`: 0.
+         - CPU média de 0,2% (Plate) a 1,8% (Cloud) do bloco de 128 a 48 kHz, e até 7,6% (Cloud) a 192 kHz.
+         - Pior bloco a 192 kHz: 199 µs (Cloud, ao mudar o Decay). Limpando, o pior é 129 µs (Room), num orçamento de 667 µs.
+       - Limites conhecidos:
+         - No Cloud com difusão alta e Low Damp 0, os graves duram bem mais que os médios (os difusores ficam no laço).
+         - O som do Cloud muda um pouco com blocos de host menores que 64.
+         - A 22,05 kHz a Room sai ~20% mais curta e o Cloud ~11%.
   5. **Blocos, preset e painel** (Haiku; designer-ui confere):
      - 5 blocos (`room`, `hall`, `plate`, `spring`, `cloud`) no lugar do `ReverbBlock`, na categoria Reverberação (`BlockStyle`).
      - `migrateV1toV2` no `PresetFormat` (e no estado XML antigo), com teste que lê preset v1 de cada tipo; cadeia padrão com `room1`.

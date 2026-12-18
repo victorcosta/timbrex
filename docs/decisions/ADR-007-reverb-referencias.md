@@ -83,7 +83,7 @@ Cada tipo é um pedal próprio, com nome e parâmetros próprios, em vez de um b
 
 - Só o `prepare` aloca. Tudo o que realoca nas bases fica fixo nele (lista acima). `ScopedNoDenormals` no `process`.
 - **Pré-delay** é uma linha nossa, suavizada, antes do motor, com o pré-delay interno de cada base em 0. Resolve a alocação do Freeverb3, as reflexões do Dragonfly fora do pré-delay e o salto do CloudSeed. A mola não usa pré-delay.
-- **Sem troca de tipo no áudio:** cada bloco tem um motor só. Com mix 0 o motor pára e é limpo, como no `FdnReverb`; a limpeza do CloudSeed (1 a 2 ms de uma vez) é feita em fatias de tamanho fixo por bloco, para não pesar num bloco só.
+- **Sem troca de tipo no áudio:** cada bloco tem um motor só. Com mix 0 e no `reset()`, o motor pára e é limpo em partes, uma a cada 128 amostras: o CloudSeed em 30, a mola em 5, Room e Hall em 2, e a linha de pré-delay em uma parte própria. Nenhum bloco zera tudo de uma vez; a 192 kHz o pior bloco limpando ficou em 129 µs. Enquanto limpa, o motor não processa; depois, a entrada volta em 15 ms.
 - **Latência:** `getLatencySamples()` continua 0. A mola reduz a taxa por 2 internamente e atrasa o wet ~2 ms; o seco não atrasa.
 
 ## Consequências
@@ -94,6 +94,7 @@ Cada tipo é um pedal próprio, com nome e parâmetros próprios, em vez de um b
 - **Som:** presets e sessões com reverb mudam de som, como no TBX-408 e no TBX-413. Os presets de fábrica com reverb são revistos.
 - **Interface:** cada bloco novo ganha cor e categoria de Reverberação (`BlockStyle`) e quadros na galeria.
 - **Mola:** mono, banda até ~12 kHz.
+- **Ajustes da implementação (2026-12-18):** o RT60 mínimo da Room ficou em 0,4 s (era 0,3 no TBX-413), porque as reflexões e a difusão do Dragonfly não deixam a cauda abaixo de ~0,36 s. No Cloud, o Normal já modula (é o som da audição), então o Mod é conferido por modular mais sem mudar a altura média, e não por "90% a ±10 cents". Os defeitos de terceiros achados nos testes estão nos `PATCHES.md`.
 - **Licença:** o binário continua AGPL-3; o código GPL-3 e MIT entra com o aviso original. O Cloud absorve o TBX-704.
 - Os testes do `EffectsTestsC` são reescritos para o `Reverb` (lista no TBX-415) e fixam os números como limites de regressão.
 

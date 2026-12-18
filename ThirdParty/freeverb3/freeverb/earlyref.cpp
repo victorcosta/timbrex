@@ -149,6 +149,7 @@ void FV3_(earlyref)::mute()
   FV3_(revbase)::mute();
   delayLineL.mute(); delayLineR.mute(); delayLtoR.mute(); delayRtoL.mute();
   allpassXL.mute(); allpassXR.mute(); allpassL2.mute(); allpassR2.mute();
+  out1_lpf.mute(); out2_lpf.mute(); out1_hpf.mute(); out2_hpf.mute(); // patch (Timbrex): os filtros de saída ficavam com estado
 }
 
 void FV3_(earlyref)::loadPresetReflection(long program)

@@ -12,7 +12,7 @@ constexpr float largeShakeSeconds = 0.001f;
 SpringReverb::SpringReverb (double sampleRate)
     : delay { static_cast<int> (0.099 * sampleRate * 1.5) },
       vecAPFs { chowdsp::make_array<SchroederAllpass<Vec, 2>, allpassStages> (sampleRate) },
-      reflectionNetwork { sampleRate }
+      reflectionNetwork { sampleRate / SpringReverbConstants::downsampleFactor } // patch (Timbrex): roda a fs / 2; a taxa cheia dobrava a memória
 {
 }
 
@@ -28,7 +28,7 @@ int SpringReverb::prepareRebuffering (const dsp::ProcessSpec& spec)
     fs = (float) spec.sampleRate / (float) SpringReverbConstants::downsampleFactor;
     blockSize = upsampledBlockSize / SpringReverbConstants::downsampleFactor;
     downsampledBuffer.setSize (2, blockSize);
-    dsp::ProcessSpec dsSpec { (double) fs, (uint32) blockSize, 2 };
+    dsp::ProcessSpec dsSpec { (double) fs, (uint32) blockSize, spec.numChannels }; // patch (Timbrex): eram 2 canais sempre; mono usa metade
     delay.prepare (dsSpec);
 
     dcBlocker.prepare (dsSpec);
@@ -51,6 +51,27 @@ int SpringReverb::prepareRebuffering (const dsp::ProcessSpec& spec)
     shortShakeBuffer.setSize (1, blockSize);
 
     return upsampledBlockSize;
+}
+
+// patch (Timbrex): zera o estado sem alocar, em partes (as linhas de reflexão somam ~3,5 MB a 192 kHz)
+void SpringReverb::resetStatePart (int part)
+{
+    if (part > 0)
+    {
+        reflectionNetwork.resetDelay (part - 1);
+        return;
+    }
+    reset();
+    downsample.reset();
+    upsample.reset();
+    clearDelayLine (delay);
+    dcBlocker.reset();
+    for (auto& apf : vecAPFs)
+        apf.reset();
+    lpf.reset();
+    z[0] = 0.0f;
+    z[1] = 0.0f;
+    shakeCounter = -1;
 }
 
 void SpringReverb::setParams (const Params& params)
@@ -85,7 +106,9 @@ void SpringReverb::setParams (const Params& params)
     const auto decayCorr = 0.7f * (1.0f - params.size * params.size);
     float t60Seconds = lowT60 * std::pow (highT60 / lowT60, 0.95f * params.decay - decayCorr);
 
-    float delaySamples = 1000.0f + (params.size * 0.099f) * fs;
+    // patch (Timbrex): 1000 amostras fixas mudavam o tempo da mola com a taxa (o RT60 ia de 1,2 s a 22,05 kHz a 2,1 s a
+    // 192 kHz); agora são as 1000 amostras de 48 kHz (24 kHz depois da redução por 2) em qualquer taxa
+    float delaySamples = 1000.0f * fs / 24000.0f + (params.size * 0.099f) * fs;
     chaosSmooth.setTargetValue (rand.nextFloat() * delaySamples * 0.07f);
     delaySamples += std::pow (params.chaos, 3.0f) * chaosSmooth.skip (blockSize);
     delay.setDelay (delaySamples);

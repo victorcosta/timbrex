@@ -362,6 +362,16 @@ namespace Cloudseed
 			}
 		}
 
+		// patch (Timbrex): limpeza em partes, para não zerar ~8 MB de uma vez na thread de áudio
+		static const int ClearPartCount = TotalLineCount + 3;
+		void ClearBuffersPart(int part)
+		{
+			if (part == 0) { lowPass.ClearBuffers(); highPass.ClearBuffers(); preDelay.ClearBuffers(); }
+			else if (part == 1) multitap.ClearBuffers();
+			else if (part == 2) diffuser.ClearBuffers();
+			else if (part < ClearPartCount) lines[part - 3].ClearBuffers();
+		}
+
 		void ClearBuffers()
 		{
 			lowPass.ClearBuffers();

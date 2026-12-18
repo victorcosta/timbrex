@@ -22,7 +22,7 @@ public:
 
     void reset()
     {
-        delay.reset();
+        clearDelayLine (delay); // patch (Timbrex): o reset() do DelayLine não zera as amostras (pch.h)
         nestedAllpass.reset();
     }
 
@@ -67,7 +67,7 @@ public:
 
     void reset()
     {
-        delay.reset();
+        clearDelayLine (delay); // patch (Timbrex): o reset() do DelayLine não zera as amostras (pch.h)
     }
 
     void setParams (float delaySamp, T feedback)

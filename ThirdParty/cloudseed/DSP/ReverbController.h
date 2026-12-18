@@ -78,6 +78,14 @@ namespace Cloudseed
 			channelR.SetParameter(paramId, scaled);
 		}
 
+		// patch (Timbrex): limpeza em partes (0 a ClearPartCount - 1); todas juntas equivalem a ClearBuffers
+		static const int ClearPartCount = 2 * ReverbChannel::ClearPartCount;
+		void ClearBuffersPart(int part)
+		{
+			if (part < ReverbChannel::ClearPartCount) channelL.ClearBuffersPart(part);
+			else channelR.ClearBuffersPart(part - ReverbChannel::ClearPartCount);
+		}
+
 		void ClearBuffers()
 		{
 			channelL.ClearBuffers();

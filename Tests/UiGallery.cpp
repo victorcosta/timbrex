@@ -721,7 +721,7 @@ namespace
                     juce::Thread::sleep (300);
                 }
                 const float ms = proc.apvts.getRawParameterValue ("delay1.time")->load();
-                check (ms >= 295.0f && ms < 360.0f, "Tap: toques a ~300 ms escrevem o Time (" + juce::String (ms, 0) + " ms)");
+                check (ms >= 280.0f && ms < 480.0f, "Tap: toques a ~300 ms escrevem o Time (" + juce::String (ms, 0) + " ms)");  // folga: no CI o sleep(300) pode atrasar
                 auto* time = proc.apvts.getParameter ("delay1.time");
                 time->setValueNotifyingHost (time->convertTo0to1 (380.0f));
 

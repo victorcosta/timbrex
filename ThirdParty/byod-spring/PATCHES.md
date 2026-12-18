@@ -16,7 +16,7 @@ Nos arquivos copiados (marcadas com `patch (Timbrex)`):
 3. `ReflectionNetwork::reset()` zera também o filtro de prateleira (o `prepare` zerava; o `reset` não).
 4. Atraso base da mola: `1000` amostras fixas viraram `1000 * fs / 24000`, as mesmas 1000 amostras de 48 kHz (24 kHz depois da redução por 2) em qualquer taxa. Antes o RT60 ia de 1,2 s a 22,05 kHz a 2,1 s a 192 kHz com o mesmo ajuste; a 48 kHz nada muda.
 5. Memória: as linhas de reflexão eram dimensionadas na taxa cheia e com 2 canais, mas rodam a `fs / 2` e, no Timbrex, mono. Agora usam `fs / 2` e os canais do `prepare`: um quarto da memória (~3,5 MB a 192 kHz, contra 14 MB). Zerar tudo de uma vez levava de 600 a 1040 µs a 192 kHz (revisão do TBX-415); em partes, o pior bloco fica em ~50 µs.
-6. `t60Seconds` e `feedbackGain` (e o feedback da `ReflectionNetwork`) em `double` / `exp(log×…)`: com `-ffast-math` o GCC no Linux aproximava o `pow` em float e o RT60 medido caía ~25% em relação ao Clang.
+6. `feedbackGain` e o feedback da `ReflectionNetwork` com `std::pow` em `double` (sem `xsimd::pow`): no GCC x86_64 do CI o `powf`/`xsimd::pow` encurtava o RT60 ~25%.
 
 ## Cuidados no uso (não são mudanças)
 

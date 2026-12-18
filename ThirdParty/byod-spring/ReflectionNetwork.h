@@ -46,12 +46,12 @@ public:
             delays[(size_t) i].setDelay (delaySamples[i]);
         }
 
-        // patch (Timbrex): feedback em double — xsimd::pow + -ffast-math no GCC encurtava o RT60 no Linux
+        // patch (Timbrex): pow escalar em double — xsimd::pow no GCC/x86_64 (CI) não batia com o Clang
         const double base = 0.001 * std::pow (10.0, (double) mix);
         const double denom = (double) t60 * (double) fs;
         float fb alignas (16)[4];
         for (int i = 0; i < 4; ++i)
-            fb[i] = (float) std::exp (std::log (base) * (double) delaySamples[i] / denom);
+            fb[i] = (float) std::pow (base, (double) delaySamples[i] / denom);
         feedback = xsimd::load_aligned (fb);
         feedback *= 0.23f * mix * (0.735f + 0.235f * reverbSize);
 

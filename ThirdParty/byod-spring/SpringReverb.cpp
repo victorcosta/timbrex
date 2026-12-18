@@ -104,10 +104,7 @@ void SpringReverb::setParams (const Params& params)
     constexpr float lowT60 = 0.5f;
     constexpr float highT60 = 4.5f;
     const auto decayCorr = 0.7f * (1.0f - params.size * params.size);
-    // patch (Timbrex): t60 e feedbackGain em double — com -ffast-math o GCC aproxima o pow em float e o RT60 da mola
-    // caía ~25% no Linux (CI) em relação ao Clang/macOS
-    const double t60Seconds = (double) lowT60 * std::pow ((double) highT60 / (double) lowT60,
-                                                          (double) (0.95f * params.decay - decayCorr));
+    float t60Seconds = lowT60 * std::pow (highT60 / lowT60, 0.95f * params.decay - decayCorr);
 
     // patch (Timbrex): 1000 amostras fixas mudavam o tempo da mola com a taxa (o RT60 ia de 1,2 s a 22,05 kHz a 2,1 s a
     // 192 kHz); agora são as 1000 amostras de 48 kHz (24 kHz depois da redução por 2) em qualquer taxa
@@ -116,7 +113,8 @@ void SpringReverb::setParams (const Params& params)
     delaySamples += std::pow (params.chaos, 3.0f) * chaosSmooth.skip (blockSize);
     delay.setDelay (delaySamples);
 
-    feedbackGain = (float) std::exp (std::log (0.001) * (double) delaySamples / (t60Seconds * (double) fs));
+    // patch (Timbrex): pow em double — o powf do GCC em x86_64 (CI) encurtava o RT60 ~25%; exp(log) chegou a NaN
+    feedbackGain = (float) std::pow (0.001, (double) delaySamples / ((double) t60Seconds * (double) fs));
 
     auto apfG = 0.5f - 0.4f * params.spin;
     float apfGVec alignas (16)[4] = { apfG, -apfG, apfG, -apfG };
@@ -129,7 +127,7 @@ void SpringReverb::setParams (const Params& params)
     lpf.setCutoffFrequency (dampFreq);
 
     auto reflSkew = 0.95f * params.reflections * params.reflections;
-    reflectionNetwork.setParams (params.size, (float) t60Seconds, reflSkew, params.damping);
+    reflectionNetwork.setParams (params.size, t60Seconds, reflSkew, params.damping);
 }
 
 void SpringReverb::processRebufferedBlock (const chowdsp::BufferView<float>& buffer)

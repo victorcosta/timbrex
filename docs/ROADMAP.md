@@ -2,7 +2,7 @@
 
 Plano mestre do projeto. Os agentes pegam daqui a próxima tarefa aberta, na ordem, e ao concluir marcam `[x]` e preenchem as **Evidências**.
 
-**Próxima tarefa: TBX-414** (rotary). O TBX-409 foi concluído (2026-12-17); o harmonizador com tonalidade ficou para o TBX-711. O M3 fechou com o TBX-311. O som do reverb continua no TBX-415 (algoritmos de referência, depende de decisão do usuário).
+**Próxima tarefa: TBX-713** (amp Dreamer, o primeiro amp modelado; decisão do usuário em 2026-12-18, na frente do TBX-414). Começa pelo passo 1 do plano: separar os links das capturas do Deluxe Reverb no Tone3000 para o usuário baixar. Depois: TBX-414 (rotary). Pendentes de teste do usuário: TBX-415 (reverbs) e TBX-416 (limitador de saída).
 
 Legenda de modelos: **Opus** (arquitetura, decisões difíceis) · **Sonnet** (DSP, UI, planejamento, revisão) · **Haiku** (código de tarefa bem definida, testes, CI). Modelo é preferência: se o Haiku travar duas vezes, suba para o Sonnet.
 
@@ -928,6 +928,53 @@ Itens planejados para versões posteriores. A numeração identifica as tarefas.
   - [ ] knobs com o mesmo papel e a mesma faixa do pedal original; latência e CPU medidas, sem alocação na thread de áudio
   - [ ] instâncias cabem no pool de parâmetros (`kPoolSize`) e presets antigos do Drive carregam sem mudar de som
   - [ ] aprovação de ouvido do usuário com guitarra, pedal por pedal
+- **Evidências:**
+
+### TBX-713: Estudar a viabilidade de amps modelados (Fender, Vox e Dumble)
+- **Papel:** software-architect + dsp-engineer · **Relacionado a:** amp NAM (M1), TBX-712
+- **Origem:** pedido do usuário (2026-12-18). Ter amps com knobs que se comportam como os do amp real, como os da UAD: **Fender** Deluxe Reverb (referência: Dream '65), **Vox** AC30 Top Boost (Ruby '63) e **Dumble** Overdrive Special (Enigmatic '82). Hoje o amp é uma captura NAM: um único ajuste de knobs congelado.
+- **Estudo (2026-12-18):** pesquisa na web das referências da UAD, dos circuitos e das formas de implementar. Os manuais da UAD bloquearam o acesso: os controles abaixo vêm de resumos e reviews e precisam ser conferidos antes de virar especificação.
+  - **Referências e circuitos:**
+    - **Fender (Dream '65):** Volume, Treble, Bass, Reverb, Speed/Intensity (vibrato), Bright e boosts. O AB763 tem pré em 12AX7, tone stack TMB passivo (Yeh e Smith servem direto, trocando os valores), reverb de mola a válvula, tremolo óptico, inversor long-tail, 2x 6V6 em push-pull com realimentação negativa e retificadora GZ34 (sag). A potência comprime quando o ganho sobe.
+    - **Vox (Ruby '63):** canais Normal, Brilliant (Top Boost) e Vib-Trem; Volume, Treble, Bass, Cut e boost. O Top Boost tem um estágio 12AX7 a mais com seguidor de catodo e um stack de graves e agudos herdado do Gibson GA-70, com o pot de graves aterrado (muito interativo e não é o TMB sem médios). 4x EL84 com bias catódico, sem realimentação negativa; o Cut fica depois do inversor. Não há função de transferência publicada: é preciso derivar do esquema.
+    - **Dumble (Enigmatic '82, lançado em maio de 2026):** Volume, Overdrive, Bass, Mid, Treble, Presence, Bright, Deep, Rock/Jazz e o mod HRM. A UAD modelou "mais de quatro" amps de épocas diferentes. Não há esquema oficial, só engenharia reversa e clones. Tone stack de tipo Fender antes do ganho e canal OD com 2 estágios 12AX7 em cascata; os valores variam por versão. A referência mais próxima de netlist é uma simulação aberta do #124 (Qucs).
+  - **Caminhos:**
+    1. **Só capturas NAM:** há packs bons e gratuitos do Deluxe Reverb e do Dumble (Tone3000, que absorveu o ToneHunt). São poucos ajustes por pack (ex.: volume em 3, 5 e 10), e o app já carrega isso hoje. Não podemos embutir capturas no app sem a licença certa (CC0 ou CC BY) e a permissão do criador; os termos do Tone3000 proíbem embutir o catálogo. Não traz knobs de verdade.
+    2. **NAM + tone stack em DSP: descartado.** A captura do amp inteiro já tem o tone stack dentro; um EQ por cima seria um segundo EQ, não o circuito. Só funcionaria com captura do pré sem o stack, o que exige o amp físico.
+    3. **Rede condicionada nos knobs:** o NAM paramétrico só existe como protótipo de pedal (ParametricOD, 2024). O GuitarML grava cada knob em 5 posições (25 combinações para 2 knobs, cresce rápido). Exige o amp físico e um pipeline de treino.
+    4. **Modelagem do circuito:** fiel aos knobs e sem precisar do amp. O custo varia muito: WDF é barato, o método nodal pode ser caro. O `chowdsp_wdf` (BSD-3) não traz triodo pronto.
+  - **Recomendação: modelo "caixa cinza" por amp, calibrado com capturas NAM do amp real.**
+    - Cada parte do circuito vira um bloco de DSP simples:
+      - estágios de válvula como não-linearidade com filtros de acoplamento e de catodo (o `chowdsp_waveshapers`, que já temos, tem antialiasing);
+      - tone stack exato pela fórmula do circuito (Yeh e Smith no Fender e no Dumble; Top Boost derivado do esquema);
+      - inversor e potência push-pull com sag pela envoltória da fonte, realimentação negativa e presença;
+      - transformador como filtro;
+      - o gabinete continua sendo o bloco de IR que já existe.
+    - É o caminho 4 sem simular componente por componente.
+    - As capturas NAM do amp real viram o **gabarito**: no mesmo ajuste de knobs (ex.: Deluxe com volume 3, 5 e 10), o modelo tem que bater em resposta de frequência, harmônicos e compressão. Isso dá um critério objetivo, além do ouvido.
+    - **Ordem:** Fender primeiro (circuito mais documentado e stack com fórmula pronta; dá para reaproveitar a Spring do TBX-415 e o tremolo), depois o Vox (derivar o Top Boost) e por último o Dumble (sem esquema oficial; escolher uma versão, ex. #124 ou um clone, e calibrar pelas capturas).
+    - **Sem dependência nova:** a fórmula do tone stack é matemática e as não-linearidades são código nosso. O `chowdsp_wdf` só entra se o protótipo pedir.
+    - **Esforço estimado (incerto até o protótipo):** algumas semanas para o primeiro amp e menos para os seguintes, que reaproveitam válvula, potência e sag.
+- **Decisões do usuário (2026-12-18):**
+  - Caixa cinza aprovada, com o Fender como protótipo.
+  - Nomes: Fender = **Dreamer**, Vox = **Vocare**, Dumble = **Albus**.
+  - Cada amp é um **amp completo com gabinete próprio**, mas sem efeitos: sem reverb, tremolo ou vibrato dentro (esses vêm dos blocos que já existem, como a Spring e o Tremolo).
+    - A definir: de onde vem o gabinete de cada amp. Opções: IRs gratuitos com licença que permita embutir, ou um modelo de alto-falante feito em DSP. Também a definir se dá para desligar o gabinete interno e usar o bloco de IR.
+  - Não tem os amps físicos. **Gabarito: capturas NAM dos amps reais no Tone3000** (preferência do usuário: sem precisar ligar a pedaleira nem tocar).
+    - A calibração é offline: o mesmo sinal de teste passa pela captura (no `NamAmp` que já temos) e pelo nosso modelo, no mesmo ajuste de knobs, e compara resposta, harmônicos e compressão. Os parâmetros do modelo podem ser ajustados automaticamente para chegar perto. Não é treinar uma rede neural: a captura é só a régua.
+    - Preferir capturas só do amp (sem gabinete), com o ajuste de knobs na descrição, e vários ajustes por amp (ex.: volume em 3, 5 e 10). O usuário baixa os arquivos; a captura é usada só para medir, não vai junto com o app. Preferir licença CC0 ou CC BY.
+    - Plano B: os modelos do Hotone Ampero II Stomp dele, medidos com sinal de teste pela USB (sem tocar). Mas são modelos de outro fabricante, não o amp real.
+    - O ouvido do usuário decide no fim.
+- **Plano de execução (combinado em 2026-12-18), amp por amp: Dreamer, depois Vocare, depois Albus:**
+  1. **Capturas (eu escolho, o usuário baixa):** separo os links das melhores capturas do amp no Tone3000, de preferência só do amp (sem gabinete), com o ajuste de knobs na descrição, vários ajustes por amp e licença CC0 ou CC BY. O usuário baixa os 3 ou 4 arquivos (o site pede login, e não uso a conta dele; a API oficial com chave dele é alternativa, se os termos permitirem). Os arquivos ficam fora do repositório: servem só para medir.
+  2. **Modelo (sozinho):** o amp em caixa cinza, com estágios de válvula, tone stack pela fórmula, potência com sag e gabinete próprio.
+  3. **Calibração (sozinho, offline):** o mesmo sinal de teste passa pela captura (no `NamAmp`) e pelo modelo, nos mesmos knobs; comparo resposta, harmônicos e compressão e ajusto os parâmetros automaticamente até bater. Testes provam a margem atingida.
+  4. **Ouvido (usuário):** testa com guitarra e aprova ou pede ajuste. Eu não ouço: medida certa não garante som bom.
+- **Aceite:**
+  - [x] referências, circuitos e caminhos levantados, com licenças (estudo acima)
+  - [ ] Dreamer: tone stack medido contra a fórmula; resposta, harmônicos e compressão comparados com as capturas nos mesmos ajustes; CPU e latência medidas; aprovado de ouvido pelo usuário
+  - [ ] ADR com a escolha e o custo por amp, depois do Dreamer
+  - [ ] Vocare e Albus pelo mesmo plano
 - **Evidências:**
 
 Nos novos efeitos, manter os critérios de teste do M4, medir CPU e latência e documentar resultados antes de escolher bibliotecas ou aprovar dependências.

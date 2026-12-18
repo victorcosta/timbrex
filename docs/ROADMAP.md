@@ -897,4 +897,22 @@ Itens planejados para versões posteriores. A numeração identifica as tarefas.
   - [ ] presets e sessões do Harmonizer cromático (TBX-409) carregam sem mudar de som
 - **Evidências:**
 
+### TBX-712: Estudar drives clássicos (TS9, Bluesbreaker, Klon e OCD)
+- **Papel:** dsp-engineer · **Relacionado a:** TBX-401 (Drive) e TBX-415 (motores de referência, ADR-007)
+- **Origem:** pedido do usuário (2026-12-18). Ter "clones" de quatro overdrives conhecidos, cada um com o comportamento do circuito original, e não só um modo do Drive genérico.
+- **Estudo (antes de implementar):**
+  - Os quatro têm esquema público e análise de circuito por estágio (ElectroSmash tem Tube Screamer, Klon Centaur, Fulltone OCD e Marshall Bluesbreaker). Levantar, para cada um: filtro de entrada, estágio de ganho, clipagem (diodos no laço de realimentação ou para o terra, simétrica ou não), tone stack e faixa útil dos knobs.
+  - O que distingue cada um: TS9 com corte de graves antes da clipagem (o "mid hump" em ~720 Hz) e clipagem suave no laço; Bluesbreaker com clipagem simétrica mais aberta e pouca compressão; Klon com a soma do sinal limpo com o clipado (o Gain mexe nos dois ao mesmo tempo) e diodos de germânio; OCD com clipagem para o terra (mais dura) e chave HP/LP.
+  - Procurar implementações abertas antes de escrever do zero (ex.: o ChowCentaur e os drives do BYOD, que já usamos na Spring) e conferir licença. Comparar com modelagem por equações do circuito (WDF/nodal) e com waveshaper + filtros calibrados; escolher ouvindo, como no TBX-415.
+- **Decisões do usuário (2026-12-18):**
+  - Nomes próprios, sem as marcas: TS9 = **Green Drive**, Klon = **Centaurus**, OCD = **ODC**, Bluesbreaker = **BB Drive**.
+  - O Drive genérico (boost, overdrive, fuzz) continua e ganha nome próprio: **Ember** (sugestão; brasa, do morno ao fuzz). Só muda o nome exibido; o id `drive` fica, para presets e automação não quebrarem.
+  - Um bloco por pedal, como os reverbs (variantes em blocos separados, e não um seletor de tipo).
+- **Aceite:**
+  - [ ] para cada pedal, resposta em frequência e curva de clipagem medidas com seno e varredura, conferidas contra o esquema ou a análise de referência (ex.: pico em ~720 Hz no TS9)
+  - [ ] knobs com o mesmo papel e a mesma faixa do pedal original; latência e CPU medidas, sem alocação na thread de áudio
+  - [ ] instâncias cabem no pool de parâmetros (`kPoolSize`) e presets antigos do Drive carregam sem mudar de som
+  - [ ] aprovação de ouvido do usuário com guitarra, pedal por pedal
+- **Evidências:**
+
 Nos novos efeitos, manter os critérios de teste do M4, medir CPU e latência e documentar resultados antes de escolher bibliotecas ou aprovar dependências.

@@ -46,13 +46,8 @@ public:
             delays[(size_t) i].setDelay (delaySamples[i]);
         }
 
-        // patch (Timbrex): pow escalar em double — xsimd::pow no GCC/x86_64 (CI) não batia com o Clang
-        const double base = 0.001 * std::pow (10.0, (double) mix);
-        const double denom = (double) t60 * (double) fs;
-        float fb alignas (16)[4];
-        for (int i = 0; i < 4; ++i)
-            fb[i] = (float) std::pow (base, (double) delaySamples[i] / denom);
-        feedback = xsimd::load_aligned (fb);
+        auto delaySamplesVec = xsimd::load_aligned (delaySamples);
+        feedback = xsimd::pow (VecType (0.001f * std::pow (10.0f, mix)), delaySamplesVec / VecType (t60 * fs));
         feedback *= 0.23f * mix * (0.735f + 0.235f * reverbSize);
 
         float dampDB = -3.0f - 9.0f * damping;

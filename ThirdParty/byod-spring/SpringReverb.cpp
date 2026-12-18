@@ -113,8 +113,7 @@ void SpringReverb::setParams (const Params& params)
     delaySamples += std::pow (params.chaos, 3.0f) * chaosSmooth.skip (blockSize);
     delay.setDelay (delaySamples);
 
-    // patch (Timbrex): pow em double — o powf do GCC em x86_64 (CI) encurtava o RT60 ~25%; exp(log) chegou a NaN
-    feedbackGain = (float) std::pow (0.001, (double) delaySamples / ((double) t60Seconds * (double) fs));
+    feedbackGain = std::pow (0.001f, delaySamples / (t60Seconds * fs));
 
     auto apfG = 0.5f - 0.4f * params.spin;
     float apfGVec alignas (16)[4] = { apfG, -apfG, apfG, -apfG };

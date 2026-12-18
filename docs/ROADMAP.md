@@ -617,7 +617,7 @@ Cada efeito é um `Block`, com teste automatizado, parâmetros suavizados e cor 
 - **Evidências:**
 
 ### TBX-415: Reverb sobre algoritmos de referência
-- **Modelo:** Opus para escolher a base (pode trazer dependência), Sonnet para implementar · **Papel:** dsp-engineer (revisão obrigatória do code-reviewer). O usuário aprova cada tipo ouvindo.
+- **Modelo:** Opus (ADR), Sonnet (DSP, calibração, testes e revisão), Haiku (código de terceiros, bloco, painel e presets) · **Papel:** software-architect → devops-engineer → dsp-engineer → developer → code-reviewer. O usuário aprova cada tipo ouvindo.
 - **Origem:** teste do usuário (2026-12-16) depois do TBX-413. O reverb ainda soa estranho, "como se todos fossem o mesmo algoritmo", sombrio e grave, e com 10% de mix encobre a guitarra.
   - O volume foi corrigido no TBX-413: a calibração era em ruído branco e a guitarra saía 2 a 9 dB mais alta.
   - O resto é do algoritmo próprio: Room, Hall e Plate só diferem nos primeiros ~100 ms, e a cauda é a mesma FDN de 8 linhas com um passa-baixas por volta. Os testes do TBX-413 passam, mas medem coerência interna, não qualidade de som.
@@ -628,25 +628,104 @@ Cada efeito é um `Block`, com teste automatizado, parâmetros suavizados e cor 
   |---|---|---|---|
   | Freeverb | Jezar | Schroeder/Moorer: 8 combs + 4 all-pass. É o `juce::Reverb`; básico, metálico. | Domínio público |
   | Plate de Dattorro (artigo "Effect Design Part 1", JAES 1997) | Jon Dattorro | Tanque em "8" com all-pass modulados. Referência clássica de plate, livre para implementar a partir do artigo. | Artigo |
-  | CloudSeed / CloudSeedCore | Valdemar Erlingsson | Algorítmico (multitap, difusores, linhas com modulação), muito bem avaliado. | MIT (CloudSeed confirmado; CloudSeedCore conferir) |
+  | CloudSeed / CloudSeedCore | Valdemar Erlingsson | Algorítmico (multitap, difusores, linhas com modulação), muito bem avaliado. | MIT (confirmado nos dois; o núcleo está em `GhostNoteAudio/CloudSeedCore` e pede crédito) |
   | Dragonfly Reverb | Michael Willis | Hall, Room, Plate e Early Reflections, sobre algoritmos do Freeverb3 | GPL-3 (confirmado) |
-  | Freeverb3 | Teru Kamogashira | Biblioteca com vários algoritmos: progenitor2 (estilo Lexicon/Griesinger), zrev2 (FDN), strev (Dattorro), nrev (CCRMA) | GPL-2 (conferir se é "ou posterior"; o Dragonfly o usa sob GPL-3) |
-  | Reverbs dos módulos Clouds, Rings e Elements | Mutable Instruments (Émilie Gillet) | Laço de all-pass no estilo Griesinger, compacto e bom | MIT (conferir no repositório) |
-  | Plateau | Valley Audio, VCV Rack | Dattorro modificado | GPL-3 (conferir; a API do GitHub não identifica) |
-  | zita-rev1 | Fons Adriaensen | FDN de 8 linhas bem afinada; há porte no Faust (`re.zita_rev1`) | GPL-3 (conferir a licença do porte Faust) |
-  | `reverbs.lib` do Faust | Faust | `dattorro_rev`, `jpverb` e `greyhole` (Julian Parker), `zita_rev1`, `freeverb` | Varia por função (conferir) |
+  | Freeverb3 | Teru Kamogashira | Biblioteca com vários algoritmos: progenitor2 (estilo Lexicon/Griesinger), zrev2 (FDN), strev (Dattorro), nrev (CCRMA) | GPL-2 ou posterior (confirmado no cabeçalho, na cópia do Dragonfly) |
+  | Reverbs dos módulos Clouds, Rings e Elements | Mutable Instruments (Émilie Gillet) | Laço de all-pass no estilo Griesinger, compacto e bom | MIT no código dos módulos STM32, como o Clouds (confirmado no cabeçalho do reverb); o código AVR é GPL-3 |
+  | Plateau | Valley Audio, VCV Rack | Dattorro modificado | GPL-3 ou posterior (confirmado no LICENSE.md) |
+  | zita-rev1 | Fons Adriaensen | FDN de 8 linhas bem afinada; há porte no Faust (`re.zita_rev1`) | No Faust, LGPL com exceção que libera o código gerado (confirmado no `reverbs.lib`) |
+  | `reverbs.lib` do Faust | Faust | `dattorro_rev`, `jpverb` e `greyhole` (Julian Parker), `zita_rev1`, `freeverb` | Confirmado no `reverbs.lib`: `dattorro_rev` STK-4.3 (tipo MIT); `jpverb`, `greyhole` e `valhallaSupermassive` MIT; `zita_rev1` LGPL com exceção; `vital_rev` e `kb_rom_rev1` GPL-3 (servem); `springreverb` sem licença declarada (conferir) |
   | Galactic, Verbity, kCathedral e outros | airwindows (Chris Johnson) | Dezenas de reverbs pequenos e bem cuidados | MIT (confirmado) |
   | Reverb 1, Reverb 2, Nimbus (porte do Clouds) e Spring Reverb (do ChowDSP) | Surge XT | Efeitos do sintetizador | GPL-3 (confirmado) |
   | Spring Reverb | ChowDSP (Jatin Chowdhury), BYOD | Modelo de mola com dispersão | GPL-3 (confirmado) |
-  | JCRev, NRev, PRCRev | STK (CCRMA) | Clássicos de Schroeder/Chowning | Licença do STK, tipo MIT (conferir) |
-  | "Let's Write a Reverb" (ADC 2021) | Signalsmith (Geraint Luff) | Guia prático de FDN com difusão multicanal (Hadamard/Householder) | Conferir a licença do código de exemplo |
+  | JCRev, NRev, PRCRev | STK (CCRMA) | Clássicos de Schroeder/Chowning | Tipo MIT (confirmado) |
+  | "Let's Write a Reverb" (ADC 2021) | Signalsmith (Geraint Luff) | Guia prático de FDN com difusão multicanal (Hadamard/Householder) | Sem licença no repositório: só como referência de ideia, sem copiar código |
   | Artigos de mola: "Parametric spring reverberation effect" (JAES 2010) e trabalhos de Bilbao e Parker | Välimäki, Parker e Abel; Bilbao e Parker | Dispersão de mola | Artigo |
 
-- **Decisões pendentes (do usuário):** usar código de terceiros, que é dependência nova e pede aprovação, ou só seguir os artigos e as referências. Qual base adotar para cada tipo.
+- **Rodada de audição (2026-12-17):** guitarra sintetizada passando pelo reverb atual e por 7 candidatos, com nível igual e RT60 igual dentro de cada tipo. Os WAVs ficaram em `/tmp/timbrex-tbx415-audicao/`, e as medidas de cada candidato (RT60 por banda, CPU, memória, alocação ao mudar parâmetros) estão nos relatórios da sessão, resumidos abaixo.
+- **Decisões do usuário (2026-12-17):** "aceito qualquer tipo de código, o software é open source" (GPL-3 serve; é compatível com a AGPL-3). Os controles podem mudar conforme o tipo.
+
+  | Tipo | Base | Licença | Origem medida |
+  |---|---|---|---|
+  | Room | Dragonfly Room: Freeverb3 `progenitor2` + `earlyref` | GPL-3 (Freeverb3: GPL-2 ou posterior) | michaelwillis/dragonfly-reverb `faf0322` |
+  | Hall | Dragonfly Hall: Freeverb3 `zrev2` + `earlyref` | GPL-3 | o mesmo |
+  | Plate | Dattorro do Plateau | GPL-3 ou posterior | ValleyAudio/ValleyRackFree `86f02e4` (com 3 correções de taxa de amostragem) |
+  | Spring | Spring Reverb do ChowDSP (BYOD) | GPL-3; o `chowdsp_utils` é GPL-3 e BSD-3 por módulo | Chowdhury-DSP/BYOD `1cf22b6` e chowdsp_utils `34db5bd` |
+  | **Cloud** (tipo novo; absorve o TBX-704) | CloudSeedCore | MIT | GhostNoteAudio/CloudSeedCore `deb21de` |
+
+- **Um bloco por tipo** (decisão do usuário, 2026-12-18): Room, Hall, Plate, Spring e Cloud são pedais próprios, cada um com nome e só os parâmetros que usa, na categoria Reverberação. O bloco `reverb` com seletor de tipo sai. Os ids de parâmetro dentro de cada bloco são os do reverb antigo. Detalhes no ADR-007.
+
+  | Controle (id) | Room | Hall | Plate | Spring | Cloud |
+  |---|---|---|---|---|---|
+  | Decay (`size`) | RT60 | RT60 | RT60 | RT60 | RT60 |
+  | Pre-Delay (`predelay`) | ✓ | ✓ | ✓ | — (mola não tem) | ✓ |
+  | Mix (`mix`) | ✓ | ✓ | ✓ | ✓ | ✓ |
+  | Low Damp (`lowdamp`) | corte de graves na entrada | RT60 dos graves | corte de graves no tanque | — | prateleira de graves na cauda |
+  | High Damp (`damping`) | amortecimento | RT60 dos agudos | corte de agudos no tanque | amortecimento da mola | prateleira de agudos na cauda |
+  | Mod (`mod`: Normal ou Mod) | spin e wander | spin e LFO | modulação do tanque | — | modulação das linhas |
+  | **Spin** (`spin`, novo) | — | — | — | dispersão (o "boing") | — |
+  | **Diffusion** (`diffusion`, novo) | — | — | — | — | difusão da cauda |
+
+  - Decay de 0 a 1 vira uma faixa de RT60 por tipo, por tabela calibrada com impulso. Nem o Freeverb3 nem o CloudSeed entregam o RT60 pedido: o CloudSeed sai ~1,7× mais longo, e o Dragonfly Room precisou de "decay" 0,37 para 0,8 s.
+  - As faixas de Room, Hall, Plate e Spring são as do TBX-413, para os presets não mudarem de tamanho. Cloud fica com faixa própria e longa (ex.: 2 a 20 s), calibrada ouvindo.
+  - Parâmetros: 187 → 239 (5 blocos × 2 instâncias). O formato do preset sobe para a versão 2: `migrateV1toV2` troca `reverbN` de tipo t pelo bloco `<t>N`. A cadeia padrão troca `reverb1` por `room1`. A automação de `reverbN.*` em sessões antigas se perde.
+
+- **Regras de tempo real (valem para todas as bases):**
+  - Tudo o que aloca ou realoca fica fixo no `prepare`: tamanho da sala do Freeverb3, wander do Hall, tamanho das linhas do CloudSeed e escala de tempo do Dattorro.
+  - O Pre-Delay é uma linha nossa, suavizada, antes do motor, com o pré-delay interno de cada base em 0. Resolve três problemas medidos: o `setPreDelay` do Freeverb3 aloca; as reflexões iniciais do Dragonfly não passam pelo pré-delay dele; e o pré-delay do CloudSeed salta sem crossfade.
+  - O CloudSeed ganha 2 correções: buffers no heap pelo tamanho da taxa real, em vez de 64 MB fixos por instância, e `RandomBuffer` sem alocar ao mudar o Decay.
+  - Cada bloco tem um motor só (não há troca de tipo no áudio). Com mix 0 o motor pára e é limpo; o `ClearBuffers` do CloudSeed custa 1 a 2 ms, então a limpeza é feita em fatias, nunca de uma vez num bloco.
+  - `ScopedNoDenormals` no process (o Dattorro não se protege de denormais).
+
+- **Passos:**
+  1. [x] **ADR-007** (Opus, software-architect): as 5 bases, licenças, o que entra copiado (com as correções e a licença ao lado) e o que entra por `FetchContent` com commit fixo, as regras de tempo real acima, a memória por instância e um bloco por tipo. *Verifica:* o usuário aprova (aprovado em 2026-12-18).
+  2. [ ] **Código de terceiros** (Haiku, devops-engineer): feito no macOS em 2026-12-18; falta o CI (Windows e Linux).
+     - `ThirdParty/` com o subconjunto do Freeverb3 que as duas salas usam. O `throw(std::bad_alloc)` dele não compila em C++20, então entra corrigido.
+     - `ThirdParty/` também com o Dattorro do Plateau (com as 3 correções) e o CloudSeed (com as 2 correções).
+     - Os 4 arquivos da mola do BYOD copiados; o `chowdsp_utils` por `FetchContent`, só os módulos usados.
+     - Créditos no README.
+     - *Verifica:* build limpo no macOS e no CI (Windows e Linux), e `ctest` verde.
+     - Evidências (2026-12-18):
+       - `ThirdParty/freeverb3`, `valley`, `cloudseed` e `byod-spring`, cada um com a licença e um `PATCHES.md`. O `chowdsp_utils` entra pelo tarball do commit `34db5bd`, com SHA256 fixo. O `FdnReverb` continua no ar até o passo 3.
+       - Build Release no macOS sem erro e sem aviso do código de terceiros; `ctest` com 7 de 7 testes passando.
+       - CloudSeed corrigido contra o original, partindo do mesmo programa completo: mesma saída dentro do arredondamento de `float` (diferença relativa de 1,5e-5 a 4,5e-5, de 44,1 a 192 kHz). No laço de áudio, mexendo em Decay, Mod, difusão e prateleiras, foram 0 alocações; o original fez de 2.016 a 8.652.
+       - Achado para o passo 3: o CloudSeed precisa de todos os parâmetros definidos antes de tocar. Parâmetro nunca definido fica em 0 *já escalado*; com `LateDiffuseDelay` em 0 o atraso vira o tamanho do buffer e a cauda cresce (`ThirdParty/cloudseed/PATCHES.md`).
+       - A mola do BYOD aceita estéreo (2 canais no registro SIMD), não só mono; o passo 3 decide se usa.
+  3. **`Source/dsp/Reverb.*`** (Sonnet, dsp-engineer):
+     - Substitui o `FdnReverb`: a parte comum (pré-delay, lei do Mix, nível do wet) e um motor por base.
+     - Nível calibrado com sinal de guitarra, por tipo e por Decay, e mix 0 bit a bit.
+     - O `FdnReverb` sai do projeto.
+  4. **Calibração** (Sonnet): tabelas de Decay → RT60 por tipo, nível do wet por tipo e por Decay, e faixas de Low e High Damp medidas por banda.
+  5. **Blocos, preset e painel** (Haiku; designer-ui confere):
+     - 5 blocos (`room`, `hall`, `plate`, `spring`, `cloud`) no lugar do `ReverbBlock`, na categoria Reverberação (`BlockStyle`).
+     - `migrateV1toV2` no `PresetFormat` (e no estado XML antigo), com teste que lê preset v1 de cada tipo; cadeia padrão com `room1`.
+     - Quadros da galeria dos 5 blocos, a 1280 e 960.
+  6. **Testes** (Sonnet; `EffectsTestsC` reescrito):
+     - RT60 por tipo em 3 valores de Decay (±15% da tabela).
+     - Low e High Damp medidos por banda onde existem, e Mod sem desafinar.
+     - Nível do wet ±1,5 dB com sinal de guitarra, L e R decorrelacionados (menos na mola, que é mono), e mix 0 bit a bit.
+     - Sem estalo ao mexer em cada controle.
+     - 0 alocações (`AllocCounter`), de 22,05 a 192 kHz, com blocos de 1 a 4096.
+     - CPU média e de pior caso, incluindo a limpeza com mix 0, e memória por instância.
+     - O teste da cadeia fixa no `TestMain` passa a usar o `Reverb`.
+     - Cloud (aceite do TBX-704): no Decay máximo e na difusão máxima, 2 minutos de ruído e depois silêncio. A saída fica finita, sem crescer, e a cauda decai até sumir. Repetir com Mod ligado e a 192 kHz.
+  7. **Presets** (Haiku): regravar os presets de fábrica com reverb (`ambiente`, `limpo`, `crunch`, `solo`, `highgain`) na versão 2 e ajustá-los para soarem perto do que eram.
+  8. **Revisão e ouvido:** code-reviewer no diff inteiro; depois o usuário ouve cada tipo no app com guitarra, inclusive com mix baixo (10 a 20%), e aprova.
+
+- **Riscos:**
+  - Memória: o CloudSeed corrigido ocupa ~16 MB por instância a 48 kHz e ~64 MB a 192 kHz; as 2 instâncias do Cloud existem no pool mesmo fora da cadeia.
+  - Pico de CPU na limpeza do CloudSeed.
+  - O código copiado precisa compilar no Windows e no Linux.
+  - Presets e sessões com reverb mudam de som, como já aconteceu no TBX-408 e no TBX-413, e a automação antiga do reverb no DAW se perde.
+  - A mola é mono e reduz a taxa por 2 internamente: a banda vai até ~12 kHz, com 2 ms de atraso no wet.
+
 - **Aceite:**
-  - [ ] licença de cada código usado conferida no repositório e compatível com AGPL-3
-  - [ ] o usuário ouve e aprova cada tipo (Room, Hall, Plate, Spring) com guitarra, inclusive o mix baixo (10-20%) sem encobrir a guitarra
+  - [x] licença de cada código usado conferida no repositório e compatível com AGPL-3 (tabela acima e decisão do usuário)
+  - [x] bases escolhidas ouvindo (rodada de audição de 2026-12-17)
+  - [ ] o usuário ouve e aprova cada tipo (Room, Hall, Plate, Spring, Cloud) com guitarra, inclusive o mix baixo (10-20%) sem encobrir a guitarra
   - [ ] continuam valendo os testes do TBX-413: nível com sinal de guitarra, Low e High Damp por banda, Mod sem desafinar, sem estalo, L e R, mix 0 bit a bit e CPU
+  - [ ] cada tipo é um bloco próprio, com só os controles que usa; presets v1 com reverb abrem no bloco do tipo certo
+  - [ ] Cloud (vindo do TBX-704): reverb estéreo de cauda longa, difusa e modulada, com Mix, Decay, Pre-Delay e Diffusion; cauda verificada com impulso; estável no Decay máximo por 2 minutos; aprovado de ouvido com o Cloud do BigSky como referência
 - **Evidências:**
 
 Para cada um, o aceite mínimo é: teste com impulso e seno; sem NaN/Inf; sem estalo ao mexer nos parâmetros; CPU medida.
@@ -721,6 +800,7 @@ Itens planejados para versões posteriores. A numeração identifica as tarefas.
 - **Evidências:**
 
 ### TBX-704: Reverb ambiente Cloud
+- **Absorvido pelo TBX-415** (decisão do usuário, 2026-12-17): Cloud vira um tipo do reverb, sobre o CloudSeedCore, com Diffusion como controle próprio. O aceite abaixo passou para o TBX-415. Não precisa ser autoral (usuário, 2026-12-17): usa o CloudSeedCore, escolhido ouvindo.
 - **Papel:** dsp-engineer + designer-ui · **Relacionado a:** TBX-408
 - **Objetivo:** criar um reverb estéreo autoral de cauda longa, difusa e modulada, com o [Cloud do Strymon BigSky](https://www.strymon.net/manuals/BigSky_Plugin_UserManual_RevA.pdf#page=23) como referência sonora.
 - **Aceite:**

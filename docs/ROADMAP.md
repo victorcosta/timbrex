@@ -761,6 +761,21 @@ Cada efeito é um `Block`, com teste automatizado, parâmetros suavizados e cor 
   - [ ] Cloud (vindo do TBX-704): reverb estéreo de cauda longa, difusa e modulada, com Mix, Decay, Pre-Delay e Diffusion; cauda verificada com impulso; estável no Decay máximo por 2 minutos; aprovado de ouvido com o Cloud do BigSky como referência
 - **Evidências:**
 
+### TBX-416: Limitador de saída (pendente de teste do usuário)
+- **Papel:** dsp-engineer
+- **Origem:** teste do usuário (2026-12-18): o app soava muito mais baixo que os outros sons do computador e, ao subir o volume, estourava. Diagnóstico com a guitarra gravada (`TimbrexTests --record` e `--probe`):
+  - O "estouro" vinha da entrada da interface (USB Audio CODEC), que saturava antes do app: pico parado em -3,7 dBFS com o amontoado típico de corte analógico. O usuário baixou o volume da guitarra e resolveu.
+  - O "baixo" é o pico da guitarra 12 a 14 dB acima do volume médio: o pico bate em 0 dBFS antes de o som ficar alto (música no computador fica ~8 a 10 dB). Nada na saída segurava os picos.
+- **Feito:** `OutputLimiter` depois do volume de saída, teto -1 dBFS, ligado por padrão. Dois modos, escolhidos no menu Configurações -> Limitador de saída: com antecipação (~1 ms de latência, mais transparente) e sem latência (distorce um pouco no pico). Ligado/modo ficam nas preferências do app (fora do preset e do estado do host), sem automação.
+- **Aceite:**
+  - [x] os dois modos seguram o pico em -1 dBFS (seno +6 dBFS com picos +12 dBFS, 44,1/48/192 kHz); abaixo do teto o sinal passa intacto; ligar, desligar e trocar o modo sem estalo; latência informada ao host
+  - [x] carregar preset não muda o limitador; o ajuste volta ao reabrir o app
+  - [ ] **o usuário testa com guitarra:** volume de saída em ~+10/+12 dB soa alto como os outros sons do computador, sem estalo nem distorção audível; comparar os dois modos
+  - [ ] se +12 dB não bastar com a guitarra mais baixa, avaliar subir o máximo do volume de saída para +24 dB
+- **Evidências:**
+  - `ctest` 7/7 (`TimbrexEffectsTestsA`: `testOutputLimiter`; `TimbrexTests`: `testOutputLimiter` no processor). Revisão de código da thread de áudio sem bloqueador; corrigidos o Inf que travaria o modo sem latência, a ordem dos parâmetros (no fim) e automação desligada.
+  - Gravação do usuário pelo preset `estouro`, limitador ligado: volume +4,6 dB -> pico -1,0 dBFS, RMS -14,6 dBFS; +8 dB -> RMS -11,8; +12 dB -> RMS -9,9 dBFS (nível de música no computador).
+
 Para cada um, o aceite mínimo é: teste com impulso e seno; sem NaN/Inf; sem estalo ao mexer nos parâmetros; CPU medida.
 
 - **Evidências TBX-401/402/403 (DSP):** classes isoladas `Source/dsp/Drive.*`, `Compressor.*`, `ParametricEq.*` (adaptadores `Block` em `Source/chain/BlockTypes.cpp`). Testes em `Tests/EffectsTestsA.cpp` (`TimbrexEffectsTestsA`, passam no `ctest`). CPU por bloco de 128 a 48 kHz estéreo: Drive ~10 µs, Compressor ~1 µs, EQ ~2 µs (cada um < 0,5 % do bloco). Drive informa 6 amostras de latência. **Ligado na cadeia** (ids `<tipo>N.<param>`, `processBypassed` do Drive compensa a latência). **Falta:** UI (knobs/painéis), presets, bpm do host no `BlockContext` (Tremolo sync), EQ dentro do gabinete.

@@ -15,6 +15,7 @@
 #include "chain/BlockTypes.h"
 
 #include <juce_audio_formats/juce_audio_formats.h>
+#include <juce_audio_devices/juce_audio_devices.h>
 
 #include <NAM/dsp.h>
 #include <NAM/get_dsp.h>
@@ -1040,8 +1041,8 @@ namespace
         for (auto* p : proc.getParameters())
             if (auto* r = dynamic_cast<juce::RangedAudioParameter*> (p))
                 ids.addIfNotAlreadyThere (r->paramID);
-        check (ids.size() == proc.getParameters().size() && ids.size() == 239,   // 141 + 14 do delay (TBX-407) + 4 do reverb (TBX-408) + 4 do ganho de Amp e Gabinete - 4 (delay: Sync e ping-pong) - 4 (tremolo: Sync e Division), TBX-412 + 4 do reverb (Low Damp e Mod, TBX-413) + 28 de Pitch, Harmonizer e Octaver (TBX-409) + 52 do reverb virando um bloco por tipo (TBX-415: 2 x (7 + 7 + 7 + 5 + 8) - 16)
-               juce::String (ids.size()) + " parâmetros com id único (3 globais + 2 instâncias de 15 tipos)"_u);
+        check (ids.size() == proc.getParameters().size() && ids.size() == 241,   // + 2 globais do limitador de saída + 141 + 14 do delay (TBX-407) + 4 do reverb (TBX-408) + 4 do ganho de Amp e Gabinete - 4 (delay: Sync e ping-pong) - 4 (tremolo: Sync e Division), TBX-412 + 4 do reverb (Low Damp e Mod, TBX-413) + 28 de Pitch, Harmonizer e Octaver (TBX-409) + 52 do reverb virando um bloco por tipo (TBX-415: 2 x (7 + 7 + 7 + 5 + 8) - 16)
+               juce::String (ids.size()) + " parâmetros com id único (5 globais + 2 instâncias de 19 tipos)"_u);
 
         const auto* group = proc.getParameterTree().getGroupsForParameter (findParam (proc, "delay1.time")).getFirst();
         check (group != nullptr && group->getName() == "Delay 1", "pasta \"Delay 1\" no host"_u);
@@ -1687,7 +1688,11 @@ namespace
     };
 
     // Preferências num arquivo temporário: o teste não mexe nas do usuário.
-    void useTempSettings (TimbrexProcessor&, const TempDir& t) { ui::Preferences::useFile (t.dir.getChildFile ("settings.ui.xml")); }
+    void useTempSettings (TimbrexProcessor&, const TempDir& t)
+    {
+        ui::Preferences::useFile (t.dir.getChildFile ("settings.ui.xml"));
+        ui::Preferences::set ("outputLimiter", "00");   // como no main: os processors criados depois começam sem o limitador
+    }
 
     bool isInChainOrGlobal (const juce::String& paramId, const juce::StringArray& chain)
     {
@@ -2470,6 +2475,204 @@ namespace
                   << "% | pior " << juce::String (100.0 * worst / blockSeconds, 1) << "%" << std::endl;
         return true;
     }
+
+    // Limitador de saída no processor: padrão, latência informada, teto, fora do preset e lembrado nas preferências.
+    void testOutputLimiter()
+    {
+        std::cout << "Limitador de saída no processor" << std::endl;
+        TempDir tmp;
+        ui::Preferences::useFile (tmp.dir.getChildFile ("limiter.ui.xml"));   // vazio: o padrão
+        constexpr double sr = 48000.0;
+        constexpr int block = 128;
+        const float ceiling = juce::Decibels::decibelsToGain (OutputLimiter::ceilingDb);
+        auto peakOf = [] (const Stereo& y) { float m = 0.0f; for (const auto& ch : y) for (float x : ch) m = juce::jmax (m, std::abs (x)); return m; };
+        std::vector<float> loud ((size_t) sr);
+        for (size_t i = 0; i < loud.size(); ++i)
+            loud[i] = 0.5f * (float) std::sin (2.0 * juce::MathConstants<double>::pi * 220.0 * (double) i / sr);
+
+        {
+            TimbrexProcessor proc;
+            proc.prepareToPlay (sr, block);
+            for (const auto& old : proc.getChain())
+                proc.removeBlock (old);
+            check (param (proc, ParamIDs::limiter) > 0.5f && param (proc, ParamIDs::limiterMode) < 0.5f,
+                   "padrão: ligado, com antecipação"_u);
+            TimbrexProcessorTestAccess::tick (proc);
+            check (proc.getLatencySamples() == 47, "com antecipação a 48 kHz: latência informada 47 amostras ("_u + juce::String (proc.getLatencySamples()) + ")");
+
+            setParam (proc, ParamIDs::outputGain, 12.0f);   // 0,5 x +12 dB = ~2,0: passaria de 0 dBFS
+            renderProcessor (proc, std::vector<float> ((size_t) (0.1 * sr), 0.0f), block);
+            float p = peakOf (renderProcessor (proc, loud, block));
+            check (p <= ceiling * 1.0001f, "volume +12 dB num seno de -6 dBFS: pico "_u + juce::String (juce::Decibels::gainToDecibels (p), 2) + " dBFS (teto -1)");
+
+            setParam (proc, ParamIDs::limiterMode, 1.0f);
+            TimbrexProcessorTestAccess::tick (proc);
+            renderProcessor (proc, std::vector<float> ((size_t) (0.1 * sr), 0.0f), block);
+            p = peakOf (renderProcessor (proc, loud, block));
+            check (proc.getLatencySamples() == 0 && p <= ceiling * 1.0001f,
+                   "sem latência: latência 0 ("_u + juce::String (proc.getLatencySamples()) + "), pico " + juce::String (juce::Decibels::gainToDecibels (p), 2) + " dBFS");
+
+            proc.loadPresetJson (oneBlockPreset ("delay1", "delay", {}, {}));
+            check (param (proc, ParamIDs::limiter) > 0.5f && param (proc, ParamIDs::limiterMode) > 0.5f, "carregar um preset não mexe no limitador"_u);
+
+            setParam (proc, ParamIDs::limiter, 0.0f);
+            for (const auto& old : proc.getChain())
+                proc.removeBlock (old);
+            setParam (proc, ParamIDs::outputGain, 12.0f);
+            TimbrexProcessorTestAccess::tick (proc);
+            renderProcessor (proc, std::vector<float> ((size_t) (0.1 * sr), 0.0f), block);
+            p = peakOf (renderProcessor (proc, loud, block));
+            check (p > 1.5f, "desligado: o volume passa de 0 dBFS como antes (pico "_u + juce::String (p, 2) + ")");
+            check (ui::Preferences::get ("outputLimiter") == "01", "o ajuste fica nas preferências (\"01\": desligado, sem latência)"_u);
+        }
+        TimbrexProcessor again;
+        check (param (again, ParamIDs::limiter) < 0.5f && param (again, ParamIDs::limiterMode) > 0.5f, "abrir de novo: o limitador volta como foi deixado"_u);
+    }
+
+    // --- Diagnóstico de nível com a guitarra real (não roda no ctest) --------------------------------------------------
+    double toDb (double v) { return v > 0.0 ? 20.0 * std::log10 (v) : -200.0; }
+
+    // --record <segundos> <saida.wav> [dispositivo]: grava o canal 1 da interface (o mesmo que o app usa), cru.
+    int recordInput (double seconds, const juce::File& out, const juce::String& deviceName)
+    {
+        struct Recorder final : juce::AudioIODeviceCallback
+        {
+            std::vector<float> data;
+            std::atomic<int> pos { 0 };
+            void audioDeviceIOCallbackWithContext (const float* const* in, int numIn, float* const* outs, int numOut, int n,
+                                                   const juce::AudioIODeviceCallbackContext&) override
+            {
+                for (int ch = 0; ch < numOut; ++ch)
+                    if (outs[ch] != nullptr) std::fill (outs[ch], outs[ch] + n, 0.0f);
+                if (numIn < 1 || in[0] == nullptr) return;
+                const int p = pos.load(), k = std::min (n, (int) data.size() - p);
+                if (k > 0) { std::copy (in[0], in[0] + k, data.begin() + p); pos.store (p + k); }
+            }
+            void audioDeviceAboutToStart (juce::AudioIODevice*) override {}
+            void audioDeviceStopped() override {}
+        } rec;
+
+        juce::AudioDeviceManager dm;
+        if (auto e = dm.initialise (2, 0, nullptr, false); e.isNotEmpty()) { std::cout << "ERRO " << e << std::endl; return 1; }
+        auto setup = dm.getAudioDeviceSetup();
+        setup.inputDeviceName = deviceName;
+        setup.outputDeviceName = {};
+        setup.sampleRate = 48000.0;
+        setup.useDefaultInputChannels = true;
+        if (auto e = dm.setAudioDeviceSetup (setup, true); e.isNotEmpty()) { std::cout << "ERRO " << e << std::endl; return 1; }
+        auto* device = dm.getCurrentAudioDevice();
+        if (device == nullptr) { std::cout << "ERRO sem dispositivo" << std::endl; return 1; }
+        const double sr = device->getCurrentSampleRate();
+        rec.data.assign ((size_t) (seconds * sr), 0.0f);
+
+        std::cout << "Dispositivo: " << device->getName() << " a " << sr << " Hz. TOQUE AGORA por " << seconds << " s (forte e fraco, limpo e acordes)..." << std::endl;
+        dm.addAudioCallback (&rec);
+        while (rec.pos.load() < (int) rec.data.size())
+            juce::Thread::sleep (100);
+        dm.removeAudioCallback (&rec);
+        dm.closeAudioDevice();
+
+        double peak = 0.0, sum = 0.0;
+        int nearMax = 0, run = 0, longestRun = 0;
+        for (float x : rec.data)
+        {
+            const double a = std::abs (x);
+            peak = std::max (peak, a);
+            sum += a * a;
+            run = a >= 0.98 ? run + 1 : 0;
+            nearMax += a >= 0.98 ? 1 : 0;
+            longestRun = std::max (longestRun, run);
+        }
+        std::cout << "Entrada crua: pico " << juce::String (toDb (peak), 1) << " dBFS, RMS " << juce::String (toDb (std::sqrt (sum / (double) rec.data.size())), 1)
+                  << " dBFS, " << nearMax << " amostras >= -0,2 dBFS (maior sequência " << longestRun << ")" << std::endl;
+        if (peak < 1.0e-4) std::cout << "AVISO: silêncio. Permissão de microfone do terminal? Canal certo?" << std::endl;
+
+        out.deleteFile();
+        juce::WavAudioFormat wav;
+        std::unique_ptr<juce::OutputStream> stream (out.createOutputStream());
+        auto writer = wav.createWriterFor (stream, juce::AudioFormatWriterOptions().withSampleRate (sr).withNumChannels (1).withBitsPerSample (24));
+        const float* ch[] { rec.data.data() };
+        writer->writeFromFloatArrays (ch, 1, (int) rec.data.size());
+        std::cout << "Gravado em " << out.getFullPathName() << std::endl;
+        return 0;
+    }
+
+    // --probe <di.wav> <preset.timbrex> [saida.wav]: passa a gravação crua pela cadeia do preset e mede o nível depois de
+    // cada bloco (os blocos seguintes desligados), com o volume de saída em 0 dB; no fim, a cadeia inteira com o volume do preset.
+    int probeChain (const juce::File& diFile, const juce::File& presetFile, const juce::File& outFile)
+    {
+        juce::AudioFormatManager fm;
+        fm.registerBasicFormats();
+        std::unique_ptr<juce::AudioFormatReader> reader (fm.createReaderFor (diFile));
+        if (reader == nullptr) { std::cout << "ERRO não li " << diFile.getFullPathName() << std::endl; return 1; }
+        const double sr = reader->sampleRate;
+        juce::AudioBuffer<float> di (1, (int) reader->lengthInSamples);
+        reader->read (&di, 0, di.getNumSamples(), 0, true, false);
+        const std::vector<float> input (di.getReadPointer (0), di.getReadPointer (0) + di.getNumSamples());
+        constexpr int block = 512;   // o buffer do app do usuário
+
+        auto make = [&]
+        {
+            auto p = std::make_unique<TimbrexProcessor>();
+            p->prepareToPlay (sr, block);
+            const auto r = p->loadPreset (presetFile);
+            if (! r.ok) std::cout << "ERRO preset: " << r.error << std::endl;
+            for (const auto& w : r.warnings) std::cout << "  aviso: " << w << std::endl;
+            for (int i = 0; i < 5; ++i) { juce::MessageManager::getInstance()->runDispatchLoopUntil (100); TimbrexProcessorTestAccess::tick (*p); }
+            return p;
+        };
+
+        auto report = [&] (const juce::String& label, const Stereo& y)
+        {
+            double peak = 0.0, sum = 0.0;
+            int over = 0;
+            for (const auto& ch : y)
+                for (float x : ch) { const double a = std::abs (x); peak = std::max (peak, a); sum += a * a; over += a > 1.0 ? 1 : 0; }
+            const double rmsDb = toDb (std::sqrt (sum / (double) (2 * y[0].size())));
+            std::cout << label.paddedRight (' ', 34) << " pico " << juce::String (toDb (peak), 1).paddedLeft (' ', 6) << " dBFS | RMS "
+                      << juce::String (rmsDb, 1).paddedLeft (' ', 6) << " dBFS | pico-RMS " << juce::String (toDb (peak) - rmsDb, 1).paddedLeft (' ', 5)
+                      << " dB | amostras > 0 dBFS: " << over << std::endl;
+        };
+
+        auto proc = make();
+        const auto chain = proc->getChain();
+        const float outDb = proc->apvts.getRawParameterValue (ParamIDs::outputGain)->load();
+        const float inDb = proc->apvts.getRawParameterValue (ParamIDs::inputGain)->load();
+        std::vector<bool> enabled;
+        std::cout << "Preset " << presetFile.getFileName() << ": ganho de entrada " << inDb << " dB, volume de saída " << outDb << " dB, " << sr << " Hz" << std::endl;
+        for (const auto& id : chain)
+        {
+            enabled.push_back (proc->apvts.getRawParameterValue (id + ".bypass")->load() < 0.5f);
+            std::cout << "  " << id << (enabled.back() ? "" : " (desligado no preset)") << " " << proc->getBlockFile (id).getFileName() << std::endl;
+        }
+
+        Stereo dry { input, input };
+        report ("DI cru (entrada da interface)", dry);
+        const std::vector<float> silence ((size_t) sr, 0.0f);
+        for (int k = 0; k <= chain.size(); ++k)
+        {
+            auto p = k == 0 ? std::move (proc) : make();
+            setParam (*p, ParamIDs::outputGain, 0.0f);
+            for (int i = 0; i < chain.size(); ++i)
+                p->setBlockEnabled (chain[i], enabled[(size_t) i] && i < k);
+            renderProcessor (*p, silence, block);   // rampas
+            report (k == 0 ? juce::String ("+ ganho de entrada") : "+ " + chain[k - 1] + (enabled[(size_t) k - 1] ? "" : " (desligado)"),
+                    renderProcessor (*p, input, block));
+        }
+        auto full = make();
+        renderProcessor (*full, silence, block);
+        const auto y = renderProcessor (*full, input, block);
+        report ("saída final (volume "_u + juce::String (outDb, 1) + " dB)", y);
+
+        outFile.deleteFile();
+        juce::WavAudioFormat wav;
+        std::unique_ptr<juce::OutputStream> stream (outFile.createOutputStream());
+        auto writer = wav.createWriterFor (stream, juce::AudioFormatWriterOptions().withSampleRate (sr).withNumChannels (2).withBitsPerSample (32));
+        const float* ch[] { y[0].data(), y[1].data() };
+        writer->writeFromFloatArrays (ch, 2, (int) y[0].size());
+        std::cout << "Saída gravada em " << outFile.getFullPathName() << " (float, sem cortar acima de 0 dBFS)" << std::endl;
+        return 0;
+    }
 }
 
 int main (int argc, char** argv)
@@ -2486,6 +2689,17 @@ int main (int argc, char** argv)
         ok = benchChain (modelsDir.getChildFile ("wavenet.nam")) && ok;
         return ok ? 0 : 1;
     }
+    if (argc > 3 && juce::String (argv[1]) == "--record")
+        return recordInput (juce::String (argv[2]).getDoubleValue(), juce::File (argv[3]), argc > 4 ? juce::String (argv[4]) : juce::String ("USB Audio CODEC"));
+    if (argc > 3 && juce::String (argv[1]) == "--probe")
+        return probeChain (juce::File (argv[2]), juce::File (argv[3]), juce::File (argc > 4 ? argv[4] : "/tmp/timbrex-probe-out.wav"));
+
+    // Preferências num arquivo temporário desde o início: o processor lê e grava o limitador nelas.
+    const auto testPrefs = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("timbrex-tests.ui.settings");
+    testPrefs.deleteFile();
+    ui::Preferences::useFile (testPrefs);
+    // Os testes da cadeia comparam amostra a amostra: limitador desligado (testOutputLimiter o liga).
+    ui::Preferences::set ("outputLimiter", "00");
 
     for (const auto& name : { "wavenet.nam", "lstm.nam", "A2.nam", "wavenet_a1_standard.nam" })
         testNamModel (modelsDir.getChildFile (name));
@@ -2521,6 +2735,7 @@ int main (int argc, char** argv)
     testRaceFixes (wavenet);
     testUndo (wavenet);
     testReviewFixes (wavenet);
+    testOutputLimiter();
 
     std::cout << (failures == 0 ? "\nTodos os testes passaram." : "\nHá testes falhando.") << std::endl;
     return failures == 0 ? 0 : 1;

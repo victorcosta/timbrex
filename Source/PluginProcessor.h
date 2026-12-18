@@ -7,6 +7,7 @@
 
 #include "chain/Chain.h"
 #include "chain/ChainModel.h"
+#include "dsp/OutputLimiter.h"
 #include "dsp/Tuner.h"
 #include "presets/PresetFormat.h"
 #include "presets/PresetManager.h"
@@ -22,10 +23,13 @@ namespace ParamIDs
     inline constexpr auto inputGain  = "inputGain";
     inline constexpr auto outputGain = "outputGain";
     inline constexpr auto tunerMute  = "tunerMute";   // silenciar a saída com o afinador aberto
+    // Limitador da saída (OutputLimiter): ajuste do app, fora do preset, como o tunerMute
+    inline constexpr auto limiter     = "limiter";
+    inline constexpr auto limiterMode = "limiterMode";   // 0 = com antecipação, 1 = sem latência
 }
 
 /**
-    entrada -> ganho -> [mono para estéreo] -> cadeia de blocos (ChainRunner) -> volume de saída
+    entrada -> ganho -> [mono para estéreo] -> cadeia de blocos (ChainRunner) -> volume de saída -> limitador
 
     Os blocos vêm de um pool fixo (todas as instâncias de blockTypes(), criadas no construtor);
     a cadeia padrão é gate1, amp1, cab1, delay1, room1 (ADR-004; o reverb virou um bloco por tipo no TBX-415).
@@ -183,6 +187,7 @@ private:
     Tuner tuner;
     juce::AudioProcessLoadMeasurer loadMeasurer;
     juce::dsp::Gain<float> inGain, outGain;
+    OutputLimiter limiter;   // depois do volume de saída
 
     std::atomic<uint64_t> blocksProcessed { 0 };   // o timer vê se o áudio está rodando (processBlock é chamado)
     uint64_t lastBlocksProcessed = 0;              // só o timer
@@ -199,6 +204,13 @@ private:
     std::atomic<float>* pInputGain = nullptr;
     std::atomic<float>* pOutputGain = nullptr;
     std::atomic<float>* pTunerMute = nullptr;
+    std::atomic<float>* pLimiter = nullptr;
+    std::atomic<float>* pLimiterMode = nullptr;
+
+    /** Latência da cadeia + a do limitador (pelos parâmetros; o limitador em si é da thread de áudio). */
+    int totalLatency() const;
+    juce::String limiterPrefValue() const;
+    juce::String savedLimiter;   // só o timer
 
     friend struct TimbrexProcessorTestAccess;   // Tests/TestMain.cpp
 

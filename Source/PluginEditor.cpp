@@ -259,7 +259,19 @@ juce::PopupMenu TimbrexEditor::buildSettingsMenu()
         scaleMenu.addItem (juce::String (juce::roundToInt (step * 100.0f)) + "%", true, std::abs (step - uiScale) < 0.001f,
                            [safe = SafePointer<TimbrexEditor> (this), step] { if (safe != nullptr) safe->setUiScale (step); });
 
+    // Limitador de saída (ParamIDs::limiter): sem gesto, para não virar ação de desfazer (é ajuste do app, não do som)
+    auto* limiterOn = processor.apvts.getParameter (ParamIDs::limiter);
+    auto* limiterMode = processor.apvts.getParameter (ParamIDs::limiterMode);
+    const bool limiting = limiterOn->getValue() > 0.5f, instant = limiterMode->getValue() > 0.5f;
+    juce::PopupMenu limiterMenu;
+    limiterMenu.addItem ("Ligado", true, limiting, [limiterOn, limiting] { limiterOn->setValueNotifyingHost (limiting ? 0.0f : 1.0f); });
+    limiterMenu.addSeparator();
+    limiterMenu.addItem ("Com antecipação (mais transparente, +1 ms)"_u, limiting, limiting && ! instant, [limiterMode] { limiterMode->setValueNotifyingHost (0.0f); });
+    limiterMenu.addItem ("Sem latência (distorce um pouco no pico)"_u, limiting, limiting && instant, [limiterMode] { limiterMode->setValueNotifyingHost (1.0f); });
+
     juce::PopupMenu menu;
+    menu.addSubMenu ("Limitador de saída (teto -1 dBFS)"_u, limiterMenu);
+    menu.addSeparator();
     menu.addSubMenu ("Escala da interface", scaleMenu);
     menu.addItem ("Reduzir movimento", true, Theme::reducedMotion().load(),
                   [] { const bool on = ! Theme::reducedMotion().load(); Theme::reducedMotion() = on; ui::Preferences::setReducedMotion (on); });

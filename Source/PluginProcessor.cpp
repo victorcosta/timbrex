@@ -2,10 +2,15 @@
 #include "Text.h"
 #include "PluginEditor.h"
 #include "chain/BlockTypes.h"
+#include "ui/Preferences.h"
 
 namespace
 {
     const juce::StringArray defaultChain { "gate1", "amp1", "cab1", "delay1", "room1" };
+
+    // O limitador de saída é ajuste do app: fica nas preferências, porque o estado do host e o preset são o JSON do som.
+    // Valor gravado: "<ligado><modo>", ex.: "10" = ligado, com antecipação.
+    constexpr auto limiterPrefKey = "outputLimiter";
 
     juce::String formatDb (float v, int) { return juce::String (v, 1) + " dB"; }
 
@@ -98,6 +103,14 @@ TimbrexProcessor::TimbrexProcessor()
     pInputGain  = apvts.getRawParameterValue (ParamIDs::inputGain);
     pOutputGain = apvts.getRawParameterValue (ParamIDs::outputGain);
     pTunerMute  = apvts.getRawParameterValue (ParamIDs::tunerMute);
+    pLimiter     = apvts.getRawParameterValue (ParamIDs::limiter);
+    pLimiterMode = apvts.getRawParameterValue (ParamIDs::limiterMode);
+    if (const auto saved = ui::Preferences::get (limiterPrefKey); saved.length() == 2)
+    {
+        apvts.getParameter (ParamIDs::limiter)->setValueNotifyingHost (saved[0] == '1' ? 1.0f : 0.0f);
+        apvts.getParameter (ParamIDs::limiterMode)->setValueNotifyingHost (saved[1] == '1' ? 1.0f : 0.0f);
+    }
+    savedLimiter = limiterPrefValue();
 
     for (const auto& type : blockTypes())
         for (int n = 1; n <= type.maxInstances; ++n)
@@ -146,6 +159,13 @@ juce::AudioProcessorValueTreeState::ParameterLayout TimbrexProcessor::createLayo
             layout.add (std::move (group));
         }
 
+    // Limitador de saída: no fim, para não mudar o índice dos parâmetros que já existiam (hosts que ligam por índice).
+    // Não automatizável: é ajuste do app (preferências), e a automação do host sobrescreveria a escolha do usuário.
+    layout.add (std::make_unique<AudioParameterBool> (ParameterID { ParamIDs::limiter, 1 }, "Output Limiter", true,
+                                                      AudioParameterBoolAttributes().withAutomatable (false)));
+    layout.add (std::make_unique<AudioParameterChoice> (ParameterID { ParamIDs::limiterMode, 1 }, "Output Limiter Mode",
+                                                        StringArray { "Lookahead", "Zero Latency" }, 0,
+                                                        AudioParameterChoiceAttributes().withAutomatable (false)));
     return layout;
 }
 
@@ -180,10 +200,13 @@ void TimbrexProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
         block->prepare (stereo);
     scratch.setSize (2, juce::jmax (1, samplesPerBlock));
     runner.prepare (stereo);
-    setLatencySamples (chainLatency());
 
     outGain.prepare ({ sampleRate, (juce::uint32) samplesPerBlock, numOut });
     outGain.setRampDurationSeconds (0.02);
+    limiter.setEnabled (pLimiter->load() > 0.5f);
+    limiter.setMode (pLimiterMode->load() > 0.5f ? OutputLimiter::Mode::instant : OutputLimiter::Mode::lookahead);
+    limiter.prepare ({ sampleRate, (juce::uint32) samplesPerBlock, numOut });
+    setLatencySamples (totalLatency());
 }
 
 void TimbrexProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
@@ -226,6 +249,9 @@ void TimbrexProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
     juce::dsp::ProcessContextReplacing<float> outCtx (outBlock);
     outGain.setGainDecibels (pOutputGain->load());
     outGain.process (outCtx);
+    limiter.setEnabled (pLimiter->load() > 0.5f);
+    limiter.setMode (pLimiterMode->load() > 0.5f ? OutputLimiter::Mode::instant : OutputLimiter::Mode::lookahead);
+    limiter.process (outCtx);
 
     tuner.applyOutputMute (buffer, pTunerMute->load() > 0.5f);
 
@@ -405,6 +431,17 @@ void TimbrexProcessor::setBlockEnabled (const juce::String& instanceId, bool ena
     }
 }
 
+juce::String TimbrexProcessor::limiterPrefValue() const
+{
+    return juce::String (pLimiter->load() > 0.5f ? "1" : "0") + (pLimiterMode->load() > 0.5f ? "1" : "0");
+}
+
+int TimbrexProcessor::totalLatency() const
+{
+    return chainLatency() + OutputLimiter::latencyFor (currentSampleRate.load(), pLimiter->load() > 0.5f,
+                                                       pLimiterMode->load() > 0.5f ? OutputLimiter::Mode::instant : OutputLimiter::Mode::lookahead);
+}
+
 int TimbrexProcessor::chainLatency() const
 {
     // Soma dos blocos da cadeia, ligados ou não: desligado, o bloco atrasa o seco igual (ADR-004 §4).
@@ -576,8 +613,15 @@ void TimbrexProcessor::timerCallback()
 
     // A troca de captura acontece na thread de áudio, que não pode chamar setLatencySamples();
     // os blocos publicam a latência em atomics e este timer (thread da interface) repassa ao host.
-    if (const int latency = chainLatency(); latency != getLatencySamples())
+    if (const int latency = totalLatency(); latency != getLatencySamples())
         setLatencySamples (latency);
+
+    // Pelo menu ou pela automação do host: o limitador mudou, grava (aqui, na thread da interface; nunca no áudio).
+    if (const auto now = limiterPrefValue(); now != savedLimiter)
+    {
+        savedLimiter = now;
+        ui::Preferences::set (limiterPrefKey, now);
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -732,10 +776,11 @@ preset::LoadResult TimbrexProcessor::applyPreset (const preset::Preset& src, con
     std::erase_if (slots, [] (const Slot& slot) { return slot.id.isEmpty(); });
 
     // 2. Valor final de todos os parâmetros: o do preset (limitado à faixa) ou o padrão, para a automação não herdar o preset anterior.
-    // O afinador (tunerMute) não faz parte do preset.
+    // O afinador (tunerMute) e o limitador de saída não fazem parte do preset (são do app, não do som).
     std::map<juce::String, float> target;   // id do parâmetro -> valor normalizado
     for (auto* p : getParameters())
-        if (auto* ranged = dynamic_cast<juce::RangedAudioParameter*> (p); ranged != nullptr && ranged->paramID != ParamIDs::tunerMute)
+        if (auto* ranged = dynamic_cast<juce::RangedAudioParameter*> (p);
+            ranged != nullptr && ranged->paramID != ParamIDs::tunerMute && ranged->paramID != ParamIDs::limiter && ranged->paramID != ParamIDs::limiterMode)
             target[ranged->paramID] = ranged->getDefaultValue();
 
     auto setReal = [&] (const juce::String& paramId, double value)

@@ -19,7 +19,7 @@
 
 ## Compilar
 
-Requisitos: CMake 3.24+, um compilador C++20 (Xcode 15+, Visual Studio 2022 ou GCC 12+/Clang 15+) e Git. O JUCE, o NAM Core e o Signalsmith Stretch são baixados automaticamente na primeira configuração.
+Requisitos: CMake 3.24+, um compilador C++20 (Xcode 15+, Visual Studio 2022 ou GCC 12+/Clang 15+) e Git. O JUCE, o NAM Core, o Signalsmith Stretch e o chowdsp_utils são baixados automaticamente na primeira configuração.
 
 ```bash
 cmake -B build -DCMAKE_BUILD_TYPE=Release -DTIMBREX_BUILD_TESTS=ON
@@ -62,6 +62,7 @@ A maioria das capturas é feita em 48 kHz. Deixe sua interface nessa taxa para o
 Source/           código do app e do plugin
   dsp/            blocos de áudio (NAM, delay, ...)
 Tests/            testes de linha de comando (ctest)
+ThirdParty/       código de terceiros copiado (reverbs), com licença e PATCHES.md
 docs/
   ROADMAP.md      plano completo, tarefa por tarefa
   ARCHITECTURE.md arquitetura e regras de tempo real
@@ -91,3 +92,8 @@ Para começar, peça ao agente:
 - [JUCE](https://github.com/juce-framework/JUCE) (AGPLv3)
 - [Eigen](https://eigen.tuxfamily.org) (MPL-2.0) e [nlohmann/json](https://github.com/nlohmann/json) (MIT)
 - [Signalsmith Stretch](https://github.com/Signalsmith-Audio/signalsmith-stretch) e [Signalsmith Linear](https://github.com/Signalsmith-Audio/linear), de Geraint Luff / Signalsmith Audio (MIT): transposição nos blocos Pitch e Octaver
+- Reverbs (código em `ThirdParty/`, com a licença e as mudanças de cada um):
+  - [Freeverb3](https://www.nongnu.org/freeverb3/), de Teru Kamogashira (GPL-2 ou posterior), na cópia e na cadeia do [Dragonfly Reverb](https://github.com/michaelwillis/dragonfly-reverb), de Michael Willis (GPL-3): blocos Room e Hall
+  - Plate de Dattorro do [Plateau](https://github.com/ValleyAudio/ValleyRackFree), de Dale Johnson / Valley Audio (GPL-3 ou posterior): bloco Plate
+  - Spring Reverb do [BYOD](https://github.com/Chowdhury-DSP/BYOD) e [chowdsp_utils](https://github.com/Chowdhury-DSP/chowdsp_utils), de Jatin Chowdhury / ChowDSP (GPL-3; módulos do chowdsp_utils em GPL-3 e BSD-3): bloco Spring
+  - [CloudSeedCore](https://github.com/GhostNoteAudio/CloudSeedCore), de Valdemar Erlingsson / Ghost Note Audio (MIT): bloco Cloud

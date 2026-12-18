@@ -42,7 +42,11 @@ inline BlockStyle blockStyle (const juce::String& instanceOrTypeId)
     if (t == "tremolo")                                     return { C::modulation, "Modulação de volume"_u };
     if (t == "flanger" || t == "vibrato")                   return { C::modulation, "Modulação"_u };
     if (t.contains ("delay"))                               return { C::delay, "Delay digital" };
-    if (t.contains ("reverb"))                              return { C::reverb, "Reverberação"_u };
+    if (t == "room")                                        return { C::reverb, "Reverb de sala" };
+    if (t == "hall")                                        return { C::reverb, "Reverb de salão"_u };
+    if (t == "plate")                                       return { C::reverb, "Reverb de placa" };
+    if (t == "spring")                                      return { C::reverb, "Reverb de mola" };
+    if (t == "cloud")                                       return { C::reverb, "Reverb ambiente" };
     if (t == "pitch")                                       return { C::pitch, "Transposição"_u };
     if (t == "harmonizer")                                  return { C::pitch, "Harmonizador" };
     if (t == "octaver")                                     return { C::pitch, "Oitavador" };

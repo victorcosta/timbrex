@@ -49,12 +49,66 @@ FetchContent_Declare(
 )
 
 FetchContent_MakeAvailable(JUCE SignalsmithStretch)
+
 # SYSTEM (CMake 3.25+; antes é ignorado): esconde os avisos de compilação do código de terceiros
 set_target_properties(signalsmith-stretch signalsmith-linear PROPERTIES SYSTEM TRUE)
 # O MSVC precisa de /bigobj para os templates do Stretch (o CMake dele só põe a flag no próprio diretório)
 if(MSVC)
     set_source_files_properties(Source/dsp/PitchShifter.cpp PROPERTIES COMPILE_OPTIONS /bigobj)
 endif()
+
+# ---------------------------------------------------------------------------
+# Reverbs de referência (TBX-415, ADR-007). Licenças e mudanças em ThirdParty/*/PATCHES.md.
+# ---------------------------------------------------------------------------
+# Spring: chowdsp_utils (GPL-3 e BSD-3 por módulo), sem mudanças. Tarball do commit fixo (o repositório é grande).
+FetchContent_Declare(
+    chowdsp_utils
+    URL      https://github.com/Chowdhury-DSP/chowdsp_utils/archive/34db5bd24adace1771c0e734ced13dc5624295ff.tar.gz
+    URL_HASH SHA256=456f0b171eb58472f850195fd0148cd340fce0ea8c6d432ef66824a7f031b013
+)
+set(JUCE_MODULES_DIR "${juce_SOURCE_DIR}/modules")   # o chowdsp_utils registra os módulos dele como módulos JUCE
+FetchContent_MakeAvailable(chowdsp_utils)
+# SYSTEM: os módulos são compilados dentro dos nossos alvos; esconde os avisos dos cabeçalhos deles
+set_target_properties(chowdsp_core chowdsp_data_structures chowdsp_simd chowdsp_math chowdsp_dsp_data_structures
+                      chowdsp_filters chowdsp_dsp_utils chowdsp_buffers PROPERTIES SYSTEM TRUE)
+
+# Room e Hall (Freeverb3, via Dragonfly), Plate (Dattorro do Plateau) e Cloud (CloudSeedCore): C++ puro, compilado uma vez.
+file(GLOB TIMBREX_FV3_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/ThirdParty/freeverb3/freeverb/*.cpp")
+add_library(timbrex_reverbs STATIC
+    ${TIMBREX_FV3_SOURCES}
+    ThirdParty/valley/Plateau/Dattorro.cpp
+    ThirdParty/valley/dsp/filters/OnePoleFilters.cpp
+    ThirdParty/cloudseed/Parameters.cpp
+    ThirdParty/cloudseed/DSP/Biquad.cpp
+    ThirdParty/cloudseed/DSP/RandomBuffer.cpp
+)
+# SYSTEM: esconde os avisos de compilação do código de terceiros
+target_include_directories(timbrex_reverbs SYSTEM PUBLIC
+    ThirdParty/freeverb3
+    ThirdParty/valley
+    ThirdParty/cloudseed
+    ThirdParty/byod-spring
+)
+target_compile_definitions(timbrex_reverbs PUBLIC LIBFV3_FLOAT $<$<CXX_COMPILER_ID:MSVC>:_USE_MATH_DEFINES>)
+set_target_properties(timbrex_reverbs PROPERTIES POSITION_INDEPENDENT_CODE ON)
+if(MSVC)
+    target_compile_options(timbrex_reverbs PRIVATE /w)
+else()
+    target_compile_options(timbrex_reverbs PRIVATE -w)
+endif()
+
+# A mola usa JUCE e os módulos do chowdsp, que são compilados por alvo: entra direto em cada alvo que tem o reverb.
+set(TIMBREX_REVERB_SOURCES
+    Source/dsp/Reverb.cpp
+    Source/dsp/ReverbEngines.cpp
+    Source/dsp/ReverbEnginesFreeverb3.cpp
+    Source/dsp/ReverbEngineSpring.cpp
+    ThirdParty/byod-spring/SpringReverb.cpp
+)
+# juce_audio_processors: o chowdsp_dsp_utils usa quando o módulo está disponível
+set(TIMBREX_REVERB_LIBS timbrex_reverbs chowdsp::chowdsp_dsp_utils chowdsp::chowdsp_buffers juce::juce_audio_processors)
+set_source_files_properties(ThirdParty/byod-spring/SpringReverb.cpp PROPERTIES
+    COMPILE_OPTIONS "$<IF:$<CXX_COMPILER_ID:MSVC>,/w,-w>")
 
 # O CMakeLists do NAM Core só compila as ferramentas de linha de comando,
 # então baixamos o código e montamos a biblioteca aqui.
@@ -171,7 +225,7 @@ target_sources(Timbrex PRIVATE
     Source/dsp/Phaser.cpp
     Source/dsp/Tremolo.cpp
     Source/dsp/Wah.cpp
-    Source/dsp/FdnReverb.cpp
+    ${TIMBREX_REVERB_SOURCES}
     Source/dsp/PitchShifter.cpp
     Source/dsp/Harmonizer.cpp
 )
@@ -190,6 +244,7 @@ target_link_libraries(Timbrex
         nam_core
         TimbrexAssets
         signalsmith-stretch
+        ${TIMBREX_REVERB_LIBS}
         juce::juce_audio_utils
         juce::juce_dsp
     PUBLIC
@@ -230,7 +285,7 @@ if(TIMBREX_BUILD_TESTS)
         Source/dsp/Phaser.cpp
         Source/dsp/Tremolo.cpp
         Source/dsp/Wah.cpp
-        Source/dsp/FdnReverb.cpp
+        ${TIMBREX_REVERB_SOURCES}
         Source/dsp/PitchShifter.cpp
         Source/dsp/Harmonizer.cpp
         ${TIMBREX_UI_SOURCES}
@@ -247,6 +302,7 @@ if(TIMBREX_BUILD_TESTS)
         nam_core
         TimbrexAssets
         signalsmith-stretch
+        ${TIMBREX_REVERB_LIBS}
         juce::juce_audio_utils
         juce::juce_dsp
         juce::juce_recommended_config_flags
@@ -287,7 +343,7 @@ if(TIMBREX_BUILD_TESTS)
         Source/dsp/Phaser.cpp
         Source/dsp/Tremolo.cpp
         Source/dsp/Wah.cpp
-        Source/dsp/FdnReverb.cpp
+        ${TIMBREX_REVERB_SOURCES}
         Source/dsp/PitchShifter.cpp
         Source/dsp/Harmonizer.cpp
         ${TIMBREX_UI_SOURCES}
@@ -301,6 +357,7 @@ if(TIMBREX_BUILD_TESTS)
         nam_core
         TimbrexAssets
         signalsmith-stretch
+        ${TIMBREX_REVERB_LIBS}
         juce::juce_audio_utils
         juce::juce_dsp
         juce::juce_recommended_config_flags
@@ -346,7 +403,7 @@ if(TIMBREX_BUILD_TESTS)
     juce_add_console_app(TimbrexEffectsTestsC PRODUCT_NAME "TimbrexEffectsTestsC")
     target_sources(TimbrexEffectsTestsC PRIVATE
         Tests/EffectsTestsC.cpp
-        Source/dsp/FdnReverb.cpp
+        ${TIMBREX_REVERB_SOURCES}
     )
     target_include_directories(TimbrexEffectsTestsC PRIVATE Source)
     target_compile_definitions(TimbrexEffectsTestsC PRIVATE
@@ -354,10 +411,17 @@ if(TIMBREX_BUILD_TESTS)
         JUCE_USE_CURL=0
     )
     target_link_libraries(TimbrexEffectsTestsC PRIVATE
+        ${TIMBREX_REVERB_LIBS}
         juce::juce_dsp
         juce::juce_recommended_config_flags
     )
     add_test(NAME TimbrexEffectsTestsC COMMAND TimbrexEffectsTestsC)
+    # Calibração dos reverbs (TBX-415): imprime as tabelas de Source/dsp/Reverb.cpp. Ferramenta, fora do ctest.
+    juce_add_console_app(TimbrexReverbCalibration PRODUCT_NAME "TimbrexReverbCalibration")
+    target_sources(TimbrexReverbCalibration PRIVATE Tests/ReverbCalibration.cpp ${TIMBREX_REVERB_SOURCES})
+    target_include_directories(TimbrexReverbCalibration PRIVATE Source)
+    target_compile_definitions(TimbrexReverbCalibration PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
+    target_link_libraries(TimbrexReverbCalibration PRIVATE ${TIMBREX_REVERB_LIBS} juce::juce_dsp juce::juce_recommended_config_flags)
     juce_add_console_app(TimbrexEffectsTestsD PRODUCT_NAME "TimbrexEffectsTestsD")
     target_sources(TimbrexEffectsTestsD PRIVATE
         Tests/EffectsTestsD.cpp

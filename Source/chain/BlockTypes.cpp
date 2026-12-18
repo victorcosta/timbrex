@@ -4,13 +4,13 @@
 #include "dsp/Compressor.h"
 #include "dsp/Delay.h"
 #include "dsp/Drive.h"
-#include "dsp/FdnReverb.h"
 #include "dsp/Harmonizer.h"
 #include "dsp/MixLaw.h"
 #include "dsp/NamAmp.h"
 #include "dsp/ParametricEq.h"
 #include "dsp/Phaser.h"
 #include "dsp/PitchShifter.h"
+#include "dsp/Reverb.h"
 #include "dsp/Tremolo.h"
 #include "dsp/Wah.h"
 #include "Text.h"
@@ -296,62 +296,72 @@ namespace
         Delay delay;
     };
 
-    // --- Reverb -------------------------------------------------------------------------------
-    // Modelo do Strymon blueSky (TBX-413). Os ids size/damping/mix são os do Freeverb antigo e aparecem como
-    // "Decay" e "High Damp"; lowdamp e mod entraram no TBX-413 (presets antigos carregam com os padrões).
+    // --- Reverbs (TBX-415, ADR-007): um bloco por tipo ---------------------------------------------
+    // Room, Hall, Plate, Spring e Cloud, cada um com só os controles que usa. Os ids de parâmetro são os do bloco Reverb
+    // antigo (size = Decay, damping = High Damp), para a migração v1 -> v2 do preset só trocar o tipo (PresetFormat.cpp).
+    template <::Reverb::Type T>
     class ReverbBlock final : public Block
     {
+        static constexpr bool spring = T == ::Reverb::Type::spring;   // a mola não tem pré-delay, Low Damp nem Mod; tem Spin
+        static constexpr bool cloud = T == ::Reverb::Type::cloud;     // o Cloud tem Diffusion
+
     public:
         ReverbBlock (AudioProcessorValueTreeState& s, const String& instanceId)
-            : Block (instanceId, raw (s, instanceId, "bypass")), type (raw (s, instanceId, "type")), size (raw (s, instanceId, "size")),
-              damping (raw (s, instanceId, "damping")), lowDamp (raw (s, instanceId, "lowdamp")), mod (raw (s, instanceId, "mod")),
-              preDelay (raw (s, instanceId, "predelay")), mix (raw (s, instanceId, "mix")) {}
+            : Block (instanceId, raw (s, instanceId, "bypass")), reverb (T), size (raw (s, instanceId, "size")),
+              damping (raw (s, instanceId, "damping")), mix (raw (s, instanceId, "mix")),
+              lowDamp (spring ? nullptr : raw (s, instanceId, "lowdamp")), mod (spring ? nullptr : raw (s, instanceId, "mod")),
+              preDelay (spring ? nullptr : raw (s, instanceId, "predelay")), spin (spring ? raw (s, instanceId, "spin") : nullptr),
+              diffusion (cloud ? raw (s, instanceId, "diffusion") : nullptr) {}
 
         static void addParameters (AudioProcessorParameterGroup& g, const String& prefix, const String& name)
         {
             const auto pct = Attr().withStringFromValueFunction (formatPct);
-            g.addChild (std::make_unique<Float> (pid (prefix, "size"), pname (name, "Decay"),
-                                                 NormalisableRange<float> (0.0f, 1.0f, 0.01f), 0.5f, pct),
-                        std::make_unique<Float> (pid (prefix, "predelay"), pname (name, "Pre-Delay"),
-                                                 NormalisableRange<float> (0.0f, FdnReverb::maxPreDelayMs, 1.0f), 0.0f,
-                                                 Attr().withStringFromValueFunction (formatMs)),
-                        std::make_unique<Float> (pid (prefix, "mix"), pname (name, "Mix"),
-                                                 NormalisableRange<float> (0.0f, 1.0f, 0.01f), 0.0f, pct),
-                        std::make_unique<Float> (pid (prefix, "lowdamp"), pname (name, "Low Damp"),
-                                                 NormalisableRange<float> (0.0f, 1.0f, 0.01f), FdnReverb::defaultLowDamp, pct),
-                        std::make_unique<Float> (pid (prefix, "damping"), pname (name, "High Damp"),
-                                                 NormalisableRange<float> (0.0f, 1.0f, 0.01f), FdnReverb::defaultDamping, pct),
-                        std::make_unique<AudioParameterChoice> (pid (prefix, "type"), pname (name, "Type"),
-                                                                StringArray { "Room", "Hall", "Plate", "Spring" }, 0),
-                        std::make_unique<AudioParameterChoice> (pid (prefix, "mod"), pname (name, "Mod"),
-                                                                StringArray { "Normal", "Mod" }, 0));
+            auto knob = [&] (const char* id, const char* label, float def)
+            {
+                g.addChild (std::make_unique<Float> (pid (prefix, id), pname (name, label), NormalisableRange<float> (0.0f, 1.0f, 0.01f), def, pct));
+            };
+            knob ("size", "Decay", 0.5f);
+            if (! spring)
+                g.addChild (std::make_unique<Float> (pid (prefix, "predelay"), pname (name, "Pre-Delay"),
+                                                     NormalisableRange<float> (0.0f, ::Reverb::maxPreDelayMs, 1.0f), 0.0f,
+                                                     Attr().withStringFromValueFunction (formatMs)));
+            knob ("mix", "Mix", 0.0f);
+            if (! spring)
+                knob ("lowdamp", "Low Damp", ::Reverb::defaultLowDamp);
+            knob ("damping", "High Damp", ::Reverb::defaultDamping);
+            if (spring)
+                knob ("spin", "Spin", ::Reverb::defaultSpin);
+            if (cloud)
+                knob ("diffusion", "Diffusion", ::Reverb::defaultDiffusion);
+            if (! spring)
+                g.addChild (std::make_unique<AudioParameterChoice> (pid (prefix, "mod"), pname (name, "Mod"), StringArray { "Normal", "Mod" }, 0));
         }
 
         void prepare (const dsp::ProcessSpec& spec) override { reverb.prepare (spec); }
 
         void process (dsp::ProcessContextReplacing<float>& ctx, const BlockContext&) noexcept override
         {
-            reverb.setType ((FdnReverb::Type) choiceIndex (type, 3));
             reverb.setSize (size->load());
             reverb.setDamping (damping->load());
-            reverb.setLowDamp (lowDamp->load());
-            reverb.setMod (choiceIndex (mod, 1) == 1);
-            reverb.setPreDelay (preDelay->load());
             reverb.setMix (mix->load());
-            reverb.process (ctx);   // com mix 0 não processa (e limpa a cauda)
+            if constexpr (spring)
+                reverb.setSpin (spin->load());
+            else
+            {
+                reverb.setLowDamp (lowDamp->load());
+                reverb.setMod (choiceIndex (mod, 1) == 1);
+                reverb.setPreDelay (preDelay->load());
+            }
+            if constexpr (cloud)
+                reverb.setDiffusion (diffusion->load());
+            reverb.process (ctx);   // com mix 0 a saída é a entrada (e a cauda é limpa)
         }
 
         void reset() noexcept override { reverb.reset(); }
 
     private:
-        std::atomic<float>* type;
-        std::atomic<float>* size;
-        std::atomic<float>* damping;
-        std::atomic<float>* lowDamp;
-        std::atomic<float>* mod;
-        std::atomic<float>* preDelay;
-        std::atomic<float>* mix;
-        FdnReverb reverb;
+        ::Reverb reverb;   // :: — o juce::Reverb também está no escopo (using namespace juce)
+        std::atomic<float>*size, *damping, *mix, *lowDamp, *mod, *preDelay, *spin, *diffusion;
     };
 
     // --- Efeitos do M4 -------------------------------------------------------------------------
@@ -816,12 +826,16 @@ namespace
     template <typename T>
     std::unique_ptr<Block> make (AudioProcessorValueTreeState& s, const String& id) { return std::make_unique<T> (s, id); }
 
-    const std::array<BlockTypeInfo, 15> types {{
+    const std::array<BlockTypeInfo, 19> types {{
         { BlockType::gate,   "gate",   "Gate",     2, GateBlock::addParameters,   make<GateBlock> },
         { BlockType::amp,    "amp",    "Amp",      2, AmpBlock::addParameters,    make<AmpBlock> },
         { BlockType::cab,    "cab",    "Cab", 2, CabBlock::addParameters,    make<CabBlock> },
         { BlockType::delay,  "delay",  "Delay",    2, DelayBlock::addParameters,  make<DelayBlock> },
-        { BlockType::reverb, "reverb", "Reverb",   2, ReverbBlock::addParameters, make<ReverbBlock> },
+        { BlockType::room,   "room",   "Room",     2, ReverbBlock<::Reverb::Type::room>::addParameters,   make<ReverbBlock<::Reverb::Type::room>> },
+        { BlockType::hall,   "hall",   "Hall",     2, ReverbBlock<::Reverb::Type::hall>::addParameters,   make<ReverbBlock<::Reverb::Type::hall>> },
+        { BlockType::plate,  "plate",  "Plate",    2, ReverbBlock<::Reverb::Type::plate>::addParameters,  make<ReverbBlock<::Reverb::Type::plate>> },
+        { BlockType::spring, "spring", "Spring",   2, ReverbBlock<::Reverb::Type::spring>::addParameters, make<ReverbBlock<::Reverb::Type::spring>> },
+        { BlockType::cloud,  "cloud",  "Cloud",    2, ReverbBlock<::Reverb::Type::cloud>::addParameters,  make<ReverbBlock<::Reverb::Type::cloud>> },
         { BlockType::drive,      "drive",      "Drive",         2, DriveBlock::addParameters,      make<DriveBlock> },
         { BlockType::compressor, "compressor", "Compressor",    2, CompressorBlock::addParameters, make<CompressorBlock> },
         { BlockType::eq,         "eq",         "EQ",            2, EqBlock::addParameters,         make<EqBlock> },

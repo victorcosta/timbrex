@@ -7,6 +7,7 @@
 #include "Text.h"
 #include "dsp/Compressor.h"
 #include "dsp/Drive.h"
+#include "dsp/OutputLimiter.h"
 #include "dsp/ParametricEq.h"
 
 #include <cmath>
@@ -733,6 +734,94 @@ namespace
             same = same && buf.getSample (0, i) == expected[(size_t) i] && std::isfinite (buf.getSample (1, i));
         check (same, "bloco de 1000 amostras (max 128) = mesmo resultado de blocos de 128, finito"_u);
     }
+
+    // Limitador de saída: teto -1 dBFS, com antecipação (1 ms) ou sem latência; ligado e desligado.
+    void testOutputLimiter (double rate)
+    {
+        const double oldSr = sr;
+        sr = rate;
+        std::cout << "Limitador de saída a "_u << rate << " Hz" << std::endl;
+        using Mode = OutputLimiter::Mode;
+        const float ceiling = juce::Decibels::decibelsToGain (OutputLimiter::ceilingDb);
+        const int expectedLatency = (int) std::lround (0.001 * rate) - 1;
+
+        auto make = [] (bool on, Mode mode)
+        {
+            OutputLimiter lim;
+            lim.setEnabled (on);
+            lim.setMode (mode);
+            lim.prepare ({ sr, (juce::uint32) blockSize, 2 });
+            return lim;
+        };
+        auto peak = [] (const Signal& v, size_t from)
+        {
+            float p = 0.0f;
+            for (size_t i = from; i < v.size(); ++i) p = juce::jmax (p, std::abs (v[i]));
+            return p;
+        };
+
+        // sinal quente: seno a +6 dBFS com estalos de +12 dBFS (ataque de palhetada)
+        const int n = (int) sr;
+        auto hot = sine (220.0, 2.0, n);
+        for (int i = 1000; i < n; i += (int) (sr * 0.1))
+            hot[(size_t) i] = 4.0f;
+
+        for (const auto mode : { Mode::lookahead, Mode::instant })
+        {
+            const juce::String name = mode == Mode::lookahead ? "com antecipação"_u : "sem latência"_u;
+            auto lim = make (true, mode);
+            check (lim.getLatencySamples() == (mode == Mode::lookahead ? expectedLatency : 0),
+                   name + ": latência " + juce::String (lim.getLatencySamples()) + " amostras");
+            const auto y = run (lim, hot);
+            check (finiteAndBounded (y.left) && peak (y.left, 0) <= ceiling * 1.0001f && peak (y.right, 0) <= ceiling * 1.0001f,
+                   name + ": seno +6 dBFS com picos +12 dBFS fica no teto (pico " + juce::String (toDb (peak (y.left, 0)), 2) + " dBFS)");
+
+            // abaixo do teto: passa intacto (atrasado pela latência)
+            const auto quiet = sine (1000.0, 0.5, n);
+            auto clean = make (true, mode);
+            const auto q = run (clean, quiet);
+            const int d = clean.getLatencySamples();
+            float err = 0.0f;
+            for (int i = d; i < n; ++i)
+                err = juce::jmax (err, std::abs (q.left[(size_t) i] - quiet[(size_t) (i - d)]));
+            check (err < 1.0e-6f, name + ": abaixo do teto o sinal passa intacto (erro " + juce::String (err, 8) + ")");
+
+            // depois do estouro o ganho volta: 400 ms depois de um trecho quente, um seno baixo sai inteiro
+            auto burst = sine (1000.0, 2.0, (int) (sr * 0.2));
+            const auto tail = sine (1000.0, 0.3, (int) (sr * 0.6));
+            burst.insert (burst.end(), tail.begin(), tail.end());
+            auto rel = make (true, mode);
+            const auto r = run (rel, burst);
+            const size_t from = (size_t) (sr * 0.6), count = (size_t) (sr * 0.1);
+            const double back = amplitudeAt (r.left, from, count, 1000.0) / 0.3;
+            check (back > 0.99, name + ": 400 ms depois do estouro o ganho voltou (" + juce::String (back, 4) + ")");
+        }
+
+        auto off = make (false, Mode::lookahead);
+        check (off.getLatencySamples() == 0, "desligado: latência 0"_u);
+        const auto o = run (off, hot);
+        bool same = true;
+        for (int i = 0; i < n; ++i) same = same && o.left[(size_t) i] == hot[(size_t) i];
+        check (same, "desligado: a saída é a entrada, bit a bit (até acima de 0 dBFS)"_u);
+
+        // ligar, desligar e trocar o modo no meio do som: sem estalo (rampa)
+        auto sw = make (false, Mode::lookahead);
+        const auto steady = sine (700.0, 0.5, n);   // 700 Hz: o atraso de ~1 ms não coincide com um ciclo
+        const auto s = run (sw, steady, [&] (int b)
+        {
+            const int t = b * blockSize;
+            if (t == (int) (sr * 0.2)) sw.setEnabled (true);
+            if (t == (int) (sr * 0.4)) sw.setMode (Mode::instant);
+            if (t == (int) (sr * 0.6)) sw.setMode (Mode::lookahead);
+            if (t == (int) (sr * 0.8)) sw.setEnabled (false);
+        });
+        const float natural = maxStep (steady, 0, steady.size());
+        const float worst = maxStep (s.left, 0, s.left.size());
+        check (worst < natural * 2.5f, "ligar, desligar e trocar o modo: maior passo "_u + juce::String (worst, 4)
+                                          + " (o seno sozinho: " + juce::String (natural, 4) + ")");
+
+        sr = oldSr;
+    }
 }
 
 int main()
@@ -744,6 +833,8 @@ int main()
     testDriveLargeBlock();
     testSampleRate (44100.0);
     testSampleRate (96000.0);
+    for (const double rate : { 44100.0, 48000.0, 192000.0 })
+        testOutputLimiter (rate);
 
     std::cout << (failures == 0 ? "\nTodos os testes passaram." : "\nHá testes falhando.") << std::endl;
     return failures == 0 ? 0 : 1;

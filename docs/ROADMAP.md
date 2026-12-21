@@ -2,7 +2,9 @@
 
 Plano mestre do projeto. Os agentes pegam daqui a próxima tarefa aberta, na ordem, e ao concluir marcam `[x]` e preenchem as **Evidências**.
 
-**Próxima tarefa: TBX-713** (amp Dreamer, o primeiro amp modelado; decisão do usuário em 2026-12-18, na frente do TBX-414). Começa pelo passo 1 do plano: separar os links das capturas do Deluxe Reverb no Tone3000 para o usuário baixar. Depois: TBX-414 (rotary). Pendentes de teste do usuário: TBX-415 (reverbs) e TBX-416 (limitador de saída).
+**TBX-417 concluído** (EQ e Gain no Amp; cortes e Volume no Gabinete; aprovado no ouvido em 2026-12-21).
+
+**Próximas, nesta ordem** (decisão do usuário, 2026-12-21): TBX-712 (continuação: BB Drive, Centauro e ODC) → TBX-714 → TBX-414 (rotary) → TBX-701 → TBX-702 → TBX-703 → TBX-708 → TBX-709 (atualizar o graphify antes de iniciar) → TBX-713 → TBX-705 → TBX-706. O TBX-704 já foi feito dentro do TBX-415. Pendentes de teste do usuário: TBX-415 (reverbs) e TBX-416 (limitador de saída).
 
 Legenda de modelos: **Opus** (arquitetura, decisões difíceis) · **Sonnet** (DSP, UI, planejamento, revisão) · **Haiku** (código de tarefa bem definida, testes, CI). Modelo é preferência: se o Haiku travar duas vezes, suba para o Sonnet.
 
@@ -896,13 +898,14 @@ Itens planejados para versões posteriores. A numeração identifica as tarefas.
   - [ ] verificar com impulsos o tempo das repetições de cada lado, a alternância do ping-pong e a resposta a mudanças de BPM
 - **Evidências:**
 
-### TBX-704: Reverb ambiente Cloud
+### TBX-704: Reverb ambiente Cloud (concluído dentro do TBX-415)
+- **Concluído em 2026-12-21:** o bloco Cloud existe (Mix, Decay, Pre-Delay e Diffusion, sobre o CloudSeedCore), com cauda e estabilidade testadas no `TimbrexEffectsTestsC`. A aprovação de ouvido segue no aceite do TBX-415.
 - **Absorvido pelo TBX-415** (decisão do usuário, 2026-12-17): Cloud vira um tipo do reverb, sobre o CloudSeedCore, com Diffusion como controle próprio. O aceite abaixo passou para o TBX-415. Não precisa ser autoral (usuário, 2026-12-17): usa o CloudSeedCore, escolhido ouvindo.
 - **Papel:** dsp-engineer + designer-ui · **Relacionado a:** TBX-408
 - **Objetivo:** criar um reverb estéreo autoral de cauda longa, difusa e modulada, com o [Cloud do Strymon BigSky](https://www.strymon.net/manuals/BigSky_Plugin_UserManual_RevA.pdf#page=23) como referência sonora.
 - **Aceite:**
-  - [ ] controlar mix, decaimento, pré-delay e difusão. Verificar a cauda com impulso e a estabilidade em configurações de decaimento longo
-- **Evidências:**
+  - [x] controlar mix, decaimento, pré-delay e difusão. Verificar a cauda com impulso e a estabilidade em configurações de decaimento longo
+- **Evidências:** ver o TBX-415 (bloco `cloud` em `Source/chain/BlockTypes.cpp`, testes em `Tests/EffectsTestsC.cpp`).
 
 ### TBX-705: Oitavador polifônico com mistura de vozes
 - **Papel:** dsp-engineer + designer-ui · **Relacionado a:** TBX-409

@@ -184,7 +184,7 @@ Salvar, desfazer/refazer e trocar preset por ← → dependem da API de presets 
 - **Primeira abertura:** três passos curtos. 1) escolher interface de áudio e canal de entrada; 2) calibrar a entrada ("toque o mais forte que puder por 5 segundos", e o ganho é ajustado para pico perto de -12 dBFS); 3) escolher um preset inicial. Dá para pular (botão ou Esc) e refazer depois em Configurações (engrenagem). O passo 1 mostra o nível de entrada ao vivo, para confirmar interface e canal; escolher o dispositivo é no menu Options do app ou no host do plugin. A calibração só ajusta o parâmetro global de ganho de entrada; sem sinal, não muda nada e orienta voltar ao passo 1. O passo 3 lista os presets iniciais quando o navegador de presets existir (TBX-307).
 - **Sem captura carregada**, o bloco de amp mostra um estado vazio convidativo: "Arraste um arquivo .nam aqui ou escolha na biblioteca", com link para o TONE3000.
 - **Taxa diferente da captura:** aviso no toast e no status, sem bloquear.
-- **Mensagens** sempre em português simples, dizendo o que aconteceu e o que fazer.
+- **Mensagens** sempre em inglês simples (regra de idioma do `AGENTS.md`, 2026-12-21), dizendo o que aconteceu e o que fazer.
 
 ## 7. Acessibilidade
 

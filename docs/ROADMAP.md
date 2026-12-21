@@ -1127,6 +1127,21 @@ Comum aos pedais novos (TBX-716 a TBX-720): pedido do usuário (2026-12-21). Cad
   - [ ] presets, automação e desfazer; aprovação de ouvido do usuário
 - **Evidências:**
 
+### TBX-723: UI Language
+- **Papel:** developer + designer-ui · **Relacionado a:** TBX-721 (Block Context Menu) e TBX-722 (Block Selector)
+- **Origem:** decisão do usuário (2026-12-21): toda a interface em inglês (regra nova do `AGENTS.md`). Documentação, tarefas e a conversa seguem em português.
+- **Mapeamento (2026-12-21, por busca no código; o número é aproximado):** ~150 textos em português em 18 arquivos.
+  - Onboarding (~18), `BlockStyle` (categorias e subtítulos, ~16), navegador de presets (~14), cadeia (~13), processor (mensagens, ~12), painel do bloco (~11), biblioteca (~10), formato de preset (avisos e erros, ~10), editor e menu de configurações (~10), barra superior (~9), erros do NAM (~9), barra de status (~5), afinador (~3) e sessão de preset (~5).
+  - Também: o nome padrão "Sem título", os nomes dos presets de fábrica, os nomes acessíveis e as dicas de ferramenta.
+  - Testes que conferem esses textos (ex.: o erro de arquitetura do NAM em `TimbrexTests`, a galeria) mudam junto.
+- **Fora do escopo:** não mexe nas tarefas em andamento; o texto novo dos TBX-721 (Block Context Menu) e TBX-722 (Block Selector) já nasce em inglês.
+- **Aceite:**
+  - [ ] nenhum texto visível da interface em português (busca no código, mais a galeria conferida)
+  - [ ] categorias, subtítulos, menus, botões, dicas, mensagens, nomes acessíveis e erros em inglês, curtos e claros (`docs/DESIGN.md`)
+  - [ ] nomes de preset de fábrica e "Sem título" decididos com o usuário; presets e sessões antigos abrem iguais (ids e arquivos não mudam)
+  - [ ] testes atualizados; `ctest` verde; telas conferidas rodando a 1280 e a 960
+- **Evidências:**
+
 ### TBX-713: Estudar a viabilidade de amps modelados (Fender, Vox e Dumble)
 - **Papel:** software-architect + dsp-engineer · **Relacionado a:** amp NAM (M1), TBX-712
 - **Origem:** pedido do usuário (2026-12-18). Ter amps com knobs que se comportam como os do amp real, como os da UAD: **Fender** Deluxe Reverb (referência: Dream '65), **Vox** AC30 Top Boost (Ruby '63) e **Dumble** Overdrive Special (Enigmatic '82). Hoje o amp é uma captura NAM: um único ajuste de knobs congelado.

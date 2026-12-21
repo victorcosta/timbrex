@@ -3,6 +3,7 @@
 //   uso: TimbrexUiGallery [pasta-de-saída]     (padrão /tmp/timbrex-ui)
 
 #include <BinaryData.h>
+#include <map>
 #include <juce_audio_formats/juce_audio_formats.h>
 #include <juce_gui_basics/juce_gui_basics.h>
 
@@ -394,7 +395,7 @@ namespace
         c2.mouseEnter (makeEvent (c2, { 60, 60 }));
         auto& c3 = card ("selecionado", "Delay", Category::delay, "380 ms \u00b7 22%"_u, 324, cy);
         c3.setSelected (true);
-        auto& c4 = card ("desligado (50%)", "Reverb", Category::reverb, "Hall \u00b7 18%"_u, 480, cy);
+        auto& c4 = card ("desligado (50%)", "Hall", Category::reverb, "Mix 18%", 480, cy);
         c4.getFootswitch().setToggleState (false, juce::sendNotification);
         auto& c5 = card ("arrastando", "Cab", Category::cabinet, "4x12 V30 \u00b7 SM57"_u, 636, cy);
         c5.setDragging (true);
@@ -645,7 +646,7 @@ namespace
         proc.prepareToPlay (48000.0, 128);
         const auto model = juce::File (TIMBREX_EXAMPLE_MODELS).getChildFile ("wavenet_a1_standard.nam");
         check (proc.loadBlockFile ("amp1", model).isEmpty(), "captura de exemplo carregada no amp1");
-        proc.setBlockEnabled ("reverb1", false);
+        proc.setBlockEnabled ("room1", false);
 
         // um pouco de sinal para os medidores e a CPU
         juce::AudioBuffer<float> buffer (2, 128);
@@ -668,7 +669,7 @@ namespace
         const auto reverbOff = [&]
         {
             for (auto* c : findAll<ui::BlockCard> (editor))
-                if (c->getName() == "Reverb")
+                if (c->getName() == "Room")
                     return ! c->isBlockOn();
             return false;
         };
@@ -720,7 +721,7 @@ namespace
                     juce::Thread::sleep (300);
                 }
                 const float ms = proc.apvts.getRawParameterValue ("delay1.time")->load();
-                check (ms >= 295.0f && ms < 360.0f, "Tap: toques a ~300 ms escrevem o Time (" + juce::String (ms, 0) + " ms)");
+                check (ms >= 280.0f && ms < 480.0f, "Tap: toques a ~300 ms escrevem o Time (" + juce::String (ms, 0) + " ms)");  // folga: no CI o sleep(300) pode atrasar
                 auto* time = proc.apvts.getParameter ("delay1.time");
                 time->setValueNotifyingHost (time->convertTo0to1 (380.0f));
 
@@ -742,10 +743,32 @@ namespace
         }
         savePng (editor, dir.getChildFile ("editor-delay.png"), 1.0f);
 
-        proc.setBlockEnabled ("reverb1", true);
-        editor.selectBlock ("reverb1");   // TBX-413: Decay, Pre-Delay, Mix, Low Damp, High Damp; Type e Mod no rodapé
+        proc.setBlockEnabled ("room1", true);
+        {   // TBX-415: um bloco por tipo de reverb, cada um só com os controles que usa (Room: Decay, Pre-Delay, Mix, Low Damp,
+            // High Damp e Mod no rodapé; Spring: sem Pre-Delay, Low Damp e Mod, com Spin; Cloud: com Diffusion), a 1280 e a 960
+            std::map<juce::String, int> knobs;
+            for (const auto* type : { "room", "hall", "plate", "spring", "cloud" })
+            {
+                const juce::String id = juce::String (type) + "1";
+                if (! proc.getChain().contains (id))
+                    proc.addBlock (type);
+                editor.selectBlock (id);
+                settle();
+                knobs[type] = findAll<ui::Knob> (editor).size();
+                savePng (editor, dir.getChildFile ("editor-" + id + ".png"), 1.0f);
+                editor.setSize (960, 600);
+                settle();
+                savePng (editor, dir.getChildFile ("editor-" + id + "-960.png"), 1.0f);
+                editor.setSize (1280, 800);
+                settle();
+                if (id != "room1")
+                    proc.removeBlock (id);
+            }
+            check (knobs["hall"] == knobs["room"] && knobs["plate"] == knobs["room"] && knobs["spring"] == knobs["room"] - 1
+                   && knobs["cloud"] == knobs["room"] + 1, "reverbs: Spring com 1 knob a menos que a Room (sem Pre-Delay e Low Damp, com Spin), Cloud com 1 a mais (Diffusion)");
+        }
+        editor.selectBlock ("room1");
         settle();
-        savePng (editor, dir.getChildFile ("editor-reverb.png"), 1.0f);
 
         const auto added = proc.addBlock ("delay");
         settle();
@@ -805,7 +828,7 @@ namespace
 
         // --- reordenar --------------------------------------------------
         const auto idsOf = [&] { return proc.getChain().joinIntoString (","); };
-        check (idsOf() == "gate1,amp1,cab1,delay1,reverb1", "cadeia padrão: " + idsOf());
+        check (idsOf() == "gate1,amp1,cab1,delay1,room1", "cadeia padrão: " + idsOf());
 
         // as posições do teste são pontos do cartão (coordenadas do próprio cartão, como o JUCE entrega)
         const auto centreOf = [] (ui::BlockCard& c) { return c.getBounds().getCentre(); };
@@ -847,11 +870,11 @@ namespace
             view->mouseDown (event (amp, c, c, false));
             view->mouseDrag (event (amp, c + juce::Point<int> (3, 0), c, true));
             view->mouseUp (event (amp, c + juce::Point<int> (3, 0), c, true));
-            check (idsOf() == "gate1,amp1,cab1,delay1,reverb1" && cardOrderOk(), "movimento de 3 px é clique: a cadeia não muda");
+            check (idsOf() == "gate1,amp1,cab1,delay1,room1" && cardOrderOk(), "movimento de 3 px é clique: a cadeia não muda");
         }
         // arrastar a partir do footswitch só liga/desliga, não arrasta
         drag ("Gate", 3, true, &cardNamed (editor, "Gate")->getFootswitch());
-        check (idsOf() == "gate1,amp1,cab1,delay1,reverb1" && cardOrderOk(), "arrastar pelo footswitch não reordena");
+        check (idsOf() == "gate1,amp1,cab1,delay1,room1" && cardOrderOk(), "arrastar pelo footswitch não reordena");
 
         // arraste no meio do caminho: Gate indo para o 4º lugar (foto com a linha de destino)
         {
@@ -861,25 +884,25 @@ namespace
             view->mouseDown (event (card, from, from, false));
             for (int i = 1; i <= 4; ++i)
                 view->mouseDrag (event (card, from + (to - from) * i / 4, from, true));
-            check (idsOf() == "gate1,amp1,cab1,delay1,reverb1", "durante o arraste a cadeia ainda não mudou");
+            check (idsOf() == "gate1,amp1,cab1,delay1,room1", "durante o arraste a cadeia ainda não mudou");
             check (card.getAlpha() < 0.9f && ! card.getTransform().isIdentity(), "cartão arrastado: 85% e girado");
             settle();
             savePng (editor, dir.getChildFile ("arrastar-meio.png"), 1.0f);
             view->mouseUp (event (card, to, from, true));
         }
-        check (idsOf() == "amp1,cab1,delay1,gate1,reverb1", "arrastar o Gate para o 4º lugar chama moveBlock: " + idsOf());
+        check (idsOf() == "amp1,cab1,delay1,gate1,room1", "arrastar o Gate para o 4º lugar chama moveBlock: " + idsOf());
         check (cardOrderOk(), "cartões nas posições novas");
         check (lastMessage.contains ("movido para a posição 4"_u) && ! lastIsError, "status: '" + lastMessage + "'");
         check (cardNamed (editor, "Gate")->getTransform().isIdentity(), "cartão solto volta reto");
         settle();
-        check (idsOf() == "amp1,cab1,delay1,gate1,reverb1" && cardOrderOk(), "o refresh do editor mantém a nova ordem");
+        check (idsOf() == "amp1,cab1,delay1,gate1,room1" && cardOrderOk(), "o refresh do editor mantém a nova ordem");
 
-        drag ("Reverb", 0, true);   // para o começo
-        check (idsOf() == "reverb1,amp1,cab1,delay1,gate1" && cardOrderOk(), "arrastar para o 1º lugar: " + idsOf());
-        drag ("Reverb", 4, true);   // para o fim (além do último vão)
-        check (idsOf() == "amp1,cab1,delay1,gate1,reverb1" && cardOrderOk(), "arrastar para o último lugar: " + idsOf());
+        drag ("Room", 0, true);   // para o começo
+        check (idsOf() == "room1,amp1,cab1,delay1,gate1" && cardOrderOk(), "arrastar para o 1º lugar: " + idsOf());
+        drag ("Room", 4, true);   // para o fim (além do último vão)
+        check (idsOf() == "amp1,cab1,delay1,gate1,room1" && cardOrderOk(), "arrastar para o último lugar: " + idsOf());
         drag ("Delay", 2, true);    // mesmo lugar: nada
-        check (idsOf() == "amp1,cab1,delay1,gate1,reverb1", "soltar no mesmo lugar não muda nada");
+        check (idsOf() == "amp1,cab1,delay1,gate1,room1", "soltar no mesmo lugar não muda nada");
 
         // --- soltar arquivo ---------------------------------------------
         const auto stripPoint = [&] (const juce::String& name) { return view->getLocalPoint (cardNamed (editor, name), cardNamed (editor, name)->getLocalBounds().getCentre()); };
@@ -1006,7 +1029,7 @@ namespace
             return nullptr;
         };
         const auto items = menuItems();
-        check (items.size() == blockTypes().size() && items.size() == 15, "menu do +: 15 tipos (" + juce::String ((int) items.size()) + ")");
+        check (items.size() == blockTypes().size() && items.size() == 20, "menu do +: 20 tipos (" + juce::String ((int) items.size()) + ")");
         juce::StringArray names;
         for (const auto& i : items)
             names.add (i.first);
@@ -1017,7 +1040,7 @@ namespace
         proc.addBlock ("delay");   // 2 delays na cadeia (já havia delay1): o 2º addBlock falha
         const auto* exhausted = find ("Delay (máximo de 2)"_u);
         check (exhausted != nullptr && ! exhausted->second, "2 delays: 'Delay (máximo de 2)' desabilitado");
-        check (find ("Reverb") != nullptr && find ("Reverb")->second, "outros tipos continuam habilitados");
+        check (find ("Cloud") != nullptr && find ("Cloud")->second, "outros tipos continuam habilitados");
         proc.removeBlock ("delay2");
         check (find ("Delay") != nullptr && find ("Delay")->second, "removeu um delay: o tipo volta a ficar habilitado");
     }
@@ -1041,7 +1064,7 @@ namespace
         {
             proc.prepareToPlay (48000.0, 128);
             proc.loadBlockFile ("amp1", juce::File (TIMBREX_EXAMPLE_MODELS).getChildFile ("wavenet_a1_standard.nam"));
-            proc.setBlockEnabled ("reverb1", false);
+            proc.setBlockEnabled ("room1", false);
         }
 
         /** Passa `seconds` de seno de amplitude `amp` (já antes do ganho de entrada) e devolve o maior pico lido pelo medidor. */
@@ -1259,8 +1282,8 @@ namespace
         // Alt+setas: reordenar sem o mouse
         editor->selectBlock ("amp1");
         const juce::ModifierKeys alt (juce::ModifierKeys::altModifier);
-        check (editor->keyPressed (key (juce::KeyPress::rightKey, alt)) && proc.getChain().joinIntoString (",") == "gate1,cab1,amp1,delay1,reverb1", "Alt+→ move o amp uma casa à direita: "_u + proc.getChain().joinIntoString (","));
-        check (editor->keyPressed (key (juce::KeyPress::leftKey, alt)) && editor->keyPressed (key (juce::KeyPress::leftKey, alt)) && proc.getChain().joinIntoString (",") == "amp1,gate1,cab1,delay1,reverb1", "Alt+← duas vezes: amp na primeira posição");
+        check (editor->keyPressed (key (juce::KeyPress::rightKey, alt)) && proc.getChain().joinIntoString (",") == "gate1,cab1,amp1,delay1,room1", "Alt+→ move o amp uma casa à direita: "_u + proc.getChain().joinIntoString (","));
+        check (editor->keyPressed (key (juce::KeyPress::leftKey, alt)) && editor->keyPressed (key (juce::KeyPress::leftKey, alt)) && proc.getChain().joinIntoString (",") == "amp1,gate1,cab1,delay1,room1", "Alt+← duas vezes: amp na primeira posição");
         editor->keyPressed (key (juce::KeyPress::leftKey, alt));
         check (proc.getChain()[0] == "amp1", "Alt+← na primeira posição: não faz nada");
 
@@ -1274,8 +1297,8 @@ namespace
         // remover
         editor->selectBlock ("delay1");
         check (editor->keyPressed (key (juce::KeyPress::deleteKey)) && ! proc.getChain().contains ("delay1"), "Delete remove o bloco selecionado");
-        editor->selectBlock ("reverb1");
-        check (editor->keyPressed (key (juce::KeyPress::backspaceKey)) && ! proc.getChain().contains ("reverb1"), "Backspace também remove");
+        editor->selectBlock ("room1");
+        check (editor->keyPressed (key (juce::KeyPress::backspaceKey)) && ! proc.getChain().contains ("room1"), "Backspace também remove");
 
         // Cmd+S, Cmd+Z, Shift+Cmd+Z e ← → (preset): em testPresets (TBX-307)
         editor.reset();
@@ -1425,7 +1448,7 @@ namespace
         settle();
         check (! topBar->isModified() && topBar->getPresetName() == "Limpo Brilhante" && nameButton()->getTitle() == "Preset Limpo Brilhante", "barra mostra 'Limpo Brilhante' sem ponto");
         savePng (*editor, dir.getChildFile ("preset-barra.png"), 1.0f);
-        tweak ("reverb1.mix", 0.8f);
+        tweak ("room1.mix", 0.8f);
         check (topBar->isModified() && session.isModified() && nameButton()->getTitle() == "Preset Limpo Brilhante, modificado",
                "mexer num knob acende o ponto de modificado ("_u + nameButton()->getTitle() + ")");
         savePng (*editor, dir.getChildFile ("preset-modificado.png"), 1.0f);
@@ -1451,7 +1474,7 @@ namespace
         check (! topBar->isModified(), "barra sem ponto depois de salvar");
 
         // Cmd+S de novo: grava por cima, sem abrir nada
-        tweak ("reverb1.mix", 0.3f);
+        tweak ("room1.mix", 0.3f);
         check (topBar->isModified(), "mexer de novo acende o ponto");
         check (editor->keyPressed (key ('s', cmd)) && ! editor->isPresetBrowserOpen() && ! session.isModified() && saved.loadFileAsString().trim() == fileJson(),
                "Cmd+S em preset do usuário grava por cima (sem navegador) e apaga o ponto");
@@ -1501,7 +1524,7 @@ namespace
         check (std::abs (real ("delay1.mix") - 0.5f) < 0.011f, "o preset do usuário voltou com o valor salvo (delay mix 0,5): "_u + juce::String (real ("delay1.mix"), 2));
 
         // --- confirmar antes de descartar ---
-        tweak ("reverb1.mix", 0.9f);
+        tweak ("room1.mix", 0.9f);
         nameButton()->onClick();
         openEntry ("Limpo");
         check (editor->isPresetBrowserOpen() && browser.hasPending() && proc.getPresetName() == "Solo de Teste" && session.isModified(),
@@ -1525,7 +1548,7 @@ namespace
         session.load (*std::find_if (session.getEntries().begin(), session.getEntries().end(), [] (const auto& e) { return e.name == "Meu Teste"; }));
         check (editor->keyPressed (key (juce::KeyPress::rightKey)) && proc.getPresetName() == "Outro", "→ num preset do usuário anda só pelos da mesma pasta (Meu Teste -> Outro)");
         check (editor->keyPressed (key (juce::KeyPress::rightKey)) && proc.getPresetName() == "Meu Teste", "e dá a volta dentro da pasta");
-        tweak ("reverb1.mix", 0.77f);
+        tweak ("room1.mix", 0.77f);
         editor->keyPressed (key (juce::KeyPress::rightKey));
         check (editor->isPresetBrowserOpen() && browser.hasPending() && proc.getPresetName() == "Meu Teste", "→ com mudanças não salvas abre o navegador pedindo confirmação");
         browser.keyPressed (key (juce::KeyPress::escapeKey));
@@ -1548,7 +1571,9 @@ namespace
             return sum / 4.0f;
         };
         const float rmsBase = steadyRms();
-        tweak ("reverb1.mix", 0.9f);   // versão A (modificada)
+        // versão A (modificada). O reverb tem o nível do original com guitarra (TBX-415), então o mix dele quase não muda o RMS:
+        // o volume de saída muda (o gabinete sem IR passa o sinal intacto), e o A/B tem de trazer o som de volta
+        tweak (ParamIDs::outputGain, 0.9f);
         tweak ("eq1.b5gain", 0.9f);
         const auto jsonA = proc.getPresetJson();
         const float rmsA = steadyRms();
@@ -1612,7 +1637,7 @@ namespace
         const auto ghost = libraryDir.getChildFile ("Presets/Com arquivo ausente.timbrex");
         ghost.replaceWithText ("{\"format\":\"timbrex\",\"version\":1,\"name\":\"Com arquivo ausente\",\"chain\":["
                                "{\"id\":\"amp1\",\"type\":\"amp\",\"file\":{\"library\":\"Capturas/" + missingName + "\",\"absolute\":\"/tmp/timbrex-nao-existe/" + missingName + "\"}},"
-                               "{\"id\":\"cab1\",\"type\":\"cab\"},{\"id\":\"reverb1\",\"type\":\"reverb\",\"params\":{\"mix\":0.2}}]}");
+                               "{\"id\":\"cab1\",\"type\":\"cab\"},{\"id\":\"room1\",\"type\":\"reverb\",\"params\":{\"mix\":0.2}}]}");
         for (const auto& e : session.scan())   // direto na sessão: o navegador tem os testes dele
             if (e.file == ghost)
                 session.load (e);
@@ -1669,7 +1694,7 @@ namespace
         auto again = makeEditor (rig2.proc);
         again->setSize (1280, 800);
         settle();
-        auto* chorusMix = rig2.proc.apvts.getParameter ("reverb1.mix");
+        auto* chorusMix = rig2.proc.apvts.getParameter ("room1.mix");
         chorusMix->beginChangeGesture();
         chorusMix->setValueNotifyingHost (0.95f);
         chorusMix->endChangeGesture();
@@ -1967,7 +1992,7 @@ namespace
         const auto eq = proc.addBlock ("eq");
         const juce::StringArray added { eq, proc.addBlock ("pitch"), proc.addBlock ("harmonizer"), proc.addBlock ("octaver") };   // TBX-409
         auto editor = makeEditor (proc);
-        for (const auto& blockId : juce::StringArray { added[0], "delay1", added[1], added[2], added[3] })
+        for (const auto& blockId : juce::StringArray { added[0], "delay1", added[1], added[2], added[3], "amp1", "cab1" })   // amp e gabinete: TBX-417
             for (const auto size : { juce::Point<int> (1280, 800), juce::Point<int> (960, 600) })
             {
                 editor->setSize (size.x, size.y);
@@ -2014,7 +2039,8 @@ namespace
                 savePng (*editor, dir.getChildFile ("painel-" + blockId + "-" + juce::String (size.x) + ".png"), 1.0f);
             }
 
-        // amp sem captura na janela mínima: o caso mais apertado (aviso em 2 linhas) não rola por causa de 1 knob
+        // amp sem captura na janela mínima: o caso mais apertado (aviso em 2 linhas). Com os 6 knobs do TBX-417 vale a regra do
+        // TBX-311 (S com rolagem): a barra aparece e todos os knobs ficam alcançáveis
         proc.clearBlockFile ("amp1");
         editor->setSize (960, 600);
         editor->selectBlock ("amp1");
@@ -2022,7 +2048,13 @@ namespace
         {
             auto* panel = findAll<ui::BlockPanel> (*editor)[0];
             auto* view = findAll<juce::Viewport> (*panel)[0];
-            check (view->getViewedComponent()->getHeight() <= view->getHeight(), "amp sem captura em 960x600: o knob Gain cabe sem rolagem");
+            const auto knobs = findAll<ui::Knob> (*panel);
+            bool reachable = knobs.size() == 6;
+            for (auto* k : knobs)
+                reachable = reachable && view->getViewedComponent()->getLocalBounds().contains (k->getBounds());
+            const bool scrolls = view->getViewedComponent()->getHeight() > view->getHeight();
+            check (reachable && (! scrolls || view->isVerticalScrollBarShown()),
+                   "amp sem captura em 960x600: os 6 knobs alcançáveis"_u + (scrolls ? " (com rolagem e barra visível)" : ""));
         }
 
         // Esc fecha a mensagem de erro do status

@@ -13,7 +13,7 @@
 */
 namespace preset
 {
-    inline constexpr int currentVersion = 1;
+    inline constexpr int currentVersion = 2;   // 2: um bloco por tipo de reverb (TBX-415); a 1 migra na leitura
 
     /** Arquivo de um bloco. `library`: relativo à pasta de biblioteca, sempre com '/'; `absolute`: reserva. Um dos dois basta. */
     struct FileRef
@@ -60,9 +60,10 @@ namespace preset
     juce::String toJson (const Preset&);
 
     /** Lê o JSON. Falha só com JSON inválido ou `format` diferente (mensagem em português); o resto vira aviso em `warnings`.
-        Quando a versão subir: migre o `juce::var` da versão antiga para a nova aqui, em sequência (migrateV1toV2, ...), antes de ler. */
+        Versões antigas migram depois da leitura, em sequência (migrateV1toV2, ...), sobre o Preset lido. */
     juce::Result fromJson (const juce::String& text, Preset& out, juce::StringArray& warnings);
 
-    /** Estado XML do APVTS: "versão 0" (M0/M1, ids antigos, cadeia fixa, ADR-004 §5) ou provisório do M2 (atributos `chain` e `file_<id>`). */
+    /** Estado XML do APVTS: "versão 0" (M0/M1, ids antigos, cadeia fixa, ADR-004 §5) ou provisório do M2 (atributos `chain` e `file_<id>`).
+        Sai já na versão atual (reverb migrado para o bloco do tipo). */
     bool fromLegacyXml (const juce::XmlElement&, Preset& out);
 }

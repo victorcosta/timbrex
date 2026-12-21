@@ -2,7 +2,9 @@
 
 Plano mestre do projeto. Os agentes pegam daqui a próxima tarefa aberta, na ordem, e ao concluir marcam `[x]` e preenchem as **Evidências**.
 
-**Próxima tarefa: TBX-414** (rotary). O TBX-409 foi concluído (2026-12-17); o harmonizador com tonalidade ficou para o TBX-711. O M3 fechou com o TBX-311. O som do reverb continua no TBX-415 (algoritmos de referência, depende de decisão do usuário).
+**TBX-417 concluído** (EQ e Gain no Amp; cortes e Volume no Gabinete; aprovado no ouvido em 2026-12-21).
+
+**Próximas, nesta ordem** (decisão do usuário, 2026-12-21): TBX-712 (continuação: BB Drive, Centauro e ODC) → TBX-714 → TBX-414 (rotary) → TBX-701 → TBX-702 → TBX-703 → TBX-708 → TBX-709 (atualizar o graphify antes de iniciar) → TBX-713 → TBX-705 → TBX-706. O TBX-704 já foi feito dentro do TBX-415. Pendentes de teste do usuário: TBX-415 (reverbs) e TBX-416 (limitador de saída).
 
 Legenda de modelos: **Opus** (arquitetura, decisões difíceis) · **Sonnet** (DSP, UI, planejamento, revisão) · **Haiku** (código de tarefa bem definida, testes, CI). Modelo é preferência: se o Haiku travar duas vezes, suba para o Sonnet.
 
@@ -617,7 +619,7 @@ Cada efeito é um `Block`, com teste automatizado, parâmetros suavizados e cor 
 - **Evidências:**
 
 ### TBX-415: Reverb sobre algoritmos de referência
-- **Modelo:** Opus para escolher a base (pode trazer dependência), Sonnet para implementar · **Papel:** dsp-engineer (revisão obrigatória do code-reviewer). O usuário aprova cada tipo ouvindo.
+- **Modelo:** Opus (ADR), Sonnet (DSP, calibração, testes e revisão), Haiku (código de terceiros, bloco, painel e presets) · **Papel:** software-architect → devops-engineer → dsp-engineer → developer → code-reviewer. O usuário aprova cada tipo ouvindo.
 - **Origem:** teste do usuário (2026-12-16) depois do TBX-413. O reverb ainda soa estranho, "como se todos fossem o mesmo algoritmo", sombrio e grave, e com 10% de mix encobre a guitarra.
   - O volume foi corrigido no TBX-413: a calibração era em ruído branco e a guitarra saía 2 a 9 dB mais alta.
   - O resto é do algoritmo próprio: Room, Hall e Plate só diferem nos primeiros ~100 ms, e a cauda é a mesma FDN de 8 linhas com um passa-baixas por volta. Os testes do TBX-413 passam, mas medem coerência interna, não qualidade de som.
@@ -628,26 +630,202 @@ Cada efeito é um `Block`, com teste automatizado, parâmetros suavizados e cor 
   |---|---|---|---|
   | Freeverb | Jezar | Schroeder/Moorer: 8 combs + 4 all-pass. É o `juce::Reverb`; básico, metálico. | Domínio público |
   | Plate de Dattorro (artigo "Effect Design Part 1", JAES 1997) | Jon Dattorro | Tanque em "8" com all-pass modulados. Referência clássica de plate, livre para implementar a partir do artigo. | Artigo |
-  | CloudSeed / CloudSeedCore | Valdemar Erlingsson | Algorítmico (multitap, difusores, linhas com modulação), muito bem avaliado. | MIT (CloudSeed confirmado; CloudSeedCore conferir) |
+  | CloudSeed / CloudSeedCore | Valdemar Erlingsson | Algorítmico (multitap, difusores, linhas com modulação), muito bem avaliado. | MIT (confirmado nos dois; o núcleo está em `GhostNoteAudio/CloudSeedCore` e pede crédito) |
   | Dragonfly Reverb | Michael Willis | Hall, Room, Plate e Early Reflections, sobre algoritmos do Freeverb3 | GPL-3 (confirmado) |
-  | Freeverb3 | Teru Kamogashira | Biblioteca com vários algoritmos: progenitor2 (estilo Lexicon/Griesinger), zrev2 (FDN), strev (Dattorro), nrev (CCRMA) | GPL-2 (conferir se é "ou posterior"; o Dragonfly o usa sob GPL-3) |
-  | Reverbs dos módulos Clouds, Rings e Elements | Mutable Instruments (Émilie Gillet) | Laço de all-pass no estilo Griesinger, compacto e bom | MIT (conferir no repositório) |
-  | Plateau | Valley Audio, VCV Rack | Dattorro modificado | GPL-3 (conferir; a API do GitHub não identifica) |
-  | zita-rev1 | Fons Adriaensen | FDN de 8 linhas bem afinada; há porte no Faust (`re.zita_rev1`) | GPL-3 (conferir a licença do porte Faust) |
-  | `reverbs.lib` do Faust | Faust | `dattorro_rev`, `jpverb` e `greyhole` (Julian Parker), `zita_rev1`, `freeverb` | Varia por função (conferir) |
+  | Freeverb3 | Teru Kamogashira | Biblioteca com vários algoritmos: progenitor2 (estilo Lexicon/Griesinger), zrev2 (FDN), strev (Dattorro), nrev (CCRMA) | GPL-2 ou posterior (confirmado no cabeçalho, na cópia do Dragonfly) |
+  | Reverbs dos módulos Clouds, Rings e Elements | Mutable Instruments (Émilie Gillet) | Laço de all-pass no estilo Griesinger, compacto e bom | MIT no código dos módulos STM32, como o Clouds (confirmado no cabeçalho do reverb); o código AVR é GPL-3 |
+  | Plateau | Valley Audio, VCV Rack | Dattorro modificado | GPL-3 ou posterior (confirmado no LICENSE.md) |
+  | zita-rev1 | Fons Adriaensen | FDN de 8 linhas bem afinada; há porte no Faust (`re.zita_rev1`) | No Faust, LGPL com exceção que libera o código gerado (confirmado no `reverbs.lib`) |
+  | `reverbs.lib` do Faust | Faust | `dattorro_rev`, `jpverb` e `greyhole` (Julian Parker), `zita_rev1`, `freeverb` | Confirmado no `reverbs.lib`: `dattorro_rev` STK-4.3 (tipo MIT); `jpverb`, `greyhole` e `valhallaSupermassive` MIT; `zita_rev1` LGPL com exceção; `vital_rev` e `kb_rom_rev1` GPL-3 (servem); `springreverb` sem licença declarada (conferir) |
   | Galactic, Verbity, kCathedral e outros | airwindows (Chris Johnson) | Dezenas de reverbs pequenos e bem cuidados | MIT (confirmado) |
   | Reverb 1, Reverb 2, Nimbus (porte do Clouds) e Spring Reverb (do ChowDSP) | Surge XT | Efeitos do sintetizador | GPL-3 (confirmado) |
   | Spring Reverb | ChowDSP (Jatin Chowdhury), BYOD | Modelo de mola com dispersão | GPL-3 (confirmado) |
-  | JCRev, NRev, PRCRev | STK (CCRMA) | Clássicos de Schroeder/Chowning | Licença do STK, tipo MIT (conferir) |
-  | "Let's Write a Reverb" (ADC 2021) | Signalsmith (Geraint Luff) | Guia prático de FDN com difusão multicanal (Hadamard/Householder) | Conferir a licença do código de exemplo |
+  | JCRev, NRev, PRCRev | STK (CCRMA) | Clássicos de Schroeder/Chowning | Tipo MIT (confirmado) |
+  | "Let's Write a Reverb" (ADC 2021) | Signalsmith (Geraint Luff) | Guia prático de FDN com difusão multicanal (Hadamard/Householder) | Sem licença no repositório: só como referência de ideia, sem copiar código |
   | Artigos de mola: "Parametric spring reverberation effect" (JAES 2010) e trabalhos de Bilbao e Parker | Välimäki, Parker e Abel; Bilbao e Parker | Dispersão de mola | Artigo |
 
-- **Decisões pendentes (do usuário):** usar código de terceiros, que é dependência nova e pede aprovação, ou só seguir os artigos e as referências. Qual base adotar para cada tipo.
+- **Rodada de audição (2026-12-17):** guitarra sintetizada passando pelo reverb atual e por 7 candidatos, com nível igual e RT60 igual dentro de cada tipo. Os WAVs ficaram em `/tmp/timbrex-tbx415-audicao/`, e as medidas de cada candidato (RT60 por banda, CPU, memória, alocação ao mudar parâmetros) estão nos relatórios da sessão, resumidos abaixo.
+- **Decisões do usuário (2026-12-17):** "aceito qualquer tipo de código, o software é open source" (GPL-3 serve; é compatível com a AGPL-3). Os controles podem mudar conforme o tipo.
+
+  | Tipo | Base | Licença | Origem medida |
+  |---|---|---|---|
+  | Room | Dragonfly Room: Freeverb3 `progenitor2` + `earlyref` | GPL-3 (Freeverb3: GPL-2 ou posterior) | michaelwillis/dragonfly-reverb `faf0322` |
+  | Hall | Dragonfly Hall: Freeverb3 `zrev2` + `earlyref` | GPL-3 | o mesmo |
+  | Plate | Dattorro do Plateau | GPL-3 ou posterior | ValleyAudio/ValleyRackFree `86f02e4` (com 3 correções de taxa de amostragem) |
+  | Spring | Spring Reverb do ChowDSP (BYOD) | GPL-3; o `chowdsp_utils` é GPL-3 e BSD-3 por módulo | Chowdhury-DSP/BYOD `1cf22b6` e chowdsp_utils `34db5bd` |
+  | **Cloud** (tipo novo; absorve o TBX-704) | CloudSeedCore | MIT | GhostNoteAudio/CloudSeedCore `deb21de` |
+
+- **Um bloco por tipo** (decisão do usuário, 2026-12-18): Room, Hall, Plate, Spring e Cloud são pedais próprios, cada um com nome e só os parâmetros que usa, na categoria Reverberação. O bloco `reverb` com seletor de tipo sai. Os ids de parâmetro dentro de cada bloco são os do reverb antigo. Detalhes no ADR-007.
+
+  | Controle (id) | Room | Hall | Plate | Spring | Cloud |
+  |---|---|---|---|---|---|
+  | Decay (`size`) | RT60 | RT60 | RT60 | RT60 | RT60 |
+  | Pre-Delay (`predelay`) | ✓ | ✓ | ✓ | — (mola não tem) | ✓ |
+  | Mix (`mix`) | ✓ | ✓ | ✓ | ✓ | ✓ |
+  | Low Damp (`lowdamp`) | corte de graves na entrada | RT60 dos graves | corte de graves no tanque | — | prateleira de graves na cauda |
+  | High Damp (`damping`) | amortecimento | RT60 dos agudos | corte de agudos no tanque | amortecimento da mola | prateleira de agudos na cauda |
+  | Mod (`mod`: Normal ou Mod) | spin e wander | spin e LFO | modulação do tanque | — | modulação das linhas |
+  | **Spin** (`spin`, novo) | — | — | — | dispersão (o "boing") | — |
+  | **Diffusion** (`diffusion`, novo) | — | — | — | — | difusão da cauda |
+
+  - Decay de 0 a 1 vira uma faixa de RT60 por tipo, por tabela calibrada com impulso. Nem o Freeverb3 nem o CloudSeed entregam o RT60 pedido: o CloudSeed sai ~1,7× mais longo, e o Dragonfly Room precisou de "decay" 0,37 para 0,8 s.
+  - As faixas de Room, Hall, Plate e Spring são as do TBX-413, para os presets não mudarem de tamanho. Cloud fica com faixa própria e longa (ex.: 2 a 20 s), calibrada ouvindo.
+  - Parâmetros: 187 → 239 (5 blocos × 2 instâncias). O formato do preset sobe para a versão 2: `migrateV1toV2` troca `reverbN` de tipo t pelo bloco `<t>N`. A cadeia padrão troca `reverb1` por `room1`. A automação de `reverbN.*` em sessões antigas se perde.
+
+- **Regras de tempo real (valem para todas as bases):**
+  - Tudo o que aloca ou realoca fica fixo no `prepare`: tamanho da sala do Freeverb3, wander do Hall, tamanho das linhas do CloudSeed e escala de tempo do Dattorro.
+  - O Pre-Delay é uma linha nossa, suavizada, antes do motor, com o pré-delay interno de cada base em 0. Resolve três problemas medidos: o `setPreDelay` do Freeverb3 aloca; as reflexões iniciais do Dragonfly não passam pelo pré-delay dele; e o pré-delay do CloudSeed salta sem crossfade.
+  - O CloudSeed ganha 2 correções: buffers no heap pelo tamanho da taxa real, em vez de 64 MB fixos por instância, e `RandomBuffer` sem alocar ao mudar o Decay.
+  - Cada bloco tem um motor só (não há troca de tipo no áudio). Com mix 0 o motor pára e é limpo; o `ClearBuffers` do CloudSeed custa 1 a 2 ms, então a limpeza é feita em fatias, nunca de uma vez num bloco.
+  - `ScopedNoDenormals` no process (o Dattorro não se protege de denormais).
+
+- **Passos:**
+  1. [x] **ADR-007** (Opus, software-architect): as 5 bases, licenças, o que entra copiado (com as correções e a licença ao lado) e o que entra por `FetchContent` com commit fixo, as regras de tempo real acima, a memória por instância e um bloco por tipo. *Verifica:* o usuário aprova (aprovado em 2026-12-18).
+  2. [ ] **Código de terceiros** (Haiku, devops-engineer): feito no macOS em 2026-12-18; falta o CI (Windows e Linux).
+     - `ThirdParty/` com o subconjunto do Freeverb3 que as duas salas usam. O `throw(std::bad_alloc)` dele não compila em C++20, então entra corrigido.
+     - `ThirdParty/` também com o Dattorro do Plateau (com as 3 correções) e o CloudSeed (com as 2 correções).
+     - Os 4 arquivos da mola do BYOD copiados; o `chowdsp_utils` por `FetchContent`, só os módulos usados.
+     - Créditos no README.
+     - *Verifica:* build limpo no macOS e no CI (Windows e Linux), e `ctest` verde.
+     - Evidências (2026-12-18):
+       - `ThirdParty/freeverb3`, `valley`, `cloudseed` e `byod-spring`, cada um com a licença e um `PATCHES.md`. O `chowdsp_utils` entra pelo tarball do commit `34db5bd`, com SHA256 fixo. O `FdnReverb` continua no ar até o passo 3.
+       - Build Release no macOS sem erro e sem aviso do código de terceiros; `ctest` com 7 de 7 testes passando.
+       - CloudSeed corrigido contra o original, partindo do mesmo programa completo: mesma saída dentro do arredondamento de `float` (diferença relativa de 1,5e-5 a 4,5e-5, de 44,1 a 192 kHz). No laço de áudio, mexendo em Decay, Mod, difusão e prateleiras, foram 0 alocações; o original fez de 2.016 a 8.652.
+       - Achado para o passo 3: o CloudSeed precisa de todos os parâmetros definidos antes de tocar. Parâmetro nunca definido fica em 0 *já escalado*; com `LateDiffuseDelay` em 0 o atraso vira o tamanho do buffer e a cauda cresce (`ThirdParty/cloudseed/PATCHES.md`).
+       - A mola do BYOD aceita estéreo (2 canais no registro SIMD), não só mono; o passo 3 decide se usa.
+  3. [x] **`Source/dsp/Reverb.*`** (Sonnet, dsp-engineer):
+     - Substitui o `FdnReverb`: a parte comum (pré-delay, lei do Mix, nível do wet) e um motor por base.
+     - Nível calibrado com sinal de guitarra, por tipo e por Decay, e mix 0 bit a bit.
+     - O `FdnReverb` sai do projeto (fica para o passo 5, junto com o `ReverbBlock` que o usa).
+  4. [x] **Calibração** (Sonnet): tabelas de Decay → RT60 por tipo, nível do wet por tipo e por Decay, e faixas de Low e High Damp medidas por banda.
+     - Evidências dos passos 3 e 4 (2026-12-18):
+       - `Source/dsp/Reverb.*` (parte comum) e `ReverbEngines*.cpp` (um motor por base; Freeverb3 e mola em arquivos separados por causa de macros e do `using namespace juce`). O `FdnReverb` sai junto com o `ReverbBlock`, no passo 5.
+       - `TimbrexReverbCalibration` (`Tests/ReverbCalibration.cpp`, fora do ctest; as medidas ficam em `Tests/ReverbMeasures.h`, as mesmas do teste) mede os motores e imprime as tabelas: Decay → RT60 dos médios por impulso; nível do wet com sinal de guitarra em 5 Decay × 3 High Damp × 3 Low Damp (ou Spin); e, no Cloud, a correção do RT60 pela difusão.
+       - Desvios do plano: o mínimo da Room subiu de 0,3 para 0,4 s, porque as reflexões e a difusão do Dragonfly não deixam a cauda abaixo de ~0,36 s. No Mod do Cloud não vale o "90% a ±10 cents": o Normal, que é o da audição, já tem 78 a 87%. O teste exige que o Mod module mais (47%) sem mudar a altura média.
+       - Achados corrigidos com patch (`PATCHES.md` de cada pasta):
+         - O `mute()` do Freeverb3 deixava os filtros de saída das reflexões com estado.
+         - O `reset()` do `chowdsp::DelayLine` não zerava as amostras, e a cauda da mola voltava ~0,2 s depois de um reset.
+         - O RT60 da mola mudava com a taxa (1,2 a 2,1 s).
+         - As linhas de reflexão da mola tinham 4 vezes a memória necessária.
+         - O CloudSeed e a mola ganharam limpeza em partes.
+       - Revisão (code-reviewer): nada bloqueante. Corrigidos:
+         - A limpeza de uma vez da Spring levava de 600 a 1040 µs a 192 kHz e estourava o bloco de 128; agora limpa em 5 partes. Room e Hall limpam em 2 partes, e o pré-delay é uma parte separada.
+         - A grade da difusão do Cloud não tinha o ponto padrão (0,8).
+         - O teste de nível ganhou pontos fora da grade, outro ruído e blocos de 32.
+         - Agora há teste de estalo com o mix voltando durante a limpeza e CPU a 192 kHz.
+         - Faltavam `_u` em alguns literais com acento.
+       - `EffectsTestsC` reescrito para o `Reverb`, com 154 verificações passando:
+         - RT60 nos 5 tipos × Decay 0, 0,5 e 1, dentro de 8,4% (Spring no Decay 0,5 dá 1,68 s para 1,55; Plate no Decay 0 dá 0,55 s para 0,60). O Cloud também foi conferido com difusão 0 e 1. De 44,1 a 192 kHz fica dentro de 15%.
+         - Nível de -0,19 a +0,37 dB (critério ±1,5) na grade, fora dela, com Mod, difusão e blocos de 32.
+         - Mix 0 bit a bit, lei do Mix exata e pré-delay de 100 ms com erro de até 0,17 ms.
+         - High e Low Damp encurtam o RT60 da banda em 35 a 88%; na Room, o Low Damp tira 8 dB de graves na entrada.
+         - Mod sem desafinar: 96 a 99% da energia a ±10 cents.
+         - L e R com correlação abaixo de 0,4 (a mola é mono).
+         - Sem estalo ao mexer nos controles: maior passo de 0,0076 (critério 0,012).
+         - Reset e mix 0 deixam silêncio exato.
+         - Cloud no máximo por 2 min, a 48 e 192 kHz: estável, e a cauda cai de 73 a 86 dB em 60 s.
+         - 0 alocações (`new`) a 22,05, 48 e 192 kHz, com blocos de 1 e 4096, inclusive com reset. A revisão conferiu também `malloc`: 0.
+         - CPU média de 0,2% (Plate) a 1,8% (Cloud) do bloco de 128 a 48 kHz, e até 7,6% (Cloud) a 192 kHz.
+         - Pior bloco a 192 kHz: 199 µs (Cloud, ao mudar o Decay). Limpando, o pior é 129 µs (Room), num orçamento de 667 µs.
+       - Limites conhecidos:
+         - No Cloud com difusão alta e Low Damp 0, os graves duram bem mais que os médios (os difusores ficam no laço).
+         - O som do Cloud muda um pouco com blocos de host menores que 64.
+         - A 22,05 kHz a Room sai ~20% mais curta e o Cloud ~11%.
+  5. **Blocos, preset e painel** (Haiku; designer-ui confere):
+     - 5 blocos (`room`, `hall`, `plate`, `spring`, `cloud`) no lugar do `ReverbBlock`, na categoria Reverberação (`BlockStyle`).
+     - `migrateV1toV2` no `PresetFormat` (e no estado XML antigo), com teste que lê preset v1 de cada tipo; cadeia padrão com `room1`.
+     - Quadros da galeria dos 5 blocos, a 1280 e 960.
+  6. **Testes** (Sonnet; `EffectsTestsC` reescrito):
+     - RT60 por tipo em 3 valores de Decay (±15% da tabela).
+     - Low e High Damp medidos por banda onde existem, e Mod sem desafinar.
+     - Nível do wet ±1,5 dB com sinal de guitarra, L e R decorrelacionados (menos na mola, que é mono), e mix 0 bit a bit.
+     - Sem estalo ao mexer em cada controle.
+     - 0 alocações (`AllocCounter`), de 22,05 a 192 kHz, com blocos de 1 a 4096.
+     - CPU média e de pior caso, incluindo a limpeza com mix 0, e memória por instância.
+     - O teste da cadeia fixa no `TestMain` passa a usar o `Reverb`.
+     - Cloud (aceite do TBX-704): no Decay máximo e na difusão máxima, 2 minutos de ruído e depois silêncio. A saída fica finita, sem crescer, e a cauda decai até sumir. Repetir com Mod ligado e a 192 kHz.
+  7. **Presets** (Haiku): regravar os presets de fábrica com reverb (`ambiente`, `limpo`, `crunch`, `solo`, `highgain`) na versão 2 e ajustá-los para soarem perto do que eram.
+  8. **Revisão e ouvido:** code-reviewer no diff inteiro; depois o usuário ouve cada tipo no app com guitarra, inclusive com mix baixo (10 a 20%), e aprova.
+
+- **Riscos:**
+  - Memória: o CloudSeed corrigido ocupa ~16 MB por instância a 48 kHz e ~64 MB a 192 kHz; as 2 instâncias do Cloud existem no pool mesmo fora da cadeia.
+  - Pico de CPU na limpeza do CloudSeed.
+  - O código copiado precisa compilar no Windows e no Linux.
+  - Presets e sessões com reverb mudam de som, como já aconteceu no TBX-408 e no TBX-413, e a automação antiga do reverb no DAW se perde.
+  - A mola é mono e reduz a taxa por 2 internamente: a banda vai até ~12 kHz, com 2 ms de atraso no wet.
+
 - **Aceite:**
-  - [ ] licença de cada código usado conferida no repositório e compatível com AGPL-3
-  - [ ] o usuário ouve e aprova cada tipo (Room, Hall, Plate, Spring) com guitarra, inclusive o mix baixo (10-20%) sem encobrir a guitarra
+  - [x] licença de cada código usado conferida no repositório e compatível com AGPL-3 (tabela acima e decisão do usuário)
+  - [x] bases escolhidas ouvindo (rodada de audição de 2026-12-17)
+  - [ ] o usuário ouve e aprova cada tipo (Room, Hall, Plate, Spring, Cloud) com guitarra, inclusive o mix baixo (10-20%) sem encobrir a guitarra
   - [ ] continuam valendo os testes do TBX-413: nível com sinal de guitarra, Low e High Damp por banda, Mod sem desafinar, sem estalo, L e R, mix 0 bit a bit e CPU
+  - [ ] cada tipo é um bloco próprio, com só os controles que usa; presets v1 com reverb abrem no bloco do tipo certo
+  - [ ] Cloud (vindo do TBX-704): reverb estéreo de cauda longa, difusa e modulada, com Mix, Decay, Pre-Delay e Diffusion; cauda verificada com impulso; estável no Decay máximo por 2 minutos; aprovado de ouvido com o Cloud do BigSky como referência
 - **Evidências:**
+
+### TBX-416: Limitador de saída (pendente de teste do usuário)
+- **Papel:** dsp-engineer
+- **Origem:** teste do usuário (2026-12-18): o app soava muito mais baixo que os outros sons do computador e, ao subir o volume, estourava. Diagnóstico com a guitarra gravada (`TimbrexTests --record` e `--probe`):
+  - O "estouro" vinha da entrada da interface (USB Audio CODEC), que saturava antes do app: pico parado em -3,7 dBFS com o amontoado típico de corte analógico. O usuário baixou o volume da guitarra e resolveu.
+  - O "baixo" é o pico da guitarra 12 a 14 dB acima do volume médio: o pico bate em 0 dBFS antes de o som ficar alto (música no computador fica ~8 a 10 dB). Nada na saída segurava os picos.
+- **Feito:** `OutputLimiter` depois do volume de saída, teto -1 dBFS, ligado por padrão. Dois modos, escolhidos no menu Configurações -> Limitador de saída: com antecipação (~1 ms de latência, mais transparente) e sem latência (distorce um pouco no pico). Ligado/modo ficam nas preferências do app (fora do preset e do estado do host), sem automação.
+- **Aceite:**
+  - [x] os dois modos seguram o pico em -1 dBFS (seno +6 dBFS com picos +12 dBFS, 44,1/48/192 kHz); abaixo do teto o sinal passa intacto; ligar, desligar e trocar o modo sem estalo; latência informada ao host
+  - [x] carregar preset não muda o limitador; o ajuste volta ao reabrir o app
+  - [ ] **o usuário testa com guitarra:** volume de saída em ~+10/+12 dB soa alto como os outros sons do computador, sem estalo nem distorção audível; comparar os dois modos
+  - [ ] se +12 dB não bastar com a guitarra mais baixa, avaliar subir o máximo do volume de saída para +24 dB
+- **Evidências:**
+  - `ctest` 7/7 (`TimbrexEffectsTestsA`: `testOutputLimiter`; `TimbrexTests`: `testOutputLimiter` no processor). Revisão de código da thread de áudio sem bloqueador; corrigidos o Inf que travaria o modo sem latência, a ordem dos parâmetros (no fim) e automação desligada.
+  - Gravação do usuário pelo preset `estouro`, limitador ligado: volume +4,6 dB -> pico -1,0 dBFS, RMS -14,6 dBFS; +8 dB -> RMS -11,8; +12 dB -> RMS -9,9 dBFS (nível de música no computador).
+
+### TBX-417: EQ e Gain de entrada no Amp; Low Cut, High Cut e Volume no Gabinete
+- **Papel:** dsp-engineer + designer-ui · code-reviewer obrigatório (thread de áudio)
+- **Origem:** pedido do usuário (2026-12-21), antes do próximo pedal. Proposta de viabilidade aprovada com requisitos adicionais (os do aceite abaixo).
+- **Decisões:**
+  - **Amp:** Gain (entrada, antes da captura) → NAM → Normalize → Bass, Middle, Treble, Presence → Output. O EQ é genérico, não um tone stack: em 0 dB não mexe no som da captura. O id `gain` segue sendo o ganho de saída, só com o nome "Output"; o Gain de entrada é o parâmetro novo `input`.
+  - **Gabinete:** IR → Low Cut → High Cut → Volume (o id `gain` com o nome "Volume").
+  - **Faixas iniciais** (calibrar ouvindo): Gain −12 a +12 dB. Bass low shelf 120 Hz (Q 0,71), Middle peaking 650 Hz (Q 0,7), Treble peaking 2,8 kHz (Q 0,7), Presence high shelf 5,5 kHz (Q 0,71), todos ±12 dB. Low Cut Off e 20 a 500 Hz; High Cut 1 a 20 kHz e Off; 12 dB/oct, knob em escala logarítmica.
+  - Parâmetros novos com `versionHint` 3; os antigos não mudam. O formato do preset não muda: o que o preset não tem carrega no padrão neutro.
+  - Sem captura (ou sem IR) o bloco continua passando o sinal intacto.
+  - O app não tem "duplicar bloco"; o que existe é adicionar outra instância, que começa neutra.
+- **Aceite:**
+  - [x] presets, sessões e estados antigos soam bit a bit iguais
+  - [x] EQ todo em 0 dB e cortes em Off: saída = entrada, bit a bit, inclusive depois de mexer e voltar
+  - [x] peaking: ganho no centro = configurado (±0,5 dB); shelf: metade do ganho (em dB) na frequência de transição e o ganho cheio no platô; cortes: −3 dB na frequência escolhida e 12 dB/oct
+  - [x] Gain atua antes da captura (igual a subir a entrada) e Output depois; os dois são independentes
+  - [x] sem estalo ao girar, ao entrar e sair do neutro e do Off, em automação rápida e ao carregar ou remover captura/IR (ver a ressalva nas Evidências)
+  - [x] sem NaN/Inf com parâmetros extremos e entrada a 0 dBFS, recuperando de NaN na entrada, sem depender do limitador de saída
+  - [x] nenhuma alocação, trava ou I/O na thread de áudio
+  - [x] 44,1, 48, 96 e 192 kHz; blocos de 1 a 2048 amostras; as duas instâncias de cada bloco
+  - [x] bloco novo começa neutro; trocar a captura ou a IR mantém os ajustes; o preset restaura os valores; desfazer e refazer; automação VST3/AU pelo id (ids e versionHint testados; host real não testado)
+  - [x] CPU medida, não estimada
+  - [x] painéis conferidos rodando na janela mínima, contra o `docs/DESIGN.md` (Amp a 960×600 com rolagem: decisão do usuário, 2026-12-21)
+  - [x] **o usuário aprova no ouvido** as frequências do EQ, a faixa do Gain e a inclinação dos cortes (2026-12-21)
+- **Evidências (2026-12-21):**
+  - **Código:**
+    - `Source/dsp/AmpEq.*`: 4 biquads em forma direta I, em double. A TDF2 do `ParametricEq` estalava na rampa a 96 e 192 kHz.
+    - `Source/dsp/CutFilter.*`: `StateVariableTPTFilter` com transição de 20 ms para o Off.
+    - `AmpBlock` e `CabBlock` em `Source/chain/BlockTypes.cpp`.
+    - Parâmetros novos (`input`, `bass`, `middle`, `treble`, `presence`, `lowcut`, `highcut`) com versionHint 3. O id `gain` virou "Output" no Amp e "Volume" no Gabinete.
+  - **Testes:** `ctest` 7/7.
+    - `TimbrexEffectsTestsA`: 195 checagens do TBX-417 a 44,1, 48, 96 e 192 kHz.
+    - `TimbrexTests` (`testAmpCabTone`): 35 checagens, com `testParameters` em 263 parâmetros. O `testChainMatchesFixedChain` continua bit a bit.
+    - Medidas a 48 kHz: Bass ±12 dB dá ±6,0 dB a 120 Hz e ±12 dB no platô. O Low Cut em 100 Hz dá −3,0 dB no corte e ~12 dB/oct. O Gain +6 dB fica a 1e-7 da entrada +6 dB, e o EQ do bloco a 1e-7 da captura neutra mais o EQ isolado.
+  - **CPU medida** (DSP isolado, bloco de 128 a 48 kHz, mono): EQ do Amp 0,25 µs, Low Cut 0,50 µs, High Cut 0,51 µs (≤ 0,02% do bloco). A cadeia inteira não foi medida.
+  - **Revisão (code-reviewer):** sem bloqueador de tempo real. Corrigido:
+    - `hasModel()` lido uma vez por bloco.
+    - High Cut entre 19.950 e 19.999 Hz aparecia como "20.0 kHz"; agora mostra "19.9 kHz".
+    - Testes que faltavam: EQ depois da captura, Gain ≠ Output, saída igual com qualquer tamanho de bloco durante a rampa.
+    - O último teste achou um estalo real no `CutFilter`: ao terminar de ir para o Off no meio de um trecho de 32 amostras, o resto do bloco voltava a sair filtrado (até ~46 ms com bloco de 2048), e depois o som pulava para o seco. Corrigido amostra a amostra.
+  - **Ressalvas:**
+    - Um NaN na entrada estraga o resto daquele bloco; o estado zera no fim do bloco.
+    - Ao carregar ou remover a captura ou a IR, os controles novos entram e saem sem estalo, mas a troca do som da captura/IR para o seco continua abrupta (vem de antes desta tarefa).
+  - **Interface:**
+    - No app rodando: painel do Amp com captura a 1228×828, com os 6 knobs numa linha (Gain, Bass, Middle, Treble, Presence, Output).
+    - Na galeria (offscreen): Amp e Gabinete a 1280×800 e a 960×600. O Gabinete fica com Low Cut todo à esquerda, High Cut todo à direita e Volume no centro.
+    - A 960×600 o Amp segue a regra do TBX-311 (knob S com rolagem, como o EQ): todos alcançáveis, mas a 2ª linha fica escondida. O usuário decidiu manter a rolagem.
+  - **Aprovado no ouvido pelo usuário** (2026-12-21), com as frequências e faixas iniciais.
+  - **Pendência:** automação num host real.
 
 Para cada um, o aceite mínimo é: teste com impulso e seno; sem NaN/Inf; sem estalo ao mexer nos parâmetros; CPU medida.
 
@@ -720,12 +898,14 @@ Itens planejados para versões posteriores. A numeração identifica as tarefas.
   - [ ] verificar com impulsos o tempo das repetições de cada lado, a alternância do ping-pong e a resposta a mudanças de BPM
 - **Evidências:**
 
-### TBX-704: Reverb ambiente Cloud
+### TBX-704: Reverb ambiente Cloud (concluído dentro do TBX-415)
+- **Concluído em 2026-12-21:** o bloco Cloud existe (Mix, Decay, Pre-Delay e Diffusion, sobre o CloudSeedCore), com cauda e estabilidade testadas no `TimbrexEffectsTestsC`. A aprovação de ouvido segue no aceite do TBX-415.
+- **Absorvido pelo TBX-415** (decisão do usuário, 2026-12-17): Cloud vira um tipo do reverb, sobre o CloudSeedCore, com Diffusion como controle próprio. O aceite abaixo passou para o TBX-415. Não precisa ser autoral (usuário, 2026-12-17): usa o CloudSeedCore, escolhido ouvindo.
 - **Papel:** dsp-engineer + designer-ui · **Relacionado a:** TBX-408
 - **Objetivo:** criar um reverb estéreo autoral de cauda longa, difusa e modulada, com o [Cloud do Strymon BigSky](https://www.strymon.net/manuals/BigSky_Plugin_UserManual_RevA.pdf#page=23) como referência sonora.
 - **Aceite:**
-  - [ ] controlar mix, decaimento, pré-delay e difusão. Verificar a cauda com impulso e a estabilidade em configurações de decaimento longo
-- **Evidências:**
+  - [x] controlar mix, decaimento, pré-delay e difusão. Verificar a cauda com impulso e a estabilidade em configurações de decaimento longo
+- **Evidências:** ver o TBX-415 (bloco `cloud` em `Source/chain/BlockTypes.cpp`, testes em `Tests/EffectsTestsC.cpp`).
 
 ### TBX-705: Oitavador polifônico com mistura de vozes
 - **Papel:** dsp-engineer + designer-ui · **Relacionado a:** TBX-409
@@ -782,6 +962,93 @@ Itens planejados para versões posteriores. A numeração identifica as tarefas.
   - [ ] Key (12 notas) e escala (no mínimo maior e menor natural); as vozes passam a ser graus (terça, quinta, sexta...) acima ou abaixo
   - [ ] a voz segue a escala na troca de nota, sem salto de nível nem estalo; nota fora da escala tem regra definida (ex.: usa o intervalo do grau mais próximo)
   - [ ] presets e sessões do Harmonizer cromático (TBX-409) carregam sem mudar de som
+- **Evidências:**
+
+### TBX-712: Estudar drives clássicos (TS9, Bluesbreaker, Klon e OCD)
+- **Papel:** dsp-engineer · **Relacionado a:** TBX-401 (Drive) e TBX-415 (motores de referência, ADR-007)
+- **Origem:** pedido do usuário (2026-12-18). Ter "clones" de quatro overdrives conhecidos, cada um com o comportamento do circuito original, e não só um modo do Drive genérico.
+- **Estudo (antes de implementar):**
+  - Os quatro têm esquema público e análise de circuito por estágio (ElectroSmash tem Tube Screamer, Klon Centaur, Fulltone OCD e Marshall Bluesbreaker). Levantar, para cada um: filtro de entrada, estágio de ganho, clipagem (diodos no laço de realimentação ou para o terra, simétrica ou não), tone stack e faixa útil dos knobs.
+  - O que distingue cada um: TS9 com corte de graves antes da clipagem (o "mid hump" em ~720 Hz) e clipagem suave no laço; Bluesbreaker com clipagem simétrica mais aberta e pouca compressão; Klon com a soma do sinal limpo com o clipado (o Gain mexe nos dois ao mesmo tempo) e diodos de germânio; OCD com clipagem para o terra (mais dura) e chave HP/LP.
+  - Procurar implementações abertas antes de escrever do zero (ex.: o ChowCentaur e os drives do BYOD, que já usamos na Spring) e conferir licença. Comparar com modelagem por equações do circuito (WDF/nodal) e com waveshaper + filtros calibrados; escolher ouvindo, como no TBX-415.
+- **Decisões do usuário (2026-12-18):**
+  - Nomes próprios, sem as marcas: TS9 = **Green Drive**, Klon = **Centaurus**, OCD = **ODC**, Bluesbreaker = **BB Drive**.
+  - O Drive genérico (boost, overdrive, fuzz) continua e ganha nome próprio: **Ember** (sugestão; brasa, do morno ao fuzz). Só muda o nome exibido; o id `drive` fica, para presets e automação não quebrarem.
+  - Um bloco por pedal, como os reverbs (variantes em blocos separados, e não um seletor de tipo).
+- **Aceite:**
+  - [ ] para cada pedal, resposta em frequência e curva de clipagem medidas com seno e varredura, conferidas contra o esquema ou a análise de referência (ex.: pico em ~720 Hz no TS9)
+  - [ ] knobs com o mesmo papel e a mesma faixa do pedal original; latência e CPU medidas, sem alocação na thread de áudio
+  - [ ] instâncias cabem no pool de parâmetros (`kPoolSize`) e presets antigos do Drive carregam sem mudar de som
+  - [ ] aprovação de ouvido do usuário com guitarra, pedal por pedal
+- **Evidências:**
+  - **Green Drive (TS9), 2026-12-20:** `Source/dsp/GreenDrive.*`, bloco `greendrive` (Drive, Tone, Level de 0 a 1, como no pedal). Modelado do circuito a partir do artigo do R.G. Keen ("The Technology of the Tube Screamer") e do esquema e BOM do kit TS808/TS9 da Pedal Parts:
+    - acoplamentos da entrada (graves abaixo de ~16 Hz);
+    - clipping a 4x: Zi = 4,7k + 47 nF (720 Hz), Zf = (51k + Drive 500k A) || 51 pF || 2x 1N4148, resolvido por amostra (trapézio + Newton);
+    - tone: função de transferência exata do esquema (1k/0,22 µF/10k, pot 20k do + ao -, 220 Ω + 0,22 µF no cursor, realimentação 1k);
+    - level: pot B de 100k.
+  - Testes (`TimbrexEffectsTestsA`, `testGreenDrive`): pequeno sinal igual à fórmula do esquema (5 ajustes x 7 frequências, erro máx. 0,04 dB); 1 kHz 11,9 dB acima de 100 Hz no drive máximo (mid hump); drive 0 -> 1 = +19,1 dB em 2 kHz (ganho 12 -> 107 do Keen); clipping simétrico (2º harmônico desprezível, 3º em -14,7 dB); THD sobe com o drive; level linear; sem NaN com 10 V na entrada; sem estalo ao girar drive e tone; CPU 2,8% do bloco de 128 a 48 kHz quando L = R (o normal antes do amp; ~6% com L e R diferentes, depois de um efeito estéreo); L e R diferentes saem iguais a processar cada um sozinho; aliasing desprezível. Revisão de código: sem bloqueador; corrigidos NaN na entrada e a rampa dos knobs ao carregar preset. `ctest` 7/7.
+  - Aprovado de ouvido pelo usuário (2026-12-21: "ficou bom"). O pool está cheio (40 de 40 instâncias): BB Drive, Centauro e ODC vão pedir para aumentar o `kPoolSize`.
+- **Depois:** chave 808 / TS9 no TBX-714.
+
+### TBX-714: Chave 808 / TS9 no Green Drive
+- **Papel:** dsp-engineer · **Depende de:** TBX-712 (Green Drive)
+- **Origem:** pedido do usuário (2026-12-21): uma chave no Green Drive para mudar o voicing entre o TS808 e o TS9, se for possível.
+- **Contexto:** Segundo o Keen, os dois circuitos são iguais, menos o op-amp e os 2 resistores do buffer de saída (808: 100 Ω e 10k; TS9: 470 Ω e 100k). A diferença de nível é desprezível (0,5%). O que muda de verdade é como o seguidor de emissor da saída empurra a entrada do amp: no 808 a impedância na descida cai pela metade (~5k).
+- **Estudo antes de implementar:**
+  - modelar o seguidor de emissor assimétrico (subida com impedância baixa, descida pela carga) contra a entrada de uma válvula, e medir se dá diferença acima de ~0,5 dB ou em harmônicos;
+  - o op-amp (JRC4558 e outros), que o Keen aponta como a maior fonte de diferença, pela recuperação nos cantos do clipping; ver se existe dado medido para modelar;
+  - se a diferença medida for pequena demais para ouvir, perguntar ao usuário antes de colocar uma chave que quase não muda o som. Também vale considerar como alternativa as mods clássicas (mais graves: 0,1 µF no lugar dos 47 nF; clipping assimétrico).
+- **Aceite:**
+  - [ ] diferença entre 808 e TS9 medida (resposta, harmônicos, nível) e registrada; decisão do usuário se a chave entra
+  - [ ] se entrar: chave no bloco Green Drive, sem estalo ao trocar; presets antigos do Green Drive carregam como TS9 (o som de hoje)
+  - [ ] aprovação de ouvido do usuário
+- **Evidências:**
+
+### TBX-713: Estudar a viabilidade de amps modelados (Fender, Vox e Dumble)
+- **Papel:** software-architect + dsp-engineer · **Relacionado a:** amp NAM (M1), TBX-712
+- **Origem:** pedido do usuário (2026-12-18). Ter amps com knobs que se comportam como os do amp real, como os da UAD: **Fender** Deluxe Reverb (referência: Dream '65), **Vox** AC30 Top Boost (Ruby '63) e **Dumble** Overdrive Special (Enigmatic '82). Hoje o amp é uma captura NAM: um único ajuste de knobs congelado.
+- **Estudo (2026-12-18):** pesquisa na web das referências da UAD, dos circuitos e das formas de implementar. Os manuais da UAD bloquearam o acesso: os controles abaixo vêm de resumos e reviews e precisam ser conferidos antes de virar especificação.
+  - **Referências e circuitos:**
+    - **Fender (Dream '65):** Volume, Treble, Bass, Reverb, Speed/Intensity (vibrato), Bright e boosts. O AB763 tem pré em 12AX7, tone stack TMB passivo (Yeh e Smith servem direto, trocando os valores), reverb de mola a válvula, tremolo óptico, inversor long-tail, 2x 6V6 em push-pull com realimentação negativa e retificadora GZ34 (sag). A potência comprime quando o ganho sobe.
+    - **Vox (Ruby '63):** canais Normal, Brilliant (Top Boost) e Vib-Trem; Volume, Treble, Bass, Cut e boost. O Top Boost tem um estágio 12AX7 a mais com seguidor de catodo e um stack de graves e agudos herdado do Gibson GA-70, com o pot de graves aterrado (muito interativo e não é o TMB sem médios). 4x EL84 com bias catódico, sem realimentação negativa; o Cut fica depois do inversor. Não há função de transferência publicada: é preciso derivar do esquema.
+    - **Dumble (Enigmatic '82, lançado em maio de 2026):** Volume, Overdrive, Bass, Mid, Treble, Presence, Bright, Deep, Rock/Jazz e o mod HRM. A UAD modelou "mais de quatro" amps de épocas diferentes. Não há esquema oficial, só engenharia reversa e clones. Tone stack de tipo Fender antes do ganho e canal OD com 2 estágios 12AX7 em cascata; os valores variam por versão. A referência mais próxima de netlist é uma simulação aberta do #124 (Qucs).
+  - **Caminhos:**
+    1. **Só capturas NAM:** há packs bons e gratuitos do Deluxe Reverb e do Dumble (Tone3000, que absorveu o ToneHunt). São poucos ajustes por pack (ex.: volume em 3, 5 e 10), e o app já carrega isso hoje. Não podemos embutir capturas no app sem a licença certa (CC0 ou CC BY) e a permissão do criador; os termos do Tone3000 proíbem embutir o catálogo. Não traz knobs de verdade.
+    2. **NAM + tone stack em DSP: descartado.** A captura do amp inteiro já tem o tone stack dentro; um EQ por cima seria um segundo EQ, não o circuito. Só funcionaria com captura do pré sem o stack, o que exige o amp físico.
+    3. **Rede condicionada nos knobs:** o NAM paramétrico só existe como protótipo de pedal (ParametricOD, 2024). O GuitarML grava cada knob em 5 posições (25 combinações para 2 knobs, cresce rápido). Exige o amp físico e um pipeline de treino.
+    4. **Modelagem do circuito:** fiel aos knobs e sem precisar do amp. O custo varia muito: WDF é barato, o método nodal pode ser caro. O `chowdsp_wdf` (BSD-3) não traz triodo pronto.
+  - **Recomendação: modelo "caixa cinza" por amp, calibrado com capturas NAM do amp real.**
+    - Cada parte do circuito vira um bloco de DSP simples:
+      - estágios de válvula como não-linearidade com filtros de acoplamento e de catodo (o `chowdsp_waveshapers`, que já temos, tem antialiasing);
+      - tone stack exato pela fórmula do circuito (Yeh e Smith no Fender e no Dumble; Top Boost derivado do esquema);
+      - inversor e potência push-pull com sag pela envoltória da fonte, realimentação negativa e presença;
+      - transformador como filtro;
+      - o gabinete continua sendo o bloco de IR que já existe.
+    - É o caminho 4 sem simular componente por componente.
+    - As capturas NAM do amp real viram o **gabarito**: no mesmo ajuste de knobs (ex.: Deluxe com volume 3, 5 e 10), o modelo tem que bater em resposta de frequência, harmônicos e compressão. Isso dá um critério objetivo, além do ouvido.
+    - **Ordem:** Fender primeiro (circuito mais documentado e stack com fórmula pronta; dá para reaproveitar a Spring do TBX-415 e o tremolo), depois o Vox (derivar o Top Boost) e por último o Dumble (sem esquema oficial; escolher uma versão, ex. #124 ou um clone, e calibrar pelas capturas).
+    - **Sem dependência nova:** a fórmula do tone stack é matemática e as não-linearidades são código nosso. O `chowdsp_wdf` só entra se o protótipo pedir.
+    - **Esforço estimado (incerto até o protótipo):** algumas semanas para o primeiro amp e menos para os seguintes, que reaproveitam válvula, potência e sag.
+- **Decisões do usuário (2026-12-18):**
+  - Caixa cinza aprovada, com o Fender como protótipo.
+  - Nomes: Fender = **Dreamer**, Vox = **Vocare**, Dumble = **Albus**.
+  - Cada amp é um **amp completo com gabinete próprio**, mas sem efeitos: sem reverb, tremolo ou vibrato dentro (esses vêm dos blocos que já existem, como a Spring e o Tremolo).
+    - A definir: de onde vem o gabinete de cada amp. Opções: IRs gratuitos com licença que permita embutir, ou um modelo de alto-falante feito em DSP. Também a definir se dá para desligar o gabinete interno e usar o bloco de IR.
+  - Não tem os amps físicos. **Gabarito: capturas NAM dos amps reais no Tone3000** (preferência do usuário: sem precisar ligar a pedaleira nem tocar).
+    - A calibração é offline: o mesmo sinal de teste passa pela captura (no `NamAmp` que já temos) e pelo nosso modelo, no mesmo ajuste de knobs, e compara resposta, harmônicos e compressão. Os parâmetros do modelo podem ser ajustados automaticamente para chegar perto. Não é treinar uma rede neural: a captura é só a régua.
+    - Preferir capturas só do amp (sem gabinete), com o ajuste de knobs na descrição, e vários ajustes por amp (ex.: volume em 3, 5 e 10). O usuário baixa os arquivos; a captura é usada só para medir, não vai junto com o app. Preferir licença CC0 ou CC BY.
+    - Plano B: os modelos do Hotone Ampero II Stomp dele, medidos com sinal de teste pela USB (sem tocar). Mas são modelos de outro fabricante, não o amp real.
+    - O ouvido do usuário decide no fim.
+- **Plano de execução (combinado em 2026-12-18), amp por amp: Dreamer, depois Vocare, depois Albus:**
+  1. **Capturas (eu escolho, o usuário baixa):** separo os links das melhores capturas do amp no Tone3000, de preferência só do amp (sem gabinete), com o ajuste de knobs na descrição, vários ajustes por amp e licença CC0 ou CC BY. O usuário baixa os 3 ou 4 arquivos (o site pede login, e não uso a conta dele; a API oficial com chave dele é alternativa, se os termos permitirem). Os arquivos ficam fora do repositório: servem só para medir.
+  2. **Modelo (sozinho):** o amp em caixa cinza, com estágios de válvula, tone stack pela fórmula, potência com sag e gabinete próprio.
+  3. **Calibração (sozinho, offline):** o mesmo sinal de teste passa pela captura (no `NamAmp`) e pelo modelo, nos mesmos knobs; comparo resposta, harmônicos e compressão e ajusto os parâmetros automaticamente até bater. Testes provam a margem atingida.
+  4. **Ouvido (usuário):** testa com guitarra e aprova ou pede ajuste. Eu não ouço: medida certa não garante som bom.
+- **Aceite:**
+  - [x] referências, circuitos e caminhos levantados, com licenças (estudo acima)
+  - [ ] Dreamer: tone stack medido contra a fórmula; resposta, harmônicos e compressão comparados com as capturas nos mesmos ajustes; CPU e latência medidas; aprovado de ouvido pelo usuário
+  - [ ] ADR com a escolha e o custo por amp, depois do Dreamer
+  - [ ] Vocare e Albus pelo mesmo plano
 - **Evidências:**
 
 Nos novos efeitos, manter os critérios de teste do M4, medir CPU e latência e documentar resultados antes de escolher bibliotecas ou aprovar dependências.

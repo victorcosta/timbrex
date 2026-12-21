@@ -51,6 +51,31 @@ namespace preset
             }
             return f;
         }
+
+        /** v1 -> v2 (TBX-415, ADR-007): o bloco Reverb com seletor de tipo virou um bloco por tipo. "reverbN" com o
+            parâmetro `type` t (0 a 3: Room, Hall, Plate, Spring; ausente = Room) vira "<tipo>N", com os outros parâmetros
+            e o bypass. Os que o tipo novo não tem (o pré-delay na mola) são ignorados na leitura (regra 6 do ADR-005), e um
+            id que não sai certo cai na instância livre (regra 5). Vale também para os estados antigos em XML. */
+        void migrateV1toV2 (Preset& p)
+        {
+            static const char* const types[] { "room", "hall", "plate", "spring" };
+            for (auto& b : p.chain)
+            {
+                if (b.type != "reverb")
+                    continue;
+                int t = 0;
+                for (auto it = b.params.begin(); it != b.params.end(); ++it)
+                    if (it->first == "type")
+                    {
+                        t = juce::jlimit (0, 3, (int) std::lround (it->second));
+                        b.params.erase (it);
+                        break;
+                    }
+                b.type = types[t];
+                if (b.id.startsWith ("reverb"))
+                    b.id = b.type + b.id.substring (6);
+            }
+        }
     }
 
     double shortestFloat (float f)
@@ -166,6 +191,8 @@ namespace preset
             p.chain.push_back (std::move (b));
         }
 
+        if (p.version < 2)
+            migrateV1toV2 (p);
         out = std::move (p);
         return juce::Result::ok();
     }
@@ -228,6 +255,7 @@ namespace preset
             p.chain.push_back (std::move (b));
         }
 
+        migrateV1toV2 (p);
         out = std::move (p);
         return true;
     }

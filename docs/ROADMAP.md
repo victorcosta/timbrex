@@ -4,7 +4,7 @@ Plano mestre do projeto. Os agentes pegam daqui a próxima tarefa aberta, na ord
 
 **TBX-417 concluído** (EQ e Gain no Amp; cortes e Volume no Gabinete; aprovado no ouvido em 2026-12-21).
 
-**Próximas, nesta ordem** (decisão do usuário, 2026-12-21): TBX-712 (continuação: BB Drive, Centauro e ODC) → TBX-714 → TBX-414 (rotary) → TBX-701 → TBX-702 → TBX-703 → TBX-708 → TBX-709 (atualizar o graphify antes de iniciar) → TBX-713 → TBX-705 → TBX-706. O TBX-704 já foi feito dentro do TBX-415. Pendentes de teste do usuário: TBX-415 (reverbs) e TBX-416 (limitador de saída).
+**Próximas, nesta ordem** (decisão do usuário, 2026-12-21): TBX-712 (continuação: BB Drive, Centauro e ODC) → TBX-714 → TBX-414 (rotary) → TBX-701 → TBX-702 → TBX-703 → TBX-708 → TBX-709 (atualizar o graphify antes de iniciar) → TBX-713 → TBX-705 → TBX-706. O TBX-704 já foi feito dentro do TBX-415.
 
 Legenda de modelos: **Opus** (arquitetura, decisões difíceis) · **Sonnet** (DSP, UI, planejamento, revisão) · **Haiku** (código de tarefa bem definida, testes, CI). Modelo é preferência: se o Haiku travar duas vezes, suba para o Sonnet.
 
@@ -681,7 +681,7 @@ Cada efeito é um `Block`, com teste automatizado, parâmetros suavizados e cor 
 
 - **Passos:**
   1. [x] **ADR-007** (Opus, software-architect): as 5 bases, licenças, o que entra copiado (com as correções e a licença ao lado) e o que entra por `FetchContent` com commit fixo, as regras de tempo real acima, a memória por instância e um bloco por tipo. *Verifica:* o usuário aprova (aprovado em 2026-12-18).
-  2. [ ] **Código de terceiros** (Haiku, devops-engineer): feito no macOS em 2026-12-18; falta o CI (Windows e Linux).
+  2. [x] **Código de terceiros** (Haiku, devops-engineer): feito no macOS em 2026-12-18. CI: Windows verde; no Linux falha só a `TimbrexUiGallery` (BadAtom), que já falhava no `main`.
      - `ThirdParty/` com o subconjunto do Freeverb3 que as duas salas usam. O `throw(std::bad_alloc)` dele não compila em C++20, então entra corrigido.
      - `ThirdParty/` também com o Dattorro do Plateau (com as 3 correções) e o CloudSeed (com as 2 correções).
      - Os 4 arquivos da mola do BYOD copiados; o `chowdsp_utils` por `FetchContent`, só os módulos usados.
@@ -731,11 +731,11 @@ Cada efeito é um `Block`, com teste automatizado, parâmetros suavizados e cor 
          - No Cloud com difusão alta e Low Damp 0, os graves duram bem mais que os médios (os difusores ficam no laço).
          - O som do Cloud muda um pouco com blocos de host menores que 64.
          - A 22,05 kHz a Room sai ~20% mais curta e o Cloud ~11%.
-  5. **Blocos, preset e painel** (Haiku; designer-ui confere):
+  5. [x] **Blocos, preset e painel** (Haiku; designer-ui confere): feito no commit `a328593`.
      - 5 blocos (`room`, `hall`, `plate`, `spring`, `cloud`) no lugar do `ReverbBlock`, na categoria Reverberação (`BlockStyle`).
      - `migrateV1toV2` no `PresetFormat` (e no estado XML antigo), com teste que lê preset v1 de cada tipo; cadeia padrão com `room1`.
      - Quadros da galeria dos 5 blocos, a 1280 e 960.
-  6. **Testes** (Sonnet; `EffectsTestsC` reescrito):
+  6. [x] **Testes** (Sonnet; `EffectsTestsC` reescrito):
      - RT60 por tipo em 3 valores de Decay (±15% da tabela).
      - Low e High Damp medidos por banda onde existem, e Mod sem desafinar.
      - Nível do wet ±1,5 dB com sinal de guitarra, L e R decorrelacionados (menos na mola, que é mono), e mix 0 bit a bit.
@@ -744,8 +744,8 @@ Cada efeito é um `Block`, com teste automatizado, parâmetros suavizados e cor 
      - CPU média e de pior caso, incluindo a limpeza com mix 0, e memória por instância.
      - O teste da cadeia fixa no `TestMain` passa a usar o `Reverb`.
      - Cloud (aceite do TBX-704): no Decay máximo e na difusão máxima, 2 minutos de ruído e depois silêncio. A saída fica finita, sem crescer, e a cauda decai até sumir. Repetir com Mod ligado e a 192 kHz.
-  7. **Presets** (Haiku): regravar os presets de fábrica com reverb (`ambiente`, `limpo`, `crunch`, `solo`, `highgain`) na versão 2 e ajustá-los para soarem perto do que eram.
-  8. **Revisão e ouvido:** code-reviewer no diff inteiro; depois o usuário ouve cada tipo no app com guitarra, inclusive com mix baixo (10 a 20%), e aprova.
+  7. [x] **Presets** (Haiku), feito no commit `a328593`: regravar os presets de fábrica com reverb (`ambiente`, `limpo`, `crunch`, `solo`, `highgain`) na versão 2 e ajustá-los para soarem perto do que eram.
+  8. [ ] **Revisão e ouvido** (ouvido aprovado em 2026-12-21; não há registro de revisão de código do passo 5): code-reviewer no diff inteiro; depois o usuário ouve cada tipo no app com guitarra, inclusive com mix baixo (10 a 20%), e aprova.
 
 - **Riscos:**
   - Memória: o CloudSeed corrigido ocupa ~16 MB por instância a 48 kHz e ~64 MB a 192 kHz; as 2 instâncias do Cloud existem no pool mesmo fora da cadeia.
@@ -757,13 +757,21 @@ Cada efeito é um `Block`, com teste automatizado, parâmetros suavizados e cor 
 - **Aceite:**
   - [x] licença de cada código usado conferida no repositório e compatível com AGPL-3 (tabela acima e decisão do usuário)
   - [x] bases escolhidas ouvindo (rodada de audição de 2026-12-17)
-  - [ ] o usuário ouve e aprova cada tipo (Room, Hall, Plate, Spring, Cloud) com guitarra, inclusive o mix baixo (10-20%) sem encobrir a guitarra
-  - [ ] continuam valendo os testes do TBX-413: nível com sinal de guitarra, Low e High Damp por banda, Mod sem desafinar, sem estalo, L e R, mix 0 bit a bit e CPU
-  - [ ] cada tipo é um bloco próprio, com só os controles que usa; presets v1 com reverb abrem no bloco do tipo certo
-  - [ ] Cloud (vindo do TBX-704): reverb estéreo de cauda longa, difusa e modulada, com Mix, Decay, Pre-Delay e Diffusion; cauda verificada com impulso; estável no Decay máximo por 2 minutos; aprovado de ouvido com o Cloud do BigSky como referência
-- **Evidências:**
+  - [x] o usuário ouve e aprova cada tipo (Room, Hall, Plate, Spring, Cloud) com guitarra, inclusive o mix baixo (10-20%) sem encobrir a guitarra
+  - [x] continuam valendo os testes do TBX-413: nível com sinal de guitarra, Low e High Damp por banda, Mod sem desafinar, sem estalo, L e R, mix 0 bit a bit e CPU
+  - [x] cada tipo é um bloco próprio, com só os controles que usa; presets v1 com reverb abrem no bloco do tipo certo
+  - [x] Cloud (vindo do TBX-704): reverb estéreo de cauda longa, difusa e modulada, com Mix, Decay, Pre-Delay e Diffusion; cauda verificada com impulso; estável no Decay máximo por 2 minutos; aprovado de ouvido com o Cloud do BigSky como referência
+- **Evidências (2026-12-21):**
+  - **Ouvido:** o usuário aprovou os 5 tipos com guitarra ("estão muito bons").
+  - **Causa do "soar estranho" (usuário, 2026-12-21):** era o fone. Um plugue P3 (TRRS) na saída P2 (TRS) da interface; com o terra trocado, o fone toca a diferença entre L e R. O que é igual nos dois lados (a guitarra seca) quase some e o que é diferente (cauda do reverb, ecos) sobressai. Com o fone certo o problema não acontece mais. Parte das queixas que levaram ao TBX-413 e a este TBX-415 pode ter vindo daí.
+  - **Testes:** `TimbrexEffectsTestsC` e `TimbrexTests` verdes.
+    - Nível do wet com sinal de guitarra nos 5 tipos.
+    - Low e High Damp medidos por banda. Mod sem desafinar (91 a 99% da energia a ±10 cents).
+    - L e R decorrelacionados (|c| < 0,5). Mix 0 bit a bit. Sem estalo (passo máximo < 0,012). CPU média e de pior bloco.
+    - Preset v1 com reverb abre no bloco do tipo certo (Hall, Spring e sem tipo viram `hall1`, `spring2` e `room1`), com parâmetros e bypass.
+  - **Pendência:** não há registro de revisão de código do passo 5 (blocos, preset v2 e painel, commit `a328593`).
 
-### TBX-416: Limitador de saída (pendente de teste do usuário)
+### TBX-416: Limitador de saída
 - **Papel:** dsp-engineer
 - **Origem:** teste do usuário (2026-12-18): o app soava muito mais baixo que os outros sons do computador e, ao subir o volume, estourava. Diagnóstico com a guitarra gravada (`TimbrexTests --record` e `--probe`):
   - O "estouro" vinha da entrada da interface (USB Audio CODEC), que saturava antes do app: pico parado em -3,7 dBFS com o amontoado típico de corte analógico. O usuário baixou o volume da guitarra e resolveu.
@@ -772,8 +780,8 @@ Cada efeito é um `Block`, com teste automatizado, parâmetros suavizados e cor 
 - **Aceite:**
   - [x] os dois modos seguram o pico em -1 dBFS (seno +6 dBFS com picos +12 dBFS, 44,1/48/192 kHz); abaixo do teto o sinal passa intacto; ligar, desligar e trocar o modo sem estalo; latência informada ao host
   - [x] carregar preset não muda o limitador; o ajuste volta ao reabrir o app
-  - [ ] **o usuário testa com guitarra:** volume de saída em ~+10/+12 dB soa alto como os outros sons do computador, sem estalo nem distorção audível; comparar os dois modos
-  - [ ] se +12 dB não bastar com a guitarra mais baixa, avaliar subir o máximo do volume de saída para +24 dB
+  - [x] **o usuário testa com guitarra** (aprovado em 2026-12-21): volume de saída em ~+10/+12 dB soa alto como os outros sons do computador, sem estalo nem distorção audível; comparar os dois modos
+  - [x] se +12 dB não bastar com a guitarra mais baixa, avaliar subir o máximo do volume de saída para +24 dB (não foi preciso: o usuário aprovou com o máximo de +12 dB)
 - **Evidências:**
   - `ctest` 7/7 (`TimbrexEffectsTestsA`: `testOutputLimiter`; `TimbrexTests`: `testOutputLimiter` no processor). Revisão de código da thread de áudio sem bloqueador; corrigidos o Inf que travaria o modo sem latência, a ordem dos parâmetros (no fim) e automação desligada.
   - Gravação do usuário pelo preset `estouro`, limitador ligado: volume +4,6 dB -> pico -1,0 dBFS, RMS -14,6 dBFS; +8 dB -> RMS -11,8; +12 dB -> RMS -9,9 dBFS (nível de música no computador).
@@ -949,6 +957,7 @@ Itens planejados para versões posteriores. A numeração identifica as tarefas.
 ### TBX-710: Trazer de volta o ping-pong do delay
 - **Papel:** dsp-engineer · **Depende de:** TBX-412
 - **Origem:** o ping-pong saiu no TBX-412 porque, no app, ligado ele soava alto demais e estourava, embora os testes automáticos mostrassem L e R equilibrados (pares L/R do mesmo nível).
+- **Causa provável (2026-12-21):** o fone P3 (TRRS) na saída P2 (TRS) da interface, achado no TBX-415. Com o terra trocado o fone toca a diferença entre L e R, então um sinal que alterna entre os lados (o ping-pong) fica bem mais alto que o resto. Testar de novo com o fone certo antes de mexer no DSP: o ping-pong pode só precisar voltar.
 - **Aceite:**
   - [ ] reproduzir o problema no app com guitarra (entrada mono, cadeia do usuário, Mix e Feedback usados) e achar a causa antes de mudar o DSP
   - [ ] ping-pong com volume igual ao do delay normal e alternância L/R clara de ouvido, validado pelo usuário

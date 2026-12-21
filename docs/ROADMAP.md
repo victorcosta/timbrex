@@ -936,10 +936,21 @@ Itens planejados para versões posteriores. A numeração identifica as tarefas.
     - level: pot B de 100k.
   - Testes (`TimbrexEffectsTestsA`, `testGreenDrive`): pequeno sinal igual à fórmula do esquema (5 ajustes x 7 frequências, erro máx. 0,04 dB); 1 kHz 11,9 dB acima de 100 Hz no drive máximo (mid hump); drive 0 -> 1 = +19,1 dB em 2 kHz (ganho 12 -> 107 do Keen); clipping simétrico (2º harmônico desprezível, 3º em -14,7 dB); THD sobe com o drive; level linear; sem NaN com 10 V na entrada; sem estalo ao girar drive e tone; CPU 2,8% do bloco de 128 a 48 kHz quando L = R (o normal antes do amp; ~6% com L e R diferentes, depois de um efeito estéreo); L e R diferentes saem iguais a processar cada um sozinho; aliasing desprezível. Revisão de código: sem bloqueador; corrigidos NaN na entrada e a rampa dos knobs ao carregar preset. `ctest` 7/7.
   - Aprovado de ouvido pelo usuário (2026-12-21: "ficou bom"). O pool está cheio (40 de 40 instâncias): BB Drive, Centauro e ODC vão pedir para aumentar o `kPoolSize`.
-- **Para depois: chave 808 / TS9 no Green Drive** (pedido do usuário, 2026-12-21). Segundo o Keen, os dois circuitos são iguais, menos o op-amp e os 2 resistores do buffer de saída (808: 100 Ω e 10k; TS9: 470 Ω e 100k). A diferença de nível é desprezível (0,5%). O que muda de verdade é como o seguidor de emissor da saída empurra a entrada do amp: no 808 a impedância na descida cai pela metade (~5k). Estudar antes de prometer diferença audível:
+- **Depois:** chave 808 / TS9 no TBX-714.
+
+### TBX-714: Chave 808 / TS9 no Green Drive
+- **Papel:** dsp-engineer · **Depende de:** TBX-712 (Green Drive)
+- **Origem:** pedido do usuário (2026-12-21): uma chave no Green Drive para mudar o voicing entre o TS808 e o TS9, se for possível.
+- **Contexto:** Segundo o Keen, os dois circuitos são iguais, menos o op-amp e os 2 resistores do buffer de saída (808: 100 Ω e 10k; TS9: 470 Ω e 100k). A diferença de nível é desprezível (0,5%). O que muda de verdade é como o seguidor de emissor da saída empurra a entrada do amp: no 808 a impedância na descida cai pela metade (~5k).
+- **Estudo antes de implementar:**
   - modelar o seguidor de emissor assimétrico (subida com impedância baixa, descida pela carga) contra a entrada de uma válvula, e medir se dá diferença acima de ~0,5 dB ou em harmônicos;
   - o op-amp (JRC4558 e outros), que o Keen aponta como a maior fonte de diferença, pela recuperação nos cantos do clipping; ver se existe dado medido para modelar;
   - se a diferença medida for pequena demais para ouvir, perguntar ao usuário antes de colocar uma chave que quase não muda o som. Também vale considerar como alternativa as mods clássicas (mais graves: 0,1 µF no lugar dos 47 nF; clipping assimétrico).
+- **Aceite:**
+  - [ ] diferença entre 808 e TS9 medida (resposta, harmônicos, nível) e registrada; decisão do usuário se a chave entra
+  - [ ] se entrar: chave no bloco Green Drive, sem estalo ao trocar; presets antigos do Green Drive carregam como TS9 (o som de hoje)
+  - [ ] aprovação de ouvido do usuário
+- **Evidências:**
 
 ### TBX-713: Estudar a viabilidade de amps modelados (Fender, Vox e Dumble)
 - **Papel:** software-architect + dsp-engineer · **Relacionado a:** amp NAM (M1), TBX-712

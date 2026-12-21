@@ -25,6 +25,7 @@ public:
 
     std::function<void (const juce::String& text, bool isError)> onMessage;
     std::function<void (const juce::File& folder)> onLibraryFolder;   // "Pasta…" da biblioteca: o editor troca e reindexa
+    std::function<void()> onChangeModel;   // nome do bloco com o chevron: abre o seletor em Change Model (TBX-722)
     LibraryBrowser* getLibraryBrowser() { return library.get(); }
 
     const juce::String& getInstanceId() const { return id; }
@@ -53,6 +54,16 @@ private:
     void focusOfChildComponentChanged (FocusChangeType) override { repaint(); }   // anel do link do TONE3000, desenhado aqui
     void tapTempo();
 
+    /** O nome do bloco no cabeçalho é este botão (TBX-722): desenha só o chevron e o foco; o nome é do paint do painel. */
+    struct ModelButton final : juce::Button
+    {
+        ModelButton();
+        void paintButton (juce::Graphics&, bool over, bool down) override;
+        void focusGained (FocusChangeType) override { repaint(); }
+        void focusLost (FocusChangeType) override { repaint(); }
+    };
+    static constexpr int chevronWidth = 22;
+
     TimbrexProcessor& processor;
     const juce::String id, name;
     const BlockStyle style;
@@ -60,6 +71,7 @@ private:
 
     Footswitch power;
     std::unique_ptr<juce::ParameterAttachment> powerAttachment;
+    ModelButton modelButton;
 
     juce::Viewport knobView;     // antes dos knobs: é destruído depois deles
     juce::Component knobHolder;
@@ -80,7 +92,7 @@ private:
     juce::OwnedArray<juce::AudioProcessorValueTreeState::ButtonAttachment> toggleAttachments;
     juce::OwnedArray<juce::AudioProcessorValueTreeState::ComboBoxAttachment> comboAttachments;
 
-    juce::TextButton loadButton, clearButton { "Remover" }, locateButton { "Localizar…"_u };
+    juce::TextButton loadButton, clearButton { "Remove" }, locateButton { "Locate…"_u };
     std::unique_ptr<juce::HyperlinkButton> tone3000;
     std::unique_ptr<juce::FileChooser> chooser;
     std::unique_ptr<LibraryBrowser> library;
@@ -88,8 +100,8 @@ private:
 
     Icons::Cached chipIcon;
     juce::Rectangle<int> controlsArea, fileArea, headerArea, knobsArea, footerArea, fileTextArea, toneArea, emptyHintArea;
-    const juce::String toneLabel { "Capturas gratuitas em" };
-    const juce::String emptyHint { "Sem captura, o amp deixa o som passar limpo. Arraste um arquivo .nam aqui ou escolha na biblioteca."_u };
+    const juce::String toneLabel { "Free captures at" };
+    const juce::String emptyHint { "With no capture, the amp passes the sound through clean. Drag a .nam file here or choose one from the library." };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (BlockPanel)
 };

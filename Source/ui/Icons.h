@@ -10,7 +10,7 @@ namespace Icons
         // blocos (por categoria)
         dynamics, drive, amp, cabinet, eq, modulation, delay, reverb, pitch,
         // interface
-        chevronLeft, chevronRight, undo, redo, save, tuner, settings, plus, chevronDown, search
+        chevronLeft, chevronRight, undo, redo, save, tuner, settings, plus, chevronDown, search, trash, close
     };
 
     inline Id forCategory (Theme::Category c)
@@ -55,6 +55,8 @@ namespace Icons
             case Id::plus:         return "<path d='M8 2v12M2 8h12'/>";
             case Id::chevronDown:  return "<path d='m3 6 5 5 5-5'/>";
             case Id::search:       return "<circle cx='7' cy='7' r='5'/><path d='m11 11 3 3'/>";
+            case Id::trash:        return "<path d='M2 4h12M6 4V2h4v2'/><path d='M3.5 4l1 10h7l1-10'/>";
+            case Id::close:        return "<path d='m4 4 8 8M12 4l-8 8'/>";
         }
         return {};
     }

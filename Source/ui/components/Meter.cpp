@@ -15,7 +15,7 @@ Meter::Meter (const juce::String& name) : juce::Component (name)
 {
     setWantsKeyboardFocus (true);
     setTitle (name);
-    setDescription ("Medidor de nível. Enter zera o indicador de clip."_u);
+    setDescription ("Level meter. Enter resets the clip indicator.");
     setSize (Size::meterWidth + 2 * padding, 150 + 2 * padding);
 }
 

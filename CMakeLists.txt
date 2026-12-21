@@ -204,6 +204,7 @@ set(TIMBREX_UI_SOURCES
     Source/ui/panels/Tuner.cpp
     Source/ui/panels/Onboarding.cpp
     Source/ui/panels/PresetBrowser.cpp
+    Source/ui/panels/BlockSelector.cpp
     Source/ui/panels/LibraryBrowser.cpp
 )
 

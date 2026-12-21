@@ -21,7 +21,7 @@ namespace
         if (sr <= 0.0)
             return {};
         const auto khz = sr / 1000.0;
-        return (std::abs (khz - std::round (khz)) < 0.05 ? juce::String (juce::roundToInt (khz)) : juce::String (khz, 1).replaceCharacter ('.', ',')) + " kHz";
+        return (std::abs (khz - std::round (khz)) < 0.05 ? juce::String (juce::roundToInt (khz)) : juce::String (khz, 1)) + " kHz";
     }
 
     // "Marshall" + "Marshall JCM800" -> "Marshall JCM800"; "Fender" + "Deluxe" -> "Fender Deluxe"
@@ -36,7 +36,7 @@ namespace
     juce::String toneText (const juce::String& tone)
     {
         if (tone == "hi_gain") return "high gain";
-        if (tone == "clean")   return "limpo";
+        if (tone == "clean")   return "clean";
         return tone.replaceCharacter ('_', ' ');
     }
 

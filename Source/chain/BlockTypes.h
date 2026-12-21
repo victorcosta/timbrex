@@ -29,3 +29,8 @@ std::span<const BlockTypeInfo> blockTypes();
 
 /** Tipo pelo id ("delay"); nullptr se não existe. */
 const BlockTypeInfo* findBlockType (const juce::String& typeId);
+
+/** Parâmetros (sufixo, ex. "mix") que passam ao trocar o modelo de `fromType` para `toType` (TBX-722). Só os que têm o mesmo
+    papel e a mesma unidade nos dois, não só o mesmo nome: o "bypass" sempre; o "mix" entre os reverbs (mesma lei, `MixLaw`).
+    O Tone do Green Drive e o Filter do Rato, por exemplo, giram para lados opostos; o Level de um drive não soa como o de outro. */
+juce::StringArray carriedParameters (const juce::String& fromType, const juce::String& toType);

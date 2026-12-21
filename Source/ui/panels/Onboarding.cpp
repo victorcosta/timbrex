@@ -18,12 +18,12 @@ namespace
 OnboardingOverlay::OnboardingOverlay (juce::AudioProcessorValueTreeState& s, const juce::String& inputGainId)
     : state (s), gainId (inputGainId)
 {
-    setTitle ("Primeira abertura");
+    setTitle ("First run");
     setWantsKeyboardFocus (true);
     setFocusContainerType (FocusContainerType::keyboardFocusContainer);   // Tab não sai para o editor por baixo
 
     next.setColour (juce::TextButton::buttonColourId, Colours::accent);   // botão primário
-    skip.setTooltip ("Fechar sem terminar (Esc). Dá para refazer em Configurações."_u);
+    skip.setTooltip ("Close without finishing (Esc). You can redo it in Settings.");
     skip.onClick = [this] { if (onFinished) onFinished(); };
     back.onClick = [this] { goTo (step - 1); };
     next.onClick = [this] { if (step == numSteps - 1) { if (onFinished) onFinished(); } else goTo (step + 1); };
@@ -109,7 +109,7 @@ void OnboardingOverlay::finishMeasuring()
     result = calibration::compute (session.getPeak(), current, range.start, range.end);
 
     if (! result)
-        resultText = "Não chegou sinal. Confira a interface e o canal de entrada no passo 1 e meça de novo."_u;
+        resultText = "No signal. Check the interface and input channel in step 1, then measure again.";
     else
     {
         if (param != nullptr)
@@ -118,9 +118,9 @@ void OnboardingOverlay::finishMeasuring()
             param->setValueNotifyingHost (param->convertTo0to1 (result->gainDb));
             param->endChangeGesture();
         }
-        resultText = "Pico medido: " + dbText (result->peakDb) + ". Input Gain ajustado para "
+        resultText = "Peak measured: " + dbText (result->peakDb) + ". Input Gain set to "
                      + (result->gainDb < 0.0f ? "−"_u : juce::String ("+")) + juce::String (std::abs (result->gainDb), 1).replace (".", ",") + " dB."
-                     + (result->limited ? " O ganho chegou ao limite: aumente o volume na interface de áudio e meça de novo."_u : juce::String());
+                     + (result->limited ? " The gain hit its limit: raise the volume on the audio interface and measure again." : juce::String());
     }
     layoutButtons();
     updateDescription();
@@ -128,16 +128,16 @@ void OnboardingOverlay::finishMeasuring()
 
 void OnboardingOverlay::updateDescription()
 {
-    static const char* steps[] = { "Passo 1 de 3: interface de áudio e canal de entrada",
-                                   "Passo 2 de 3: calibrar a entrada",
-                                   "Passo 3 de 3: preset inicial" };
+    static const char* steps[] = { "Step 1 of 3: audio interface and input channel",
+                                   "Step 2 of 3: calibrate the input",
+                                   "Step 3 of 3: starting preset" };
     setDescription (juce::String::fromUTF8 (steps[step]) + (resultText.isNotEmpty() && step == 1 ? ". " + resultText : juce::String()));
 }
 
 void OnboardingOverlay::layoutButtons()
 {
     back.setVisible (step > 0);
-    next.setButtonText (step == numSteps - 1 ? "Concluir" : "Continuar");
+    next.setButtonText (step == numSteps - 1 ? "Finish" : "Continue");
     measure.setVisible (step == 1);
     canPick = ! canPickPreset || canPickPreset();
     for (auto* b : presetButtons)
@@ -146,7 +146,7 @@ void OnboardingOverlay::layoutButtons()
         b->setEnabled (canPick);
     }
     measure.setEnabled (! session.isRunning());
-    measure.setButtonText (measured ? "Medir de novo" : "Começar a medir"_u);
+    measure.setButtonText (measured ? "Measure again" : "Start measuring");
     measure.setColour (juce::TextButton::buttonColourId, measured ? Colours::bgPanel : Colours::accent);
     next.setColour (juce::TextButton::buttonColourId, step == 1 && ! measured ? Colours::bgPanel : Colours::accent);
     resized();
@@ -226,11 +226,11 @@ void OnboardingOverlay::paint (juce::Graphics& g)
     g.setColour (line);
     g.drawRoundedRectangle (box.toFloat().reduced (0.5f), Radius::panel, 1.0f);
 
-    static const char* titles[] = { "Interface de áudio e entrada", "Calibrar a entrada", "Preset inicial" };
+    static const char* titles[] = { "Audio interface and input", "Calibrate the input", "Starting preset" };
     auto top = box.reduced (Space::xl).withHeight (Space::xl + 36);
     g.setFont (font (Type::label));
     g.setColour (accent);
-    g.drawText (labelText ("Primeira abertura · passo "_u + juce::String (step + 1) + " de " + juce::String (numSteps)), top.removeFromTop (16),
+    g.drawText (labelText ("First run · step "_u + juce::String (step + 1) + " of " + juce::String (numSteps)), top.removeFromTop (16),
                 juce::Justification::centredLeft, false);
     g.setFont (font (Type::display));
     g.setColour (textPrimary);
@@ -257,42 +257,42 @@ void OnboardingOverlay::paint (juce::Graphics& g)
 
     if (step == 0)
     {
-        paragraph ("Escolha a interface de áudio e o canal onde a guitarra está ligada."_u, 1);
-        paragraph ("No app, abra Options > Audio/MIDI Settings na barra da janela. Como plugin, o programa host define a entrada."_u, 2);
+        paragraph ("Choose the audio interface and the channel your guitar is plugged into.", 1);
+        paragraph ("In the app, open Options > Audio/MIDI Settings in the window bar. As a plugin, the host sets the input.", 2);
         g.setFont (font (Type::label));
         g.setColour (textSecondary);
-        g.drawText (labelText ("Nível de entrada"_u), barArea.withHeight (16).translated (0, -22), juce::Justification::centredLeft, false);
+        g.drawText (labelText ("Input level"), barArea.withHeight (16).translated (0, -22), juce::Justification::centredLeft, false);
         drawBar (g, barArea.toFloat(), false);
 
         const bool signal = shownDb > calibration::silenceDb;
         g.setFont (font (Type::value));
         g.setColour (signal ? success : textSecondary);
-        g.drawText (signal ? "Sinal detectado: " + dbText (shownDb) : "Toque uma corda: a barra deve se mexer."_u,
+        g.drawText (signal ? "Signal detected: " + dbText (shownDb) : "Play a string: the bar should move.",
                     body.withTop (barArea.getBottom() + Space::xs).withHeight (20), juce::Justification::centredLeft, false);
     }
     else if (step == 1)
     {
-        paragraph ("Toque o mais forte que puder por 5 segundos. O ganho de entrada é ajustado para o pico ficar perto de −12 dBFS."_u, 2);
+        paragraph ("Play as hard as you can for 5 seconds. The input gain is set so the peak lands near −12 dBFS."_u, 2);
         const bool running = session.isRunning();
         g.setFont (font (Type::value));
         g.setColour (measured && ! result ? danger : measured ? success : textPrimary);
-        const auto status = running ? "Medindo… "_u + juce::String (juce::jmax (0, (int) std::ceil (calibration::durationSeconds - session.getElapsed()))) + " s"
-                                      + (session.getPeak() > 0.0f ? ". Pico até agora: "_u + dbText (juce::Decibels::gainToDecibels (session.getPeak(), -100.0f)) : juce::String())
+        const auto status = running ? "Measuring… "_u + juce::String (juce::jmax (0, (int) std::ceil (calibration::durationSeconds - session.getElapsed()))) + " s"
+                                      + (session.getPeak() > 0.0f ? ". Peak so far: " + dbText (juce::Decibels::gainToDecibels (session.getPeak(), -100.0f)) : juce::String())
                                     : resultText;
         g.drawFittedText (status, text.removeFromTop (44), juce::Justification::topLeft, 2);
 
         drawBar (g, barArea.translated (0, -6).toFloat(), true);
         g.setFont (font (Type::small));
         g.setColour (success);
-        g.drawText ("alvo −12 dBFS"_u, barArea.translated (0, 20), juce::Justification::centredRight, false);
+        g.drawText ("target −12 dBFS"_u, barArea.translated (0, 20), juce::Justification::centredRight, false);
     }
     else
     {
-        paragraph ("Escolha um preset para começar."_u, 1);
+        paragraph ("Choose a preset to start.", 1);
         g.setFont (font (Type::value));
         g.setColour (canPick ? textSecondary : danger);
-        g.drawFittedText (canPick ? "Os presets de fábrica usam só os blocos do Timbrex e não trazem captura de amp: carregue um arquivo .nam no bloco Amp (capturas grátis em tone3000.com). Dá para trocar de preset depois, na barra superior."_u
-                                  : "O preset atual tem mudanças não salvas. Salve (Cmd/Ctrl+S) antes de escolher outro por aqui; ou conclua e use o seletor de preset."_u,
+        g.drawFittedText (canPick ? "The factory presets use only Timbrex blocks and have no amp capture: load a .nam file in the Amp block (free captures at tone3000.com). You can switch presets later in the top bar."
+                                  : "The current preset has unsaved changes. Save (Cmd/Ctrl+S) before choosing another here, or finish and use the preset picker.",
                           body.withTrimmedTop (34 + 2 * (buttonHeight + Space::s) + Space::xs), juce::Justification::topLeft, 4);
     }
 }

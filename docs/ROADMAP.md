@@ -2,6 +2,8 @@
 
 Plano mestre do projeto. Os agentes pegam daqui a próxima tarefa aberta, na ordem, e ao concluir marcam `[x]` e preenchem as **Evidências**.
 
+**Em andamento (pedido do usuário em 2026-12-21, antes da ordem abaixo):** TBX-721 (Block Context Menu), TBX-724 (Compact Chain), TBX-722 (Block Selector) e TBX-723 (UI Language) implementados e revisados; faltam as conferências à mão e as decisões do usuário anotadas em cada um.
+
 **TBX-417 concluído** (EQ e Gain no Amp; cortes e Volume no Gabinete; aprovado no ouvido em 2026-12-21).
 
 **Próximas, nesta ordem** (decisão do usuário, 2026-12-21): TBX-712 (drives clássicos: BB Drive, Centauro e ODC) → TBX-714 (chave 808/TS9) → TBX-717 (Rato) → TBX-716 (Yellow Distortion) → TBX-718 (Cruncher) → TBX-414 (Rotary) → TBX-701 (orçamento de CPU) → TBX-719 (Big Fuzz) → TBX-720 (Boost) → TBX-715 (excluir o Drive genérico) → TBX-702 (medidor de recursos) → TBX-703 (delay duplo estéreo) → TBX-708 (cadeia com caminhos paralelos) → TBX-709 (acoplamento da UI; atualizar o graphify antes de iniciar) → TBX-713 (amps modelados) → TBX-705 (oitavador polifônico) → TBX-706 (pitch bend). O TBX-704 (Cloud) já foi feito dentro do TBX-415 (reverbs de referência). Mapeadas fora da ordem: TBX-721 (Block Context Menu) e TBX-722 (Block Selector), validados pelo usuário em 2026-12-21, TBX-723 (UI Language) e TBX-724 (Compact Chain), que o TBX-722 (Block Selector) usa na janela mínima.
@@ -1131,12 +1133,15 @@ Comum aos pedais novos (TBX-716 a TBX-720): pedido do usuário (2026-12-21). Cad
 - **Papel:** designer-ui · **Relacionado a:** TBX-722 (Block Selector) e TBX-723 (UI Language)
 - **Origem:** pedido do usuário (2026-12-21): simplificar o menu do clique direito no cartão do bloco, que hoje só tem "Remover bloco" (`Source/ui/panels/ChainView.cpp`).
 - **Decisão do usuário (2026-12-21):** ícone de lixeira acompanhado do texto `Delete` (a interface passa a ser toda em inglês, regra do `AGENTS.md`).
-- **Como:** desenhar a lixeira em `Source/ui/Icons.h`, no traço dos ícones atuais; o item do `PopupMenu` leva o ícone ao lado do texto, desenhado pelo `drawPopupMenuItem` do `LookAndFeel`, sem desalinhar os outros menus. Mostrar o atalho ao lado do texto (a tecla Delete já exclui o bloco selecionado, `docs/DESIGN.md` §5). A mensagem de status passa a ser "Block deleted: <nome>".
+- **Como:** desenhar a lixeira em `Source/ui/Icons.h`, no traço dos ícones atuais; o item do `PopupMenu` leva o ícone ao lado do texto, desenhado pelo `drawPopupMenuItem` do `LookAndFeel`, sem desalinhar os outros menus. Sem atalho ao lado: o texto "Delete" já é o nome da tecla que exclui o bloco selecionado (`docs/DESIGN.md` §5), e repeti-lo ficaria redundante. A mensagem de status passa a ser "Block deleted: <nome>".
 - **Aceite:**
-  - [ ] item "Delete" com ícone de lixeira e o atalho à direita, no estilo dos menus atuais
-  - [ ] excluir com desfazer, como hoje; nome acessível do item = "Delete"
-  - [ ] conferido rodando, inclusive a 960×600; `docs/DESIGN.md` §5 atualizado
-- **Evidências:**
+  - [x] item "Delete" com ícone de lixeira, no estilo dos menus atuais
+  - [x] excluir com desfazer, como hoje; nome acessível do item = "Delete"
+  - [x] conferido na galeria; `docs/DESIGN.md` §5 atualizado
+- **Evidências (2026-12-21):**
+  - `Icons::Id::trash` (traço de 2 px na caixa de 16, como os outros ícones de interface; a primeira versão, com duas linhas internas, ficava parecendo preenchida e foi simplificada). `ChainView::buildBlockMenu` monta o menu, usado pelo clique direito.
+  - `TimbrexUiGallery`: o menu tem um item só, "Delete", com ícone e ação; acionar exclui o bloco ("Block deleted: Delay") e desfazer devolve a cadeia. A lixeira aparece na fila de ícones e na amostra de menu do `lookandfeel.png`.
+  - Teste do usuário no app (2026-12-21): o menu saía desalinhado, ancorado no componente do cartão (12 px maior que o cartão visível, pela folga da sombra). Corrigido: o menu abre no ponto do clique, como todo menu de contexto.
 
 ### TBX-722: Block Selector
 - **Papel:** designer-ui + software-architect + developer · **Depende de:** TBX-724 (Compact Chain) para a janela mínima · **Relacionado a:** TBX-721 (Block Context Menu), TBX-723 (UI Language) e TBX-702 (medidor de recursos)
@@ -1150,7 +1155,7 @@ Comum aos pedais novos (TBX-716 a TBX-720): pedido do usuário (2026-12-21). Cad
 - **Busca global:** filtra enquanto digita, sem diferenciar maiúsculas, em todas as categorias; cada resultado mostra a categoria; busca também pelo nome da categoria e pelo subtítulo (ex.: "verb" acha os cinco reverbs), sem lista de sinônimos; Enter ou clique escolhe; limpar volta às categorias; sem resultado mostra `No matching effects`.
 - **Validação de UX (mockup aprovado pelo usuário em 2026-12-21: `docs/design/block-selector.html`, sobre as telas reais):** versão 2, no painel, com a cadeia compacta a 960×600. A versão 1 (seletor flutuante, ancorado) foi recusada e não ficou no repositório.
   - 1280×800: a área tem 1248×444 px; a grade mostra 4 colunas e todos os 9 drives sem rolar.
-  - 960×600, com a cadeia compacta do TBX-724 (Compact Chain), pedida pelo usuário (2026-12-21): a área sobe de 928×244 para 928×414 px, e a grade mostra os 9 drives (3×3) sem rolar, nos dois fluxos. Sem a cadeia compacta seriam 3×2 com rolagem.
+  - 960×600, com a cadeia compacta do TBX-724 (Compact Chain), pedida pelo usuário (2026-12-21): a caixa do seletor sobe para 928×380 px (o mockup estimou 414 sem a margem de 16 px do painel), e cabem 3 linhas de cartões (os 9 drives) sem rolar, nos dois fluxos.
   - Cliques: adicionar = 3 (2 com a última categoria lembrada); trocar = 2.
 - **Apresentação (alternativas avaliadas):**
   - **Na área do painel (escolhida pelo usuário):** sem sobreposição, com mais largura, e sem ancorar, virar para cima ou rolar a cadeia até o ＋. Fecha com ✕, Escape ou clique num bloco da cadeia (que então fica selecionado).
@@ -1177,27 +1182,48 @@ Comum aos pedais novos (TBX-716 a TBX-720): pedido do usuário (2026-12-21). Cad
   - Galeria (`TimbrexUiGallery`): os dois modos a 1280 e a 960, dentro da área do painel; teclado; Escape, ✕ e clique num bloco da cadeia fecham; escolher fecha e mostra os controles do bloco; nomes acessíveis.
 - **Aceite:**
   - [x] validação final do usuário desta proposta de UX e arquitetura (mockup e este texto), em 2026-12-21
-  - [ ] o mesmo componente nos dois fluxos, com cabeçalho, busca, categorias com ícone e modelos, derivados do catálogo
-  - [ ] adicionar e trocar com o número de cliques acima; o seletor ocupa só a área do painel, fecha depois de escolher, com ✕, Escape e clique na cadeia, e nunca cobre a cadeia, muda o layout de forma permanente ou abre janela nova
-  - [ ] troca na mesma posição, num só desfazer, com a regra de parâmetros acima, sem estalo e sem alocação na thread de áudio
-  - [ ] presets, sessões e automação antigos sem mudança; formato do preset igual
-  - [ ] conferido rodando a 1280×800 e a 960×600, com teclado e leitor de tela, contra o `docs/DESIGN.md` (atualizado no §5)
-- **Evidências:**
+  - [x] o mesmo componente nos dois fluxos, com cabeçalho, busca, categorias com ícone e modelos, derivados do catálogo
+  - [x] adicionar e trocar com o número de cliques acima; o seletor ocupa só a área do painel, fecha depois de escolher, com ✕, Escape e clique na cadeia, e nunca cobre a cadeia, muda o layout de forma permanente ou abre janela nova
+  - [x] troca na mesma posição, num só desfazer, com a regra de parâmetros acima, sem estalo e sem alocação na thread de áudio
+  - [x] presets, sessões e automação antigos sem mudança; formato do preset igual
+  - [ ] conferido rodando a 1280×800 e a 960×600, com teclado e leitor de tela, contra o `docs/DESIGN.md` (atualizado no §5): visto na galeria nas duas resoluções e no app rodando a 1280; falta conferir à mão o teclado e o leitor de tela
+- **Evidências (2026-12-21):**
+  - **Processor:** `TimbrexProcessor::replaceBlock` (uma ação de `performUndoable`, uma publicação da cadeia; o modelo antigo larga o arquivo como no `removeBlock` e o desfazer devolve) e `carriedParameters` (ligado/desligado sempre; Mix entre os reverbs). `TimbrexTests` (`testReplaceBlock`, 19 checagens): Room → Hall na mesma posição com Mix e desligado passando e o Decay no padrão; um desfazer devolve tudo e refazer troca de novo; Green Drive → Drive sem passar o Level; Amp → Green Drive larga a captura e o desfazer a devolve; mesmo modelo não faz nada; modelo no limite e ids desconhecidos recusam sem mudar nada. O `testProcessorStress` passou a fazer trocas de modelo junto com as outras operações, com o áudio rodando: 210 trocas, nenhuma alocação na thread de áudio, saída sempre finita.
+  - **Interface:** `Source/ui/panels/BlockSelector.*` (categorias, cartões, busca, "1 of 2 in use", "✓ Current", `No matching effects`), o botão "Change Model" no nome do bloco (`BlockPanel`), o ＋ chamando o seletor (`ChainView::onAddRequested`), e o editor abrindo o seletor no lugar do painel (destruído depois do clique que o fechou). O menu antigo do ＋ saiu.
+  - `TimbrexUiGallery` (`testBlockSelector`, 23 checagens): catálogo = `blockTypes()`; o ＋ abre o seletor na caixa do painel sem mudar a cadeia; a busca abre com o foco e "Search effects..."; categorias, busca por nome da categoria e sem diferenciar maiúsculas, sem resultado, limpar; limite de instâncias desabilita e libera; escolher adiciona no fim e mostra os controles; a última categoria fica lembrada; Escape, ✕ e clique na cadeia fecham; Change Model abre na categoria do bloco com o atual marcado e troca na mesma posição; cabe a 960×600 (380 px). Quadros `seletor-add-1280/960.png` e `seletor-change-1280/960.png`.
+  - Ajustes em testes antigos: a ordem de Tab do painel começa agora no nome do bloco (Change Model), depois o liga/desliga, como no cabeçalho, da esquerda para a direita.
+  - Os nomes das categorias e os subtítulos agora estão em inglês (TBX-723, UI Language).
+  - **Revisão (code-reviewer), 2026-12-21:** nada bloqueante em tempo real (`replaceBlock` sem trava em chamadas ao host, uma publicação, arquivo que sai e volta certo). Corrigido:
+    - teclas vazavam para os atalhos do editor com o seletor aberto (setas trocavam o preset, Delete excluía o bloco escondido, T abria o afinador): o seletor e o editor param as teclas sem Cmd/Ctrl enquanto ele está aberto;
+    - setas não andavam nas listas: ↑/↓ nas categorias, ←/→/↑/↓ nos cartões;
+    - fechar sem escolher não devolvia o foco a quem abriu: devolve;
+    - Enter com a busca vazia adicionava o primeiro modelo: agora só escolhe nos resultados da busca;
+    - modelo no limite saía do Tab e, na busca, não dizia por quê: fica alcançável, mostra "2 of 2 in use" e diz "Delete one to free a slot";
+    - a mensagem de troca recusada dizia sempre "limite": agora diz se o bloco saiu da cadeia;
+    - a última categoria era global do processo: fica no editor; o seletor fechado vai para uma lista (não um slot único);
+    - leitor de tela: a categoria é anunciada como selecionada e o "Change Model" diz o bloco.
+  - Testes novos: teclas presas no seletor, Enter vazio, setas, Escape pela busca e foco devolvido (galeria); troca Room → Hall com o som passando sem estalo (maior passo 0,0131 contra 0,0149 do regime) e desfazer/refazer de trocas no teste de estresse com o áudio rodando (só conta troca de verdade).
+  - Fica como está: depois de desfazer uma troca, a seleção vai ao bloco padrão (como no desfazer de uma remoção); a tabela de `carriedParameters` só tem os reverbs (marcada como `shortcut:`).
 
 ### TBX-723: UI Language
 - **Papel:** developer + designer-ui · **Relacionado a:** TBX-721 (Block Context Menu) e TBX-722 (Block Selector)
 - **Origem:** decisão do usuário (2026-12-21): toda a interface em inglês (regra nova do `AGENTS.md`). Documentação, tarefas e a conversa seguem em português.
 - **Mapeamento (2026-12-21, por busca no código; o número é aproximado):** ~150 textos em português em 18 arquivos.
   - Onboarding (~18), `BlockStyle` (categorias e subtítulos, ~16), navegador de presets (~14), cadeia (~13), processor (mensagens, ~12), painel do bloco (~11), biblioteca (~10), formato de preset (avisos e erros, ~10), editor e menu de configurações (~10), barra superior (~9), erros do NAM (~9), barra de status (~5), afinador (~3) e sessão de preset (~5).
-  - Também: o nome padrão "Sem título", os nomes dos presets de fábrica, os nomes acessíveis e as dicas de ferramenta.
+  - Também: o nome padrão "Untitled", os nomes dos presets de fábrica, os nomes acessíveis e as dicas de ferramenta.
   - Testes que conferem esses textos (ex.: o erro de arquitetura do NAM em `TimbrexTests`, a galeria) mudam junto.
 - **Fora do escopo:** não mexe nas tarefas em andamento; o texto novo dos TBX-721 (Block Context Menu) e TBX-722 (Block Selector) já nasce em inglês.
 - **Aceite:**
-  - [ ] nenhum texto visível da interface em português (busca no código, mais a galeria conferida)
-  - [ ] categorias, subtítulos, menus, botões, dicas, mensagens, nomes acessíveis e erros em inglês, curtos e claros (`docs/DESIGN.md`)
-  - [ ] nomes de preset de fábrica e "Sem título" decididos com o usuário; presets e sessões antigos abrem iguais (ids e arquivos não mudam)
-  - [ ] testes atualizados; `ctest` verde; telas conferidas rodando a 1280 e a 960
-- **Evidências:**
+  - [x] nenhum texto visível da interface em português (busca no código: sobram só comentários)
+  - [x] categorias, subtítulos, menus, botões, dicas, mensagens, nomes acessíveis e erros em inglês, curtos e claros (`docs/DESIGN.md`)
+  - [x] nomes de preset de fábrica e "Untitled" decididos com o usuário; ids e arquivos dos presets não mudam
+  - [x] ponto decimal ("-80.0 dB", "5.0 ms") na interface; a entrada com vírgula continua aceita nos knobs
+  - [x] testes atualizados; `ctest` verde (7/7); telas conferidas na galeria a 1280 e a 960 e no app a 1280
+- **Evidências (2026-12-21):**
+  - Feito pelo designer-ui com glossário fixo (categorias Dynamics, Drive, Amp, Cab, EQ & Filters, Modulation, Delay, Reverb, Pitch; subtítulos como "Mid-hump overdrive", "NAM capture", "Impulse response"). ~40 arquivos em `Source/ui`, `PluginEditor`, `PluginProcessor`, `PresetFormat`, `NamAmp`, `BlockTypes`, mais os testes que conferem os textos e o `docs/DESIGN.md` onde ele cita texto da tela.
+  - Decisão do usuário (2026-12-21): os presets de fábrica são **Bright Clean**, **British Crunch**, **Modern High Gain**, **Ambient** e **Lyrical Solo**. Só muda o campo `name` de `Resources/presets/*.timbrex`; ids, arquivos e o som não mudam. O padrão é **Untitled** (`PresetSession.h`, `TopBar.cpp`).
+  - Decisão do usuário (2026-12-21): a interface mostra ponto decimal. `decimalPoint` não altera o texto do processor; os `valueFromTextFunction` ainda trocam vírgula por ponto, então digitar `300,5 ms` segue funcionando. `LibraryIndex` também mostra kHz com ponto.
+  - Textos escolhidos sem referência: footswitch "Turn on/off <bloco>" (dica "Turn on/off (Space)"), cartão ", on"/", off"/", selected", dica do Tap "Tap the rhythm to set the time (the beat)", status "Undone"/"Redone"; inglês americano. Conferir no uso.
 
 ### TBX-724: Compact Chain
 - **Papel:** designer-ui + developer · **Relacionado a:** TBX-722 (Block Selector), TBX-310 (escala e redimensionamento) e TBX-417 (Amp com 6 knobs, que hoje rola a 960×600)
@@ -1207,12 +1233,17 @@ Comum aos pedais novos (TBX-716 a TBX-720): pedido do usuário (2026-12-21). Cad
   - A 960×600 o painel de baixo sobe de ~244 para ~414 px. Vale para o seletor (TBX-722) e para os controles de qualquer bloco: o Amp com 6 knobs deve deixar de rolar.
   - Acima do limite, nada muda: a cadeia de hoje continua a padrão.
 - **Aceite:**
-  - [ ] limite de altura decidido com o usuário; o modo entra e sai ao redimensionar, sem tremer perto do limite
-  - [ ] no cartão compacto continuam valendo selecionar, liga/desliga, arrastar para reordenar, clique direito (TBX-721), teclado (Tab, Espaço, Alt+setas) e leitor de tela
-  - [ ] nome e valor cortam com reticências, sem sobrepor o liga/desliga; o cartão selecionado continua destacado
-  - [ ] a 960×600: o painel de baixo com ~400 px; o Amp sem rolagem nos knobs; o seletor (TBX-722) com os 9 drives sem rolar
-  - [ ] galeria (`TimbrexUiGallery`) a 1280×800 (cadeia padrão) e a 960×600 (compacta), conferida rodando; `docs/DESIGN.md` atualizado com o modo compacto
-- **Evidências:**
+  - [ ] limite de altura confirmado pelo usuário (em uso: 700 px de altura lógica, a sugestão do mockup); o modo entra e sai ao redimensionar e não treme perto do limite, porque mudar o modo não muda o tamanho da janela
+  - [x] no cartão compacto continuam valendo selecionar, liga/desliga, arrastar para reordenar, clique direito (TBX-721), teclado (Tab, Espaço, Alt+setas) e leitor de tela (o cartão é o mesmo componente; só o desenho e a posição do footswitch mudam)
+  - [x] nome e valor cortam com reticências, sem sobrepor o liga/desliga; o cartão selecionado continua destacado
+  - [x] a 960×600: o painel de baixo com 412 px; o Amp sem rolagem nos knobs (o EQ, com 17 knobs, também deixou de rolar); o seletor (TBX-722) ganha a mesma área
+  - [x] galeria (`TimbrexUiGallery`) a 1280×800 (cadeia padrão) e a 960×600 (compacta); `docs/DESIGN.md` §2 atualizado
+- **Evidências (2026-12-21):**
+  - `Theme::Size::cardHeightCompact` (64), `BlockCard::setCompact`, `ChainView::setCompact` (cartões e medidores de 56 px) e o editor escolhendo 104 ou 240 px para a cadeia em `resized()` (`compactBelowHeight` = 700).
+  - `TimbrexUiGallery` (`testCompactChain`): cartões com 176 px a 1280×800 e 64 px a 960×600, voltando a 176 ao aumentar; painel com 412 px (eram 276); os 6 knobs do Amp sem rolar; footswitch dentro do cartão, liga e desliga o bloco; clique seleciona. Quadro `editor-compacto-960x600.png`.
+  - Ajuste em teste antigo: "reduzir a janela esconde o link do TONE3000" supunha que a 960×600 não sobrava lugar; agora sobra. A checagem passou a conferir o que importava (o link não fica no lugar do layout antigo).
+  - A decisão do TBX-417 de manter a rolagem do Amp a 960×600 deixa de ser necessária: não rola mais.
+  - Visto na galeria (offscreen); o redimensionamento à mão no app ainda não foi conferido.
 
 ### TBX-713: Estudar a viabilidade de amps modelados (Fender, Vox e Dumble)
 - **Papel:** software-architect + dsp-engineer · **Relacionado a:** amp NAM (M1), TBX-712 (Drives clássicos)

@@ -32,16 +32,16 @@ namespace
 LibraryBrowser::LibraryBrowser (LibraryIndex& i, LibraryItem::Kind k) : index (i), kind (k), list ({}, this)
 {
     const bool captures = kind == LibraryItem::Kind::capture;
-    setTitle (captures ? "Biblioteca de capturas" : "Biblioteca de IRs");
+    setTitle (captures ? "Capture library" : "IR library");
 
-    search.setTitle (captures ? "Buscar capturas" : "Buscar IRs");
+    search.setTitle (captures ? "Search captures" : "Search IRs");
     search.setFont (font (Type::body));
     search.setIndents (34, 8);
-    search.setTextToShowWhenEmpty (captures ? "Buscar capturas…"_u : "Buscar IRs…"_u, Colours::textSecondary);
+    search.setTextToShowWhenEmpty (captures ? "Search captures…"_u : "Search IRs…"_u, Colours::textSecondary);
     search.addListener (this);
     search.addKeyListener (this);
 
-    folderButton.setTooltip ("Escolher a pasta da biblioteca (capturas, IRs e presets). Subpastas entram também."_u);
+    folderButton.setTooltip ("Choose the library folder (captures, IRs and presets). Subfolders are included.");
     folderButton.onClick = [this] { if (onChooseFolder) onChooseFolder(); };
 
     for (auto* tab : { &allTab, &favoritesTab })
@@ -51,7 +51,7 @@ LibraryBrowser::LibraryBrowser (LibraryIndex& i, LibraryItem::Kind k) : index (i
     favoritesTab.onClick = [this] { setFavoritesOnly (true); };
 
     list.setRowHeight (rowHeight);
-    list.setTitle (captures ? "Capturas" : "IRs");
+    list.setTitle (captures ? "Captures" : "IRs");
     list.setColour (juce::ListBox::backgroundColourId, juce::Colours::transparentBlack);
     list.addKeyListener (this);
 
@@ -173,8 +173,8 @@ juce::String LibraryBrowser::getNameForRow (int row)
         return {};
     const auto& item = shown[(size_t) row];
     juce::StringArray parts { item.name, item.detail, item.badge };
-    if (index.isFavorite (item.file)) parts.add ("favorita");
-    if (item.file == current)         parts.add ("carregada");
+    if (index.isFavorite (item.file)) parts.add ("favorite");
+    if (item.file == current)         parts.add ("loaded");
     parts.removeEmptyStrings();
     return parts.joinIntoString (", ");
 }
@@ -281,17 +281,17 @@ void LibraryBrowser::paint (juce::Graphics& g)
         return;
 
     const bool captures = kind == LibraryItem::Kind::capture;
-    const auto noun = juce::String (captures ? "captura" : "IR");
+    const auto noun = juce::String (captures ? "capture" : "IR");
     juce::String hint;
     if (index.isScanning() && all.empty())
-        hint = "Procurando arquivos na biblioteca…"_u;
+        hint = "Scanning the library…"_u;
     else if (all.empty())
-        hint = "Nenhuma " + noun + " em “"_u + index.getFolder().getFileName() + "”. Coloque arquivos "_u
-             + (captures ? ".nam" : ".wav ou .aiff") + " nessa pasta (ou em subpastas), ou escolha outra em Pasta…"_u;
+        hint = "No " + noun + " in “"_u + index.getFolder().getFileName() + "”. Put "_u
+             + (captures ? ".nam" : ".wav or .aiff") + " files in that folder (or its subfolders), or choose another with Folder…"_u;
     else if (search.getText().isNotEmpty())
-        hint = "Nada encontrado para “"_u + search.getText() + "”."_u;
+        hint = "Nothing found for “"_u + search.getText() + "”."_u;
     else
-        hint = "Nenhuma favorita ainda. Clique na estrela ao lado de uma " + noun + " para marcar.";
+        hint = "No favorites yet. Click the star next to a " + noun + " to add one.";
 
     g.setFont (font (Type::value));
     g.setColour (textSecondary);

@@ -1,7 +1,7 @@
 {
   "format": "timbrex",
   "version": 2,
-  "name": "Crunch Britânico",
+  "name": "British Crunch",
   "chain": [
     { "id": "gate1", "type": "gate", "params": { "threshold": -66 } },
     { "id": "drive1", "type": "drive", "params": { "mode": 1, "gain": 18, "tone": 4500, "level": -3 } },

@@ -1,7 +1,7 @@
 {
   "format": "timbrex",
   "version": 2,
-  "name": "Limpo Brilhante",
+  "name": "Bright Clean",
   "chain": [
     { "id": "gate1", "type": "gate", "params": { "threshold": -72 } },
     { "id": "compressor1", "type": "compressor", "params": { "threshold": -22, "ratio": 3, "attack": 18, "release": 160, "makeup": 3, "mix": 1 } },

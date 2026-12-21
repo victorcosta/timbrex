@@ -62,13 +62,13 @@ private:
     };
 
     PresetButton preset;
-    IconButton prevPreset { Icons::Id::chevronLeft, "Preset anterior" };
-    IconButton nextPreset { Icons::Id::chevronRight, "Próximo preset"_u };
-    IconTextButton save { "Salvar", Icons::Id::save };
+    IconButton prevPreset { Icons::Id::chevronLeft, "Previous preset" };
+    IconButton nextPreset { Icons::Id::chevronRight, "Next preset" };
+    IconTextButton save { "Save", Icons::Id::save };
     juce::TextButton abA { "A" }, abB { "B" };
-    IconButton undo { Icons::Id::undo, "Desfazer" }, redo { Icons::Id::redo, "Refazer" };
-    IconTextButton tuner { "Afinador", Icons::Id::tuner };
-    IconButton settings { Icons::Id::settings, "Configurações"_u };
+    IconButton undo { Icons::Id::undo, "Undo" }, redo { Icons::Id::redo, "Redo" };
+    IconTextButton tuner { "Tuner", Icons::Id::tuner };
+    IconButton settings { Icons::Id::settings, "Settings" };
 
     juce::Rectangle<int> wordmarkArea, presetBox, separator;
 

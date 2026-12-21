@@ -13,10 +13,10 @@ namespace
 TunerOverlay::TunerOverlay (Tuner& t, juce::AudioProcessorValueTreeState& state, const juce::String& muteParamId)
     : tuner (t), muteAttachment (state, muteParamId, mute)
 {
-    setTitle ("Afinador");
+    setTitle ("Tuner");
     setWantsKeyboardFocus (true);
     setFocusContainerType (FocusContainerType::keyboardFocusContainer);   // Tab não sai para o editor por baixo
-    close.setTooltip ("Fechar o afinador (Esc ou T)");
+    close.setTooltip ("Close the tuner (Esc or T)");
     close.onClick = [this] { if (onClose) onClose(); };
     mute.onClick = [this] { repaint(); };
     addAndMakeVisible (mute);
@@ -31,7 +31,7 @@ void TunerOverlay::update()
 
     reading = r;
     setDescription (r.valid ? juce::String (r.noteName) + juce::String (r.octave) + ", " + juce::String (juce::roundToInt (r.cents)) + " cents"
-                            : "Toque uma corda");
+                            : "Play a string");
     repaint();
 }
 
@@ -55,7 +55,7 @@ void TunerOverlay::paint (juce::Graphics& g)
 
     g.setFont (font (Type::label));
     g.setColour (textSecondary);
-    g.drawText (labelText (mute.getToggleState() ? "Afinador · saída silenciada"_u : "Afinador"), r.removeFromTop (16),
+    g.drawText (labelText (mute.getToggleState() ? "Tuner · output muted"_u : "Tuner"), r.removeFromTop (16),
                 juce::Justification::centred, false);
 
     g.setFont (font (Type::tunerNote));
@@ -67,7 +67,7 @@ void TunerOverlay::paint (juce::Graphics& g)
     g.setColour (textSecondary);
     const int cents = juce::roundToInt (reading.cents);
     const auto centsText = cents > 0 ? "+" + juce::String (cents) : cents < 0 ? "−"_u + juce::String (-cents) : juce::String ("0");
-    g.drawText (reading.valid ? centsText + " cents" : "Toque uma corda", r.removeFromTop (20), juce::Justification::centred, false);
+    g.drawText (reading.valid ? centsText + " cents" : "Play a string", r.removeFromTop (20), juce::Justification::centred, false);
 
     // escala: tiques a cada 26 px, centro e ponteiro (±50 cents = meia escala)
     r.removeFromTop (28);
@@ -86,7 +86,7 @@ void TunerOverlay::paint (juce::Graphics& g)
 
     g.setFont (font (Type::small));
     g.setColour (textMuted);
-    g.drawText ("Esc ou T para fechar", box.withTrimmedTop (box.getHeight() - 16), juce::Justification::centred, false);
+    g.drawText ("Esc or T to close", box.withTrimmedTop (box.getHeight() - 16), juce::Justification::centred, false);
 }
 
 void TunerOverlay::mouseUp (const juce::MouseEvent& e)

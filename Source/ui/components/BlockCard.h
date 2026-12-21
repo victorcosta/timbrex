@@ -20,9 +20,9 @@ public:
 
     BlockCard (const juce::String& name, Theme::Category);
 
-    static juce::Point<int> getPreferredSize()
+    static juce::Point<int> getPreferredSize (bool compact = false)
     {
-        return { Theme::Size::cardWidth + 2 * padding, Theme::Size::cardHeight + 2 * padding };
+        return { Theme::Size::cardWidth + 2 * padding, (compact ? Theme::Size::cardHeightCompact : Theme::Size::cardHeight) + 2 * padding };
     }
 
     void setKeyValue (const juce::String&);                 // "JCM800 Crunch", "380 ms"
@@ -30,6 +30,7 @@ public:
     void setDragging (bool);                                // sombra maior, rotação de 3°, 85%
     void setDropBefore (bool);                              // linha âmbar do lugar de destino
     void setFileDropHint (bool);                            // borda tracejada em accent (arquivo por cima)
+    void setCompact (bool);                                 // cadeia compacta (TBX-724): ícone e nome numa linha, footswitch à direita
 
     bool isSelected() const { return selected; }
     bool isFileDropHint() const { return fileHint; }
@@ -56,7 +57,7 @@ private:
     const juce::String blockName;
     const Theme::Category category;
     juce::String keyValue;
-    bool selected = false, dragging = false, dropBefore = false, fileHint = false, focusVisible = false;
+    bool selected = false, dragging = false, dropBefore = false, fileHint = false, focusVisible = false, compact = false;
     Footswitch footswitch;
     Icons::Cached icon;
     Fade hover { [this] { repaint(); } };

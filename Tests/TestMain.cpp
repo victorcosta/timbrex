@@ -151,14 +151,14 @@ namespace
         const auto badArch = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("timbrex_bad_arch.nam");
         badArch.replaceWithText (a2.loadFileAsString().replace ("SlimmableContainer", "ArquiteturaInexistenteXYZ"));
         const auto err1 = amp.loadModel (badArch);
-        check (err1.isNotEmpty() && err1.contains ("rquitetura") && amp.hasModel(), "arquitetura não suportada: erro em português e captura ativa preservada: '"_u + err1 + "'");
+        check (err1.isNotEmpty() && err1.contains ("architecture") && amp.hasModel(), "arquitetura não suportada: erro em inglês e captura ativa preservada: '"_u + err1 + "'");
         badArch.deleteFile();
 
         // Arquivo corrompido (JSON inválido): idem.
         const auto corrupt = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("timbrex_corrupt.nam");
         corrupt.replaceWithText ("isto nao e json"_u);
         const auto err2 = amp.loadModel (corrupt);
-        check (err2.isNotEmpty() && err2.contains ("corrompido") && amp.hasModel(), "arquivo corrompido: erro em português e captura ativa preservada: '"_u + err2 + "'");
+        check (err2.isNotEmpty() && err2.contains ("corrupt") && amp.hasModel(), "arquivo corrompido: erro em inglês e captura ativa preservada: '"_u + err2 + "'");
         corrupt.deleteFile();
 
         // Depois dos dois erros o som tem de ser o da captura original: um NamAmp de referência, que nunca viu
@@ -1224,6 +1224,84 @@ namespace
         irFile.deleteFile();
     }
 
+
+    // TBX-722: trocar o modelo do bloco na mesma posição, num desfazer só
+    void testReplaceBlock (const juce::File& nam)
+    {
+        std::cout << "Trocar o modelo do bloco (TBX-722)" << std::endl;
+        TimbrexProcessor p;
+        p.prepareToPlay (48000.0, 128);
+        p.getUndoManager().clearUndoHistory();
+        const juce::StringArray start { "gate1", "amp1", "cab1", "delay1", "room1" };
+        check (p.getChain() == start, "cadeia padrão"_u);
+
+        setParam (p, "room1.mix", 0.4f);
+        setParam (p, "room1.size", 0.8f);
+        setParam (p, "room1.bypass", 1.0f);
+        p.getUndoManager().clearUndoHistory();
+
+        const auto id = p.replaceBlock ("room1", "hall");
+        check (id == "hall1" && p.getChain() == juce::StringArray { "gate1", "amp1", "cab1", "delay1", "hall1" }, "Room -> Hall na mesma posição: "_u + p.getChain().joinIntoString (","));
+        check (near (param (p, "hall1.mix"), 0.4f) && param (p, "hall1.bypass") > 0.5f, "passam o Mix (mesma lei entre os reverbs) e o desligado"_u);
+        auto* hallSize = p.apvts.getParameter ("hall1.size");
+        check (near (hallSize->getValue(), hallSize->getDefaultValue()), "o resto do modelo novo começa no padrão (Decay não passa: cada reverb tem a sua tabela)"_u);
+        check (p.canUndo(), "a troca entra no histórico"_u);
+
+        p.undo();
+        check (p.getChain() == start && near (param (p, "room1.mix"), 0.4f) && near (param (p, "room1.size"), 0.8f) && param (p, "room1.bypass") > 0.5f,
+               "um desfazer devolve o Room com os parâmetros dele"_u);
+        auto* hallMix = p.apvts.getParameter ("hall1.mix");
+        check (near (hallMix->getValue(), hallMix->getDefaultValue()), "e o Hall volta aos valores de antes da troca"_u);
+        check (! p.canUndo(), "a troca foi um passo só de desfazer"_u);
+        p.redo();
+        check (p.getChain()[4] == "hall1" && near (param (p, "hall1.mix"), 0.4f), "refazer troca de novo"_u);
+
+        // Green Drive -> Drive: só o ligado/desligado passa (Level de um drive não é o Level do outro)
+        check (p.addBlock ("greendrive", 1) == "greendrive1", "Green Drive adicionado"_u);
+        setParam (p, "greendrive1.level", 0.9f);
+        const auto drive = p.replaceBlock ("greendrive1", "drive");
+        check (drive == "drive1" && p.getChain()[1] == "drive1", "Green Drive -> Drive na mesma posição"_u);
+        auto* driveLevel = p.apvts.getParameter ("drive1.level");
+        check (driveLevel != nullptr && near (driveLevel->getValue(), driveLevel->getDefaultValue()), "o Level não passa entre drives diferentes"_u);
+
+        // arquivo: o Amp sai da cadeia sem a captura; desfazer devolve a captura
+        check (p.loadBlockFile ("amp1", nam).isEmpty(), "captura carregada no amp1"_u);
+        const auto ampIndex = p.getChain().indexOf ("amp1");
+        const auto green = p.replaceBlock ("amp1", "greendrive");
+        check (green == "greendrive1" && p.getChain()[ampIndex] == "greendrive1" && p.getBlockFile ("amp1") == juce::File(), "Amp -> Green Drive: o Amp sai e larga a captura"_u);
+        p.undo();
+        check (p.getChain()[ampIndex] == "amp1" && p.getBlockFile ("amp1") == nam, "desfazer devolve o Amp com a captura"_u);
+
+        // mesmo modelo: nada muda e nada entra no histórico; limite de instâncias: recusa limpa
+        p.getUndoManager().clearUndoHistory();
+        check (p.replaceBlock ("delay1", "delay") == "delay1" && ! p.canUndo(), "trocar pelo mesmo modelo não faz nada"_u);
+        check (p.addBlock ("hall") == "hall2", "segundo Hall"_u);
+        const auto before = p.getChain();
+        p.getUndoManager().clearUndoHistory();
+        check (p.replaceBlock ("delay1", "hall").isEmpty() && p.getChain() == before && ! p.canUndo(), "Hall no limite (2 de 2): a troca é recusada e nada muda"_u);
+        check (p.replaceBlock ("naoexiste1", "hall").isEmpty() && p.replaceBlock ("delay1", "naoexiste").isEmpty(), "bloco ou modelo desconhecido: recusa"_u);
+
+        {   // sem estalo: trocar o Room pelo Hall com o som passando; o maior passo não passa do de cada um sozinho (fade da cadeia)
+            TimbrexProcessor q;
+            q.prepareToPlay (48000.0, 128);
+            for (const auto* id : { "gate1", "amp1", "cab1", "delay1" })
+                q.removeBlock (id);
+            setParam (q, "room1.mix", 0.5f);
+            const auto sine = makeSine (48000, 48000.0, 220.0);
+            auto steady = [&] (TimbrexProcessor& proc) { renderProcessor (proc, sine, 128); return renderProcessor (proc, sine, 128)[0]; };
+            const auto roomOnly = steady (q);
+            renderProcessor (q, sine, 128);
+            const auto first = renderProcessor (q, std::vector<float> (sine.begin(), sine.begin() + 24000), 128)[0];
+            q.replaceBlock ("room1", "hall");
+            const auto second = renderProcessor (q, std::vector<float> (sine.begin() + 24000, sine.end()), 128)[0];
+            const auto hallOnly = steady (q);
+            auto y = first;
+            y.insert (y.end(), second.begin(), second.end());
+            const float event = maxStep (y, 23000, 30000), regime = juce::jmax (maxStep (roomOnly, 0, (int) roomOnly.size()), maxStep (hallOnly, 0, (int) hallOnly.size()));
+            check (allFinite (y) && event <= regime * 1.25f, "trocar Room -> Hall com o som passando: maior passo "_u + juce::String (event, 4) + ", regime " + juce::String (regime, 4));
+        }
+    }
+
     // TBX-205 -----------------------------------------------------------------------------
     void testChainApi (const juce::File& nam)
     {
@@ -1463,12 +1541,23 @@ namespace
 
         juce::Random rng (11);
         const auto types = blockTypes();
-        int done = 0, adds = 0, removes = 0, moves = 0;
+        int done = 0, adds = 0, removes = 0, moves = 0, replaces = 0;
         for (int step = 0; done < operations; ++step)
         {
             const auto chain = proc.getChain();
-            switch (rng.nextInt (4))
+            switch (rng.nextInt (5))
             {
+                case 3:   // TBX-722: troca de modelo (só conta a que trocou de verdade) e, às vezes, desfaz e refaz com o áudio rodando
+                    if (! chain.isEmpty())
+                    {
+                        const auto from = chain[rng.nextInt (chain.size())];
+                        if (const auto to = proc.replaceBlock (from, types[(size_t) rng.nextInt ((int) types.size())].id); to.isNotEmpty() && to != from)
+                        {
+                            ++done; ++replaces;
+                            if (rng.nextBool()) { proc.undo(); if (rng.nextBool()) proc.redo(); }
+                        }
+                    }
+                    break;
                 case 0: if (! proc.addBlock (types[(size_t) rng.nextInt ((int) types.size())].id, rng.nextInt (chain.size() + 1)).isEmpty()) { ++done; ++adds; } break;
                 case 1: if (! chain.isEmpty() && proc.removeBlock (chain[rng.nextInt (chain.size())])) { ++done; ++removes; } break;
                 case 2: if (chain.size() > 1 && proc.moveBlock (chain[rng.nextInt (chain.size())], rng.nextInt (chain.size()))) { ++done; ++moves; } break;
@@ -1493,7 +1582,7 @@ namespace
         irFile.deleteFile();
 
         check (TimbrexProcessorTestAccess::lastChainAdopted (proc), "a última cadeia publicada foi adotada ("_u + juce::String (adds) + " adições, "
-                                                                        + juce::String (removes) + " remoções, " + juce::String (moves) + " movimentos, "
+                                                                        + juce::String (removes) + " remoções, " + juce::String (moves) + " movimentos, " + juce::String (replaces) + " trocas de modelo, "
                                                                         + juce::String (blocksRun.load()) + " blocos de áudio)");
         check (finite.load(), "saída sempre finita"_u);
         check (AllocCounter::allocs.load() == 0 && AllocCounter::frees.load() == 0,
@@ -2926,6 +3015,7 @@ int main (int argc, char** argv)
     testParameters();
     testOutputGain (wavenet);
     testAmpCabTone (wavenet);
+    testReplaceBlock (wavenet);
     testChainApi (wavenet);
     testBypassLatency (wavenet);
     testRemoveWithFile (wavenet);

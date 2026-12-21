@@ -30,6 +30,7 @@ void BlockCard::setKeyValue (const juce::String& v) { keyValue = v; refreshAcces
 void BlockCard::setSelected (bool s)       { selected = s; refreshAccessibility(); repaint(); }
 void BlockCard::setDropBefore (bool b)     { dropBefore = b; repaint(); }
 void BlockCard::setFileDropHint (bool b)   { fileHint = b; repaint(); }
+void BlockCard::setCompact (bool c)        { if (c != compact) { compact = c; resized(); repaint(); } }
 
 void BlockCard::setDragging (bool d)
 {
@@ -45,15 +46,18 @@ void BlockCard::updateAlpha() { setAlpha (dragging ? 0.85f : isBlockOn() ? 1.0f 
 
 void BlockCard::refreshAccessibility()
 {
-    setDescription ((keyValue.isNotEmpty() ? keyValue + ", " : juce::String()) + (isBlockOn() ? "ligado" : "desligado")
-                    + (selected ? ", selecionado" : ""));
+    setDescription ((keyValue.isNotEmpty() ? keyValue + ", " : juce::String()) + (isBlockOn() ? "on" : "off")
+                    + (selected ? ", selected" : ""));
 }
 
 void BlockCard::resized()
 {
     const auto r = getLocalBounds().reduced (padding);
     const int d = Size::footswitch + 8;   // área maior que o botão: cabe o anel de foco
-    footswitch.setBounds (juce::Rectangle<int> (d, d).withCentre ({ r.getCentreX(), r.getBottom() - Space::m - d / 2 }));
+    if (compact)   // à direita, no meio da altura (abaixo da faixa)
+        footswitch.setBounds (juce::Rectangle<int> (d, d).withCentre ({ r.getRight() - Space::xs - d / 2, r.getCentreY() + Size::cardStripe / 2 }));
+    else
+        footswitch.setBounds (juce::Rectangle<int> (d, d).withCentre ({ r.getCentreX(), r.getBottom() - Space::m - d / 2 }));
 }
 
 void BlockCard::mouseEnter (const juce::MouseEvent&) { hover.animateTo (1.0f, Motion::standardMs); }
@@ -129,6 +133,25 @@ void BlockCard::paint (juce::Graphics& g)
         stripe.addRoundedRectangle (s.getX(), s.getY(), s.getWidth(), s.getHeight(), 4.0f, 4.0f, false, false, true, true);
         g.setColour (cat);
         g.fillPath (stripe);
+    }
+
+    if (compact)
+    {
+        // ícone (16 px) e nome na 1ª linha, valor-chave na 2ª; o footswitch ocupa a direita (resized)
+        auto text = card.toNearestInt().withTrimmedLeft (10).withTrimmedRight (Size::footswitch + 8 + Space::xs).withTrimmedTop (Size::cardStripe + 8);
+        auto top = text.removeFromTop (20);
+        icon.draw (g, Icons::forCategory (category), cat, top.removeFromLeft (16).toFloat().withSizeKeepingCentre (16.0f, 16.0f));
+        top.removeFromLeft (6);
+        g.setFont (font (Type::bodyStrong));
+        g.setColour (textPrimary);
+        g.drawText (blockName, top, juce::Justification::centredLeft, true);
+        text.removeFromTop (Space::xs);
+        g.setFont (font (Type::value));
+        g.setColour (textSecondary);
+        g.drawText (keyValue, text.removeFromTop (18), juce::Justification::centredLeft, true);
+        if (focusVisible)
+            drawFocusRing (g, card.expanded (3.0f), Radius::card + 3.0f);
+        return;
     }
 
     // ícone (24 px), nome, valor-chave

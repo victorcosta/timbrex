@@ -72,6 +72,10 @@ public:
     juce::String addBlock (const juce::String& typeId, int index = -1);
     /** Tira da cadeia e limpa o arquivo do bloco. */
     bool removeBlock (const juce::String& instanceId);
+    /** Troca o bloco pelo modelo `typeId` na mesma posição, numa publicação só da cadeia e num passo só de desfazer (TBX-722).
+        O modelo novo entra no padrão, com os parâmetros de `carriedParameters`; o antigo sai e larga o arquivo, como no removeBlock.
+        Devolve o id novo; o mesmo id se o modelo é o mesmo (nada muda); vazio se o bloco ou o modelo não existem ou não há vaga. */
+    juce::String replaceBlock (const juce::String& instanceId, const juce::String& typeId);
     bool moveBlock (const juce::String& instanceId, int newIndex);
     /** Liga/desliga pelo parâmetro "<id>.bypass" (rampa de 10 ms, automatizável). */
     void setBlockEnabled (const juce::String& instanceId, bool enabled);

@@ -132,33 +132,33 @@ namespace preset
     juce::Result fromJson (const juce::String& text, Preset& out, juce::StringArray& warnings)
     {
         if (text.getNumBytesAsUTF8() > (size_t) maxTextBytes)
-            return juce::Result::fail ("O preset é grande demais para ser um preset do Timbrex."_u);
+            return juce::Result::fail ("File too large to be a Timbrex preset.");
         if (tooDeep (text))
-            return juce::Result::fail ("O arquivo não é um preset do Timbrex (estrutura aninhada demais)."_u);
+            return juce::Result::fail ("Not a Timbrex preset: the structure is nested too deeply.");
 
         juce::var root;
         if (const auto parsed = juce::JSON::parse (text, root); parsed.failed())
-            return juce::Result::fail ("O arquivo não é um JSON válido ("_u + parsed.getErrorMessage() + ").");
+            return juce::Result::fail ("Not valid JSON (" + parsed.getErrorMessage() + ").");
 
         auto* obj = root.getDynamicObject();
         if (obj == nullptr || obj->getProperty ("format").toString() != "timbrex")
-            return juce::Result::fail ("Este arquivo não é um preset do Timbrex."_u);
+            return juce::Result::fail ("Not a Timbrex preset.");
 
         const auto version = obj->getProperty ("version");
         const double versionNumber = isNumber (version) ? (double) version : 0.0;
         if (versionNumber < 1.0 || versionNumber > 1.0e6 || versionNumber != std::floor (versionNumber))
-            return juce::Result::fail ("O preset não informa a versão do formato."_u);
+            return juce::Result::fail ("The preset has no format version.");
 
         const auto* chain = obj->getProperty ("chain").getArray();
         if (chain == nullptr)
-            return juce::Result::fail ("O preset não tem a lista de blocos (chain)."_u);
+            return juce::Result::fail ("The preset has no block list (chain).");
 
         Preset p;
         p.version = (int) versionNumber;
         if (p.version > currentVersion)
         {
-            warnings.add ("Preset de uma versão mais nova do Timbrex (formato "_u + juce::String (p.version)
-                          + "): só o que esta versão entende foi carregado."_u);
+            warnings.add ("Preset from a newer Timbrex version (format " + juce::String (p.version)
+                          + "): only what this version understands was loaded.");
         }
 
         p.name = obj->getProperty ("name").toString().substring (0, maxNameLength);
@@ -169,13 +169,13 @@ namespace preset
         }
 
         if (chain->size() > maxBlocks)
-            warnings.add ("O preset tem blocos demais: só os "_u + juce::String (maxBlocks) + " primeiros foram lidos."_u);
+            warnings.add ("The preset has too many blocks: only the first " + juce::String (maxBlocks) + " were read.");
         for (int i = 0; i < juce::jmin (chain->size(), maxBlocks); ++i)
         {
             auto* o = chain->getReference (i).getDynamicObject();
             if (o == nullptr || ! o->getProperty ("type").isString())
             {
-                warnings.add ("Bloco "_u + juce::String (i + 1) + " ignorado: sem tipo."_u);
+                warnings.add ("Block " + juce::String (i + 1) + " skipped: no type.");
                 continue;
             }
 

@@ -79,7 +79,7 @@ private:
     juce::TextEditor search, nameField;
     juce::ListBox list;
     juce::ComboBox folderBox;
-    juce::TextButton saveButton { "Salvar" }, discardButton { "Descartar e abrir" }, cancelButton { "Cancelar" }, openFolderButton { "Abrir pasta" };
+    juce::TextButton saveButton { "Save" }, discardButton { "Discard and open" }, cancelButton { "Cancel" }, openFolderButton { "Open folder" };
 
     juce::Rectangle<int> anchorBox, panel, searchArea, bannerArea, saveLabelArea, dividerArea, pathArea;
     Icons::Cached searchIcon;

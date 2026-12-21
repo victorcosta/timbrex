@@ -16,8 +16,8 @@ namespace
 TopBar::PresetButton::PresetButton() : juce::Button ("Preset")
 {
     setWantsKeyboardFocus (true);
-    setTooltip ("Abrir o navegador de presets");
-    set ("Sem título"_u, false);
+    setTooltip ("Open the preset browser");
+    set ("Untitled", false);
 }
 
 void TopBar::PresetButton::set (const juce::String& name, bool isModified)
@@ -26,7 +26,7 @@ void TopBar::PresetButton::set (const juce::String& name, bool isModified)
         return;
     modified = isModified;
     setButtonText (name);
-    setTitle ("Preset " + name + (modified ? ", modificado" : ""));
+    setTitle ("Preset " + name + (modified ? ", modified" : ""));
     repaint();
 }
 
@@ -101,7 +101,7 @@ void TopBar::IconTextButton::paintButton (juce::Graphics& g, bool over, bool dow
 TopBar::TopBar()
 {
     save.setColour (juce::TextButton::buttonColourId, Colours::accent);   // botão primário
-    tuner.setTooltip ("Afinador (T)");
+    tuner.setTooltip ("Tuner (T)");
     tuner.onClick = [this] { if (onTuner) onTuner(); };
 
     for (auto* b : { &abA, &abB })
@@ -111,26 +111,26 @@ TopBar::TopBar()
         b->setColour (juce::TextButton::textColourOffId, Colours::textSecondary);   // no hover o fundo clareia: muted ficaria abaixo de 4,5:1
         b->setRadioGroupId (1);
         b->setClickingTogglesState (true);
-        b->setTooltip ("Comparar A/B: duas versões do preset atual");
+        b->setTooltip ("Compare A/B: two versions of the current preset");
         b->onClick = [this, b] { if (onSlot) onSlot (b == &abB ? 1 : 0); };
     }
     abA.setToggleState (true, juce::dontSendNotification);
     abA.setConnectedEdges (juce::Button::ConnectedOnRight);
     abB.setConnectedEdges (juce::Button::ConnectedOnLeft);
 
-    prevPreset.setTooltip ("Preset anterior (←)"_u);
-    nextPreset.setTooltip ("Próximo preset (→)"_u);
+    prevPreset.setTooltip ("Previous preset (←)"_u);
+    nextPreset.setTooltip ("Next preset (→)"_u);
     prevPreset.onClick = [this] { if (onStepPreset) onStepPreset (-1); };
     nextPreset.onClick = [this] { if (onStepPreset) onStepPreset (+1); };
     preset.onClick = [this] { if (onBrowsePresets) onBrowsePresets(); };
-    save.setTooltip ("Salvar (Cmd/Ctrl+S)");
+    save.setTooltip ("Save (Cmd/Ctrl+S)");
     save.onClick = [this] { if (onSave) onSave(); };
-    undo.setTooltip ("Desfazer (Cmd/Ctrl+Z)");
-    redo.setTooltip ("Refazer (Shift+Cmd/Ctrl+Z)");
+    undo.setTooltip ("Undo (Cmd/Ctrl+Z)");
+    redo.setTooltip ("Redo (Shift+Cmd/Ctrl+Z)");
     undo.onClick = [this] { if (onUndo) onUndo(); };
     redo.onClick = [this] { if (onRedo) onRedo(); };
     setUndoState (false, false);
-    settings.setTooltip ("Configurações: escala da interface, primeira abertura. Áudio: no app, use Options na janela."_u);
+    settings.setTooltip ("Settings: interface scale, first run. Audio: in the app, use Options in the window bar.");
     settings.onClick = [this] { if (onSettings) onSettings(); };
 
     for (auto* c : std::initializer_list<juce::Component*> { &preset, &prevPreset, &nextPreset, &save, &abA, &abB, &undo, &redo, &tuner, &settings })

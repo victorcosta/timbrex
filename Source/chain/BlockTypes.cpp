@@ -4,6 +4,7 @@
 #include "dsp/Compressor.h"
 #include "dsp/Delay.h"
 #include "dsp/Drive.h"
+#include "dsp/GreenDrive.h"
 #include "dsp/Harmonizer.h"
 #include "dsp/MixLaw.h"
 #include "dsp/NamAmp.h"
@@ -368,6 +369,33 @@ namespace
     // Todos estéreo (isMono() = false) e sem arquivo. process() só lê os atomics e chama os setters do DSP,
     // que já suavizam. Modos/escolhas chegam como índice em float (AudioParameterChoice/Bool): choiceIndex().
 
+    // Desligado, um bloco com oversampling atrasa o seco igual (como o amp): a latência da cadeia não muda com o bypass.
+    struct DryDelay
+    {
+        static constexpr int ringSize = 4096;   // potência de 2, > latência (6 amostras)
+        AudioBuffer<float> ring;
+        int writePos = 0;
+
+        void prepare() { ring.setSize (2, ringSize); ring.clear(); writePos = 0; }
+        void process (dsp::ProcessContextReplacing<float>& ctx, int latency) noexcept
+        {
+            auto& block = ctx.getOutputBlock();
+            const int n = (int) block.getNumSamples();
+            const int delay = jmin (latency, ringSize - 1);
+            for (int ch = 0; ch < jmin (2, (int) block.getNumChannels()); ++ch)
+            {
+                float* x = block.getChannelPointer ((size_t) ch);
+                float* r = ring.getWritePointer (ch);
+                for (int i = 0, w = writePos; i < n; ++i, w = (w + 1) & (ringSize - 1))
+                {
+                    r[w] = x[i];
+                    x[i] = r[(w - delay) & (ringSize - 1)];
+                }
+            }
+            writePos = (writePos + n) & (ringSize - 1);
+        }
+    };
+
     // --- Drive (boost, overdrive, fuzz) --------------------------------------------------------
     class DriveBlock final : public Block
     {
@@ -391,9 +419,7 @@ namespace
         void prepare (const dsp::ProcessSpec& spec) override
         {
             drive.prepare (spec);
-            dryDelay.setSize (2, ringSize);
-            dryDelay.clear();
-            writePos = 0;
+            dry.prepare();
         }
 
         void process (dsp::ProcessContextReplacing<float>& ctx, const BlockContext&) noexcept override
@@ -405,34 +431,54 @@ namespace
             drive.process (ctx);
         }
 
-        // O oversampling atrasa o sinal; desligado, o seco sai com o mesmo atraso (como o amp).
-        void processBypassed (dsp::ProcessContextReplacing<float>& ctx) noexcept override
-        {
-            auto& block = ctx.getOutputBlock();
-            const int n = (int) block.getNumSamples();
-            const int delay = jmin (drive.getLatencySamples(), ringSize - 1);
-            for (int ch = 0; ch < jmin (2, (int) block.getNumChannels()); ++ch)
-            {
-                float* x = block.getChannelPointer ((size_t) ch);
-                float* ring = dryDelay.getWritePointer (ch);
-                for (int i = 0, w = writePos; i < n; ++i, w = (w + 1) & (ringSize - 1))
-                {
-                    ring[w] = x[i];
-                    x[i] = ring[(w - delay) & (ringSize - 1)];
-                }
-            }
-            writePos = (writePos + n) & (ringSize - 1);
-        }
-
+        void processBypassed (dsp::ProcessContextReplacing<float>& ctx) noexcept override { dry.process (ctx, drive.getLatencySamples()); }
         void reset() noexcept override { drive.reset(); }
         int getLatencySamples() const noexcept override { return drive.getLatencySamples(); }
 
     private:
-        static constexpr int ringSize = 4096;   // potência de 2, > latência (6 amostras)
         std::atomic<float>*mode, *gain, *tone, *level;
         Drive drive;
-        AudioBuffer<float> dryDelay;
-        int writePos = 0;
+        DryDelay dry;
+    };
+
+    // --- Green Drive (TBX-712): o overdrive verde clássico, modelado do circuito ----------------
+    // Knobs de 0 a 1, como no pedal (Drive é o pot A de 500k, Tone o de 20k, Level o B de 100k).
+    class GreenDriveBlock final : public Block
+    {
+    public:
+        GreenDriveBlock (AudioProcessorValueTreeState& s, const String& instanceId)
+            : Block (instanceId, raw (s, instanceId, "bypass")), drive (raw (s, instanceId, "drive")), tone (raw (s, instanceId, "tone")),
+              level (raw (s, instanceId, "level")) {}
+
+        static void addParameters (AudioProcessorParameterGroup& g, const String& prefix, const String& name)
+        {
+            const auto pct = Attr().withStringFromValueFunction (formatPct);
+            for (const auto& [id, label] : { std::pair { "drive", "Drive" }, { "tone", "Tone" }, { "level", "Level" } })
+                g.addChild (std::make_unique<Float> (pid (prefix, id), pname (name, label), NormalisableRange<float> (0.0f, 1.0f, 0.01f), 0.5f, pct));
+        }
+
+        void prepare (const dsp::ProcessSpec& spec) override
+        {
+            pedal.prepare (spec);
+            dry.prepare();
+        }
+
+        void process (dsp::ProcessContextReplacing<float>& ctx, const BlockContext&) noexcept override
+        {
+            pedal.setDrive (drive->load());
+            pedal.setTone (tone->load());
+            pedal.setLevel (level->load());
+            pedal.process (ctx);
+        }
+
+        void processBypassed (dsp::ProcessContextReplacing<float>& ctx) noexcept override { dry.process (ctx, pedal.getLatencySamples()); }
+        void reset() noexcept override { pedal.reset(); }
+        int getLatencySamples() const noexcept override { return pedal.getLatencySamples(); }
+
+    private:
+        std::atomic<float>*drive, *tone, *level;
+        GreenDrive pedal;
+        DryDelay dry;
     };
 
     // --- Compressor ---------------------------------------------------------------------------
@@ -826,7 +872,7 @@ namespace
     template <typename T>
     std::unique_ptr<Block> make (AudioProcessorValueTreeState& s, const String& id) { return std::make_unique<T> (s, id); }
 
-    const std::array<BlockTypeInfo, 19> types {{
+    const std::array<BlockTypeInfo, 20> types {{
         { BlockType::gate,   "gate",   "Gate",     2, GateBlock::addParameters,   make<GateBlock> },
         { BlockType::amp,    "amp",    "Amp",      2, AmpBlock::addParameters,    make<AmpBlock> },
         { BlockType::cab,    "cab",    "Cab", 2, CabBlock::addParameters,    make<CabBlock> },
@@ -846,6 +892,7 @@ namespace
         { BlockType::pitch,      "pitch",      "Pitch",         2, PitchBlock::addParameters,      make<PitchBlock> },
         { BlockType::harmonizer, "harmonizer", "Harmonizer",    2, HarmonizerBlock::addParameters, make<HarmonizerBlock> },
         { BlockType::octaver,    "octaver",    "Octaver",       2, OctaverBlock::addParameters,    make<OctaverBlock> },
+        { BlockType::greenDrive, "greendrive", "Green Drive",   2, GreenDriveBlock::addParameters, make<GreenDriveBlock> },   // no fim: não muda a ordem dos parâmetros
     }};
 }
 

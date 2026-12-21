@@ -7,6 +7,7 @@
 #include "Text.h"
 #include "dsp/Compressor.h"
 #include "dsp/Drive.h"
+#include "dsp/GreenDrive.h"
 #include "dsp/OutputLimiter.h"
 #include "dsp/ParametricEq.h"
 
@@ -735,6 +736,138 @@ namespace
         check (same, "bloco de 1000 amostras (max 128) = mesmo resultado de blocos de 128, finito"_u);
     }
 
+    // Green Drive (TS9 modelado do circuito, TBX-712) ---------------------------------------------
+    void testGreenDrive()
+    {
+        std::cout << "Green Drive (TS9)" << std::endl;
+        GreenDrive g;
+        auto setup = [&] (float drive, float tone, float level)
+        {
+            g.setDrive (drive); g.setTone (tone); g.setLevel (level);
+            g.prepare ({ sr, (juce::uint32) blockSize, 2 });
+        };
+        auto gainDb = [&] (double f, float drive, float tone, float level = 1.0f)
+        {
+            setup (drive, tone, level);
+            const double amp = 1.0e-4;   // 0,1 mV: diodos parados (pequeno sinal)
+            const auto y = run (g, sine (f, amp, (int) sr)).left;
+            const size_t count = (size_t) std::lround (std::floor (0.4 * f) / f * sr);   // ciclos inteiros
+            return toDb (amplitudeAt (y, y.size() - count, count, f) / amp);
+        };
+
+        // 1. Pequeno sinal = a fórmula do circuito (entrada, clipping, tone e level)
+        double worst = 0.0;
+        for (const auto& [drive, tone] : { std::pair { 0.0f, 0.5f }, { 0.5f, 0.5f }, { 1.0f, 0.0f }, { 1.0f, 1.0f }, { 0.5f, 1.0f } })
+            for (double f : { 40.0, 100.0, 300.0, 720.0, 1500.0, 3000.0, 6000.0 })
+            {
+                const double want = toDb (std::abs (GreenDrive::linearResponse (f, drive, tone, 1.0f)));
+                const double err = std::abs (gainDb (f, drive, tone) - want);
+                if (err > worst) worst = err;
+                if (err > 0.5) std::cout << "    drive " << drive << " tone " << tone << " " << f << " Hz: " << gainDb (f, drive, tone) << " dB, fórmula " << want << std::endl;
+            }
+        check (worst < 0.5, "pequeno sinal igual à fórmula do esquema (5 ajustes x 7 frequências, erro máx. "_u + juce::String (worst, 2) + " dB)");
+
+        // 2. O que define o TS: corte dos graves antes do clipping (720 Hz) e ganho de 12 a 107 (Keen)
+        const double low = gainDb (100.0, 1.0f, 0.5f), mid = gainDb (1000.0, 1.0f, 0.5f);
+        check (mid - low > 10.0, "drive no máximo: 1 kHz "_u + juce::String (mid - low, 1) + " dB acima de 100 Hz (mid hump)");
+        const double g12 = std::abs (GreenDrive::linearResponse (2000.0, 0.0f, 1.0f, 1.0f) / GreenDrive::linearResponse (2000.0, 1.0f, 1.0f, 1.0f));
+        check (std::abs (toDb (1.0 / g12) - toDb (107.0 / 12.0)) < 2.0, "drive 0 -> 1 em 2 kHz: "_u + juce::String (toDb (1.0 / g12), 1)
+                                                                          + " dB (ganho 12 -> 107 = 19 dB, menos o 51 pF)");
+        check (gainDb (4000.0, 0.5f, 0.0f) < gainDb (4000.0, 0.5f, 0.5f) && gainDb (4000.0, 0.5f, 0.5f) < gainDb (4000.0, 0.5f, 1.0f),
+               "tone 0 -> 0,5 -> 1: 4 kHz sobe"_u);
+
+        // 3. Clipping simétrico (2 diodos iguais): harmônicos ímpares, quase nenhum par
+        setup (1.0f, 0.5f, 1.0f);
+        auto hot = run (g, sine (200.0, 0.25, (int) sr)).left;
+        const size_t n = (size_t) (0.5 * sr), from = hot.size() - n;
+        const double h1 = amplitudeAt (hot, from, n, 200.0), h2 = amplitudeAt (hot, from, n, 400.0), h3 = amplitudeAt (hot, from, n, 600.0);
+        check (toDb (h2 / h1) < -40.0 && toDb (h3 / h1) > -30.0, "seno de 0,25 V no drive máximo: 2º harmônico "_u + juce::String (toDb (h2 / h1), 1)
+                                                                    + " dB, 3º " + juce::String (toDb (h3 / h1), 1) + " dB (simétrico)");
+        float peak = 0.0f;
+        for (size_t i = from; i < hot.size(); ++i) peak = juce::jmax (peak, std::abs (hot[i]));
+        check (peak > 0.3f && peak < 1.2f, "saída presa pelos diodos (~0,6 V acima da entrada): pico "_u + juce::String (peak, 2) + " V");
+
+        // 4. Mais drive, mais distorção
+        float last = -1.0f;
+        bool rising = true;
+        for (float drive : { 0.0f, 0.5f, 1.0f })
+        {
+            setup (drive, 0.5f, 1.0f);
+            const float thd = thdRatio (run (g, sine (300.0, 0.05, (int) sr)).left, 300.0);
+            rising = rising && thd > last;
+            last = thd;
+        }
+        check (rising, "THD sobe com o drive (0, 0,5, 1) num seno de 50 mV"_u);
+
+        // 5. Level: pot linear (meio = -6 dB) e 0 = mudo
+        const double l1 = gainDb (1000.0, 0.5f, 0.5f, 1.0f), lh = gainDb (1000.0, 0.5f, 0.5f, 0.5f);
+        check (std::abs ((l1 - lh) - 6.02) < 0.1, "level 0,5: "_u + juce::String (lh - l1, 2) + " dB do level 1 (pot B, linear)");
+        setup (1.0f, 0.5f, 0.0f);
+        check (rms (run (g, sine (300.0, 0.2, 9600)).left, 4800, 4800) < 1.0e-6, "level 0: mudo"_u);
+
+        // 6. Robustez, latência, estalo e CPU
+        bool ok = true;
+        for (float drive : { 0.0f, 1.0f })
+            for (float tone : { 0.0f, 1.0f })
+            {
+                setup (drive, tone, 1.0f);
+                ok = ok && finiteAndBounded (run (g, sine (997.0, 10.0, 4800)).left, 5.0f)
+                        && finiteAndBounded (run (g, noise (4800, 1.0f)).left, 5.0f)
+                        && finiteAndBounded (run (g, impulse (1024)).left, 5.0f);
+            }
+        check (ok, "seno de 10 V, ruído e impulso nos extremos: sem NaN/Inf, preso pela alimentação do op-amp"_u);
+        setup (0.5f, 0.5f, 1.0f);
+        const auto dc = run (g, Signal ((size_t) sr, 0.5f)).left;
+        check (std::abs (dc.back()) < 1.0e-3f, "DC na entrada não passa (acoplamentos): "_u + juce::String (dc.back(), 5));
+        check (g.getLatencySamples() > 0, "oversampling informa latência: "_u + juce::String (g.getLatencySamples()) + " amostras");
+        const auto guitarish = sine (220.0, 0.02, 24000);
+        checkNoClick ("Green Drive: drive 0 -> 1", g, guitarish, [&] { g.setDrive (0.0f); g.setTone (0.5f); g.setLevel (1.0f); }, [&] { g.setDrive (1.0f); });
+        checkNoClick ("Green Drive: tone 0 -> 1", g, guitarish, [&] { g.setDrive (0.5f); g.setTone (0.0f); g.setLevel (1.0f); }, [&] { g.setTone (1.0f); });
+        // 7. Estéreo: L = R calcula um canal e copia; canais diferentes saem iguais a processar cada um sozinho,
+        //    e a troca mono -> estéreo -> mono não deixa rastro (o estado do canal 2 acompanha)
+        auto runStereo = [&] (const Signal& l, const Signal& r)
+        {
+            juce::ScopedNoDenormals noDenormals;
+            Result out;
+            juce::AudioBuffer<float> buf (2, blockSize);
+            for (size_t pos = 0; pos < l.size(); pos += blockSize)
+            {
+                const int len = (int) juce::jmin ((size_t) blockSize, l.size() - pos);
+                for (int i = 0; i < len; ++i) { buf.setSample (0, i, l[pos + (size_t) i]); buf.setSample (1, i, r[pos + (size_t) i]); }
+                juce::dsp::AudioBlock<float> block (buf);
+                auto sub = block.getSubBlock (0, (size_t) len);
+                juce::dsp::ProcessContextReplacing<float> ctx (sub);
+                g.process (ctx);
+                for (int i = 0; i < len; ++i) { out.left.push_back (buf.getSample (0, i)); out.right.push_back (buf.getSample (1, i)); }
+            }
+            return out;
+        };
+        const int half = (int) sr / 2;
+        const auto sl = sine (220.0, 0.1, 3 * half), sOther = sine (330.0, 0.05, 3 * half);
+        Signal sr2 (sl);   // R = L, depois diferente no meio, depois igual de novo
+        std::copy (sOther.begin() + half, sOther.begin() + 2 * half, sr2.begin() + half);
+        setup (1.0f, 0.5f, 1.0f);
+        const auto st = runStereo (sl, sr2);
+        setup (1.0f, 0.5f, 1.0f);
+        const auto monoL = run (g, sl).left;
+        setup (1.0f, 0.5f, 1.0f);
+        const auto monoR = run (g, sr2).left;
+        float errL = 0.0f, errR = 0.0f;
+        for (size_t i = 0; i < sl.size(); ++i)
+        {
+            errL = juce::jmax (errL, std::abs (st.left[i] - monoL[i]));
+            errR = juce::jmax (errR, std::abs (st.right[i] - monoR[i]));
+        }
+        check (errL < 1.0e-5f && errR < 1.0e-5f, "estéreo: L e R (mono, depois diferentes, depois iguais) = cada um sozinho (erro "_u
+                                                       + juce::String (juce::jmax (errL, errR), 7) + ")");
+
+        setup (1.0f, 0.5f, 1.0f);
+        reportCpu ("Green Drive (L = R)", g);
+        setup (1.0f, 1.0f, 1.0f);
+        const double alias = aliasingDb (run (g, sine (2000.0, 0.25, 24000)).left, 2000.0);
+        check (alias < -50.0, "seno de 2 kHz no drive máximo: aliasing "_u + juce::String (alias, 1) + " dB (oversampling 4x)");
+    }
+
     // Limitador de saída: teto -1 dBFS, com antecipação (1 ms) ou sem latência; ligado e desligado.
     void testOutputLimiter (double rate)
     {
@@ -831,6 +964,7 @@ int main()
     testEq();
     testDriveLowRates();
     testDriveLargeBlock();
+    testGreenDrive();
     testSampleRate (44100.0);
     testSampleRate (96000.0);
     for (const double rate : { 44100.0, 48000.0, 192000.0 })

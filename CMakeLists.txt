@@ -219,6 +219,7 @@ target_sources(Timbrex PRIVATE
     Source/dsp/Tuner.cpp
     ${TIMBREX_UI_SOURCES}
     Source/dsp/Drive.cpp
+    Source/dsp/GreenDrive.cpp
     Source/dsp/Compressor.cpp
     Source/dsp/ParametricEq.cpp
     Source/dsp/Chorus.cpp
@@ -279,6 +280,7 @@ if(TIMBREX_BUILD_TESTS)
         Source/dsp/Delay.cpp
         Source/dsp/Tuner.cpp
         Source/dsp/Drive.cpp
+        Source/dsp/GreenDrive.cpp
         Source/dsp/Compressor.cpp
         Source/dsp/ParametricEq.cpp
         Source/dsp/Chorus.cpp
@@ -337,6 +339,7 @@ if(TIMBREX_BUILD_TESTS)
         Source/dsp/Delay.cpp
         Source/dsp/Tuner.cpp
         Source/dsp/Drive.cpp
+        Source/dsp/GreenDrive.cpp
         Source/dsp/Compressor.cpp
         Source/dsp/ParametricEq.cpp
         Source/dsp/Chorus.cpp
@@ -368,6 +371,7 @@ if(TIMBREX_BUILD_TESTS)
     target_sources(TimbrexEffectsTestsA PRIVATE
         Tests/EffectsTestsA.cpp
         Source/dsp/Drive.cpp
+        Source/dsp/GreenDrive.cpp
         Source/dsp/Compressor.cpp
         Source/dsp/ParametricEq.cpp
     )

@@ -1029,7 +1029,7 @@ namespace
             return nullptr;
         };
         const auto items = menuItems();
-        check (items.size() == blockTypes().size() && items.size() == 19, "menu do +: 19 tipos (" + juce::String ((int) items.size()) + ")");
+        check (items.size() == blockTypes().size() && items.size() == 20, "menu do +: 20 tipos (" + juce::String ((int) items.size()) + ")");
         juce::StringArray names;
         for (const auto& i : items)
             names.add (i.first);

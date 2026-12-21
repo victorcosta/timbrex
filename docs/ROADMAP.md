@@ -4,7 +4,7 @@ Plano mestre do projeto. Os agentes pegam daqui a próxima tarefa aberta, na ord
 
 **TBX-417 concluído** (EQ e Gain no Amp; cortes e Volume no Gabinete; aprovado no ouvido em 2026-12-21).
 
-**Próximas, nesta ordem** (decisão do usuário, 2026-12-21): TBX-712 (continuação: BB Drive, Centauro e ODC) → TBX-714 → TBX-717 (Rato) → TBX-716 (Yellow Distortion) → TBX-718 (Cruncher) → TBX-414 (rotary) → TBX-701 → TBX-719 (Big Fuzz) → TBX-720 (Boost) → TBX-715 (excluir o Drive genérico) → TBX-702 → TBX-703 → TBX-708 → TBX-709 (atualizar o graphify antes de iniciar) → TBX-713 → TBX-705 → TBX-706. O TBX-704 já foi feito dentro do TBX-415.
+**Próximas, nesta ordem** (decisão do usuário, 2026-12-21): TBX-712 (drives clássicos: BB Drive, Centauro e ODC) → TBX-714 (chave 808/TS9) → TBX-717 (Rato) → TBX-716 (Yellow Distortion) → TBX-718 (Cruncher) → TBX-414 (Rotary) → TBX-701 (orçamento de CPU) → TBX-719 (Big Fuzz) → TBX-720 (Boost) → TBX-715 (excluir o Drive genérico) → TBX-702 (medidor de recursos) → TBX-703 (delay duplo estéreo) → TBX-708 (cadeia com caminhos paralelos) → TBX-709 (acoplamento da UI; atualizar o graphify antes de iniciar) → TBX-713 (amps modelados) → TBX-705 (oitavador polifônico) → TBX-706 (pitch bend). O TBX-704 (Cloud) já foi feito dentro do TBX-415 (reverbs de referência). Mapeadas fora da ordem: TBX-721 (Block Context Menu) e TBX-722 (Block Selector), validados pelo usuário em 2026-12-21, TBX-723 (UI Language) e TBX-724 (Compact Chain), que o TBX-722 (Block Selector) usa na janela mínima.
 
 Legenda de modelos: **Opus** (arquitetura, decisões difíceis) · **Sonnet** (DSP, UI, planejamento, revisão) · **Haiku** (código de tarefa bem definida, testes, CI). Modelo é preferência: se o Haiku travar duas vezes, suba para o Sonnet.
 
@@ -890,7 +890,7 @@ Itens planejados para versões posteriores. A numeração identifica as tarefas.
 - **Evidências:**
 
 ### TBX-702: Remover o teto fixo por tipo e exibir medidor de recursos
-- **Papel:** software-architect + developer + designer-ui · **Depende de:** TBX-701 e revisão do ADR-004
+- **Papel:** software-architect + developer + designer-ui · **Depende de:** TBX-701 (Orçamento de CPU) e revisão do ADR-004
 - **Objetivo:** permitir repetir blocos conforme o orçamento medido na máquina do usuário. Reutilizar a barra de status e tornar visível a folga disponível para a cadeia.
 - **Aceite:**
   - [ ] adicionar mais de duas instâncias de um mesmo tipo quando houver folga, incluindo amps e efeitos. Atualizar o medidor ao adicionar, remover, desligar ou alterar um bloco que afete a carga
@@ -900,7 +900,7 @@ Itens planejados para versões posteriores. A numeração identifica as tarefas.
 - **Evidências:**
 
 ### TBX-703: Delay duplo estéreo com divisões rítmicas independentes
-- **Papel:** dsp-engineer + designer-ui · **Relacionado a:** TBX-407
+- **Papel:** dsp-engineer + designer-ui · **Relacionado a:** TBX-407 (Delay completo)
 - **Aceite:**
   - [ ] configurar uma figura rítmica para cada lado com o mesmo BPM, incluindo divisões comuns, pontuadas e tercinas. Oferecer modos dual estéreo e ping-pong
   - [ ] verificar com impulsos o tempo das repetições de cada lado, a alternância do ping-pong e a resposta a mudanças de BPM
@@ -909,21 +909,21 @@ Itens planejados para versões posteriores. A numeração identifica as tarefas.
 ### TBX-704: Reverb ambiente Cloud (concluído dentro do TBX-415)
 - **Concluído em 2026-12-21:** o bloco Cloud existe (Mix, Decay, Pre-Delay e Diffusion, sobre o CloudSeedCore), com cauda e estabilidade testadas no `TimbrexEffectsTestsC`. A aprovação de ouvido segue no aceite do TBX-415.
 - **Absorvido pelo TBX-415** (decisão do usuário, 2026-12-17): Cloud vira um tipo do reverb, sobre o CloudSeedCore, com Diffusion como controle próprio. O aceite abaixo passou para o TBX-415. Não precisa ser autoral (usuário, 2026-12-17): usa o CloudSeedCore, escolhido ouvindo.
-- **Papel:** dsp-engineer + designer-ui · **Relacionado a:** TBX-408
+- **Papel:** dsp-engineer + designer-ui · **Relacionado a:** TBX-408 (Reverb com tipos)
 - **Objetivo:** criar um reverb estéreo autoral de cauda longa, difusa e modulada, com o [Cloud do Strymon BigSky](https://www.strymon.net/manuals/BigSky_Plugin_UserManual_RevA.pdf#page=23) como referência sonora.
 - **Aceite:**
   - [x] controlar mix, decaimento, pré-delay e difusão. Verificar a cauda com impulso e a estabilidade em configurações de decaimento longo
 - **Evidências:** ver o TBX-415 (bloco `cloud` em `Source/chain/BlockTypes.cpp`, testes em `Tests/EffectsTestsC.cpp`).
 
 ### TBX-705: Oitavador polifônico com mistura de vozes
-- **Papel:** dsp-engineer + designer-ui · **Relacionado a:** TBX-409
+- **Papel:** dsp-engineer + designer-ui · **Relacionado a:** TBX-409 (Pitch, Harmonizer e Octaver)
 - **Objetivo:** tocar acordes e misturar sinal original, oitava abaixo e oitava acima, com comportamento musical inspirado no POG.
 - **Aceite:**
   - [ ] controlar o nível de cada voz separadamente. Validar notas isoladas e acordes, medindo latência e registrando a avaliação de rastreamento e artefatos
 - **Evidências:**
 
 ### TBX-706: Pitch bend por pedal de expressão ou acionamento momentâneo
-- **Papel:** dsp-engineer + developer · **Relacionado a:** TBX-409 · **Depende de:** TBX-502 para expressão por MIDI
+- **Papel:** dsp-engineer + developer · **Relacionado a:** TBX-409 (Pitch, Harmonizer e Octaver) · **Depende de:** TBX-502 (Pedal de expressão) para expressão por MIDI
 - **Objetivo:** criar um efeito de varredura de afinação inspirado no Whammy.
 - **Aceite:**
   - [ ] escolher subida ou descida de uma oitava e controlar a passagem até o intervalo-alvo com pedal de expressão
@@ -931,14 +931,14 @@ Itens planejados para versões posteriores. A numeração identifica as tarefas.
 - **Evidências:**
 
 ### TBX-707: Transposição polifônica da afinação da guitarra
-- **Papel:** dsp-engineer + designer-ui · **Relacionado a:** TBX-409
+- **Papel:** dsp-engineer + designer-ui · **Relacionado a:** TBX-409 (Pitch, Harmonizer e Octaver)
 - **Aceite:**
   - [ ] transpor continuamente o sinal completo por semitons para cima ou para baixo, com todas as cordas deslocadas pelo mesmo intervalo. Permitir ajustar a transposição antes dos amps e demais efeitos
   - [ ] medir latência, precisão em notas e acordes e qualidade dos ataques em afinações diferentes. Verificar se o bypass devolve a afinação original
 - **Evidências:**
 
 ### TBX-708: Cadeia livre com caminhos paralelos
-- **Papel:** software-architect + dsp-engineer + designer-ui · **Depende de:** política de recursos definida em TBX-701 e integração com o medidor de TBX-702
+- **Papel:** software-architect + dsp-engineer + designer-ui · **Depende de:** política de recursos definida em TBX-701 (Orçamento de CPU) e integração com o medidor de TBX-702 (Medidor de recursos)
 - **Primeira entrega:** uma entrada de guitarra pode se dividir em dois caminhos, com blocos independentes e união regulável antes da saída. Exemplos: delay em um lado e reverb no outro, ou um amp diferente de cada lado.
 - **Aceite:**
   - [ ] criar, editar, misturar e salvar os dois caminhos e reabrir presets lineares existentes. Definir ganho, panorama e comportamento mono/estéreo na união
@@ -955,7 +955,7 @@ Itens planejados para versões posteriores. A numeração identifica as tarefas.
 - **Evidências:**
 
 ### TBX-710: Trazer de volta o ping-pong do delay
-- **Papel:** dsp-engineer · **Depende de:** TBX-412
+- **Papel:** dsp-engineer · **Depende de:** TBX-412 (Delay: figura rítmica)
 - **Origem:** o ping-pong saiu no TBX-412 porque, no app, ligado ele soava alto demais e estourava, embora os testes automáticos mostrassem L e R equilibrados (pares L/R do mesmo nível).
 - **Causa provável (2026-12-21):** o fone P3 (TRRS) na saída P2 (TRS) da interface, achado no TBX-415. Com o terra trocado o fone toca a diferença entre L e R, então um sinal que alterna entre os lados (o ping-pong) fica bem mais alto que o resto. Testar de novo com o fone certo antes de mexer no DSP: o ping-pong pode só precisar voltar.
 - **Aceite:**
@@ -964,7 +964,7 @@ Itens planejados para versões posteriores. A numeração identifica as tarefas.
 - **Evidências:**
 
 ### TBX-711: Harmonizador diatônico (tonalidade e escala)
-- **Papel:** dsp-engineer + designer-ui · **Relacionado a:** TBX-409
+- **Papel:** dsp-engineer + designer-ui · **Relacionado a:** TBX-409 (Pitch, Harmonizer e Octaver)
 - **Origem:** pedido do usuário ao concluir o TBX-409 (2026-12-17). Ele prefere escolher a tonalidade (Key) e deixar o harmonizador resolver o intervalo, em vez de intervalos fixos em semitons.
 - **Base:** o Harmonizer (PSOLA) do TBX-409 já detecta a nota com o YIN a cada 5 ms. Falta mapear a nota tocada para o grau da escala e escolher o intervalo diatônico (ex.: terça acima vira maior ou menor conforme o grau).
 - **Aceite:**
@@ -1015,7 +1015,7 @@ Itens planejados para versões posteriores. A numeração identifica as tarefas.
 - **Evidências:**
 
 ### TBX-715: Excluir o Drive genérico
-- **Papel:** developer + dsp-engineer · **Depende de:** substitutos para todos os modos relevantes do Drive (overdrive: Green Drive, que já existe; fuzz: Big Fuzz, TBX-719; boost: Boost, TBX-720). Só começa com os três prontos (decisão do usuário, 2026-12-21).
+- **Papel:** developer + dsp-engineer · **Depende de:** substitutos para todos os modos relevantes do Drive (overdrive: Green Drive, que já existe; fuzz: Big Fuzz, TBX-719 (Big Fuzz); boost: Boost, TBX-720 (Boost)). Só começa com os três prontos (decisão do usuário, 2026-12-21).
 - **Origem:** pedido do usuário (2026-12-21): o Drive genérico (TBX-401; boost, overdrive e fuzz por waveshaper) sai do Timbrex quando os pedais modelados o cobrirem. Substitui a decisão do TBX-712 de renomeá-lo para "Ember".
 - **O que pesa:**
   - Três presets de fábrica usam o bloco `drive`: `crunch`, `highgain` (2 vezes) e `solo`.
@@ -1043,7 +1043,7 @@ Comum aos pedais novos (TBX-716 a TBX-720): pedido do usuário (2026-12-21). Cad
 - **Licenças:** ChowDSP BYOD é GPL-3 (compatível com AGPL-3) e serve de comparação; o Big-Bubble-Muff (MIT) serve de referência para o Big Fuzz. Do ElectroSmash usam-se só valores de componentes (dados), não o texto.
 
 ### TBX-716: Yellow Distortion (Boss DS-1 e DS-1W)
-- **Papel:** dsp-engineer · **Relacionado a:** TBX-712. Ver o parágrafo comum acima do TBX-716.
+- **Papel:** dsp-engineer · **Relacionado a:** TBX-712 (Drives clássicos). Ver o parágrafo comum acima do TBX-716 (Yellow Distortion).
 - **Referências:** ElectroSmash, análise do DS-1 (revisão pós-1994); esquema do DS-1W traçado no freestompboxes (dylan159, fonte única, amador); Yeh, Abel e Smith, DAFx-07 (modelo do DS-1).
 - **Circuito (DS-1):** buffer → booster a transistor (~35 dB, satura de forma assimétrica) → op-amp com o Distortion (0 a 27 dB) → 2 × 1N4148 ao Vref com 2,2k e 10 nF → tone (passa-baixas 6,8k/0,1 µF e passa-altas 22 nF/6,8k, pot de 20k; vale de médios perto de 500 Hz) → Level.
 - **DS-1W (esquema traçado):** Standard com 1 par de diodos; Custom com 2 pares em série e 470 Ω (limiar ~2×, o que bate com os +6 dB que a Boss cita), tone com 33 nF/68 nF (vale mais raso) e Level com carga de 47k. Alguns valores da realimentação do Custom estão ilegíveis ou suspeitos.
@@ -1060,7 +1060,7 @@ Comum aos pedais novos (TBX-716 a TBX-720): pedido do usuário (2026-12-21). Cad
 - **Evidências:**
 
 ### TBX-717: Rato (Pro Co RAT e RAT 2)
-- **Papel:** dsp-engineer · **Relacionado a:** TBX-712. Ver o parágrafo comum acima do TBX-716.
+- **Papel:** dsp-engineer · **Relacionado a:** TBX-712 (Drives clássicos). Ver o parágrafo comum acima do TBX-716 (Yellow Distortion).
 - **Referências:** ElectroSmash, análise do RAT; histórico das revisões (paulreno.com); simulação LTSpice do RAT 2 (GitHub, JoshFalejczyk); Mouse Drive do ChowDSP BYOD (GPL-3), só para comparação.
 - **Circuito:** entrada (22 nF/1M) → LM308 não inversor, ganho 1 + Distortion/Zi (dois RC ao terra: 560 Ω + 4,7 µF e 47 Ω + 2,2 µF; até ~45 dB nos médios e ~67 dB acima de 1,5 kHz), limitado pelo GBW (~1 MHz) e pelo slew (~0,3 V/µs) → 1k e 2 × 1N914 ao terra → Filter (1,5k + pot 100k com 3,3 nF: ~32 kHz a ~475 Hz, horário escurece) → seguidor JFET → Volume.
 - **Versões:** o RAT 2 (1988) é o circuito de 1981 mais o LED; o LM308 virou OP07 por volta de 1996 a 2005. A diferença sonora é pequena e só aparece em relatos.
@@ -1080,7 +1080,7 @@ Comum aos pedais novos (TBX-716 a TBX-720): pedido do usuário (2026-12-21). Cad
 - **Evidências:**
 
 ### TBX-718: Cruncher (MI Audio Crunch Box, JHS Angry Charlie e JHS AT/AT+)
-- **Papel:** dsp-engineer · **Relacionado a:** TBX-712 e TBX-715. Ver o parágrafo comum acima do TBX-716.
+- **Papel:** dsp-engineer · **Relacionado a:** TBX-712 (Drives clássicos) e TBX-715 (Excluir o Drive). Ver o parágrafo comum acima do TBX-716 (Yellow Distortion).
 - **Referências:** Madbean Turnabout (BOM; descrito como variação do JHS AT, "praticamente um clone do Crunch Box"); análise do Turnabout (prentisseffects); comparação Crunch Box x Angry Charlie (effectslayouts, madbean); páginas do fabricante e de lojas para o AT/AT+. Os esquemas traçados (freestompboxes, PedalPCB) não puderam ser lidos (acesso bloqueado). Não há esquema público do AT nem do AT+.
 - **Circuito (Crunch Box, linhagem do Guv'nor):** op-amp não inversor (ganho ~2 a ~101 com o Drive) → inversor com ganho 100 → 470 Ω e clipper → tone e presence (dois passa-baixas). O Angry Charlie V1/V2 é o mesmo circuito com +100 nF no presence (mais grave); o V3 troca o tone por um Baxandall de 3 bandas.
 - **AT (manual):** Volume, Drive, EQ, Air e a chave Headroom (25 W / 50 W / 100 W), que coincide com a chave de clipping do Turnabout (BAT41 / LED / sem diodos). O AT+ soma um boost independente, "levemente sujo", sem valores publicados.
@@ -1096,7 +1096,7 @@ Comum aos pedais novos (TBX-716 a TBX-720): pedido do usuário (2026-12-21). Cad
 - **Evidências:**
 
 ### TBX-719: Big Fuzz (Electro-Harmonix Big Muff Pi)
-- **Papel:** dsp-engineer (Opus para a modelagem dos transistores) · **Relacionado a:** TBX-701 (orçamento de CPU) e TBX-715. Ver o parágrafo comum acima do TBX-716.
+- **Papel:** dsp-engineer (Opus para a modelagem dos transistores) · **Relacionado a:** TBX-701 (orçamento de CPU) e TBX-715 (Excluir o Drive). Ver o parágrafo comum acima do TBX-716 (Yellow Distortion).
 - **Referências:** ElectroSmash, análise do Big Muff (V3, 1976-77); estudo de engenharia reversa (guitarscience.net); Kit Rae (histórico e tabelas por versão); General Guitar Gadgets (BOM por versão); Big-Bubble-Muff-VST3 (MIT; modelo nodal do circuito inteiro validado contra ngspice).
 - **Circuito:** quatro estágios a transistor: entrada (~17 dB) → dois estágios de clipping (realimentação 470k || 470 pF com 2 × 1N914; ~23 e ~25 dB, saída em ~±0,6 V) → tone passivo (passa-baixas 39k/10 nF e passa-altas 4 nF/22k misturados; vale perto de 1 kHz) → recuperação (~+13 dB) → Volume. O Sustain é um divisor entre estágios.
 - **Versões:** Triangle, Ram's Head e Russian têm a mesma topologia e trocam só alguns R e C (tone, Miller, acoplamento) e os transistores. Uma chave de versão pode usar o mesmo DSP com uma tabela de componentes. As fontes divergem em alguns valores.
@@ -1115,7 +1115,7 @@ Comum aos pedais novos (TBX-716 a TBX-720): pedido do usuário (2026-12-21). Cad
 - **Evidências:**
 
 ### TBX-720: Boost
-- **Papel:** dsp-engineer · **Relacionado a:** TBX-718 (Cruncher) e TBX-715. Ver o parágrafo comum acima do TBX-716.
+- **Papel:** dsp-engineer · **Relacionado a:** TBX-718 (Cruncher) e TBX-715 (Excluir o Drive). Ver o parágrafo comum acima do TBX-716 (Yellow Distortion).
 - **Origem:** decisão do usuário (2026-12-21): um bloco Boost reutilizável, que o usuário põe antes ou depois de qualquer pedal ou amp. Substitui o modo boost do Drive genérico, então **precisa estar pronto antes do TBX-715**.
 - **Estudo antes de implementar:** levantar boosts de referência com esquema público e escolher o comportamento: limpo (ganho linear com headroom) ou levemente sujo. O boost do JHS AT+ é uma das referências, mas não tem esquema público nem valores publicados (só "levemente sujo", segundo o fabricante). Comparar com o modo boost do Drive genérico (0 a 40 dB), para os presets que o usam.
 - **Aceite:**
@@ -1125,6 +1125,63 @@ Comum aos pedais novos (TBX-716 a TBX-720): pedido do usuário (2026-12-21). Cad
   - [ ] cobre o modo boost do Drive genérico nos presets de fábrica (`crunch`, `highgain`, `solo`) com som aprovado
   - [ ] oversampling só se medido como necessário; sem NaN/Inf; nenhuma alocação na thread de áudio; CPU e latência medidas
   - [ ] presets, automação e desfazer; aprovação de ouvido do usuário
+- **Evidências:**
+
+### TBX-721: Block Context Menu
+- **Papel:** designer-ui · **Relacionado a:** TBX-722 (Block Selector) e TBX-723 (UI Language)
+- **Origem:** pedido do usuário (2026-12-21): simplificar o menu do clique direito no cartão do bloco, que hoje só tem "Remover bloco" (`Source/ui/panels/ChainView.cpp`).
+- **Decisão do usuário (2026-12-21):** ícone de lixeira acompanhado do texto `Delete` (a interface passa a ser toda em inglês, regra do `AGENTS.md`).
+- **Como:** desenhar a lixeira em `Source/ui/Icons.h`, no traço dos ícones atuais; o item do `PopupMenu` leva o ícone ao lado do texto, desenhado pelo `drawPopupMenuItem` do `LookAndFeel`, sem desalinhar os outros menus. Mostrar o atalho ao lado do texto (a tecla Delete já exclui o bloco selecionado, `docs/DESIGN.md` §5). A mensagem de status passa a ser "Block deleted: <nome>".
+- **Aceite:**
+  - [ ] item "Delete" com ícone de lixeira e o atalho à direita, no estilo dos menus atuais
+  - [ ] excluir com desfazer, como hoje; nome acessível do item = "Delete"
+  - [ ] conferido rodando, inclusive a 960×600; `docs/DESIGN.md` §5 atualizado
+- **Evidências:**
+
+### TBX-722: Block Selector
+- **Papel:** designer-ui + software-architect + developer · **Depende de:** TBX-724 (Compact Chain) para a janela mínima · **Relacionado a:** TBX-721 (Block Context Menu), TBX-723 (UI Language) e TBX-702 (medidor de recursos)
+- **Origem:** pedido do usuário (2026-12-21): o ＋ abre um menu único com 9 categorias e todos os modelos (`ChainView::buildAddMenu`). São 20 tipos hoje e 28 com os pedais planejados; a lista fica longa demais.
+- **Decisão do usuário (2026-12-21):** abordagem C + D + F (seletor em dois níveis, busca global e troca de modelo pelo painel), mantendo a arquitetura dos blocos (sem bloco genérico por categoria), o formato do preset e a estrutura visual atual (cadeia em cima, painel embaixo). **Implementação só depois da validação final do usuário desta proposta de UX e arquitetura.**
+- **Apresentação (preferência do usuário, 2026-12-21, depois do primeiro mockup):** o seletor ocupa a **área do painel inferior**, no lugar dos controles do bloco (e da biblioteca de capturas/IRs, quando o bloco é Amp ou Cab). A cadeia em cima continua visível e intocada; os knobs ficam escondidos enquanto o seletor está aberto e voltam ao fechar. Nada flutua por cima de nada.
+- **Componente (um só, nos dois fluxos):** cabeçalho com a operação (`Add Block`, ou o próprio cabeçalho do bloco no `Change Model`) e o botão de fechar; busca no topo (`Search effects...`); categorias à esquerda, com o ícone (`Icons::forCategory`) e a categoria selecionada em destaque; modelos à direita em grade de cartões (com a faixa da cor da categoria, como os cartões da cadeia), com o subtítulo do `BlockStyle`, as instâncias em uso ("1 of 2 in use") e o modelo atual marcado (`Current`) no fluxo de troca; rolagem independente nas duas colunas. Categorias e modelos derivados de `blockTypes()` + `blockStyle()` + `categoryName()`, sem lista própria.
+- **Fluxo Add Block:** ＋ → o seletor abre na área do painel → categoria (navega sem fechar) ou busca → modelo → o bloco entra no fim da cadeia (o ＋ só existe no fim hoje), o seletor fecha e, no mesmo lugar, aparecem os controles do bloco novo, já selecionado. A última categoria usada fica lembrada durante a sessão do editor, para adicionar vários seguidos com 2 cliques.
+- **Fluxo Change Model:** o nome do bloco no cabeçalho do painel ganha um chevron e vira o botão que abre o seletor (ícone da categoria à esquerda, subtítulo embaixo e o liga/desliga à direita continuam). O cabeçalho do bloco fica, com o chevron virado e a busca ao lado; os knobs dão lugar às categorias e aos modelos. Abre com a categoria do bloco selecionada e o modelo atual marcado; dá para ir a outras categorias e buscar. Escolher outro modelo substitui o bloco **na mesma posição**: nome, ícone, subtítulo, cor, controles e DSP mudam juntos, e o seletor fecha. Ex.: Green Drive → Cruncher direto pelo painel.
+- **Variantes:** as chaves internas (Yellow Distortion Standard/Custom, Rato Vintage/Modern, Cruncher Headroom, Big Fuzz Triangle/Ram's Head/Russian) continuam no painel do próprio modelo. O seletor troca o efeito inteiro.
+- **Busca global:** filtra enquanto digita, sem diferenciar maiúsculas, em todas as categorias; cada resultado mostra a categoria; busca também pelo nome da categoria e pelo subtítulo (ex.: "verb" acha os cinco reverbs), sem lista de sinônimos; Enter ou clique escolhe; limpar volta às categorias; sem resultado mostra `No matching effects`.
+- **Validação de UX (mockup aprovado pelo usuário em 2026-12-21: `docs/design/block-selector.html`, sobre as telas reais):** versão 2, no painel, com a cadeia compacta a 960×600. A versão 1 (seletor flutuante, ancorado) foi recusada e não ficou no repositório.
+  - 1280×800: a área tem 1248×444 px; a grade mostra 4 colunas e todos os 9 drives sem rolar.
+  - 960×600, com a cadeia compacta do TBX-724 (Compact Chain), pedida pelo usuário (2026-12-21): a área sobe de 928×244 para 928×414 px, e a grade mostra os 9 drives (3×3) sem rolar, nos dois fluxos. Sem a cadeia compacta seriam 3×2 com rolagem.
+  - Cliques: adicionar = 3 (2 com a última categoria lembrada); trocar = 2.
+- **Apresentação (alternativas avaliadas):**
+  - **Na área do painel (escolhida pelo usuário):** sem sobreposição, com mais largura, e sem ancorar, virar para cima ou rolar a cadeia até o ＋. Fecha com ✕, Escape ou clique num bloco da cadeia (que então fica selecionado).
+  - `juce::CallOutBox` ancorado (versão 1): fecha com Escape e ao clicar fora e escolhe o lado sozinho (conferido no código do JUCE), mas cobre a cadeia ou o painel e fica apertado a 960×600. Recusado pelo usuário.
+  - Diálogo centralizado: perde a ligação com o que abriu. Descartado.
+- **Reaproveitamento:** visual da busca e das linhas do `LibraryBrowser` (campo `bg.sunken`, linha com hover `bg.hover`); `ListBox` do JUCE para a navegação por teclado; `Icons::forCategory`, `categoryColour`, `blockStyle`; `ChainView::addBlock` para o fluxo de adição; o cabeçalho do `BlockPanel` ganha o chevron e a área clicável. O seletor é um componente irmão do `BlockPanel`, com os mesmos limites, mostrado no lugar dele.
+- **Arquitetura da troca:** `TimbrexProcessor::replaceBlock (instanceId, typeId)` novo, composto do que `removeBlock` e `addBlock` já fazem, numa ação só de `performUndoable` e numa publicação só da cadeia.
+  - DSP: as instâncias de todos os tipos já estão preparadas desde o `prepareToPlay`; a publicação faz o fade de 10 ms, troca, dá `reset()` em quem entra e volta. Nada aloca na thread de áudio; a latência informada ao host se atualiza como hoje.
+  - Parâmetros: passa só o que tem o mesmo papel **e** a mesma unidade, marcado por tipo no catálogo (ex.: o estado ligado/desligado sempre; Mix em % entre reverbs e entre delays). Nome igual não basta: o Tone do Green Drive e o Filter do Rato giram para lados opostos, e o Level de um drive não soa igual ao Volume de outro. O resto do modelo novo começa no padrão. Os parâmetros do modelo antigo ficam na instância dele, e o desfazer os devolve.
+  - Arquivo: trocar Amp ou Cab não leva a captura ou a IR para o modelo novo; o desfazer devolve.
+  - Limite de instâncias: modelo no limite aparece apagado com "2 of 2 in use" e a dica de excluir um para liberar; escolher o mesmo modelo só fecha.
+  - Presets e sessões: o formato não muda (a troca gera uma cadeia comum). Automação do host: as faixas do bloco antigo não passam para o novo (ids diferentes); registrar no manual.
+- **Problemas previstos e soluções:**
+  - Pouca altura a 960×600: a grade e as categorias rolam cada uma; os cartões têm altura fixa.
+  - Clicar num bloco da cadeia com o seletor aberto: fecha o seletor e seleciona o bloco.
+  - Catálogo crescendo: as colunas rolam; só aparecem categorias com modelos.
+  - Foco e teclado: Tab vai da busca às categorias e aos modelos; as setas andam nas listas; Enter escolhe; Escape fecha e devolve o foco a quem abriu.
+  - Duplo clique: o seletor fecha na primeira escolha.
+  - Idioma: o componente já nasce em inglês. Os subtítulos do `BlockStyle` mudam no TBX-723 (UI Language).
+- **Testes:**
+  - Processor (`TimbrexTests`): `replaceBlock` na mesma posição, um desfazer e um refazer (tipo, parâmetros, ligado/desligado e arquivo de volta), parâmetros com papel e unidade iguais preservados e os outros no padrão, limite de instâncias com recusa limpa, nenhuma alocação na thread de áudio e sem estalo na troca.
+  - Catálogo: categorias e modelos do seletor iguais aos de `blockTypes()`, sem lista própria.
+  - Busca: maiúsculas, nome da categoria e subtítulo, `No matching effects`, limpar volta.
+  - Galeria (`TimbrexUiGallery`): os dois modos a 1280 e a 960, dentro da área do painel; teclado; Escape, ✕ e clique num bloco da cadeia fecham; escolher fecha e mostra os controles do bloco; nomes acessíveis.
+- **Aceite:**
+  - [x] validação final do usuário desta proposta de UX e arquitetura (mockup e este texto), em 2026-12-21
+  - [ ] o mesmo componente nos dois fluxos, com cabeçalho, busca, categorias com ícone e modelos, derivados do catálogo
+  - [ ] adicionar e trocar com o número de cliques acima; o seletor ocupa só a área do painel, fecha depois de escolher, com ✕, Escape e clique na cadeia, e nunca cobre a cadeia, muda o layout de forma permanente ou abre janela nova
+  - [ ] troca na mesma posição, num só desfazer, com a regra de parâmetros acima, sem estalo e sem alocação na thread de áudio
+  - [ ] presets, sessões e automação antigos sem mudança; formato do preset igual
+  - [ ] conferido rodando a 1280×800 e a 960×600, com teclado e leitor de tela, contra o `docs/DESIGN.md` (atualizado no §5)
 - **Evidências:**
 
 ### TBX-723: UI Language
@@ -1142,8 +1199,23 @@ Comum aos pedais novos (TBX-716 a TBX-720): pedido do usuário (2026-12-21). Cad
   - [ ] testes atualizados; `ctest` verde; telas conferidas rodando a 1280 e a 960
 - **Evidências:**
 
+### TBX-724: Compact Chain
+- **Papel:** designer-ui + developer · **Relacionado a:** TBX-722 (Block Selector), TBX-310 (escala e redimensionamento) e TBX-417 (Amp com 6 knobs, que hoje rola a 960×600)
+- **Origem:** pedido do usuário (2026-12-21): "quando a tela for pequena, diminui o tamanho da cadeia de sinal", para sobrar altura no painel de baixo.
+- **Proposta (aprovada pelo usuário em 2026-12-21; mockup: `docs/design/block-selector.html`, quadros de 960×600):**
+  - Com a janela baixa (limite a definir, ex.: abaixo de 700 px de altura), a cadeia entra no modo compacto. Os cartões passam de ~176 para ~64 px de altura: ícone e nome em cima, o valor embaixo, o liga/desliga à direita, e a faixa de cor da categoria no topo continua. O ＋, o Volume e os medidores também encolhem.
+  - A 960×600 o painel de baixo sobe de ~244 para ~414 px. Vale para o seletor (TBX-722) e para os controles de qualquer bloco: o Amp com 6 knobs deve deixar de rolar.
+  - Acima do limite, nada muda: a cadeia de hoje continua a padrão.
+- **Aceite:**
+  - [ ] limite de altura decidido com o usuário; o modo entra e sai ao redimensionar, sem tremer perto do limite
+  - [ ] no cartão compacto continuam valendo selecionar, liga/desliga, arrastar para reordenar, clique direito (TBX-721), teclado (Tab, Espaço, Alt+setas) e leitor de tela
+  - [ ] nome e valor cortam com reticências, sem sobrepor o liga/desliga; o cartão selecionado continua destacado
+  - [ ] a 960×600: o painel de baixo com ~400 px; o Amp sem rolagem nos knobs; o seletor (TBX-722) com os 9 drives sem rolar
+  - [ ] galeria (`TimbrexUiGallery`) a 1280×800 (cadeia padrão) e a 960×600 (compacta), conferida rodando; `docs/DESIGN.md` atualizado com o modo compacto
+- **Evidências:**
+
 ### TBX-713: Estudar a viabilidade de amps modelados (Fender, Vox e Dumble)
-- **Papel:** software-architect + dsp-engineer · **Relacionado a:** amp NAM (M1), TBX-712
+- **Papel:** software-architect + dsp-engineer · **Relacionado a:** amp NAM (M1), TBX-712 (Drives clássicos)
 - **Origem:** pedido do usuário (2026-12-18). Ter amps com knobs que se comportam como os do amp real, como os da UAD: **Fender** Deluxe Reverb (referência: Dream '65), **Vox** AC30 Top Boost (Ruby '63) e **Dumble** Overdrive Special (Enigmatic '82). Hoje o amp é uma captura NAM: um único ajuste de knobs congelado.
 - **Estudo (2026-12-18):** pesquisa na web das referências da UAD, dos circuitos e das formas de implementar. Os manuais da UAD bloquearam o acesso: os controles abaixo vêm de resumos e reviews e precisam ser conferidos antes de virar especificação.
   - **Referências e circuitos:**

@@ -1,7 +1,7 @@
 {
   "format": "timbrex",
   "version": 2,
-  "name": "Ambiente",
+  "name": "Ambient",
   "chain": [
     { "id": "gate1", "type": "gate", "params": { "threshold": -75 } },
     { "id": "compressor1", "type": "compressor", "params": { "threshold": -26, "ratio": 3, "attack": 25, "release": 250, "makeup": 4, "mix": 1 } },

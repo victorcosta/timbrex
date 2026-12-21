@@ -169,7 +169,7 @@ juce::File PresetSession::targetFile (const juce::String& name, const juce::Stri
 juce::String PresetSession::save()
 {
     if (! canSaveInPlace())
-        return "Dê um nome ao preset para salvar."_u;
+        return "Name the preset to save it.";
     if (const auto error = processor.savePreset (current->file); error.isNotEmpty())
         return error;
     adopt (current, false);   // o nome do arquivo virou o nome do preset; a outra memória do A/B fica
@@ -180,7 +180,7 @@ juce::String PresetSession::saveAs (const juce::String& name, const juce::String
 {
     const auto file = targetFile (name, folder);
     if (file == juce::File())
-        return "Dê um nome ao preset para salvar."_u;
+        return "Name the preset to save it.";
     if (const auto error = processor.savePreset (file); error.isNotEmpty())
         return error;
 

@@ -141,25 +141,25 @@ namespace
     {
         juce::Logger::writeToLog ("NamAmp: " + what);   // o detalhe técnico (em inglês) vai para o log, não para a tela (DESIGN.md §6)
         if (what.contains ("No config parser registered for architecture"))
-            return "A arquitetura desta captura não é suportada por esta versão do Timbrex. Atualize o Timbrex ou escolha outra captura."_u;
+            return "This capture's architecture isn't supported by this version of Timbrex. Update Timbrex or choose another capture.";
         if (what.contains ("unsupported version"))
-            return "A versão do formato desta captura não é suportada por esta versão do Timbrex. Atualize o Timbrex ou escolha outra captura."_u;
+            return "This capture's format version isn't supported by this version of Timbrex. Update Timbrex or choose another capture.";
         if (what.contains ("file does not exist"))
-            return "Arquivo não encontrado."_u;
+            return "File not found.";
         if (what.contains ("could not be read"))
-            return "O arquivo não pôde ser lido (permissão ou disco indisponível)."_u;
+            return "Couldn't read the file (permission denied or disk unavailable).";
         if (what.contains ("Could not parse") || what.contains ("missing required key") || what.contains ("must be an object")
             || what.contains ("missing weights") || what.contains ("json.exception") || what.contains ("Invalid version string")
             || what.contains ("SlimmableContainer:") || what.contains ("ContainerModel:"))
-            return "O arquivo está corrompido ou não é uma captura .nam válida. Baixe de novo ou escolha outro."_u;
-        return "Não foi possível ler a captura. Baixe de novo ou escolha outra."_u;
+            return "The file is corrupt or not a valid .nam capture. Download it again or choose another.";
+        return "Couldn't read the capture. Download it again or choose another.";
     }
 }
 
 juce::String NamAmp::loadModel (const juce::File& file)
 {
     if (! file.existsAsFile())
-        return "Arquivo não encontrado: "_u + file.getFullPathName();
+        return "File not found: " + file.getFullPathName();
 
     std::unique_ptr<nam::DSP> model;
 
@@ -173,10 +173,10 @@ juce::String NamAmp::loadModel (const juce::File& file)
     }
 
     if (model == nullptr)
-        return "Não foi possível ler a captura."_u;
+        return "Couldn't read the capture.";
 
     if (model->NumInputChannels() != 1 || model->NumOutputChannels() != 1)
-        return "Só capturas mono (1 entrada, 1 saída) são suportadas por enquanto."_u;
+        return "Only mono captures (1 input, 1 output) are supported for now.";
 
     double sr;
     int block;

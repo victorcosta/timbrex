@@ -20,7 +20,7 @@ struct BlockStyle
     Theme::Category category;
     juce::String subtitle;
     juce::String fileFilter {};   // vazio: bloco sem arquivo
-    juce::String fileNoun {};     // "captura", "IR"
+    juce::String fileNoun {};     // "capture", "IR"
 };
 
 inline juce::String typeIdOf (const juce::String& instanceId) { return instanceId.trimCharactersAtEnd ("0123456789"); }
@@ -30,27 +30,27 @@ inline BlockStyle blockStyle (const juce::String& instanceOrTypeId)
     using C = Theme::Category;
     const auto t = typeIdOf (instanceOrTypeId).toLowerCase();
 
-    if (t == "amp")                                         return { C::amp, "Captura NAM", "*.nam", "captura" };
-    if (t == "cab")                                         return { C::cabinet, "Resposta de impulso", "*.wav;*.aif;*.aiff", "IR" };
+    if (t == "amp")                                         return { C::amp, "NAM capture", "*.nam", "capture" };
+    if (t == "cab")                                         return { C::cabinet, "Impulse response", "*.wav;*.aif;*.aiff", "IR" };
     if (t == "gate")                                        return { C::dynamics, "Noise gate" };
     if (t.contains ("comp"))                                return { C::dynamics, "Compressor" };
-    if (t == "greendrive")                                  return { C::drive, "Overdrive de médios"_u };
+    if (t == "greendrive")                                  return { C::drive, "Mid-hump overdrive" };
     if (t.contains ("drive") || t.contains ("fuzz") || t.contains ("boost")) return { C::drive, "Drive" };
-    if (t == "wah")                                         return { C::eq, "Filtro wah" };
-    if (t.contains ("eq") || t.contains ("filter"))         return { C::eq, "EQ paramétrico"_u };
-    if (t == "chorus")                                      return { C::modulation, "Chorus e flanger" };
-    if (t == "phaser")                                      return { C::modulation, "Modulação de fase"_u };
-    if (t == "tremolo")                                     return { C::modulation, "Modulação de volume"_u };
-    if (t == "flanger" || t == "vibrato")                   return { C::modulation, "Modulação"_u };
-    if (t.contains ("delay"))                               return { C::delay, "Delay digital" };
-    if (t == "room")                                        return { C::reverb, "Reverb de sala" };
-    if (t == "hall")                                        return { C::reverb, "Reverb de salão"_u };
-    if (t == "plate")                                       return { C::reverb, "Reverb de placa" };
-    if (t == "spring")                                      return { C::reverb, "Reverb de mola" };
-    if (t == "cloud")                                       return { C::reverb, "Reverb ambiente" };
-    if (t == "pitch")                                       return { C::pitch, "Transposição"_u };
-    if (t == "harmonizer")                                  return { C::pitch, "Harmonizador" };
-    if (t == "octaver")                                     return { C::pitch, "Oitavador" };
+    if (t == "wah")                                         return { C::eq, "Wah filter" };
+    if (t.contains ("eq") || t.contains ("filter"))         return { C::eq, "Parametric EQ" };
+    if (t == "chorus")                                      return { C::modulation, "Chorus and flanger" };
+    if (t == "phaser")                                      return { C::modulation, "Phaser" };
+    if (t == "tremolo")                                     return { C::modulation, "Tremolo" };
+    if (t == "flanger" || t == "vibrato")                   return { C::modulation, "Modulation" };
+    if (t.contains ("delay"))                               return { C::delay, "Digital delay" };
+    if (t == "room")                                        return { C::reverb, "Room reverb" };
+    if (t == "hall")                                        return { C::reverb, "Hall reverb" };
+    if (t == "plate")                                       return { C::reverb, "Plate reverb" };
+    if (t == "spring")                                      return { C::reverb, "Spring reverb" };
+    if (t == "cloud")                                       return { C::reverb, "Ambient reverb" };
+    if (t == "pitch")                                       return { C::pitch, "Pitch shift" };
+    if (t == "harmonizer")                                  return { C::pitch, "Harmonizer" };
+    if (t == "octaver")                                     return { C::pitch, "Octaver" };
     return { C::dynamics, {} };
 }
 
@@ -59,12 +59,12 @@ inline juce::String categoryName (Theme::Category c)
     using C = Theme::Category;
     switch (c)
     {
-        case C::dynamics:   return "Dinâmica"_u;
+        case C::dynamics:   return "Dynamics";
         case C::drive:      return "Drive";
         case C::amp:        return "Amp";
-        case C::cabinet:    return "Gabinete";
-        case C::eq:         return "EQ e filtros";
-        case C::modulation: return "Modulação"_u;
+        case C::cabinet:    return "Cab";
+        case C::eq:         return "EQ & Filters";
+        case C::modulation: return "Modulation";
         case C::delay:      return "Delay";
         case C::reverb:     return "Reverb";
         case C::pitch:      return "Pitch";
@@ -94,7 +94,7 @@ inline juce::Array<juce::RangedAudioParameter*> blockParameters (const juce::Aud
     return out;
 }
 
-/** "captura" -> "Captura". */
+/** "capture" -> "Capture". */
 inline juce::String capitalised (const juce::String& s) { return s.substring (0, 1).toUpperCase() + s.substring (1); }
 
 /** O arquivo bate com o filtro do bloco ("*.wav;*.aif;*.aiff")? */
@@ -111,17 +111,11 @@ inline juce::String loadFileIntoBlock (TimbrexProcessor& processor, const juce::
 {
     const auto error = processor.loadBlockFile (instanceId, file);
     isError = error.isNotEmpty();
-    return isError ? error : capitalised (blockStyle (instanceId).fileNoun) + " carregada: " + file.getFileNameWithoutExtension();
+    return isError ? error : capitalised (blockStyle (instanceId).fileNoun) + " loaded: " + file.getFileNameWithoutExtension();
 }
 
-/** Os textos dos parâmetros vêm do processor com ponto decimal ("-80.0 dB"); a interface mostra vírgula ("-80,0 dB"). */
-inline juce::String decimalComma (juce::String s)
-{
-    for (int i = 1; i + 1 < s.length(); ++i)
-        if (s[i] == '.' && juce::CharacterFunctions::isDigit (s[i - 1]) && juce::CharacterFunctions::isDigit (s[i + 1]))
-            s = s.replaceSection (i, 1, ",");
-    return s;
-}
+/** A interface em inglês mostra ponto decimal. A entrada de vírgula continua aceita nos knobs (TBX-723). */
+inline juce::String decimalPoint (juce::String s) { return s; }
 
 /** "Delay 1: Time" -> "Time". */
 inline juce::String shortParameterName (const juce::RangedAudioParameter& p)

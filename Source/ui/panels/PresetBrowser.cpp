@@ -20,24 +20,24 @@ namespace
 
 PresetBrowser::PresetBrowser (PresetSession& s) : session (s), list ("presets", this)
 {
-    setTitle ("Navegador de presets");
+    setTitle ("Preset browser");
     setWantsKeyboardFocus (true);
     setFocusContainerType (FocusContainerType::keyboardFocusContainer);   // Tab não sai para o editor por baixo
 
-    search.setTitle ("Buscar presets");
+    search.setTitle ("Search presets");
     search.setFont (font (Type::body));
     search.setIndents (34, 8);
-    search.setTextToShowWhenEmpty ("Buscar presets…"_u, Colours::textSecondary);
+    search.setTextToShowWhenEmpty ("Search presets…"_u, Colours::textSecondary);
     search.addListener (this);
     search.addKeyListener (this);
 
-    nameField.setTitle ("Nome do preset");
+    nameField.setTitle ("Preset name");
     nameField.setFont (font (Type::body));
     nameField.setIndents (10, 8);
-    nameField.setTextToShowWhenEmpty ("Nome do preset", Colours::textSecondary);
+    nameField.setTextToShowWhenEmpty ("Preset name", Colours::textSecondary);
     nameField.addListener (this);
 
-    folderBox.setTitle ("Pasta do preset");
+    folderBox.setTitle ("Preset folder");
     folderBox.onChange = [this] { updateSaveButton(); };
 
     list.setRowHeight (TimbrexLookAndFeel::listRowHeight);
@@ -57,7 +57,7 @@ PresetBrowser::PresetBrowser (PresetSession& s) : session (s), list ("presets", 
         }
     };
     cancelButton.onClick = [this] { setPending (std::nullopt); };
-    openFolderButton.setTooltip ("Abrir a pasta dos seus presets no Finder/Explorer. Crie subpastas lá: elas aparecem aqui.");
+    openFolderButton.setTooltip ("Open your presets folder in Finder/Explorer. Create subfolders there: they show up here.");
     openFolderButton.onClick = [this]
     {
         const auto dir = session.getFolder();
@@ -85,7 +85,7 @@ void PresetBrowser::open (juce::Rectangle<int> anchor, bool saveMode)
     const auto current = session.getCurrent();
     nameField.setText (current && ! current->isFactory() ? current->name
                        : session.getName() == juce::String::fromUTF8 (PresetSession::untitled) ? juce::String() : session.getName(), false);
-    folderBox.setText (current && ! current->isFactory() && current->folder.isNotEmpty() ? current->folder : "Meus presets", juce::dontSendNotification);
+    folderBox.setText (current && ! current->isFactory() && current->folder.isNotEmpty() ? current->folder : "My presets", juce::dontSendNotification);
     if (folderBox.getSelectedId() == 0)
         folderBox.setSelectedId (1, juce::dontSendNotification);
 
@@ -139,11 +139,11 @@ void PresetBrowser::fillFolders()
 {
     const auto keep = folderBox.getText();
     folderBox.clear (juce::dontSendNotification);
-    folderBox.addItem ("Meus presets", 1);
+    folderBox.addItem ("My presets", 1);
     int id = 2;
     for (const auto& f : session.getUserFolders())
         folderBox.addItem (f, id++);
-    folderBox.setText (folderBox.indexOfItemId (1) >= 0 && keep.isNotEmpty() ? keep : "Meus presets", juce::dontSendNotification);
+    folderBox.setText (folderBox.indexOfItemId (1) >= 0 && keep.isNotEmpty() ? keep : "My presets", juce::dontSendNotification);
     if (folderBox.getSelectedId() == 0)
         folderBox.setSelectedId (1, juce::dontSendNotification);
 }
@@ -174,23 +174,23 @@ void PresetBrowser::rebuild()
 
     if (! factory.empty())
     {
-        rows.push_back ({ Row::header, "Fábrica"_u });
+        rows.push_back ({ Row::header, "Factory" });
         for (int i : factory)
             rows.push_back ({ Row::item, {}, i });
     }
     for (const auto& [folder, items] : user)
     {
-        rows.push_back ({ Row::header, folder.isEmpty() ? juce::String ("Meus presets") : folderTitle (folder) });
+        rows.push_back ({ Row::header, folder.isEmpty() ? juce::String ("My presets") : folderTitle (folder) });
         for (int i : items)
             rows.push_back ({ Row::item, {}, i });
     }
     if (q.isEmpty() && ! anyUser)
     {
-        rows.push_back ({ Row::header, "Meus presets" });
-        rows.push_back ({ Row::hint, "Seus presets salvos aparecem aqui."_u });
+        rows.push_back ({ Row::header, "My presets" });
+        rows.push_back ({ Row::hint, "Your saved presets show up here." });
     }
     if (rows.empty())
-        rows.push_back ({ Row::hint, "Nenhum preset encontrado."_u });
+        rows.push_back ({ Row::hint, "No presets found." });
 
     lastSelected = -1;
     list.updateContent();
@@ -265,7 +265,7 @@ void PresetBrowser::paintListBoxItem (int row, juce::Graphics& g, int w, int h, 
     {
         g.setFont (font (Type::small));
         g.setColour (highlighted ? textSecondary : textMuted);
-        const auto where = e.isFactory() ? juce::String ("Fábrica"_u) : e.folder.isEmpty() ? juce::String ("Meus presets") : folderTitle (e.folder);
+        const auto where = e.isFactory() ? juce::String ("Factory") : e.folder.isEmpty() ? juce::String ("My presets") : folderTitle (e.folder);
         const int tw = juce::GlyphArrangement::getStringWidthInt (font (Type::small), where);
         g.drawText (where, area.removeFromRight (tw), juce::Justification::centredRight, false);
         area.removeFromRight (Space::s);
@@ -337,7 +337,7 @@ void PresetBrowser::updateSaveButton()
     const auto folder = folderBox.getSelectedId() <= 1 ? juce::String() : folderBox.getText();
     const auto file = session.targetFile (nameField.getText(), folder);
     saveButton.setEnabled (file != juce::File());
-    saveButton.setButtonText (file.existsAsFile() ? "Substituir" : "Salvar");
+    saveButton.setButtonText (file.existsAsFile() ? "Replace" : "Save");
 }
 
 void PresetBrowser::submitSave()
@@ -425,7 +425,7 @@ void PresetBrowser::paint (juce::Graphics& g)
         g.drawRoundedRectangle (bannerArea.toFloat().reduced (0.5f), Radius::control, 1.0f);
         g.setFont (font (Type::body));
         g.setColour (textPrimary);
-        g.drawFittedText ("Há mudanças não salvas em “"_u + session.getName() + "”. Abrir “"_u + pending->name + "” descarta essas mudanças."_u,
+        g.drawFittedText ("“"_u + session.getName() + "” has unsaved changes. Opening “"_u + pending->name + "” discards them."_u,
                           bannerArea.reduced (Space::m).withTrimmedBottom (32 + Space::s), juce::Justification::topLeft, 2);
     }
 
@@ -433,7 +433,7 @@ void PresetBrowser::paint (juce::Graphics& g)
     g.fillRect (dividerArea);
     g.setFont (font (Type::label));
     g.setColour (textSecondary);
-    g.drawText (labelText ("Salvar como"), saveLabelArea, juce::Justification::centredLeft, false);
+    g.drawText (labelText ("Save as"), saveLabelArea, juce::Justification::centredLeft, false);
 
     g.setFont (font (Type::small));
     g.setColour (textMuted);

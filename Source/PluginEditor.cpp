@@ -5,6 +5,7 @@
 namespace
 {
     constexpr int topHeight = 56, chainHeight = 240, statusHeight = 28;   // DESIGN.md §2
+    constexpr int compactBelowHeight = 700, compactChainHeight = 104;      // cadeia compacta na janela baixa (TBX-724)
 
     juce::String defaultSelection (const juce::StringArray& ids) { return ids.contains ("amp1") ? juce::String ("amp1") : ids[0]; }
 }
@@ -25,6 +26,7 @@ TimbrexEditor::TimbrexEditor (TimbrexProcessor& p)
     const auto message = [this] (const juce::String& text, bool isError) { showMessage (text, isError); };
     topBar.onTuner = [this] { setTunerOpen (! processor.getTuner().isActive()); };
     chain.onSelect = [this] (const juce::String& id) { selectBlock (id); };
+    chain.onAddRequested = [this] { openBlockSelector(); };
     chain.onMessage = message;
     tuner.onClose = [this] { setTunerOpen (false); };
     topBar.onSettings = [this]
@@ -97,11 +99,64 @@ void TimbrexEditor::setLibraryFolder (const juce::File& folder)
 {
     processor.setLibraryFolder (folder);
     library.rescan (folder);
-    showMessage ("Biblioteca: " + folder.getFullPathName(), false);
+    showMessage ("Library folder: " + folder.getFullPathName(), false);
+}
+
+void TimbrexEditor::openBlockSelector (const juce::String& changeId)
+{
+    closeBlockSelector (false);
+    selectorOpener = juce::Component::getCurrentlyFocusedComponent();
+    selector = std::make_unique<ui::BlockSelector> (processor, changeId, changeId.isEmpty() ? lastAddCategory : std::nullopt);
+    selector->onClose = [this] { closeBlockSelector(); };
+    selector->onChoose = [this, changeId] (const juce::String& typeId)
+    {
+        if (changeId.isEmpty())
+        {
+            lastAddCategory = ui::blockStyle (typeId).category;
+            closeBlockSelector (false);
+            chain.addBlock (typeId);   // rola até o bloco novo, seleciona e avisa
+            return;
+        }
+        const auto oldName = ui::blockDisplayName (changeId);
+        const auto newId = processor.replaceBlock (changeId, typeId);
+        closeBlockSelector (false);
+        if (newId.isEmpty())
+        {
+            showMessage (processor.getChain().contains (changeId) ? "Couldn't change the model: all instances of it are in use."
+                                                                  : "Couldn't change the model: the block is no longer in the chain.", true);
+            return;
+        }
+        chain.refresh();
+        selectBlock (newId);
+        showMessage ("Model changed: " + oldName + " → "_u + ui::blockDisplayName (newId), false);
+    };
+    if (panel != nullptr)
+        panel->setVisible (false);
+    addAndMakeVisible (*selector);
+    browser.toFront (false);
+    tuner.toFront (false);
+    onboarding.toFront (false);
+    resized();
+    selector->getSearchField().grabKeyboardFocus();
+}
+
+void TimbrexEditor::closeBlockSelector (bool restoreFocus)
+{
+    if (selector == nullptr)
+        return;
+    selector->setVisible (false);
+    retiredSelectors.push_back (std::move (selector));   // pode estar no meio do clique do próprio seletor: some depois
+    juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<TimbrexEditor> (this)] { if (safe != nullptr) safe->retiredSelectors.clear(); });
+    if (panel != nullptr)
+        panel->setVisible (true);
+    if (restoreFocus && selectorOpener != nullptr && selectorOpener->isShowing())
+        selectorOpener->grabKeyboardFocus();
+    selectorOpener = nullptr;
 }
 
 void TimbrexEditor::selectBlock (const juce::String& id)
 {
+    closeBlockSelector (false);   // clicar num bloco da cadeia fecha o seletor (o foco fica com o bloco)
     selected = id;
     chain.setSelected (id);
     if (panel != nullptr && panel->getInstanceId() == id)
@@ -113,6 +168,7 @@ void TimbrexEditor::selectBlock (const juce::String& id)
         panel = std::make_unique<ui::BlockPanel> (processor, id, library);
         panel->onMessage = [this] (const juce::String& text, bool isError) { showMessage (text, isError); };
         panel->onLibraryFolder = [this] (const juce::File& folder) { setLibraryFolder (folder); };
+        panel->onChangeModel = [this, id] { openBlockSelector (id); };
         if (panel->getLibraryBrowser() != nullptr)
             library.rescan (processor.getLibraryFolder());   // acha arquivos novos; o cache só relê o que mudou
         addAndMakeVisible (*panel);
@@ -179,7 +235,7 @@ void TimbrexEditor::loadPresetNow (const ui::PresetSession::Entry& entry)
         showMessage (result.error, true);
     else
     {
-        showMessage ("Preset carregado: " + entry.name + (result.warnings.isEmpty() ? juce::String() : ". " + result.warnings.joinIntoString ("; ")), false);
+        showMessage ("Preset loaded: " + entry.name + (result.warnings.isEmpty() ? juce::String() : ". " + result.warnings.joinIntoString ("; ")), false);
         browser.close();
     }
     syncChain();
@@ -192,7 +248,7 @@ void TimbrexEditor::stepPreset (int direction)
     if (const auto next = session.neighbour (direction))
         requestLoadPreset (*next);
     else
-        showMessage ("Não há outro preset nesta pasta."_u, false);
+        showMessage ("No other preset in this folder.", false);
 }
 
 void TimbrexEditor::saveRequested()
@@ -201,14 +257,14 @@ void TimbrexEditor::saveRequested()
         return openPresetBrowser (true);
 
     const auto error = session.save();
-    showMessage (error.isEmpty() ? "Preset salvo: " + session.getName() : error, error.isNotEmpty());
+    showMessage (error.isEmpty() ? "Preset saved: " + session.getName() : error, error.isNotEmpty());
     syncPresetBar();
 }
 
 void TimbrexEditor::saveAs (const juce::String& name, const juce::String& folder)
 {
     const auto error = session.saveAs (name, folder);
-    showMessage (error.isEmpty() ? "Preset salvo: " + session.getName() : error, error.isNotEmpty());
+    showMessage (error.isEmpty() ? "Preset saved: " + session.getName() : error, error.isNotEmpty());
     if (error.isEmpty())
         browser.close();
     syncPresetBar();
@@ -217,7 +273,7 @@ void TimbrexEditor::saveAs (const juce::String& name, const juce::String& folder
 void TimbrexEditor::undoRequested()
 {
     if (processor.undo())
-        showMessage ("Desfeito", false);
+        showMessage ("Undone", false);
     syncChain();
     syncPresetBar();
 }
@@ -225,7 +281,7 @@ void TimbrexEditor::undoRequested()
 void TimbrexEditor::redoRequested()
 {
     if (processor.redo())
-        showMessage ("Refeito", false);
+        showMessage ("Redone", false);
     syncChain();
     syncPresetBar();
 }
@@ -264,19 +320,19 @@ juce::PopupMenu TimbrexEditor::buildSettingsMenu()
     auto* limiterMode = processor.apvts.getParameter (ParamIDs::limiterMode);
     const bool limiting = limiterOn->getValue() > 0.5f, instant = limiterMode->getValue() > 0.5f;
     juce::PopupMenu limiterMenu;
-    limiterMenu.addItem ("Ligado", true, limiting, [limiterOn, limiting] { limiterOn->setValueNotifyingHost (limiting ? 0.0f : 1.0f); });
+    limiterMenu.addItem ("On", true, limiting, [limiterOn, limiting] { limiterOn->setValueNotifyingHost (limiting ? 0.0f : 1.0f); });
     limiterMenu.addSeparator();
-    limiterMenu.addItem ("Com antecipação (mais transparente, +1 ms)"_u, limiting, limiting && ! instant, [limiterMode] { limiterMode->setValueNotifyingHost (0.0f); });
-    limiterMenu.addItem ("Sem latência (distorce um pouco no pico)"_u, limiting, limiting && instant, [limiterMode] { limiterMode->setValueNotifyingHost (1.0f); });
+    limiterMenu.addItem ("Lookahead (more transparent, +1 ms)", limiting, limiting && ! instant, [limiterMode] { limiterMode->setValueNotifyingHost (0.0f); });
+    limiterMenu.addItem ("Zero latency (distorts a little on peaks)", limiting, limiting && instant, [limiterMode] { limiterMode->setValueNotifyingHost (1.0f); });
 
     juce::PopupMenu menu;
-    menu.addSubMenu ("Limitador de saída (teto -1 dBFS)"_u, limiterMenu);
+    menu.addSubMenu ("Output limiter (ceiling -1 dBFS)", limiterMenu);
     menu.addSeparator();
-    menu.addSubMenu ("Escala da interface", scaleMenu);
-    menu.addItem ("Reduzir movimento", true, Theme::reducedMotion().load(),
+    menu.addSubMenu ("Interface scale", scaleMenu);
+    menu.addItem ("Reduce motion", true, Theme::reducedMotion().load(),
                   [] { const bool on = ! Theme::reducedMotion().load(); Theme::reducedMotion() = on; ui::Preferences::setReducedMotion (on); });
     menu.addSeparator();
-    menu.addItem ("Calibrar a entrada e refazer a primeira abertura"_u, true, false,
+    menu.addItem ("Calibrate the input and redo the first run", true, false,
                   [safe = SafePointer<TimbrexEditor> (this)] { if (safe != nullptr) safe->openOnboarding(); });
     return menu;
 }
@@ -316,6 +372,8 @@ void TimbrexEditor::timerCallback()
     if (ticks++ % 3 == 0)   // 10 Hz: cadeia, valores dos cartões, arquivo e status
     {
         syncChain();
+        if (selector != nullptr)
+            selector->refresh();   // instâncias em uso mudam por fora (desfazer, preset, host)
         syncPresetBar();   // "modificado" também muda por fora (automação do host)
         // Latência de processamento: um buffer + o atraso informado ao host (reamostragem). Não inclui o conversor/driver.
         const int buffer = processor.getBlockSize();
@@ -327,6 +385,13 @@ bool TimbrexEditor::keyPressed (const juce::KeyPress& k)
 {
     if (onboarding.isVisible())
         return false;   // o overlay cuida das próprias teclas; os atalhos do editor ficam parados por baixo
+    if (selector != nullptr)   // TBX-722: o seletor fecha com Escape; os outros atalhos sem Cmd/Ctrl não agem por baixo dele
+    {
+        if (k == juce::KeyPress::escapeKey)
+            return closeBlockSelector(), true;
+        if (! k.getModifiers().isCommandDown())
+            return true;
+    }
 
     if (k == juce::KeyPress::escapeKey && tuner.isVisible())
         return setTunerOpen (false), true;
@@ -357,7 +422,7 @@ bool TimbrexEditor::keyPressed (const juce::KeyPress& k)
         if (from >= 0 && to != from && processor.moveBlock (selected, to))
         {
             syncChain();
-            showMessage (ui::blockDisplayName (selected) + ": posição "_u + juce::String (to + 1) + " de " + juce::String (ids.size()), false);
+            showMessage (ui::blockDisplayName (selected) + ": position " + juce::String (to + 1) + " of " + juce::String (ids.size()), false);
         }
         return from >= 0;
     }
@@ -379,7 +444,7 @@ bool TimbrexEditor::keyPressed (const juce::KeyPress& k)
     {
         const auto id = selected;
         if (processor.removeBlock (id))
-            showMessage ("Bloco removido: " + ui::blockDisplayName (id), false);
+            showMessage ("Block deleted: " + ui::blockDisplayName (id), false);
         syncChain();
         return true;
     }
@@ -394,8 +459,8 @@ void TimbrexEditor::paint (juce::Graphics& g)
     {
         g.setFont (Theme::font (Theme::Type::body));
         g.setColour (Theme::Colours::textMuted);
-        g.drawText ("Cadeia vazia. Use o botão + para adicionar um bloco."_u,
-                    getLocalBounds().withTrimmedTop (topHeight + chainHeight).withTrimmedBottom (statusHeight),
+        g.drawText ("Empty chain. Use the + button to add a block.",
+                    getLocalBounds().withTrimmedTop (topHeight + chain.getHeight()).withTrimmedBottom (statusHeight),
                     juce::Justification::centred, false);
     }
 }
@@ -405,9 +470,13 @@ void TimbrexEditor::resized()
     auto r = getLocalBounds();
     topBar.setBounds (r.removeFromTop (topHeight));
     status.setBounds (r.removeFromBottom (statusHeight));
-    chain.setBounds (r.removeFromTop (chainHeight));
+    const bool compact = getHeight() < compactBelowHeight;
+    chain.setCompact (compact);
+    chain.setBounds (r.removeFromTop (compact ? compactChainHeight : chainHeight));
     if (panel != nullptr)
         panel->setBounds (r);
+    if (selector != nullptr)
+        selector->setBounds (r.reduced (Theme::Space::l));   // a área do painel (o painel deixa a mesma margem)
     browser.setBounds (getLocalBounds());
     tuner.setBounds (getLocalBounds());
     onboarding.setBounds (getLocalBounds());

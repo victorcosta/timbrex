@@ -81,6 +81,7 @@ namespace Theme
     {
         inline constexpr int knobLarge = 72, knobSmall = 36;
         inline constexpr int cardWidth = 132, cardHeight = 176, cardStripe = 4, cardIcon = 24;
+        inline constexpr int cardHeightCompact = 64;   // cadeia compacta, janela baixa (TBX-724)
         inline constexpr int footswitch = 30, led = 8;
         inline constexpr int meterWidth = 10;
         inline constexpr int iconButton = 32, iconGlyph = 16;

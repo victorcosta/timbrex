@@ -66,7 +66,7 @@ private:
     juce::OwnedArray<juce::TextButton> presetButtons;
     int picked = -1;
     bool canPick = true;
-    juce::TextButton skip { "Pular" }, back { "Voltar" }, next { "Continuar" }, measure { "Começar a medir"_u };
+    juce::TextButton skip { "Skip" }, back { "Back" }, next { "Continue" }, measure { "Start measuring" };
     juce::Rectangle<int> box, body, barArea;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (OnboardingOverlay)

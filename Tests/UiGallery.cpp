@@ -22,6 +22,7 @@
 #include "ui/components/Meter.h"
 #include "ui/panels/ChainView.h"
 #include "ui/panels/BlockPanel.h"
+#include "ui/panels/BlockSelector.h"
 #include "ui/panels/LibraryBrowser.h"
 #include "ui/panels/Onboarding.h"
 #include "ui/panels/PresetBrowser.h"
@@ -236,7 +237,7 @@ namespace
             ui::Footswitch fs ("Drive");
             fs.setSize (30, 30);
             auto* h = handlerOf (fs);
-            acc (h != nullptr && h->getTitle() == "Ligar/desligar Drive", "footswitch: nome acessivel = " + (h ? h->getTitle() : juce::String()));
+            acc (h != nullptr && h->getTitle() == "Turn on/off Drive", "footswitch: nome acessivel = " + (h ? h->getTitle() : juce::String()));
             check (fs.getWantsKeyboardFocus(), "footswitch aceita foco de teclado");
             acc (h != nullptr && h->getActions().invoke (juce::AccessibilityActionType::toggle) && fs.getToggleState(), "footswitch: acao 'toggle' do leitor de tela liga o bloco");
             fs.setToggleState (false, juce::dontSendNotification);
@@ -248,18 +249,18 @@ namespace
 
         // IconButton
         {
-            ui::IconButton b (Icons::Id::undo, "Desfazer");
+            ui::IconButton b (Icons::Id::undo, "Undo");
             auto* h = handlerOf (b);
-            acc (h != nullptr && h->getTitle() == "Desfazer", "icon button: nome acessivel = Desfazer");
+            acc (h != nullptr && h->getTitle() == "Undo", "icon button: nome acessivel = Undo");
             check (b.getWantsKeyboardFocus(), "icon button aceita foco de teclado");
             check (b.getWidth() == 32 && b.getHeight() == 32, "icon button: 32x32");
         }
 
         // Meter
         {
-            ui::Meter m ("Entrada");
+            ui::Meter m ("Input");
             auto* h = handlerOf (m);
-            acc (h != nullptr && h->getTitle() == "Entrada", "medidor: nome acessivel = Entrada");
+            acc (h != nullptr && h->getTitle() == "Input", "medidor: nome acessivel = Input");
             check (m.getWantsKeyboardFocus(), "medidor aceita foco de teclado");
             check (std::abs (ui::Meter::dbToProportion (0.0f) - 1.0f) < 1e-6f && std::abs (ui::Meter::dbToProportion (-48.0f)) < 1e-6f
                        && std::abs (ui::Meter::dbToProportion (-24.0f) - 0.5f) < 1e-6f, "medidor: escala -48..0 dB");
@@ -283,7 +284,7 @@ namespace
             auto* h = handlerOf (card);
             acc (h != nullptr && h->getTitle() == "Amp" && h->getRole() == juce::AccessibilityRole::button, "cartao: nome acessivel e papel 'button'");
             check (card.getWantsKeyboardFocus(), "cartao aceita foco de teclado");
-            check (card.getDescription().contains ("JCM800 Crunch") && card.getDescription().contains ("ligado"), "cartao: descricao = '" + card.getDescription() + "'");
+            check (card.getDescription().contains ("JCM800 Crunch") && card.getDescription().contains (", on"), "cartao: descricao = '" + card.getDescription() + "'");
 
             int selected = 0;
             card.onSelect = [&] { ++selected; };
@@ -295,7 +296,7 @@ namespace
 
             card.keyPressed (juce::KeyPress (juce::KeyPress::spaceKey));
             pump();
-            check (! card.isBlockOn() && std::abs (card.getAlpha() - 0.5f) < 0.01f && card.getDescription().contains ("desligado"),
+            check (! card.isBlockOn() && std::abs (card.getAlpha() - 0.5f) < 0.01f && card.getDescription().contains (", off"),
                    "cartao: Espaco desliga, opacidade 50%, descricao atualizada");
             card.setDragging (true);
             check (std::abs (card.getAlpha() - 0.85f) < 0.01f && ! card.getTransform().isIdentity(), "cartao: arrastando = 85% e girado");
@@ -361,7 +362,7 @@ namespace
         ibCell ("desabilitado", Icons::Id::undo, false, false, false, false, false, 524);
         {
             int ix = 640;
-            for (auto id : { Icons::Id::chevronLeft, Icons::Id::chevronRight, Icons::Id::plus, Icons::Id::chevronDown, Icons::Id::search })
+            for (auto id : { Icons::Id::chevronLeft, Icons::Id::chevronRight, Icons::Id::plus, Icons::Id::chevronDown, Icons::Id::search, Icons::Id::trash })
             {
                 auto d = std::make_shared<Icons::Cached>();
                 b.add (std::make_unique<Cell> (32, 32, [d, id] (juce::Graphics& g) { d->draw (g, id, Colours::textSecondary, { 8, 8, 16, 16 }); }), ix, 346);
@@ -452,7 +453,7 @@ namespace
             int x = 24;
             const auto button = [&] (const juce::String& cap, bool primary, bool hover, bool down, bool enabled, bool toggled)
             {
-                auto btn = std::make_shared<juce::TextButton> (primary ? juce::String::fromUTF8 ("Salvar") : juce::String::fromUTF8 ("Afinador"));
+                auto btn = std::make_shared<juce::TextButton> (primary ? juce::String ("Save") : juce::String ("Tuner"));
                 btn->setLookAndFeel (&lnf);
                 if (primary) btn->setColour (juce::TextButton::buttonColourId, Colours::accent);
                 btn->setClickingTogglesState (true);
@@ -480,7 +481,7 @@ namespace
             int x = 24;
             for (auto [cap, on, en] : { std::tuple<const char*, bool, bool> { "desligado", false, true }, { "ligado", true, true }, { "desabilitado", true, false } })
             {
-                auto t = std::make_unique<juce::ToggleButton> (juce::String::fromUTF8 ("Ativar bloco"));
+                auto t = std::make_unique<juce::ToggleButton> (juce::String ("Enable block"));
                 t->setLookAndFeel (&lnf);
                 t->setToggleState (on, juce::dontSendNotification);
                 t->setEnabled (en);
@@ -501,7 +502,7 @@ namespace
         te2.setLookAndFeel (&lnf);
         te2.setSize (220, 34);
         te2.setIndents (10, 8);
-        te2.setTextToShowWhenEmpty (juce::String::fromUTF8 ("Buscar capturas\xe2\x80\xa6"), Colours::textSecondary);
+        te2.setTextToShowWhenEmpty (juce::String::fromUTF8 ("Search captures\xe2\x80\xa6"), Colours::textSecondary);
         te2.setFont (font (Type::body));
         b.add (std::make_unique<Cell> (16, 16, [] (juce::Graphics& g)
         {
@@ -511,8 +512,8 @@ namespace
         auto& combo = b.add (std::make_unique<juce::ComboBox>(), 504, 240);
         combo.setLookAndFeel (&lnf);
         combo.setSize (200, 34);
-        combo.addItem ("Todas", 1);
-        combo.addItem ("Favoritas", 2);
+        combo.addItem ("All", 1);
+        combo.addItem ("Favorites", 2);
         combo.setSelectedId (1, juce::dontSendNotification);
 
         b.heading ("Lista (ListBox) com rolagem", 300);
@@ -533,23 +534,24 @@ namespace
         {
             lnf.drawPopupMenuBackground (g, 230, 250);
             struct Item { const char* text; const char* shortcut; bool sep, active, hl, ticked, sub; };
-            const Item items[] = { { "Desfazer", "\xe2\x8c\x98Z", false, true, false, false, false },
-                                   { "Refazer", "\xe2\x87\xa7\xe2\x8c\x98Z", false, true, true, false, false },
+            const Item items[] = { { "Undo", "\xe2\x8c\x98Z", false, true, false, false, false },
+                                   { "Redo", "\xe2\x87\xa7\xe2\x8c\x98Z", false, true, true, false, false },
                                    { "", "", true, true, false, false, false },
-                                   { "Salvar preset", "\xe2\x8c\x98S", false, true, false, false, false },
-                                   { "Favorito", "", false, true, false, true, false },
-                                   { "Adicionar bloco", "", false, true, false, false, true },
-                                   { "Remover bloco", "", false, false, false, false, false } };
+                                   { "Save preset", "\xe2\x8c\x98S", false, true, false, false, false },
+                                   { "Favorite", "", false, true, false, true, false },
+                                   { "Add block", "", false, true, false, false, true },
+                                   { "Delete", "", false, true, false, false, false } };
             int y = lnf.getPopupMenuBorderSize();
             for (const auto& it : items)
             {
                 int w = 0, h = 0;
                 lnf.getIdealPopupMenuItemSize (juce::String::fromUTF8 (it.text), it.sep, -1, w, h);
-                lnf.drawPopupMenuItem (g, { 4, y, 222, h }, it.sep, it.active, it.hl, it.ticked, it.sub,
-                                       juce::String::fromUTF8 (it.text), juce::String::fromUTF8 (it.shortcut), nullptr, nullptr);
+                const auto trash = Icons::create (Icons::Id::trash, Colours::textSecondary);   // TBX-721
+                lnf.drawPopupMenuItem (g, { 4, y, 222, h }, it.sep, it.active, it.hl, it.ticked, it.sub, juce::String::fromUTF8 (it.text),
+                                       juce::String::fromUTF8 (it.shortcut), juce::String (it.text) == "Delete" ? trash.get() : nullptr, nullptr);
                 y += h;
             }
-            lnf.drawPopupMenuSectionHeader (g, { 4, y + 4, 222, 24 }, "Dinamica");
+            lnf.drawPopupMenuSectionHeader (g, { 4, y + 4, 222, 24 }, "Dynamics");
         }), 380, 330);
         auto& sb = b.add (std::make_unique<juce::ScrollBar> (true), 640, 330);
         sb.setLookAndFeel (&lnf);
@@ -699,12 +701,12 @@ namespace
             if (k->getName() != "Volume")
                 delayKnobs.push_back (k);
         check (delayKnobs.size() == 7, "delay: 7 knobs (" + juce::String ((int) delayKnobs.size()) + ")");
-        check (! delayKnobs.empty() && delayKnobs[0]->getName() == "Time", "delay: primeiro knob 'Tempo'");
-        check (ui::decimalComma ("-80.0 dB") == "-80,0 dB" && ui::decimalComma ("v1.2.x") == "v1,2.x", "decimalComma troca só o ponto entre algarismos");
+        check (! delayKnobs.empty() && delayKnobs[0]->getName() == "Time", "delay: primeiro knob Time");
+        check (ui::decimalPoint ("-80.0 dB") == "-80.0 dB" && ui::decimalPoint ("v1.2.x") == "v1.2.x", "decimalPoint mantém ponto decimal para a interface em inglês");
         if (! delayKnobs.empty())
         {
             delayKnobs[0]->setValue (delayKnobs[0]->valueFromTextFunction ("300,5 ms"), juce::sendNotificationSync);
-            check (std::abs (delayKnobs[0]->getValue() - 300.0) < 1.5, "knob: '300,5 ms' digitado vira ~300 ms (" + juce::String (delayKnobs[0]->getValue()) + ")");
+            check (std::abs (delayKnobs[0]->getValue() - 300.0) < 1.5, "knob: '300,5 ms' digitado (vírgula ainda aceita) vira ~300 ms (" + juce::String (delayKnobs[0]->getValue()) + ")");
             delayKnobs[0]->setValue (380.0, juce::sendNotificationSync);
         }
         {   // Tap tempo: toques a ~300 ms escrevem o Time (a batida)
@@ -892,7 +894,7 @@ namespace
         }
         check (idsOf() == "amp1,cab1,delay1,gate1,room1", "arrastar o Gate para o 4º lugar chama moveBlock: " + idsOf());
         check (cardOrderOk(), "cartões nas posições novas");
-        check (lastMessage.contains ("movido para a posição 4"_u) && ! lastIsError, "status: '" + lastMessage + "'");
+        check (lastMessage.contains ("moved to position 4") && ! lastIsError, "status: '" + lastMessage + "'");
         check (cardNamed (editor, "Gate")->getTransform().isIdentity(), "cartão solto volta reto");
         settle();
         check (idsOf() == "amp1,cab1,delay1,gate1,room1" && cardOrderOk(), "o refresh do editor mantém a nova ordem");
@@ -955,13 +957,13 @@ namespace
             view->filesDropped (files, where.x, where.y);
             check (lastIsError && lastMessage.contains (expected), what + ": '" + lastMessage + "'");
         };
-        refuse (irFiles, amp, "soltar .wav no Amp é recusado", "não aceita"_u);
+        refuse (irFiles, amp, "soltar .wav no Amp é recusado", "doesn't accept");
         check (proc.getBlockFile ("amp1") == nam, "  e a captura anterior continua");
-        refuse (namFiles, cab, "soltar .nam no Gabinete é recusado", "não aceita"_u);
+        refuse (namFiles, cab, "soltar .nam no Gabinete é recusado", "doesn't accept");
         check (proc.getBlockFile ("cab1") == ir, "  e a IR anterior continua");
         refuse ({ txt.getFullPathName() }, amp, "soltar .txt no Amp é recusado", ".nam");
-        refuse (namFiles, delay, "soltar arquivo no Delay é recusado", "não recebe arquivos"_u);
-        refuse (namFiles, { amp.x, 4 }, "soltar fora dos cartões é recusado", "Solte o arquivo");
+        refuse (namFiles, delay, "soltar arquivo no Delay é recusado", "doesn't take files");
+        refuse (namFiles, { amp.x, 4 }, "soltar fora dos cartões é recusado", "Drop the file");
 
         // um .nam inválido (texto com a extensão certa) chega ao processor, que recusa com a mensagem dele
         const auto fake = wavDir.getChildFile ("falso.nam");
@@ -985,9 +987,9 @@ namespace
         settle();
         check (feedback->isEnabled(), "modo Flanger: Realimentação habilitada");
         delayKnob->setValue (20.0, juce::sendNotificationSync);
-        check (delayKnob->getValueText() == "10 ms (limite)", "flanger, atraso 20 ms: texto avisa o corte: '" + delayKnob->getValueText() + "'");
+        check (delayKnob->getValueText() == "10 ms (limit)", "flanger, atraso 20 ms: texto avisa o corte: '" + delayKnob->getValueText() + "'");
         delayKnob->setValue (6.0, juce::sendNotificationSync);
-        check (delayKnob->getValueText() == "6,0 ms", "flanger, atraso 6 ms: sem aviso: '" + delayKnob->getValueText() + "'");
+        check (delayKnob->getValueText() == "6.0 ms", "flanger, atraso 6 ms: sem aviso: '" + delayKnob->getValueText() + "'");
         delayKnob->setValue (20.0, juce::sendNotificationSync);
         delayKnob->focusGained (juce::Component::focusChangedByTabKey);   // foco do teclado mostra o valor no lugar do rótulo
         settle();
@@ -999,50 +1001,43 @@ namespace
         check (! feedback->isEnabled(), "de volta ao Chorus: Realimentação desabilitada de novo");
         check (delayKnob->getValueText() == "20 ms", "chorus, atraso 20 ms: sem aviso: '" + delayKnob->getValueText() + "'");
         delayKnob->setValue (2.0, juce::sendNotificationSync);
-        check (delayKnob->getValueText() == "5,0 ms (limite)", "chorus, atraso 2 ms: o DSP usa 5 ms: '" + delayKnob->getValueText() + "'");
+        check (delayKnob->getValueText() == "5.0 ms (limit)", "chorus, atraso 2 ms: o DSP usa 5 ms: '" + delayKnob->getValueText() + "'");
 
         // --- estilos por tipo (wah, chorus) ------------------------------
-        check (ui::blockStyle ("wah1").category == Category::eq && ui::categoryName (ui::blockStyle ("wah1").category) == "EQ e filtros", "wah: categoria EQ e filtros (DESIGN.md §3)");
-        check (ui::blockStyle ("wah1").subtitle == "Filtro wah" && ui::blockStyle ("chorus2").subtitle == "Chorus e flanger", "subtítulos: wah e chorus");
+        check (ui::blockStyle ("wah1").category == Category::eq && ui::categoryName (ui::blockStyle ("wah1").category) == "EQ & Filters", "wah: categoria EQ e filtros (DESIGN.md §3)");
+        check (ui::blockStyle ("wah1").subtitle == "Wah filter" && ui::blockStyle ("chorus2").subtitle == "Chorus and flanger", "subtítulos: wah e chorus");
         check (ui::blockStyle ("pitch1").category == Category::pitch && ui::blockStyle ("harmonizer2").category == Category::pitch
                    && ui::blockStyle ("octaver1").category == Category::pitch, "pitch, harmonizer e octaver: categoria Pitch (TBX-409)");
-        check (ui::blockStyle ("pitch1").subtitle == juce::String::fromUTF8 ("Transposição") && ui::blockStyle ("harmonizer1").subtitle == "Harmonizador"
-                   && ui::blockStyle ("octaver1").subtitle == "Oitavador", "subtítulos: transposição, harmonizador e oitavador");
+        check (ui::blockStyle ("pitch1").subtitle == "Pitch shift" && ui::blockStyle ("harmonizer1").subtitle == "Harmonizer"
+                   && ui::blockStyle ("octaver1").subtitle == "Octaver", "subtítulos: transposição, harmonizador e oitavador");
 
-        // --- menu do + ----------------------------------------------------
-        const auto menuItems = [&]
+        // --- menu do clique direito no cartão (TBX-721) -------------------
         {
-            std::vector<std::pair<juce::String, bool>> items;
-            auto menu = view->buildAddMenu();
+            const auto chainBefore = proc.getChain();
+            auto menu = view->buildBlockMenu ("delay1");
+            int count = 0;
+            std::function<void()> action;
+            bool shape = false;
             for (juce::PopupMenu::MenuItemIterator it (menu); it.next();)
-                if (! it.getItem().isSectionHeader && ! it.getItem().isSeparator)
-                    items.emplace_back (it.getItem().text, it.getItem().isEnabled);
-            return items;
-        };
-        const auto find = [&] (const juce::String& text) -> const std::pair<juce::String, bool>*
-        {
-            static std::vector<std::pair<juce::String, bool>> items;
-            items = menuItems();
-            for (const auto& i : items)
-                if (i.first == text)
-                    return &i;
-            return nullptr;
-        };
-        const auto items = menuItems();
-        check (items.size() == blockTypes().size() && items.size() == 20, "menu do +: 20 tipos (" + juce::String ((int) items.size()) + ")");
-        juce::StringArray names;
-        for (const auto& i : items)
-            names.add (i.first);
-        std::cout << "  info  tipos no menu: " << names.joinIntoString (", ").toStdString() << "\n";
-        check (names.contains ("Cab") && names.contains ("Compressor") && names.contains ("Tremolo"), "nomes vêm do processor (Gabinete, Compressor, ...)");
-        check (std::all_of (items.begin(), items.end(), [] (const auto& i) { return i.second || i.first.contains ("máximo"_u); }), "com 1 instância de cada, nenhum tipo desabilitado exceto os esgotados");
-        proc.addBlock ("delay");
-        proc.addBlock ("delay");   // 2 delays na cadeia (já havia delay1): o 2º addBlock falha
-        const auto* exhausted = find ("Delay (máximo de 2)"_u);
-        check (exhausted != nullptr && ! exhausted->second, "2 delays: 'Delay (máximo de 2)' desabilitado");
-        check (find ("Cloud") != nullptr && find ("Cloud")->second, "outros tipos continuam habilitados");
-        proc.removeBlock ("delay2");
-        check (find ("Delay") != nullptr && find ("Delay")->second, "removeu um delay: o tipo volta a ficar habilitado");
+            {
+                ++count;
+                const auto& item = it.getItem();
+                shape = item.text == "Delete" && item.image != nullptr && item.isEnabled;
+                action = item.action;
+            }
+            check (count == 1 && shape && action != nullptr, "menu do cartão: um item 'Delete' com ícone de lixeira (TBX-721)"_u);
+            if (action != nullptr)
+            {
+                action();
+                check (! proc.getChain().contains ("delay1") && lastMessage == "Block deleted: Delay", "Delete exclui o bloco: '"_u + lastMessage + "'");
+                proc.undo();
+                check (proc.getChain() == chainBefore, "desfazer devolve o bloco ao lugar"_u);
+                view->refresh();
+            }
+        }
+
+        // --- o + abre o seletor de blocos (TBX-722; os tipos, o limite e a busca estão em testBlockSelector) ---
+        check (view->buildBlockMenu ("delay1").getNumItems() == 1, "menu do cartão continua com um item"_u);
     }
 
     // -----------------------------------------------------------------------
@@ -1393,13 +1388,13 @@ namespace
         // pastas de teste, nunca as do usuário
         check (proc.getLibraryFolder() == libraryDir && session.getFolder() == libraryDir.getChildFile ("Presets"),
                "biblioteca de teste em uso: "_u + session.getFolder().getFullPathName());
-        check (nameButton() != nullptr && nameButton()->getTitle() == "Preset Sem título"_u, "barra: seletor com 'Sem título' no começo ("_u + (nameButton() ? nameButton()->getTitle() : juce::String()) + ")");
-        check (! topBar->isModified() && iconBtn ("Desfazer") != nullptr && ! iconBtn ("Desfazer")->isEnabled() && ! iconBtn ("Refazer")->isEnabled(),
+        check (nameButton() != nullptr && nameButton()->getTitle() == "Preset Untitled", "barra: seletor com 'Untitled' no começo (" + (nameButton() ? nameButton()->getTitle() : juce::String()) + ")");
+        check (! topBar->isModified() && iconBtn ("Undo") != nullptr && ! iconBtn ("Undo")->isEnabled() && ! iconBtn ("Redo")->isEnabled(),
                "sem mudanças: sem ponto, desfazer e refazer desabilitados");
 
         // --- os 5 presets de fábrica ---
         check (ui::PresetSession::numFactory() == 5, "5 presets de fábrica embutidos");
-        const juce::StringArray expectedNames { "Limpo Brilhante", "Crunch Britânico"_u, "High Gain Moderno", "Ambiente", "Solo Lírico"_u };
+        const juce::StringArray expectedNames { "Bright Clean", "British Crunch", "Modern High Gain", "Ambient", "Lyrical Solo" };
         check (ui::PresetSession::factoryNames() == expectedNames, "nomes de fábrica: "_u + ui::PresetSession::factoryNames().joinIntoString (" | "));
         const std::pair<const char*, int> resources[] = { { BinaryData::limpo_timbrex, BinaryData::limpo_timbrexSize }, { BinaryData::crunch_timbrex, BinaryData::crunch_timbrexSize },
                                                           { BinaryData::highgain_timbrex, BinaryData::highgain_timbrexSize }, { BinaryData::ambiente_timbrex, BinaryData::ambiente_timbrexSize },
@@ -1446,17 +1441,17 @@ namespace
         // --- ponto de modificado ---
         session.load (ui::PresetSession::factoryEntry (0));   // Limpo Brilhante
         settle();
-        check (! topBar->isModified() && topBar->getPresetName() == "Limpo Brilhante" && nameButton()->getTitle() == "Preset Limpo Brilhante", "barra mostra 'Limpo Brilhante' sem ponto");
+        check (! topBar->isModified() && topBar->getPresetName() == "Bright Clean" && nameButton()->getTitle() == "Preset Bright Clean", "barra mostra 'Bright Clean' sem ponto");
         savePng (*editor, dir.getChildFile ("preset-barra.png"), 1.0f);
         tweak ("room1.mix", 0.8f);
-        check (topBar->isModified() && session.isModified() && nameButton()->getTitle() == "Preset Limpo Brilhante, modificado",
+        check (topBar->isModified() && session.isModified() && nameButton()->getTitle() == "Preset Bright Clean, modified",
                "mexer num knob acende o ponto de modificado ("_u + nameButton()->getTitle() + ")");
         savePng (*editor, dir.getChildFile ("preset-modificado.png"), 1.0f);
 
         // --- Salvar: preset de fábrica pede nome (Salvar como) ---
         check (! session.canSaveInPlace() && editor->keyPressed (key ('s', cmd)) && editor->isPresetBrowserOpen() && (! hasPeer || browser.getNameField().hasKeyboardFocus (true)),
                "Cmd+S num preset sem arquivo abre o navegador com o foco no nome");
-        check (browser.getNameField().getText() == "Limpo Brilhante" && browser.getSaveButton().getButtonText() == "Salvar", "o campo vem com o nome atual; botão 'Salvar'");
+        check (browser.getNameField().getText() == "Bright Clean" && browser.getSaveButton().getButtonText() == "Save", "o campo vem com o nome atual; botão 'Save'");
         browser.getNameField().setText ("", true);
         settle();   // o TextEditor avisa o ouvinte de forma assíncrona
         check (! browser.getSaveButton().isEnabled(), "sem nome o botão fica desabilitado");
@@ -1499,11 +1494,11 @@ namespace
         settle();
         check (editor->isPresetBrowserOpen(), "clicar no nome abre o navegador");
         const auto names = browser.getVisibleNames();
-        check (names.contains ("Crunch Britânico"_u) && names.contains ("Meu Teste") && names.contains ("Solo de Teste") && names.size() == 8,
+        check (names.contains ("British Crunch") && names.contains ("Meu Teste") && names.contains ("Solo de Teste") && names.size() == 8,
                "lista: 5 de fábrica, 2 na raiz e 1 na subpasta ("_u + names.joinIntoString (" | ") + ")");
         savePng (*editor, dir.getChildFile ("preset-navegador.png"), 1.0f);
         browser.setSearch ("crunch");
-        check (browser.getVisibleNames() == juce::StringArray ("Crunch Britânico"_u), "busca 'crunch' acha só o Crunch");
+        check (browser.getVisibleNames() == juce::StringArray ("British Crunch"), "busca 'crunch' acha só o Crunch");
         browser.setSearch ("solos");
         check (browser.getVisibleNames() == juce::StringArray ("Solo de Teste"), "busca pelo nome da pasta ('solos') acha o preset da pasta");
         savePng (*editor, dir.getChildFile ("preset-navegador-busca.png"), 1.0f);
@@ -1515,9 +1510,9 @@ namespace
 
         // abrir pelo navegador (sem mudanças)
         nameButton()->onClick();
-        openEntry ("Ambiente");
-        check (proc.getPresetName() == "Ambiente" && ! editor->isPresetBrowserOpen() && ! session.isModified() && proc.getChain().contains ("chorus1"),
-               "Enter na busca carrega o preset 'Ambiente', fecha o navegador e não deixa ponto");
+        openEntry ("Ambient");
+        check (proc.getPresetName() == "Ambient" && ! editor->isPresetBrowserOpen() && ! session.isModified() && proc.getChain().contains ("chorus1"),
+               "Enter na busca carrega o preset 'Ambient', fecha o navegador e não deixa ponto");
         nameButton()->onClick();
         openEntry ("Solo de Teste");
         check (proc.getPresetName() == "Solo de Teste" && session.getCurrent() && session.getCurrent()->folder == "Solos", "carrega preset de subpasta pelo navegador (salvar e carregar)");
@@ -1526,25 +1521,25 @@ namespace
         // --- confirmar antes de descartar ---
         tweak ("room1.mix", 0.9f);
         nameButton()->onClick();
-        openEntry ("Limpo");
+        openEntry ("Bright");
         check (editor->isPresetBrowserOpen() && browser.hasPending() && proc.getPresetName() == "Solo de Teste" && session.isModified(),
                "com mudanças não salvas, abrir outro preset pede confirmação e não troca ainda");
         savePng (*editor, dir.getChildFile ("preset-confirmar.png"), 1.0f);
-        textBtn (browser, "Cancelar")->onClick();
+        textBtn (browser, "Cancel")->onClick();
         check (! browser.hasPending() && proc.getPresetName() == "Solo de Teste" && session.isModified(), "Cancelar mantém o preset e as mudanças");
-        openEntry ("Limpo");
-        textBtn (browser, "Descartar e abrir")->onClick();
+        openEntry ("Bright");
+        textBtn (browser, "Discard and open")->onClick();
         settle();
-        check (proc.getPresetName() == "Limpo Brilhante" && ! editor->isPresetBrowserOpen() && ! session.isModified(), "'Descartar e abrir' carrega o outro e fecha");
+        check (proc.getPresetName() == "Bright Clean" && ! editor->isPresetBrowserOpen() && ! session.isModified(), "'Descartar e abrir' carrega o outro e fecha");
 
         // --- ← → e botões de anterior e próximo ---
-        check (editor->keyPressed (key (juce::KeyPress::rightKey)) && proc.getPresetName() == "Crunch Britânico"_u, "→ carrega o próximo de fábrica (Crunch Britânico)");
-        check (editor->keyPressed (key (juce::KeyPress::leftKey)) && editor->keyPressed (key (juce::KeyPress::leftKey)) && proc.getPresetName() == "Solo Lírico"_u,
-               "← duas vezes dá a volta até o último (Solo Lírico)");
-        iconBtn ("Próximo preset"_u)->onClick();
-        check (proc.getPresetName() == "Limpo Brilhante", "botão ▶ do último dá a volta ao primeiro");
-        iconBtn ("Preset anterior")->onClick();
-        check (proc.getPresetName() == "Solo Lírico"_u, "botão ◀ volta");
+        check (editor->keyPressed (key (juce::KeyPress::rightKey)) && proc.getPresetName() == "British Crunch", "→ carrega o próximo de fábrica (British Crunch)");
+        check (editor->keyPressed (key (juce::KeyPress::leftKey)) && editor->keyPressed (key (juce::KeyPress::leftKey)) && proc.getPresetName() == "Lyrical Solo",
+               "← duas vezes dá a volta até o último (Lyrical Solo)");
+        iconBtn ("Next preset")->onClick();
+        check (proc.getPresetName() == "Bright Clean", "botão ▶ do último dá a volta ao primeiro");
+        iconBtn ("Previous preset")->onClick();
+        check (proc.getPresetName() == "Lyrical Solo", "botão ◀ volta");
         session.load (*std::find_if (session.getEntries().begin(), session.getEntries().end(), [] (const auto& e) { return e.name == "Meu Teste"; }));
         check (editor->keyPressed (key (juce::KeyPress::rightKey)) && proc.getPresetName() == "Outro", "→ num preset do usuário anda só pelos da mesma pasta (Meu Teste -> Outro)");
         check (editor->keyPressed (key (juce::KeyPress::rightKey)) && proc.getPresetName() == "Meu Teste", "e dá a volta dentro da pasta");
@@ -1581,7 +1576,7 @@ namespace
         abB->onClick();
         settle();
         const float rmsB = steadyRms();
-        check (proc.getPresetJson() == baselineJson && abB->getToggleState() && ! topBar->isModified() && proc.getPresetName() == "Limpo Brilhante",
+        check (proc.getPresetJson() == baselineJson && abB->getToggleState() && ! topBar->isModified() && proc.getPresetName() == "Bright Clean",
                "B começa igual ao preset carregado: o JSON volta ao original, o nome fica, sem ponto");
         check (std::abs (rmsA - rmsB) > 0.25f * rmsB && std::abs (rmsB - rmsBase) < 0.12f * rmsBase,
                "A/B troca o som: RMS A " + juce::String (rmsA, 4) + " x B " + juce::String (rmsB, 4) + " (carregado " + juce::String (rmsBase, 4) + ")");
@@ -1604,17 +1599,17 @@ namespace
         // --- desfazer e refazer ---
         session.load (ui::PresetSession::factoryEntry (0));
         settle();
-        check (! iconBtn ("Desfazer")->isEnabled() && ! iconBtn ("Refazer")->isEnabled(), "depois de carregar o preset: desfazer e refazer desabilitados");
+        check (! iconBtn ("Undo")->isEnabled() && ! iconBtn ("Redo")->isEnabled(), "depois de carregar o preset: desfazer e refazer desabilitados");
         proc.setBlockEnabled ("delay1", ! (param ("delay1.bypass")->getValue() < 0.5f));   // liga o delay (estava desligado no Limpo)
         const auto delayOn = [&] { return param ("delay1.bypass")->getValue() < 0.5f; };
         settle();
-        check (delayOn() && iconBtn ("Desfazer")->isEnabled() && ! iconBtn ("Refazer")->isEnabled() && topBar->isModified(), "ligar o delay: desfazer habilita (via change listener) e o ponto acende");
-        iconBtn ("Desfazer")->onClick();
+        check (delayOn() && iconBtn ("Undo")->isEnabled() && ! iconBtn ("Redo")->isEnabled() && topBar->isModified(), "ligar o delay: desfazer habilita (via change listener) e o ponto acende");
+        iconBtn ("Undo")->onClick();
         settle();
-        check (! delayOn() && ! iconBtn ("Desfazer")->isEnabled() && iconBtn ("Refazer")->isEnabled() && ! topBar->isModified(), "botão desfazer desliga o delay de novo; refazer habilita; o ponto some");
-        iconBtn ("Refazer")->onClick();
+        check (! delayOn() && ! iconBtn ("Undo")->isEnabled() && iconBtn ("Redo")->isEnabled() && ! topBar->isModified(), "botão desfazer desliga o delay de novo; refazer habilita; o ponto some");
+        iconBtn ("Redo")->onClick();
         settle();
-        check (delayOn() && iconBtn ("Desfazer")->isEnabled() && ! iconBtn ("Refazer")->isEnabled(), "botão refazer liga de novo");
+        check (delayOn() && iconBtn ("Undo")->isEnabled() && ! iconBtn ("Redo")->isEnabled(), "botão refazer liga de novo");
         check (editor->keyPressed (key ('z', cmd)) && ! delayOn(), "Cmd+Z desfaz");
         check (editor->keyPressed (key ('z', cmdShift)) && delayOn(), "Shift+Cmd+Z refaz");
         tweak ("delay1.mix", 0.7f);
@@ -1625,7 +1620,7 @@ namespace
         const auto added = proc.addBlock ("tremolo");
         settle();
         check (added.isNotEmpty() && proc.getChain().size() == chainBefore.size() + 1, "adicionar bloco (desfazível)");
-        iconBtn ("Desfazer")->onClick();
+        iconBtn ("Undo")->onClick();
         settle();
         check (proc.getChain() == chainBefore, "desfazer pelo botão tira o bloco adicionado e a cadeia na tela acompanha");
         check (findAll<ui::BlockCard> (*editor).size() == (size_t) chainBefore.size(), "cartões na tela: "_u + juce::String ((int) findAll<ui::BlockCard> (*editor).size()));
@@ -1646,7 +1641,7 @@ namespace
         check (proc.getPresetName() == "Com arquivo ausente" && proc.getMissingFile ("amp1").getFileName() == missingName && proc.getBlockFile ("amp1") == juce::File(),
                "preset que aponta para um .nam inexistente: bloco marcado, nome do arquivo guardado ("_u + proc.getMissingFile ("amp1").getFileName() + ")");
         auto* ampPanel = findAll<ui::BlockPanel> (*editor).empty() ? nullptr : findAll<ui::BlockPanel> (*editor)[0];
-        auto* locate = ampPanel != nullptr ? textBtn (*ampPanel, "Localizar…"_u) : nullptr;
+        auto* locate = ampPanel != nullptr ? textBtn (*ampPanel, "Locate…"_u) : nullptr;
         check (locate != nullptr && locate->isVisible() && locate->isEnabled(), "painel do amp mostra o botão 'Localizar…'"_u);
         savePng (*editor, dir.getChildFile ("arquivo-nao-encontrado.png"), 1.0f);
         check (! session.isModified(), "carregar o preset com arquivo ausente não deixa o ponto de modificado");
@@ -1658,10 +1653,10 @@ namespace
         ampPanel->locate (found);
         settle();
         check (proc.getMissingFile ("amp1") == juce::File() && proc.getBlockFile ("amp1") == found, "Localizar resolve: a captura carrega e a marca some");
-        check (textBtn (*ampPanel, "Localizar…"_u) == nullptr || ! textBtn (*ampPanel, "Localizar…"_u)->isVisible(), "o botão 'Localizar…' some do painel"_u);
+        check (textBtn (*ampPanel, "Locate…"_u) == nullptr || ! textBtn (*ampPanel, "Locate…"_u)->isVisible(), "o botão 'Localizar…' some do painel"_u);
         check (session.isModified(), "localizar muda o preset (ponto aceso)");
         savePng (*editor, dir.getChildFile ("arquivo-localizado.png"), 1.0f);
-        iconBtn ("Desfazer")->onClick();
+        iconBtn ("Undo")->onClick();
         settle();
         check (proc.getMissingFile ("amp1").getFileName() == missingName, "desfazer a localização volta ao 'arquivo não encontrado'");
 
@@ -1685,8 +1680,8 @@ namespace
         ov->getPresetButton (1)->setToggleState (true, juce::dontSendNotification);
         ov->getPresetButton (1)->onClick();
         settle();
-        check (rig2.proc.getPresetName() == "Crunch Britânico"_u && ov->getPickedPreset() == 1 && std::abs (gain->convertFrom0to1 (gain->getValue()) - 5.0f) < 0.15f && rig2.proc.getChain().contains ("drive1"),
-               "escolher 'Crunch Britânico' no passo 3 carrega o preset e mantém o ganho calibrado (+5 dB)"_u);
+        check (rig2.proc.getPresetName() == "British Crunch" && ov->getPickedPreset() == 1 && std::abs (gain->convertFrom0to1 (gain->getValue()) - 5.0f) < 0.15f && rig2.proc.getChain().contains ("drive1"),
+               "escolher 'British Crunch' no passo 3 carrega o preset e mantém o ganho calibrado (+5 dB)");
         savePng (*first, dir.getChildFile ("onboarding-3-escolhido.png"), 1.0f);
         first.reset();
 
@@ -1753,12 +1748,14 @@ namespace
         check (regionsOk, "ordem de Tab: barra superior, depois cadeia, depois painel");
         check (leftToRight, "ordem de Tab: esquerda para a direita na barra e na cadeia");
 
-        // painel: footswitch de ligar primeiro, depois os knobs na ordem da tela, os botões de arquivo por último
+        // painel: o nome do bloco (Change Model, TBX-722) e o footswitch de ligar primeiro, como no cabeçalho, depois os knobs na
+        // ordem da tela, os botões de arquivo por último
         std::vector<juce::Component*> panelOrder;
         for (auto* c : order)
             if (regionOf (c) == 2)
                 panelOrder.push_back (c);
-        check (! panelOrder.empty() && dynamic_cast<ui::Footswitch*> (panelOrder.front()) != nullptr, "painel: o primeiro foco é o liga/desliga do bloco");
+        check (panelOrder.size() >= 2 && panelOrder[0]->getTitle() == "Change Model" && dynamic_cast<ui::Footswitch*> (panelOrder[1]) != nullptr,
+               "painel: o primeiro foco é o nome do bloco (Change Model), depois o liga/desliga"_u);
         bool knobsAfter = true;
         for (size_t i = 1; i < panelOrder.size(); ++i)
             if (dynamic_cast<ui::Knob*> (panelOrder[i]) != nullptr && i > 1 && dynamic_cast<ui::Knob*> (panelOrder[i - 1]) != nullptr && xOf (panelOrder[i]) < xOf (panelOrder[i - 1]))
@@ -1819,7 +1816,7 @@ namespace
             shot (cardNamed (*editor, "Gate"), "foco-cartao.png", "cartão Gate"_u);
             shot (knobNamed (*editor, "Time"), "foco-knob.png", "knob Tempo");
             for (auto* b : findAll<juce::TextButton> (*editor))
-                if (b->getButtonText() == "Afinador")
+                if (b->getButtonText() == "Tuner")
                     shot (b, "foco-botao.png", "botão Afinador"_u);
         }
         editor->removeFromDesktop();
@@ -1856,8 +1853,8 @@ namespace
             ov->feedInput (0.15f, 0.033);
         savePng (*editor, dir.getChildFile ("onboarding-1-entrada.png"), 1.0f);
 
-        findButton (*ov, "Continuar")->onClick();
-        check (ov->getStep() == 1 && findButton (*ov, "Voltar") != nullptr && findButton (*ov, "Começar a medir"_u) != nullptr, "Continuar leva ao passo 2, com Voltar e 'Começar a medir'");
+        findButton (*ov, "Continue")->onClick();
+        check (ov->getStep() == 1 && findButton (*ov, "Back") != nullptr && findButton (*ov, "Start measuring") != nullptr, "Continue leva ao passo 2, com Back e 'Start measuring'");
         savePng (*editor, dir.getChildFile ("onboarding-2.png"), 1.0f);
 
         // calibração de ponta a ponta: seno de -26 dBFS entra pelo processor, o overlay mede 5 s e ajusta o ganho de entrada
@@ -1865,7 +1862,7 @@ namespace
         check (std::abs (gain->convertFrom0to1 (gain->getValue())) < 1e-4f, "ganho de entrada começa em 0 dB");
         rig.play (0.05f, 0.3);
         ov->startMeasuring();
-        check (ov->isMeasuring(), "'Começar a medir' inicia a janela de 5 s");
+        check (ov->isMeasuring(), "'Start measuring' inicia a janela de 5 s");
         const double tick = 0.0333;   // o timer do editor, 30 Hz
         const int samplesPerTick = (int) (tick * 48000.0);
         bool shotRunning = false;
@@ -1884,7 +1881,7 @@ namespace
         rig.play (0.05f, 0.3);   // deixa a rampa de ganho assentar
         const float after = dbOf (rig.play (0.05f, 0.3));
         check (std::abs (after + 12.0f) < 0.3f, "medido no processor com o ganho novo: pico em "_u + juce::String (after, 2) + " dBFS (alvo -12)");
-        check (ov->getResultText().contains ("Pico medido") && ov->getResultText().contains ("ajustado"), "resultado em português: '"_u + ov->getResultText() + "'");
+        check (ov->getResultText().contains ("Peak measured") && ov->getResultText().contains ("set to"), "resultado em inglês: '"_u + ov->getResultText() + "'");
         savePng (*editor, dir.getChildFile ("onboarding-2-resultado.png"), 1.0f);
 
         // sinal alto: baixa o ganho
@@ -1898,25 +1895,25 @@ namespace
         ov->startMeasuring();
         for (double t = 0.0; t < 5.5 && ov->isMeasuring(); t += tick)
             ov->feedInput (0.0f, tick);
-        check (! ov->getResult().has_value() && std::abs (gain->getValue() - before) < 1e-6f && ov->getResultText().contains ("Não chegou sinal"_u), "sem sinal: ganho intocado e mensagem '"_u + ov->getResultText() + "'");
+        check (! ov->getResult().has_value() && std::abs (gain->getValue() - before) < 1e-6f && ov->getResultText().contains ("No signal"), "sem sinal: ganho intocado e mensagem '"_u + ov->getResultText() + "'");
         savePng (*editor, dir.getChildFile ("onboarding-2-sem-sinal.png"), 1.0f);
 
         // passo 3 e concluir
-        findButton (*ov, "Continuar")->onClick();
-        check (ov->getStep() == 2 && findButton (*ov, "Concluir") != nullptr, "passo 3 tem 'Concluir'");
+        findButton (*ov, "Continue")->onClick();
+        check (ov->getStep() == 2 && findButton (*ov, "Finish") != nullptr, "passo 3 tem 'Finish'");
         savePng (*editor, dir.getChildFile ("onboarding-3.png"), 1.0f);
         check (! ui::Preferences::isOnboardingDone(), "antes de concluir, a preferência ainda não foi gravada");
-        findButton (*ov, "Concluir")->onClick();
-        check (! editor->isOnboardingOpen() && ui::Preferences::isOnboardingDone(), "Concluir fecha e grava 'onboardingDone'");
+        findButton (*ov, "Finish")->onClick();
+        check (! editor->isOnboardingOpen() && ui::Preferences::isOnboardingDone(), "Finish fecha e grava 'onboardingDone'");
         editor.reset();
 
         auto second = makeEditor (rig.proc);
         check (! second->isOnboardingOpen(), "segunda abertura: sem o overlay");
         auto settingsMenu = second->buildSettingsMenu();
         for (juce::PopupMenu::MenuItemIterator it (settingsMenu); it.next();)
-            if (it.getItem().text.startsWith ("Calibrar"))
+            if (it.getItem().text.startsWith ("Calibrate"))
                 it.getItem().action();
-        check (second->isOnboardingOpen() && overlayOf (*second)->getStep() == 0, "Configurações > Calibrar a entrada reabre no passo 1");
+        check (second->isOnboardingOpen() && overlayOf (*second)->getStep() == 0, "Settings > Calibrate the input reabre no passo 1");
         second->keyPressed (key (juce::KeyPress::escapeKey));
         overlayOf (*second)->keyPressed (key (juce::KeyPress::escapeKey));
         check (! second->isOnboardingOpen(), "Esc no overlay pula");
@@ -1926,8 +1923,8 @@ namespace
         resetPrefs (false);
         auto third = makeEditor (rig.proc);
         check (third->isOnboardingOpen(), "preferência limpa: abre de novo");
-        findButton (*overlayOf (*third), "Pular")->onClick();
-        check (! third->isOnboardingOpen() && ui::Preferences::isOnboardingDone(), "Pular fecha e conta como feita");
+        findButton (*overlayOf (*third), "Skip")->onClick();
+        check (! third->isOnboardingOpen() && ui::Preferences::isOnboardingDone(), "Skip fecha e conta como feita");
         third.reset();
 
         // Tab fica dentro do overlay
@@ -1936,10 +1933,10 @@ namespace
         fourth->setSize (1280, 800);
         auto* o4 = overlayOf (*fourth);
         const auto trav = fourth->createKeyboardFocusTraverser();
-        auto* skipBtn = findButton (*o4, "Pular");
+        auto* skipBtn = findButton (*o4, "Skip");
         auto* nextComp = trav->getNextComponent (skipBtn);
-        check (nextComp != nullptr && (nextComp == o4 || o4->isParentOf (nextComp)), "Tab a partir de 'Pular' continua dentro do overlay: "_u + (nextComp ? nextComp->getName() : juce::String ("nenhum")));
-        auto* last = findButton (*o4, "Continuar");
+        check (nextComp != nullptr && (nextComp == o4 || o4->isParentOf (nextComp)), "Tab a partir de 'Skip' continua dentro do overlay: "_u + (nextComp ? nextComp->getName() : juce::String ("nenhum")));
+        auto* last = findButton (*o4, "Continue");
         // no último, o JUCE volta ao primeiro do contêiner de foco (Component::moveKeyboardFocusToSibling)
         const auto inside = trav->getAllComponents (last->findKeyboardFocusContainer());
         check (trav->getNextComponent (last) == nullptr && last->findKeyboardFocusContainer() == o4 && ! inside.empty() && o4->isParentOf (inside.front()),
@@ -1983,6 +1980,241 @@ namespace
     }
 
     // TBX-311: painel com muitos knobs (EQ) e o Delay na janela normal e na mínima: nada sai da área nem se sobrepõe
+    // TBX-722: seletor de blocos no lugar do painel (Add Block e Change Model), com busca global
+    void testBlockSelector (const juce::File& dir)
+    {
+        std::cout << "Seletor de blocos (TBX-722)\n";
+        const auto settle = [] { juce::MessageManager::getInstance()->runDispatchLoopUntil (250); };
+        Rig rig;
+        auto& proc = rig.proc;
+        auto editor = makeEditor (proc);
+        editor->setSize (1280, 800);
+        editor->addToDesktop (0);   // o foco do teclado só existe numa janela
+        editor->setVisible (true);
+        settle();
+        const bool hasPeer = editor->getPeer() != nullptr;
+
+        // catálogo derivado dos tipos registrados (nada de lista própria)
+        const auto catalog = ui::BlockSelector::catalog (proc);
+        bool same = catalog.size() == blockTypes().size();
+        for (size_t i = 0; same && i < catalog.size(); ++i)
+            same = catalog[i].typeId == blockTypes()[i].id && catalog[i].name == juce::String::fromUTF8 (blockTypes()[i].displayName)
+                   && catalog[i].category == ui::blockStyle (blockTypes()[i].id).category;
+        check (same, "catálogo = blockTypes(), com nome e categoria do BlockStyle ("_u + juce::String ((int) catalog.size()) + " modelos)");
+
+        // o + abre o seletor no lugar do painel; a cadeia não muda de tamanho
+        auto* chainView = findAll<ui::ChainView> (*editor)[0];
+        const auto chainBounds = chainView->getBounds();
+        const auto panelBounds = findAll<ui::BlockPanel> (*editor)[0]->getBounds();
+        juce::Button* plus = nullptr;
+        for (auto* btn : findAll<juce::Button> (*chainView))
+            if (btn->getTitle() == "Add Block") plus = btn;
+        check (plus != nullptr, "botão + com o nome acessível 'Add Block'"_u);
+        if (plus != nullptr) plus->triggerClick();
+        settle();
+        auto* sel = editor->getBlockSelector();
+        check (sel != nullptr && sel->isVisible() && ! sel->isChangeMode() && sel->getBounds() == panelBounds.reduced (Theme::Space::l),
+               "o + abre o seletor (Add Block) exatamente na caixa do painel"_u);
+        check (chainView->getBounds() == chainBounds && findAll<ui::BlockPanel> (*editor).empty(), "a cadeia fica igual; o painel some enquanto o seletor está aberto"_u);
+        if (sel == nullptr) return;
+        check ((! hasPeer || sel->getSearchField().hasKeyboardFocus (true)) && sel->getSearchField().getTextToShowWhenEmpty() == "Search effects...",
+               "a busca abre com o foco, com 'Search effects...'"_u);
+        savePng (*editor, dir.getChildFile ("seletor-add-1280.png"), 1.0f);
+
+        // categorias: navega sem fechar
+        sel->selectCategory (Theme::Category::drive);
+        check (sel->isVisible() && sel->getVisibleModels() == juce::StringArray { "drive", "greendrive" }, "categoria Drive: Drive e Green Drive ("_u + sel->getVisibleModels().joinIntoString (",") + ")");
+        sel->selectCategory (Theme::Category::reverb);
+        check (sel->getVisibleModels() == juce::StringArray { "room", "hall", "plate", "spring", "cloud" }, "categoria Reverb: os cinco reverbs"_u);
+
+        // busca global
+        sel->setQuery ("verb");
+        check (sel->getVisibleModels() == juce::StringArray { "room", "hall", "plate", "spring", "cloud" } && sel->isShowingSearchResults(), "busca 'verb' acha os reverbs pelo nome da categoria"_u);
+        sel->setQuery ("GREEN");
+        check (sel->getVisibleModels() == juce::StringArray { "greendrive" }, "busca sem diferenciar maiúsculas ('GREEN')"_u);
+        sel->setQuery ("zzz nada");
+        check (sel->getVisibleModels().isEmpty() && sel->getEmptyText() == "No matching effects", "sem resultado: 'No matching effects'"_u);
+        sel->setQuery ({});
+        check (! sel->isShowingSearchResults() && sel->getSelectedCategory() == Theme::Category::reverb, "limpar a busca volta às categorias"_u);
+
+        // limite de instâncias
+        sel->selectCategory (Theme::Category::delay);
+        check (sel->isModelEnabled ("delay") && sel->getUsageText ("delay") == "1 of 2 in use", "Delay: '1 of 2 in use' e habilitado"_u);
+        proc.addBlock ("delay");
+        sel->refresh();
+        check (! sel->isModelEnabled ("delay") && sel->getUsageText ("delay") == "2 of 2 in use", "2 delays: 'Delay' desabilitado ('2 of 2 in use')"_u);
+        proc.removeBlock ("delay2");
+        sel->refresh();
+        check (sel->isModelEnabled ("delay"), "tirou um delay: volta a ficar habilitado"_u);
+
+        // escolher adiciona no fim, fecha, seleciona e mostra os controles do bloco novo
+        sel->selectCategory (Theme::Category::drive);
+        sel->choose ("greendrive");
+        settle();
+        check (editor->getBlockSelector() == nullptr && proc.getChain()[proc.getChain().size() - 1] == "greendrive1" && editor->getSelectedBlock() == "greendrive1"
+                   && ! findAll<ui::BlockPanel> (*editor).empty(), "escolher o Green Drive adiciona no fim, fecha e mostra os controles dele"_u);
+
+        // a última categoria fica lembrada
+        editor->openBlockSelector();
+        settle();
+        sel = editor->getBlockSelector();
+        check (sel != nullptr && sel->getSelectedCategory() == Theme::Category::drive, "abrir de novo: a última categoria (Drive) já vem selecionada"_u);
+        if (sel == nullptr) return;
+
+        // as teclas não vazam para os atalhos do editor (trocar preset, excluir o bloco escondido, afinador, ligar/desligar)
+        const auto chainBefore = proc.getChain();
+        const auto selectedBefore = editor->getSelectedBlock();
+        const float bypassBefore = proc.apvts.getRawParameterValue (selectedBefore + ".bypass")->load();
+        for (auto k : { juce::KeyPress (juce::KeyPress::leftKey), juce::KeyPress (juce::KeyPress::rightKey), juce::KeyPress (juce::KeyPress::deleteKey),
+                        juce::KeyPress (juce::KeyPress::backspaceKey), juce::KeyPress ('t'), juce::KeyPress (juce::KeyPress::spaceKey) })
+            editor->keyPressed (k);
+        settle();
+        check (editor->getBlockSelector() != nullptr && proc.getChain() == chainBefore && editor->getSelectedBlock() == selectedBefore
+                   && ! proc.getTuner().isActive() && proc.apvts.getRawParameterValue (selectedBefore + ".bypass")->load() == bypassBefore,
+               "com o seletor aberto, setas, Delete, T e Espaço não mexem no preset, na cadeia, no afinador nem no bloco escondido"_u);
+
+        // Enter com a busca vazia não adiciona nada
+        sel->getSearchField().keyPressed (juce::KeyPress (juce::KeyPress::returnKey));
+        settle();
+        check (editor->getBlockSelector() != nullptr && proc.getChain() == chainBefore, "Enter com a busca vazia não adiciona nada"_u);
+
+        // setas andam nos cartões (com janela: o foco só existe nela)
+        if (hasPeer)
+        {
+            sel->selectCategory (Theme::Category::reverb);
+            if (auto* first = sel->getTile ("room"))
+            {
+                first->grabKeyboardFocus();
+                first->keyPressed (juce::KeyPress (juce::KeyPress::rightKey));
+                check (sel->getTile ("hall") != nullptr && sel->getTile ("hall")->hasKeyboardFocus (false), "seta para a direita vai ao próximo cartão (Room -> Hall)"_u);
+            }
+        }
+
+        // Escape pela busca fecha sem mudar nada
+        sel->getSearchField().keyPressed (juce::KeyPress (juce::KeyPress::escapeKey));
+        settle();
+        check (editor->getBlockSelector() == nullptr && proc.getChain() == chainBefore && ! findAll<ui::BlockPanel> (*editor).empty(), "Escape fecha sem mudar nada"_u);
+
+        // Change Model pelo nome do bloco no painel
+        juce::Button* modelButton = nullptr;
+        for (auto* btn : findAll<juce::Button> (*findAll<ui::BlockPanel> (*editor)[0]))
+            if (btn->getTitle() == "Change Model") modelButton = btn;
+        check (modelButton != nullptr, "o nome do bloco no painel é um botão 'Change Model'"_u);
+        if (modelButton != nullptr)
+        {
+            if (hasPeer) modelButton->grabKeyboardFocus();
+            modelButton->triggerClick();
+        }
+        settle();
+        sel = editor->getBlockSelector();
+        check (sel != nullptr && sel->isChangeMode() && sel->getSelectedCategory() == Theme::Category::drive && sel->isCurrent ("greendrive"),
+               "Change Model abre com a categoria do bloco e o modelo atual marcado"_u);
+        if (sel == nullptr) return;
+        savePng (*editor, dir.getChildFile ("seletor-change-1280.png"), 1.0f);
+        if (hasPeer)   // fechar sem escolher devolve o foco a quem abriu
+        {
+            sel->getSearchField().keyPressed (juce::KeyPress (juce::KeyPress::escapeKey));
+            settle();
+            juce::Button* again = nullptr;
+            for (auto* btn : findAll<juce::Button> (*findAll<ui::BlockPanel> (*editor)[0]))
+                if (btn->getTitle() == "Change Model") again = btn;
+            check (again != nullptr && again->hasKeyboardFocus (false), "Escape devolve o foco ao nome do bloco (quem abriu)"_u);
+            if (again != nullptr) again->triggerClick();
+            settle();
+            sel = editor->getBlockSelector();
+            if (sel == nullptr) return;
+        }
+        const int index = proc.getChain().indexOf ("greendrive1");
+        sel->choose ("drive");
+        settle();
+        check (editor->getBlockSelector() == nullptr && proc.getChain()[index] == "drive1" && ! proc.getChain().contains ("greendrive1")
+                   && editor->getSelectedBlock() == "drive1", "trocar para o Drive: mesma posição, fecha e seleciona o Drive"_u);
+
+        // clicar num bloco da cadeia fecha; o ✕ fecha
+        editor->openBlockSelector();
+        settle();
+        for (auto* card : findAll<ui::BlockCard> (*editor))
+            if (card->getName() == "Delay" && card->onSelect) { card->onSelect(); break; }
+        settle();
+        check (editor->getBlockSelector() == nullptr && editor->getSelectedBlock() == "delay1", "clicar num bloco da cadeia fecha o seletor e seleciona o bloco"_u);
+        editor->openBlockSelector();
+        settle();
+        if (auto* s2 = editor->getBlockSelector())
+            s2->getCloseButton().triggerClick();
+        settle();
+        check (editor->getBlockSelector() == nullptr, "o botão de fechar fecha"_u);
+
+        // 960x600 (cadeia compacta): dentro da janela, abaixo da cadeia
+        editor->setSize (960, 600);
+        editor->openBlockSelector();
+        settle();
+        sel = editor->getBlockSelector();
+        check (sel != nullptr && editor->getLocalBounds().contains (sel->getBounds()) && sel->getY() >= chainView->getBottom() && sel->getHeight() >= 370,
+               "960x600: o seletor cabe na janela, abaixo da cadeia compacta ("_u + (sel != nullptr ? juce::String (sel->getHeight()) : juce::String()) + " px)");
+        savePng (*editor, dir.getChildFile ("seletor-add-960.png"), 1.0f);
+        if (sel != nullptr) sel->getCloseButton().triggerClick();
+        settle();
+        editor->openBlockSelector ("delay1");
+        settle();
+        savePng (*editor, dir.getChildFile ("seletor-change-960.png"), 1.0f);
+        if (auto* s3 = editor->getBlockSelector()) s3->getCloseButton().triggerClick();
+        settle();
+    }
+
+    // TBX-724: com a janela baixa (< 700 px de altura lógica) a cadeia fica compacta e o painel de baixo ganha altura
+    void testCompactChain (const juce::File& dir)
+    {
+        std::cout << "Cadeia compacta (TBX-724)\n";
+        const auto settle = [] { juce::MessageManager::getInstance()->runDispatchLoopUntil (250); };
+        Rig rig;
+        auto& proc = rig.proc;
+        auto editor = makeEditor (proc);
+        auto cardHeight = [&]
+        {
+            const auto cards = findAll<ui::BlockCard> (*editor);
+            return cards.empty() ? 0 : cards[0]->getHeight() - 2 * ui::BlockCard::padding;
+        };
+        auto panelHeight = [&] { auto panels = findAll<ui::BlockPanel> (*editor); return panels.empty() ? 0 : panels[0]->getHeight(); };
+
+        editor->setSize (1280, 800);
+        settle();
+        check (cardHeight() == Theme::Size::cardHeight, "1280x800: cartões no tamanho padrão ("_u + juce::String (cardHeight()) + " px)");
+
+        editor->setSize (960, 600);
+        editor->selectBlock ("amp1");
+        settle();
+        check (cardHeight() == Theme::Size::cardHeightCompact, "960x600: cartões compactos ("_u + juce::String (cardHeight()) + " px)");
+        check (panelHeight() >= 390, "960x600: o painel de baixo com "_u + juce::String (panelHeight()) + " px (era ~260)");
+        {
+            auto* view = findAll<juce::Viewport> (*findAll<ui::BlockPanel> (*editor)[0])[0];
+            check (view->getViewedComponent()->getHeight() <= view->getHeight(), "960x600: os 6 knobs do Amp cabem sem rolar"_u);
+        }
+
+        // no cartão compacto continuam valendo selecionar e o footswitch; nada sai do cartão
+        auto cards = findAll<ui::BlockCard> (*editor);
+        bool inside = ! cards.empty();
+        for (auto* c : cards)
+            inside = inside && c->getLocalBounds().reduced (ui::BlockCard::padding).contains (c->getFootswitch().getBounds().reduced (4));
+        check (inside, "cartão compacto: o footswitch fica dentro do cartão"_u);
+        if (cards.size() >= 4)
+        {
+            auto& fs = cards[3]->getFootswitch();   // delay1
+            const bool before = fs.getToggleState();
+            fs.triggerClick();
+            settle();
+            check (fs.getToggleState() != before && (proc.apvts.getRawParameterValue ("delay1.bypass")->load() > 0.5f) == before, "cartão compacto: o footswitch liga e desliga"_u);
+            fs.triggerClick();
+            if (cards[3]->onSelect) cards[3]->onSelect();
+            settle();
+            check (editor->getSelectedBlock() == "delay1", "cartão compacto: clicar seleciona o bloco"_u);
+        }
+        savePng (*editor, dir.getChildFile ("editor-compacto-960x600.png"), 1.0f);
+
+        editor->setSize (1280, 800);
+        settle();
+        check (cardHeight() == Theme::Size::cardHeight, "de volta a 1280x800: cartões no tamanho padrão"_u);
+    }
+
     void testDensePanels (const juce::File& dir)
     {
         std::cout << "Painéis com muitos knobs (TBX-311)\n"_u;
@@ -2215,7 +2447,7 @@ namespace
 
         // leitor de tela e F para favoritar pelo teclado
         const auto spoken = b->getList().getListBoxModel()->getNameForRow (a2Row);
-        check (spoken.contains ("A2") && spoken.contains ("carregada"), "leitor de tela lê nome, selo e estado da linha (\""_u + spoken + "\")");
+        check (spoken.contains ("A2") && spoken.contains ("loaded"), "leitor de tela lê nome, selo e estado da linha (\""_u + spoken + "\")");
         b->getList().selectRow (other);
         const auto otherFile = editor->getLibrary().getItems (Kind::capture)[(size_t) other].file;
         check (b->keyPressed (juce::KeyPress ('f', {}, 'f'), &b->getList()) && editor->getLibrary().isFavorite (otherFile), "F na lista marca a selecionada como favorita");
@@ -2280,7 +2512,13 @@ namespace
         savePng (*editor, dir.getChildFile ("biblioteca-amp-vazio.png"), 1.0f);
         editor->setSize (960, 600);
         settle();
-        check (link->getBounds().isEmpty(), "reduzir a janela esconde o link (não fica no lugar antigo)");
+        {   // com a cadeia compacta (TBX-724) a 960x600 o link cabe; o que importa é ele não ficar no lugar do layout antigo
+            const auto after = link->getBounds();
+            auto* parent = link->getParentComponent();
+            parent->resized();
+            check (link->getBounds() == after && (after.isEmpty() || parent->getLocalBounds().contains (after)),
+                   "reduzir a janela: o link fica onde o layout novo o põe (dentro do painel) ou some"_u);
+        }
         editor->setSize (1280, 800);
 
         // --- outra pasta (vazia) ---------------------------------------------------------
@@ -2348,7 +2586,7 @@ int main (int argc, char** argv)
             write (banner, out.getChildFile ("logo.png"));
         }
 
-        // Print: preset de fábrica "Crunch Britânico" com uma captura de exemplo no amp e o drive selecionado.
+        // Print: preset de fábrica "British Crunch" com uma captura de exemplo no amp e o drive selecionado.
         {
             TimbrexProcessor proc;
             proc.prepareToPlay (48000.0, 128);
@@ -2422,6 +2660,8 @@ int main (int argc, char** argv)
     testPresets (dir);
     testLibrary (dir);
     testStatusMessages();
+    testCompactChain (dir);
+    testBlockSelector (dir);
     testDensePanels (dir);
     prefsFile.deleteFile();
     libraryDir.deleteRecursively();

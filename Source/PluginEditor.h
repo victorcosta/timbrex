@@ -7,6 +7,7 @@
 #include "ui/LookAndFeel.h"
 #include "ui/PresetSession.h"
 #include "ui/panels/BlockPanel.h"
+#include "ui/panels/BlockSelector.h"
 #include "ui/panels/ChainView.h"
 #include "ui/panels/Onboarding.h"
 #include "ui/panels/PresetBrowser.h"
@@ -31,6 +32,12 @@ public:
     /** Seleciona o bloco e monta o painel dele (vazio = nenhum). */
     void selectBlock (const juce::String& instanceId);
     const juce::String& getSelectedBlock() const { return selected; }
+
+    /** Seletor de blocos no lugar do painel (TBX-722): vazio = Add Block; senão Change Model desse bloco. */
+    void openBlockSelector (const juce::String& changeInstanceId = {});
+    /** `restoreFocus`: devolve o foco a quem abriu (fechar sem escolher); depois de uma escolha o foco vai para o bloco. */
+    void closeBlockSelector (bool restoreFocus = true);
+    ui::BlockSelector* getBlockSelector() const { return selector.get(); }
     void setTunerOpen (bool open);
 
     // --- Escala e tamanho (DESIGN.md §2): 75% a 200%, salva nas preferências; o tamanho mínimo é de 960×600 na escala ---
@@ -82,6 +89,10 @@ private:
     ui::TopBar topBar;
     ui::ChainView chain;
     std::unique_ptr<ui::BlockPanel> panel;
+    std::unique_ptr<ui::BlockSelector> selector;
+    std::vector<std::unique_ptr<ui::BlockSelector>> retiredSelectors;   // os fechados saem depois do callback que os fechou
+    juce::Component::SafePointer<juce::Component> selectorOpener;      // quem tinha o foco ao abrir (o ＋ ou o nome do bloco)
+    std::optional<Theme::Category> lastAddCategory;                    // a última categoria do Add Block, nesta janela
     ui::StatusBar status;
     ui::PresetBrowser browser;
     ui::TunerOverlay tuner;

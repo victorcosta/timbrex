@@ -24,14 +24,22 @@ public:
 
     std::function<void (const juce::String& instanceId)> onSelect;
     std::function<void (const juce::String& text, bool isError)> onMessage;
+    std::function<void()> onAddRequested;   // o ＋ pede o seletor de blocos (TBX-722)
 
     /** Relê cadeia, valores-chave e arquivos. Devolve a cadeia mostrada. */
     const juce::StringArray& refresh();
     void setSelected (const juce::String& instanceId);
     void setLevels (float inputPeak, float outputPeak);
 
-    /** Menu do ＋: um tipo por item, por categoria; o tipo que já usou as instâncias fica desabilitado. */
-    juce::PopupMenu buildAddMenu();
+    /** Adiciona o tipo no fim da cadeia, rola até ele, seleciona e avisa no status. Devolve o id (vazio se não coube). */
+    juce::String addBlock (const juce::String& typeId);
+
+    /** Cadeia compacta (TBX-724): cartões baixos e medidores menores, para a janela baixa. */
+    void setCompact (bool);
+    bool isCompact() const { return compact; }
+
+    /** Menu do clique direito no cartão (TBX-721): "Delete" com ícone de lixeira. */
+    juce::PopupMenu buildBlockMenu (const juce::String& instanceId);
 
     // arrastar e soltar arquivo (posições relativas a este componente)
     bool isInterestedInFileDrag (const juce::StringArray& files) override { return ! files.isEmpty(); }
@@ -56,6 +64,7 @@ private:
         void paint (juce::Graphics&) override;
         void paintOverChildren (juce::Graphics&) override;
         int dropLineX = -1;                // linha âmbar do destino do arraste; -1 = nenhuma
+        int cardHeight = Theme::Size::cardHeight;
     };
 
     struct AddButton final : juce::Button
@@ -78,8 +87,6 @@ private:
     void finishDrag();
     void setFileHint (int index);
     void layoutStrip();
-    void showAddMenu();
-    void addBlock (const juce::String& typeId);
     juce::String keyValueFor (const juce::String& instanceId) const;
 
     TimbrexProcessor& processor;
@@ -89,10 +96,10 @@ private:
 
     // arraste de reordenação: `pressed` é o cartão sob o mouse; `dragging` só depois de passar do limiar
     int pressed = -1, dragTarget = -1, fileHint = -1;
-    bool dragging = false;
+    bool dragging = false, compact = false;
     juce::Point<int> grab;
 
-    Meter inMeter { "Entrada" }, outMeter { "Saída"_u };
+    Meter inMeter { "Input" }, outMeter { "Output" };
     // ParamIDs::outputGain, sempre visível (TBX-312). Knob S com rótulo curto numa coluna estreita (DESIGN.md §2; pedido do
     // usuário no TBX-311); no host o parâmetro continua "Output Volume".
     Knob outGainKnob { "Volume", Knob::Size::small };

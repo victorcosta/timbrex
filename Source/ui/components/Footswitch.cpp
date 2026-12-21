@@ -10,8 +10,8 @@ Footswitch::Footswitch (const juce::String& blockName) : juce::Button (blockName
 {
     setClickingTogglesState (true);
     setWantsKeyboardFocus (true);
-    setTitle ("Ligar/desligar " + blockName);
-    setTooltip ("Liga/desliga (Espaço)"_u);
+    setTitle ("Turn on/off " + blockName);
+    setTooltip ("Turn on/off (Space)");
 }
 
 void Footswitch::setCategory (Category c) { category = c; repaint(); }

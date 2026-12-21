@@ -75,7 +75,7 @@ private:
     bool favoritesOnly = false;
 
     juce::TextEditor search;
-    juce::TextButton folderButton { "Pasta…"_u }, allTab { "Todas" }, favoritesTab { "Favoritas" };
+    juce::TextButton folderButton { "Folder…"_u }, allTab { "All" }, favoritesTab { "Favorites" };
     juce::ListBox list;
     Icons::Cached searchIcon;
     juce::Rectangle<int> searchArea, listArea;

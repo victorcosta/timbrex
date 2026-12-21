@@ -27,7 +27,7 @@ public:
 
     explicit PresetSession (TimbrexProcessor&);
 
-    static constexpr const char* untitled = "Sem título";
+    static constexpr const char* untitled = "Untitled";
 
     static int numFactory();
     static Entry factoryEntry (int index);

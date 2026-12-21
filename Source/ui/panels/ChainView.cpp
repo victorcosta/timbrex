@@ -35,14 +35,14 @@ void ChainView::Strip::paintOverChildren (juce::Graphics& g)
     if (dropLineX >= 0)   // destino do arraste (DESIGN.md §4); por cima, senão o cartão arrastado o cobre
     {
         g.setColour (Colours::accent);
-        g.fillRoundedRectangle (juce::Rectangle<float> (3.0f, (float) Size::cardHeight - 16.0f).withCentre ({ (float) dropLineX, (float) getHeight() * 0.5f }), 1.5f);
+        g.fillRoundedRectangle (juce::Rectangle<float> (3.0f, (float) cardHeight - 16.0f).withCentre ({ (float) dropLineX, (float) getHeight() * 0.5f }), 1.5f);
     }
 }
 
-ChainView::AddButton::AddButton() : juce::Button ("Adicionar bloco")
+ChainView::AddButton::AddButton() : juce::Button ("Add Block")
 {
-    setTitle ("Adicionar bloco");
-    setTooltip ("Adicionar bloco");
+    setTitle ("Add Block");
+    setTooltip ("Add Block");
     setWantsKeyboardFocus (true);
 }
 
@@ -71,7 +71,7 @@ void ChainView::AddButton::paintButton (juce::Graphics& g, bool over, bool down)
 // ---------------------------------------------------------------------------
 ChainView::ChainView (TimbrexProcessor& p) : processor (p)
 {
-    setTitle ("Cadeia de efeitos");
+    setTitle ("Effects chain");
     viewport.setViewedComponent (&strip, false);
     viewport.setScrollBarsShown (false, true);
     viewport.setWantsKeyboardFocus (false);   // a parada de Tab é cada cartão
@@ -84,7 +84,7 @@ ChainView::ChainView (TimbrexProcessor& p) : processor (p)
     if (auto* param = processor.apvts.getParameter (ParamIDs::outputGain))
     {
         outGainAttachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (processor.apvts, ParamIDs::outputGain, outGainKnob);
-        outGainKnob.textFromValueFunction = [from = outGainKnob.textFromValueFunction] (double v) { return decimalComma (from (v)); };
+        outGainKnob.textFromValueFunction = [from = outGainKnob.textFromValueFunction] (double v) { return decimalPoint (from (v)); };
         outGainKnob.valueFromTextFunction = [to = outGainKnob.valueFromTextFunction] (const juce::String& t) { return to (t.replaceCharacter (',', '.')); };
         outGainKnob.setDoubleClickReturnValue (true, param->convertFrom0to1 (param->getDefaultValue()));
     }
@@ -97,7 +97,7 @@ ChainView::ChainView (TimbrexProcessor& p) : processor (p)
     outMeter.setExplicitFocusOrder (4);
     juce::Desktop::getInstance().addFocusChangeListener (this);
 
-    add.onClick = [this] { showAddMenu(); };
+    add.onClick = [this] { if (onAddRequested) onAddRequested(); };
     strip.addAndMakeVisible (add);
 }
 
@@ -150,6 +150,7 @@ void ChainView::rebuild()
         e.id = id;
         e.card = std::make_unique<BlockCard> (blockDisplayName (id), blockStyle (id).category);
         auto* card = e.card.get();
+        card->setCompact (compact);
         card->setSelected (id == selected);
         card->onSelect = [this, id] { if (onSelect) onSelect (id); };
         card->addMouseListener (this, true);
@@ -182,6 +183,20 @@ void ChainView::setSelected (const juce::String& id)
         e.card->setSelected (e.id == id);
 }
 
+void ChainView::setCompact (bool c)
+{
+    if (c == compact)
+        return;
+    compact = c;
+    strip.cardHeight = compact ? Size::cardHeightCompact : Size::cardHeight;
+    for (auto& e : entries)
+        e.card->setCompact (compact);
+    const int meterH = (compact ? 56 : 150) + 2 * Meter::padding;   // 150: a altura padrão do Meter
+    inMeter.setSize (inMeter.getWidth(), meterH);
+    outMeter.setSize (outMeter.getWidth(), meterH);
+    resized();
+}
+
 void ChainView::setLevels (float inputPeak, float outputPeak)
 {
     // shortcut: o processor só publica pico; o RMS do medidor usa o pico até existir um getter de RMS.
@@ -196,65 +211,50 @@ juce::String ChainView::keyValueFor (const juce::String& id) const
     {
         const auto file = processor.getBlockFile (id);
         if (file == juce::File() && processor.getMissingFile (id) != juce::File())
-            return "Arquivo ausente";   // ADR-005 §9
-        return file == juce::File() ? "Sem " + style.fileNoun : file.getFileNameWithoutExtension();
+            return "Missing file";   // ADR-005 §9
+        return file == juce::File() ? "No " + style.fileNoun : file.getFileNameWithoutExtension();
     }
 
     // valor do primeiro parâmetro, mais o mix quando houver ("380 ms · 22%")
     juce::StringArray parts;
     for (auto* p : blockParameters (processor, id))
         if (dynamic_cast<juce::AudioParameterBool*> (p) == nullptr && (parts.isEmpty() || p->paramID.endsWith (".mix")))
-            parts.add (decimalComma (p->getCurrentValueAsText()));
+            parts.add (decimalPoint (p->getCurrentValueAsText()));
     return parts.joinIntoString (" · "_u);
 }
 
 // ---------------------------------------------------------------------------
-void ChainView::showAddMenu()
+// O texto já é o nome da tecla que exclui o bloco selecionado (Delete/Backspace): o atalho ao lado só repetiria.
+juce::PopupMenu ChainView::buildBlockMenu (const juce::String& instanceId)
 {
-    buildAddMenu().showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&add));
-}
-
-juce::PopupMenu ChainView::buildAddMenu()
-{
-    juce::PopupMenu menu;
-    const auto current = processor.getChain();
-
-    for (int c = 0; c <= (int) Category::pitch; ++c)
+    juce::PopupMenu::Item item ("Delete");
+    item.setImage (Icons::create (Icons::Id::trash, Theme::Colours::textSecondary));
+    item.setAction ([this, id = instanceId]
     {
-        bool header = false;
-        for (const auto& type : blockTypes())
-        {
-            if ((int) blockStyle (type.id).category != c)
-                continue;
-            if (! header)
-                menu.addSectionHeader (categoryName ((Category) c)), header = true;
-
-            int used = 0;
-            for (const auto& id : current)
-                used += typeIdOf (id) == type.id ? 1 : 0;
-
-            const auto name = juce::String::fromUTF8 (type.displayName);
-            const bool free = used < type.maxInstances;
-            menu.addItem (free ? name : name + " (máximo de "_u + juce::String (type.maxInstances) + ")", free, false,
-                          [this, typeId = juce::String (type.id)] { addBlock (typeId); });
-        }
-    }
+        const auto name = blockDisplayName (id);
+        if (processor.removeBlock (id) && onMessage)
+            onMessage ("Block deleted: " + name, false);
+        refresh();
+    });
+    juce::PopupMenu menu;
+    menu.addItem (std::move (item));
     return menu;
 }
 
-void ChainView::addBlock (const juce::String& typeId)
+juce::String ChainView::addBlock (const juce::String& typeId)
 {
     const auto id = processor.addBlock (typeId);
     if (id.isEmpty())
     {
-        if (onMessage) onMessage ("Não deu para adicionar o bloco: limite de instâncias atingido."_u, true);
-        return;
+        if (onMessage) onMessage ("Couldn't add the block: all instances of this model are in use.", true);
+        return {};
     }
 
     refresh();
     viewport.setViewPosition (strip.getWidth(), 0);   // o novo fica no fim
     if (onSelect) onSelect (id);
-    if (onMessage) onMessage ("Bloco adicionado: " + blockDisplayName (id), false);
+    if (onMessage) onMessage ("Block added: " + blockDisplayName (id), false);
+    return id;
 }
 
 int ChainView::indexOf (const juce::Component* c) const
@@ -275,14 +275,8 @@ void ChainView::mouseDown (const juce::MouseEvent& e)
     auto& entry = entries[(size_t) i];
     if (e.mods.isPopupMenu())
     {
-        juce::PopupMenu menu;
-        menu.addItem ("Remover bloco", [this, id = entry.id]
-        {
-            if (processor.removeBlock (id) && onMessage)
-                onMessage ("Bloco removido: " + blockDisplayName (id), false);
-            refresh();
-        });
-        menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (entry.card.get()));
+        // no ponto do clique, como todo menu de contexto: ancorado no cartão, ele saía da folga da sombra (12 px), desalinhado
+        buildBlockMenu (entry.id).showMenuAsync (juce::PopupMenu::Options().withMousePosition());
         return;
     }
 
@@ -347,10 +341,10 @@ void ChainView::finishDrag()
             entries.erase (entries.begin() + from);
             entries.insert (entries.begin() + to, std::move (moved));
             chain.move (from, to);   // sem reconstruir os cartões: o refresh seguinte já vê a cadeia igual
-            if (onMessage) onMessage (blockDisplayName (id) + " movido para a posição "_u + juce::String (to + 1), false);
+            if (onMessage) onMessage (blockDisplayName (id) + " moved to position " + juce::String (to + 1), false);
         }
         else if (onMessage)
-            onMessage ("Não deu para mover o bloco: " + blockDisplayName (id), true);
+            onMessage ("Couldn't move the block: " + blockDisplayName (id), true);
     }
     layoutStrip();
     strip.repaint();
@@ -397,12 +391,12 @@ void ChainView::filesDropped (const juce::StringArray& files, int x, int y)
 
     const int i = cardAt ({ x, y });
     if (i < 0)
-        return say ("Solte o arquivo em cima do Amp (.nam) ou do Cab (IR)."_u, true);
+        return say ("Drop the file onto the Amp (.nam) or the Cab (IR).", true);
 
     const auto id = entries[(size_t) i].id;
     const auto style = blockStyle (id);
     if (style.fileFilter.isEmpty())
-        return say (blockDisplayName (id) + " não recebe arquivos. Solte uma captura .nam no Amp ou uma IR no Cab."_u, true);
+        return say (blockDisplayName (id) + " doesn't take files. Drop a .nam capture on the Amp or an IR on the Cab.", true);
 
     for (const auto& f : files)
         if (const juce::File file (f); acceptsFile (style, file))
@@ -415,8 +409,8 @@ void ChainView::filesDropped (const juce::StringArray& files, int x, int y)
             return say (text, isError);
         }
 
-    say ("O " + blockDisplayName (id) + " não aceita \"" + juce::File (files[0]).getFileName() + "\". Use um arquivo "_u
-             + style.fileFilter.replace ("*", {}).replace (";", " ou "_u) + ".",
+    say (blockDisplayName (id) + " doesn't accept \"" + juce::File (files[0]).getFileName() + "\". Use a "
+             + style.fileFilter.replace ("*", {}).replace (";", " or ") + " file.",
         true);
 }
 
@@ -448,7 +442,7 @@ void ChainView::resized()
 
 void ChainView::layoutStrip()
 {
-    const auto cardSize = BlockCard::getPreferredSize();
+    const auto cardSize = BlockCard::getPreferredSize (compact);
     const int step = Size::cardWidth + cardGap;
     const int contentW = stripPadding * 2 + (int) entries.size() * step + addSize;
     const bool scrolls = contentW > viewport.getWidth();

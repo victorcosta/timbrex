@@ -31,7 +31,8 @@ Janela padrão de 1280×800 na tela (escala 100%), redimensionável, com escala 
 ```
 
 - **Barra superior:** marca, seletor de preset (setas para anterior e próximo; clique no nome abre o navegador), indicador de modificado (ponto âmbar), salvar, comparação A/B, desfazer/refazer, afinador e configurações de áudio.
-- **Cadeia:** cartões de bloco ligados por um "cabo". O medidor de entrada fica na ponta esquerda. Na ponta direita, o **volume de saída** (`outputGain`, knob S com rótulo "Volume" numa coluna estreita, categoria Dinâmica; no host o parâmetro se chama "Output Volume") fica imediatamente antes do medidor OUT — último controle pelo qual o sinal passa, sempre visível, sem precisar selecionar um bloco. O botão ＋ no fim da faixa (e entre blocos, ao passar o mouse) adiciona um bloco.
+- **Cadeia:** cartões de bloco ligados por um "cabo". O medidor de entrada fica na ponta esquerda. Na ponta direita, o **volume de saída** (`outputGain`, knob S com rótulo "Volume" numa coluna estreita, categoria Dynamics; no host o parâmetro se chama "Output Volume") fica imediatamente antes do medidor OUT — último controle pelo qual o sinal passa, sempre visível, sem precisar selecionar um bloco. O botão ＋ no fim da faixa (e entre blocos, ao passar o mouse) adiciona um bloco.
+- **Cadeia compacta (TBX-724):** com a janela abaixo de 700 px de altura lógica (ex.: 960×600, ou 1280×800 com escala de 125%), a cadeia passa de 240 para 104 px. Os cartões ficam com 64 px de altura: ícone de 16 px e nome na 1ª linha, valor-chave na 2ª (com reticências), footswitch à direita, faixa da categoria no topo; os medidores encolhem para 56 px. Seleção, footswitch, arraste, clique direito, teclado e leitor de tela continuam iguais. A altura que sobra vai para o painel do bloco.
 - **Painel do bloco:** controles do bloco selecionado, em tamanho confortável. No amp e no gabinete, o lado direito vira o navegador de arquivos (capturas `.nam`, IRs `.wav`).
 - **Status:** informação técnica discreta e mensagens não bloqueantes.
 
@@ -66,12 +67,12 @@ Cada bloco tem uma cor que aparece na faixa do cartão, no arco dos knobs e no L
 
 | Categoria | Hex | Blocos |
 |---|---|---|
-| Dinâmica | `#8B95A7` | gate, compressor |
+| Dynamics | `#8B95A7` | gate, compressor |
 | Drive | `#E8743B` | overdrive, boost, fuzz |
 | Amp | `#F2A93B` | captura NAM |
-| Gabinete | `#C4956A` | IR |
-| EQ e filtros | `#4FB7C9` | EQ, wah |
-| Modulação | `#3FB6A8` | chorus, flanger, phaser, tremolo |
+| Cab | `#C4956A` | IR |
+| EQ & Filters | `#4FB7C9` | EQ, wah |
+| Modulation | `#3FB6A8` | chorus, flanger, phaser, tremolo |
 | Delay | `#5B8DEF` | delay |
 | Reverb | `#9D7CF2` | reverb |
 | Pitch | `#E05D9C` | pitch shift, oitavador |
@@ -165,12 +166,13 @@ Fonte **Inter** (licença OFL), embutida no binário via `juce_add_binary_data`.
 | Selecionar bloco | clique no cartão |
 | Ligar/desligar bloco | footswitch ou Espaço |
 | Reordenar | arrastar o cartão |
-| Adicionar bloco | ＋ no fim da cadeia ou entre blocos; abre um menu por categoria |
-| Remover bloco | Delete/Backspace com o bloco selecionado, ou menu do cartão |
+| Adicionar bloco | ＋ no fim da cadeia: abre o seletor de blocos (Add Block) no lugar do painel, com categorias, modelos e busca (TBX-722, `docs/design/block-selector.html`) |
+| Trocar o modelo | clique no nome do bloco no painel (chevron): o mesmo seletor em Change Model; o bloco novo entra na mesma posição, num desfazer só |
+| Remover bloco | Delete/Backspace com o bloco selecionado, ou clique direito no cartão → **Delete** (com ícone de lixeira) |
 | Trocar preset | ◀ ▶ ou ← → |
 | Salvar | Cmd/Ctrl+S |
 | Desfazer / refazer | Cmd/Ctrl+Z / Shift+Cmd/Ctrl+Z |
-| Afinador | T |
+| Tuner | T |
 | Comparar A/B | botão A/B; mantém duas versões do preset atual |
 | Reordenar sem o mouse | Alt+← / Alt+→ com o bloco selecionado |
 | Escala da interface | Cmd/Ctrl + (aumenta), − (diminui), 0 (100%) |
@@ -182,16 +184,16 @@ Salvar, desfazer/refazer e trocar preset por ← → dependem da API de presets 
 ## 6. Facilidade de uso
 
 - **Primeira abertura:** três passos curtos. 1) escolher interface de áudio e canal de entrada; 2) calibrar a entrada ("toque o mais forte que puder por 5 segundos", e o ganho é ajustado para pico perto de -12 dBFS); 3) escolher um preset inicial. Dá para pular (botão ou Esc) e refazer depois em Configurações (engrenagem). O passo 1 mostra o nível de entrada ao vivo, para confirmar interface e canal; escolher o dispositivo é no menu Options do app ou no host do plugin. A calibração só ajusta o parâmetro global de ganho de entrada; sem sinal, não muda nada e orienta voltar ao passo 1. O passo 3 lista os presets iniciais quando o navegador de presets existir (TBX-307).
-- **Sem captura carregada**, o bloco de amp mostra um estado vazio convidativo: "Arraste um arquivo .nam aqui ou escolha na biblioteca", com link para o TONE3000.
+- **Sem captura carregada**, o bloco de amp mostra um estado vazio convidativo: "With no capture, the amp passes the sound through clean. Drag a .nam file here or choose one from the library.", com link para o TONE3000.
 - **Taxa diferente da captura:** aviso no toast e no status, sem bloquear.
-- **Mensagens** sempre em português simples, dizendo o que aconteceu e o que fazer.
+- **Mensagens** sempre em inglês simples (regra de idioma do `AGENTS.md`, 2026-12-21), dizendo o que aconteceu e o que fazer.
 
 ## 7. Acessibilidade
 
 - Tudo alcançável por teclado, com ordem de Tab lógica (barra superior → cadeia → painel) e anel de foco visível em `focus`.
 - Todo controle tem nome e valor acessíveis (handlers de acessibilidade do JUCE), para leitores de tela.
 - Contraste de texto de pelo menos 4,5:1.
-- Opção "Reduzir movimento" (Configurações) desliga as animações e fica salva nas preferências.
+- Opção "Reduce motion" (Settings) desliga as animações e fica salva nas preferências.
 - Tab e Shift+Tab percorrem barra superior, cadeia (um foco por cartão) e painel, da esquerda para a direita. As sobreposições (afinador, primeira abertura) prendem o foco enquanto abertas.
 
 ## 8. Movimento

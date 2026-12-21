@@ -30,9 +30,9 @@ public:
 private:
     Tuner& tuner;
     Tuner::Reading reading;
-    juce::ToggleButton mute { "Silenciar a saída enquanto afina"_u };
+    juce::ToggleButton mute { "Mute the output while tuning" };
     juce::AudioProcessorValueTreeState::ButtonAttachment muteAttachment;
-    juce::TextButton close { "Fechar" };
+    juce::TextButton close { "Close" };
     juce::Rectangle<int> box;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (TunerOverlay)

@@ -9,7 +9,7 @@ namespace ui
 namespace
 {
     juce::String decimal (double v, int places) { return juce::String (v, places).replace (".", ","); }
-    const juce::String hints = "Espaço liga/desliga · T afinador"_u;
+    const juce::String hints = "Space on/off · T tuner"_u;
 }
 
 StatusBar::StatusBar()
@@ -22,7 +22,7 @@ void StatusBar::update (double sampleRate, int bufferSize, int latencySamples, f
 {
     const bool on = sampleRate > 0.0;
     const auto newRate    = on ? decimal (sampleRate / 1000.0, sampleRate == std::floor (sampleRate / 1000.0) * 1000.0 ? 0 : 1) + " kHz" : juce::String();
-    const auto newBuffer  = on ? juce::String (bufferSize) + " amostras" : juce::String();
+    const auto newBuffer  = on ? juce::String (bufferSize) + " samples" : juce::String();
     const auto newLatency = on ? decimal (1000.0 * latencySamples / sampleRate, 1) + " ms" : juce::String();
     const auto newCpu     = on ? juce::String (juce::roundToInt (cpuLoad * 100.0f)) + "%" : juce::String();
 
@@ -31,7 +31,7 @@ void StatusBar::update (double sampleRate, int bufferSize, int latencySamples, f
 
     audioOn = on;
     rate = newRate; buffer = newBuffer; latency = newLatency; cpu = newCpu;
-    setDescription (on ? "Áudio ativo, "_u + rate + ", " + buffer + ", latência "_u + latency + ", CPU " + cpu : "Sem áudio"_u);
+    setDescription (on ? "Audio on, " + rate + ", " + buffer + ", latency " + latency + ", CPU " + cpu : "No audio");
     repaint();
 }
 
@@ -77,13 +77,13 @@ void StatusBar::paint (juce::Graphics& g)
     g.setColour (audioOn ? success : textMuted);
     g.fillEllipse (juce::Rectangle<float> (6.0f, 6.0f).withCentre ({ (float) r.getX() + 3.0f, (float) r.getCentreY() }));
     r.removeFromLeft (12);
-    item ({}, audioOn ? "Áudio ativo"_u : "Sem áudio"_u);
+    item ({}, audioOn ? "Audio on" : "No audio");
 
     if (audioOn)
     {
         item (rate, {});
         item (buffer, {});
-        item ("Latência"_u, latency);
+        item ("Latency", latency);
         item ("CPU", cpu);
     }
 

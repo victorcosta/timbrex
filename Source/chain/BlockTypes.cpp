@@ -294,12 +294,12 @@ namespace
         String loadFile (const File& file) override
         {
             if (! file.existsAsFile())
-                return "Arquivo não encontrado: "_u + file.getFullPathName();
+                return "File not found: " + file.getFullPathName();
 
             AudioFormatManager fm;
             fm.registerBasicFormats();
             if (std::unique_ptr<AudioFormatReader> reader { fm.createReaderFor (file) }; reader == nullptr)
-                return "Formato de IR não reconhecido (use .wav ou .aiff)."_u;
+                return "Unrecognized IR format. Use a .wav or .aiff file.";
 
             conv.loadImpulseResponse (file, dsp::Convolution::Stereo::no, dsp::Convolution::Trim::yes, 0,
                                       dsp::Convolution::Normalise::yes);
@@ -970,6 +970,16 @@ namespace
 }
 
 std::span<const BlockTypeInfo> blockTypes() { return types; }
+
+juce::StringArray carriedParameters (const juce::String& fromType, const juce::String& toType)
+{
+    // shortcut: a tabela de papéis é só esta família; acrescentar outras quando houver modelos com o mesmo papel (ex.: delays)
+    static const juce::StringArray reverbs { "room", "hall", "plate", "spring", "cloud" };
+    juce::StringArray carried { "bypass" };
+    if (reverbs.contains (fromType) && reverbs.contains (toType))
+        carried.add ("mix");
+    return carried;
+}
 
 const BlockTypeInfo* findBlockType (const juce::String& typeId)
 {

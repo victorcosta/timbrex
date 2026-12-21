@@ -56,7 +56,7 @@ BlockPanel::BlockPanel (TimbrexProcessor& p, const juce::String& instanceId, Lib
             auto* k = knobs.add (new Knob (label));
             k->setCategory (style.category);
             knobAttachments.add (new juce::AudioProcessorValueTreeState::SliderAttachment (state, param->paramID, *k));
-            k->textFromValueFunction = [from = k->textFromValueFunction] (double v) { return decimalComma (from (v)); };
+            k->textFromValueFunction = [from = k->textFromValueFunction] (double v) { return decimalPoint (from (v)); };
             k->valueFromTextFunction = [to = k->valueFromTextFunction] (const juce::String& t) { return to (t.replaceCharacter (',', '.')); };
             k->setDoubleClickReturnValue (true, param->convertFrom0to1 (param->getDefaultValue()));
             knobHolder.addAndMakeVisible (k);
@@ -66,7 +66,7 @@ BlockPanel::BlockPanel (TimbrexProcessor& p, const juce::String& instanceId, Lib
                 k->textFromValueFunction = [this, from = k->textFromValueFunction] (double v)
                 {
                     const double used = delayHi > delayLo ? juce::jlimit (delayLo, delayHi, v) : v;
-                    return juce::approximatelyEqual (used, v) ? from (v) : from (used) + " (limite)";
+                    return juce::approximatelyEqual (used, v) ? from (v) : from (used) + " (limit)";
                 };
             }
             if (param->paramID == id + ".feedback") feedbackKnob = k;
@@ -84,7 +84,7 @@ BlockPanel::BlockPanel (TimbrexProcessor& p, const juce::String& instanceId, Lib
 
     if (typeIdOf (id) == "delay")
     {
-        tapButton.setTooltip ("Toque no ritmo para definir o tempo (a batida)"_u);
+        tapButton.setTooltip ("Tap the rhythm to set the time (the beat)");
         tapButton.onClick = [this] { tapTempo(); };
         addAndMakeVisible (tapButton);
 
@@ -110,8 +110,12 @@ BlockPanel::BlockPanel (TimbrexProcessor& p, const juce::String& instanceId, Lib
     knobView.setViewedComponent (&knobHolder, false);
     knobView.setScrollBarsShown (true, false);
     knobView.setWantsKeyboardFocus (false);   // só os knobs param no Tab, como na cadeia
-    knobView.setTitle ("Controles de "_u + name);
+    knobView.setTitle ("Controls for " + name);
     addAndMakeVisible (knobView);
+
+    modelButton.onClick = [this] { if (onChangeModel) onChangeModel(); };
+    modelButton.setDescription ("Change the model of " + name);
+    addAndMakeVisible (modelButton);
 
     if (style.fileFilter.isNotEmpty())
     {
@@ -120,12 +124,12 @@ BlockPanel::BlockPanel (TimbrexProcessor& p, const juce::String& instanceId, Lib
         {
             processor.clearBlockFile (id);
             refreshFile();
-            if (onMessage) onMessage (capitalised (style.fileNoun) + " removida de " + name, false);
+            if (onMessage) onMessage (capitalised (style.fileNoun) + " removed from " + name, false);
         };
         locateButton.onClick = [this] { locateFile(); };
-        locateButton.setTooltip ("Escolher onde está o arquivo que o preset usava");
-        loadButton.setButtonText ("Outro arquivo…"_u);
-        loadButton.setTooltip ("Carregar um arquivo de fora da biblioteca");
+        locateButton.setTooltip ("Choose where the file the preset used is");
+        loadButton.setButtonText ("Other file…"_u);
+        loadButton.setTooltip ("Load a file from outside the library");
 
         library = std::make_unique<LibraryBrowser> (libraryIndex, style.category == Category::amp ? LibraryItem::Kind::capture : LibraryItem::Kind::ir);
         library->onChoose = [this] (const juce::File& f) { loadFile (f); };
@@ -147,6 +151,27 @@ BlockPanel::BlockPanel (TimbrexProcessor& p, const juce::String& instanceId, Lib
 }
 
 BlockPanel::~BlockPanel() = default;
+
+BlockPanel::ModelButton::ModelButton() : juce::Button ("Change Model")
+{
+    setTitle ("Change Model");
+    setTooltip ("Change Model");
+    setWantsKeyboardFocus (true);
+    setMouseCursor (juce::MouseCursor::PointingHandCursor);
+}
+
+void BlockPanel::ModelButton::paintButton (juce::Graphics& g, bool over, bool down)
+{
+    const auto c = getLocalBounds().removeFromRight (chevronWidth).toFloat().getCentre();
+    juce::Path chev;   // chevron para baixo: clicar abre a troca de modelo
+    chev.startNewSubPath (c.x - 5.0f, c.y - 2.5f);
+    chev.lineTo (c.x, c.y + 2.5f);
+    chev.lineTo (c.x + 5.0f, c.y - 2.5f);
+    g.setColour (over || down ? Colours::accent : Colours::textSecondary);
+    g.strokePath (chev, juce::PathStrokeType (1.8f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    if (hasKeyboardFocus (false))
+        drawFocusRing (g, getLocalBounds().toFloat(), Radius::control);
+}
 
 /** Chorus: o DSP usa o atraso de 5 a 30 ms; flanger: 0,2 a 10 ms, e só ele usa a realimentação. O parâmetro
     guarda 0,2 a 30 ms nos dois modos, então o knob marca a faixa que vale e o texto avisa quando o valor é cortado. */
@@ -224,7 +249,7 @@ void BlockPanel::filesDropped (const juce::StringArray& files, int, int)
 
 void BlockPanel::chooseLibraryFolder()
 {
-    chooser = std::make_unique<juce::FileChooser> ("Pasta da biblioteca (capturas, IRs e presets)", processor.getLibraryFolder());
+    chooser = std::make_unique<juce::FileChooser> ("Library folder (captures, IRs and presets)", processor.getLibraryFolder());
     chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories,
                           [safe = juce::Component::SafePointer<BlockPanel> (this)] (const juce::FileChooser& fc)
                           {
@@ -236,7 +261,7 @@ void BlockPanel::chooseLibraryFolder()
 
 void BlockPanel::chooseFile()
 {
-    chooser = std::make_unique<juce::FileChooser> ("Escolher " + style.fileNoun + " para " + name,
+    chooser = std::make_unique<juce::FileChooser> ("Choose a file for " + name,
                                                    file.getParentDirectory(), style.fileFilter);
     chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
                           [safe = juce::Component::SafePointer<BlockPanel> (this)] (const juce::FileChooser& fc)
@@ -249,7 +274,7 @@ void BlockPanel::chooseFile()
 
 void BlockPanel::locateFile()
 {
-    chooser = std::make_unique<juce::FileChooser> ("Localizar " + style.fileNoun + " de " + name, missing.getParentDirectory(), style.fileFilter);
+    chooser = std::make_unique<juce::FileChooser> ("Locate the " + style.fileNoun + " for " + name, missing.getParentDirectory(), style.fileFilter);
     chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
                           [safe = juce::Component::SafePointer<BlockPanel> (this)] (const juce::FileChooser& fc)
                           {
@@ -266,7 +291,7 @@ void BlockPanel::locate (const juce::File& chosen)
     const auto error = processor.locateMissingFile (id, chosen);
     refreshFile();
     if (onMessage)
-        onMessage (error.isNotEmpty() ? error : capitalised (style.fileNoun) + " localizada: " + chosen.getFileNameWithoutExtension(), error.isNotEmpty());
+        onMessage (error.isNotEmpty() ? error : capitalised (style.fileNoun) + " located: " + chosen.getFileNameWithoutExtension(), error.isNotEmpty());
 }
 
 // ---------------------------------------------------------------------------
@@ -284,6 +309,10 @@ void BlockPanel::resized()
     auto c = controlsArea.reduced (Space::xl, 20);
     headerArea = c.removeFromTop (headerHeight);
     power.setBounds (headerArea.withTrimmedLeft (headerArea.getWidth() - powerSize).withSizeKeepingCentre (powerSize, powerSize));
+    {   // o nome + chevron, onde o paint desenha o nome (chip de 36 e 14 de folga; linha do título de 34)
+        const int nameW = juce::GlyphArrangement::getStringWidthInt (font (Type::display), name);
+        modelButton.setBounds (headerArea.getX() + chipSize + 14 - 4, headerArea.getY() - 2, nameW + 2 + chevronWidth + 8, 34 + 4);
+    }
 
     footerArea = {};
     if (! toggles.isEmpty() || ! combos.isEmpty())
@@ -432,6 +461,7 @@ void BlockPanel::paint (juce::Graphics& g)
     g.setColour (textPrimary);
     const int nameW = juce::GlyphArrangement::getStringWidthInt (font (Type::display), name);
     g.drawText (name, titleRow.removeFromLeft (nameW + 2), juce::Justification::centredLeft, false);
+    titleRow.removeFromLeft (chevronWidth + 4);   // o chevron do botão Change Model (TBX-722)
     if (file != juce::File() || missing != juce::File())
     {
         g.setFont (font (Type::title));
@@ -453,7 +483,7 @@ void BlockPanel::paint (juce::Graphics& g)
     {
         g.setFont (font (Type::body));
         g.setColour (textMuted);
-        g.drawText (style.fileFilter.isNotEmpty() ? "O timbre deste bloco vem do arquivo carregado."_u : "Este bloco não tem knobs."_u,
+        g.drawText (style.fileFilter.isNotEmpty() ? "This block's tone comes from the loaded file." : "This block has no knobs.",
                     knobsArea, juce::Justification::centred, false);
     }
 
@@ -479,7 +509,7 @@ void BlockPanel::paint (juce::Graphics& g)
             g.drawFittedText (missing.getFileName(), t.removeFromTop (24), juce::Justification::centredLeft, 1);
             g.setFont (font (Type::bodyStrong));
             g.setColour (danger);
-            g.drawFittedText ("Arquivo não encontrado: localize onde ele está ou escolha outro"_u, t, juce::Justification::topLeft, 2);
+            g.drawFittedText ("File not found: locate it or choose another", t, juce::Justification::topLeft, 2);
         }
         if (! toneArea.isEmpty())
         {

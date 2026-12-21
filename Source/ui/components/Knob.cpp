@@ -16,7 +16,7 @@ Knob::Knob (const juce::String& name, Size s) : juce::Slider (name), size (s)
     editor.setJustification (juce::Justification::centred);
     editor.setFont (font (Type::value));
     editor.setSelectAllWhenFocused (true);
-    editor.setTitle (name + ", digitar valor");
+    editor.setTitle (name + ", type a value");
     editor.onReturnKey = [this]
     {
         setValue (getValueFromText (editor.getText()), juce::sendNotificationSync);

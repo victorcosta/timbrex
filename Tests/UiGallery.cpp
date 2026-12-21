@@ -1992,7 +1992,7 @@ namespace
         const auto eq = proc.addBlock ("eq");
         const juce::StringArray added { eq, proc.addBlock ("pitch"), proc.addBlock ("harmonizer"), proc.addBlock ("octaver") };   // TBX-409
         auto editor = makeEditor (proc);
-        for (const auto& blockId : juce::StringArray { added[0], "delay1", added[1], added[2], added[3] })
+        for (const auto& blockId : juce::StringArray { added[0], "delay1", added[1], added[2], added[3], "amp1", "cab1" })   // amp e gabinete: TBX-417
             for (const auto size : { juce::Point<int> (1280, 800), juce::Point<int> (960, 600) })
             {
                 editor->setSize (size.x, size.y);
@@ -2039,7 +2039,8 @@ namespace
                 savePng (*editor, dir.getChildFile ("painel-" + blockId + "-" + juce::String (size.x) + ".png"), 1.0f);
             }
 
-        // amp sem captura na janela mínima: o caso mais apertado (aviso em 2 linhas) não rola por causa de 1 knob
+        // amp sem captura na janela mínima: o caso mais apertado (aviso em 2 linhas). Com os 6 knobs do TBX-417 vale a regra do
+        // TBX-311 (S com rolagem): a barra aparece e todos os knobs ficam alcançáveis
         proc.clearBlockFile ("amp1");
         editor->setSize (960, 600);
         editor->selectBlock ("amp1");
@@ -2047,7 +2048,13 @@ namespace
         {
             auto* panel = findAll<ui::BlockPanel> (*editor)[0];
             auto* view = findAll<juce::Viewport> (*panel)[0];
-            check (view->getViewedComponent()->getHeight() <= view->getHeight(), "amp sem captura em 960x600: o knob Gain cabe sem rolagem");
+            const auto knobs = findAll<ui::Knob> (*panel);
+            bool reachable = knobs.size() == 6;
+            for (auto* k : knobs)
+                reachable = reachable && view->getViewedComponent()->getLocalBounds().contains (k->getBounds());
+            const bool scrolls = view->getViewedComponent()->getHeight() > view->getHeight();
+            check (reachable && (! scrolls || view->isVerticalScrollBarShown()),
+                   "amp sem captura em 960x600: os 6 knobs alcançáveis"_u + (scrolls ? " (com rolagem e barra visível)" : ""));
         }
 
         // Esc fecha a mensagem de erro do status

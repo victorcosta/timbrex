@@ -1,7 +1,9 @@
 #include "BlockTypes.h"
 
+#include "dsp/AmpEq.h"
 #include "dsp/Chorus.h"
 #include "dsp/Compressor.h"
+#include "dsp/CutFilter.h"
 #include "dsp/Delay.h"
 #include "dsp/Drive.h"
 #include "dsp/GreenDrive.h"
@@ -32,7 +34,8 @@ namespace
     String formatRatio (float v, int) { return String (v, 1) + ":1"; }
     String formatPct (float v, int) { return String (roundToInt (v * 100.0f)) + "%"; }
 
-    ParameterID pid (const String& prefix, const char* param) { return { prefix + "." + param, 2 }; }
+    // versionHint: 2 nos parâmetros que já existiam; os que entram depois sobem (TBX-417: 3). Os antigos nunca mudam.
+    ParameterID pid (const String& prefix, const char* param, int version = 2) { return { prefix + "." + param, version }; }
     String pname (const String& prefix, const String& param)  { return prefix + ": " + param; }
     int choiceIndex (const std::atomic<float>* p, int last) noexcept { return jlimit (0, last, roundToInt (p->load())); }
     std::atomic<float>* raw (AudioProcessorValueTreeState& s, const String& prefix, const char* param)
@@ -51,9 +54,10 @@ namespace
     public:
         explicit OutputGain (std::atomic<float>* dbParam) : db (dbParam) {}
 
-        static std::unique_ptr<Float> makeParameter (const String& prefix, const String& name)
+        // O id segue `gain` (presets e automação antigos); o nome exibido é o do bloco: "Output" no Amp, "Volume" no Gabinete (TBX-417).
+        static std::unique_ptr<Float> makeParameter (const String& prefix, const String& name, const char* label)
         {
-            return std::make_unique<Float> (pid (prefix, "gain"), pname (name, "Gain"),
+            return std::make_unique<Float> (pid (prefix, "gain"), pname (name, label),
                                             NormalisableRange<float> (-24.0f, 24.0f, 0.1f), 0.0f, Attr().withStringFromValueFunction (formatDb));
         }
 
@@ -82,6 +86,32 @@ namespace
         SmoothedValue<float> smoothed;
         bool wasActive = true;
     };
+
+    // Corte do Gabinete (TBX-417): knob em escala logarítmica, passo de 1 Hz, "Off" no extremo; texto em Hz ou kHz.
+    std::unique_ptr<Float> makeCutParameter (const String& prefix, const String& name, const char* id, const char* label, CutFilter::Type type)
+    {
+        const bool low = type == CutFilter::Type::lowCut;
+        const float lo = low ? CutFilter::lowCutOffHz : CutFilter::highCutMinHz, hi = low ? CutFilter::lowCutMaxHz : CutFilter::highCutOffHz;
+        const float off = low ? lo : hi;
+        NormalisableRange<float> range (lo, hi,
+                                        [] (float s, float e, float v) { return s * std::pow (e / s, v); },
+                                        [] (float s, float e, float v) { return std::log (v / s) / std::log (e / s); },
+                                        [] (float s, float e, float v) { return jlimit (s, e, (float) roundToInt (v)); });
+        auto toText = [low, off] (float v, int)
+        {
+            if (low ? v <= off : v >= off) return String ("Off");
+            // kHz arredondado para baixo: 19.999 Hz mostra "19.9 kHz", e "20 kHz" fica só para o Off
+            return v < 1000.0f ? String (roundToInt (v)) + " Hz" : String (std::floor (v / 100.0f) / 10.0f, 1) + " kHz";
+        };
+        auto fromText = [off] (const String& t)
+        {
+            if (t.trim().equalsIgnoreCase ("off")) return off;
+            const float v = t.retainCharacters ("0123456789.").getFloatValue();
+            return t.containsIgnoreCase ("k") ? v * 1000.0f : v;
+        };
+        return std::make_unique<Float> (pid (prefix, id, 3), pname (name, label), range, off,
+                                         Attr().withStringFromValueFunction (toText).withValueFromStringFunction (fromText));
+    }
 
     // --- Gate ---------------------------------------------------------------------------------
     class GateBlock final : public Block
@@ -124,17 +154,27 @@ namespace
     {
     public:
         AmpBlock (AudioProcessorValueTreeState& s, const String& instanceId)
-            : Block (instanceId, raw (s, instanceId, "bypass")), normalize (raw (s, instanceId, "normalize")), gain (raw (s, instanceId, "gain")) {}
+            : Block (instanceId, raw (s, instanceId, "bypass")), normalize (raw (s, instanceId, "normalize")),
+              eqGain { raw (s, instanceId, "bass"), raw (s, instanceId, "middle"), raw (s, instanceId, "treble"), raw (s, instanceId, "presence") },
+              input (raw (s, instanceId, "input")), gain (raw (s, instanceId, "gain")) {}
 
+        // Gain (entrada) -> captura -> Normalize -> EQ -> Output (TBX-417). A ordem dos knobs no painel é a dos parâmetros.
         static void addParameters (AudioProcessorParameterGroup& g, const String& prefix, const String& name)
         {
+            const auto db = Attr().withStringFromValueFunction (formatDb);
             g.addChild (std::make_unique<AudioParameterBool> (pid (prefix, "normalize"), pname (name, "Normalize"), true),
-                        OutputGain::makeParameter (prefix, name));
+                        std::make_unique<Float> (pid (prefix, "input", 3), pname (name, "Gain"), NormalisableRange<float> (-12.0f, 12.0f, 0.1f), 0.0f, db));
+            for (const auto& [id, label] : { std::pair { "bass", "Bass" }, { "middle", "Middle" }, { "treble", "Treble" }, { "presence", "Presence" } })
+                g.addChild (std::make_unique<Float> (pid (prefix, id, 3), pname (name, label), NormalisableRange<float> (-AmpEq::maxDb, AmpEq::maxDb, 0.1f), 0.0f, db));
+            g.addChild (OutputGain::makeParameter (prefix, name, "Output"));
         }
 
         void prepare (const dsp::ProcessSpec& spec) override
         {
             nam.prepare (spec.sampleRate, (int) spec.maximumBlockSize);
+            input.prepare (spec.sampleRate, nam.hasModel());
+            setEqGains();
+            eq.prepare (spec.sampleRate, nam.hasModel());
             gain.prepare (spec.sampleRate, nam.hasModel());
             dryDelay.setSize (2, ringSize);
             dryDelay.clear();
@@ -144,9 +184,15 @@ namespace
         void process (dsp::ProcessContextReplacing<float>& ctx, const BlockContext&) noexcept override
         {
             auto& block = ctx.getOutputBlock();
+            float* x = block.getChannelPointer (0);
+            const int n = (int) block.getNumSamples();
+            const bool hasModel = nam.hasModel();   // uma leitura por bloco: a interface pode trocá-lo no meio
+            input.process (x, n, hasModel);         // antes da captura: muda a saturação; sem captura não atua
             nam.setNormalizeLoudness (normalize->load() > 0.5f);
-            nam.process (block.getChannelPointer (0), (int) block.getNumSamples());
-            gain.process (block.getChannelPointer (0), (int) block.getNumSamples(), nam.hasModel());   // depois do "Normalize"; sem captura não atua
+            nam.process (x, n);
+            setEqGains();
+            eq.process (x, n, hasModel);            // depois do "Normalize"; em 0 dB não toca no sinal
+            gain.process (x, n, hasModel);
         }
 
         // Com reamostragem a captura atrasa o sinal; desligado, o seco sai com o mesmo atraso
@@ -170,7 +216,7 @@ namespace
             writePos = (writePos + n) & (ringSize - 1);
         }
 
-        void reset() noexcept override { nam.reset(); }
+        void reset() noexcept override { nam.reset(); eq.reset(); }
         bool isMono() const noexcept override { return true; }
         int getLatencySamples() const noexcept override { return nam.getLatencySamples(); }
 
@@ -180,8 +226,17 @@ namespace
         void releaseRetired() override { nam.releaseRetiredModels(); }
 
     private:
+        void setEqGains() noexcept
+        {
+            for (int b = 0; b < AmpEq::numBands; ++b)
+                eq.setGainDb (b, eqGain[(size_t) b]->load());
+        }
+
         static constexpr int ringSize = 4096;   // potência de 2, > latência da reamostragem (< 200 amostras)
         std::atomic<float>* normalize;
+        std::array<std::atomic<float>*, AmpEq::numBands> eqGain;   // na ordem de AmpEq::Band
+        OutputGain input;   // mesma rampa do Output, antes da captura
+        AmpEq eq;
         OutputGain gain;
         NamAmp nam;
         AudioBuffer<float> dryDelay;
@@ -192,31 +247,46 @@ namespace
     class CabBlock final : public Block
     {
     public:
-        CabBlock (AudioProcessorValueTreeState& s, const String& instanceId) : Block (instanceId, raw (s, instanceId, "bypass")), gain (raw (s, instanceId, "gain")) {}
+        CabBlock (AudioProcessorValueTreeState& s, const String& instanceId)
+            : Block (instanceId, raw (s, instanceId, "bypass")), lowCutHz (raw (s, instanceId, "lowcut")), highCutHz (raw (s, instanceId, "highcut")),
+              gain (raw (s, instanceId, "gain")) {}
 
+        // IR -> Low Cut -> High Cut -> Volume (TBX-417)
         static void addParameters (AudioProcessorParameterGroup& g, const String& prefix, const String& name)
         {
-            g.addChild (OutputGain::makeParameter (prefix, name));
+            g.addChild (makeCutParameter (prefix, name, "lowcut", "Low Cut", CutFilter::Type::lowCut),
+                        makeCutParameter (prefix, name, "highcut", "High Cut", CutFilter::Type::highCut),
+                        OutputGain::makeParameter (prefix, name, "Volume"));
         }
 
         void prepare (const dsp::ProcessSpec& spec) override
         {
             conv.prepare ({ spec.sampleRate, spec.maximumBlockSize, 1 });
+            lowCut.setCutoffHz (lowCutHz->load());
+            highCut.setCutoffHz (highCutHz->load());
+            lowCut.prepare (spec.sampleRate, irLoaded.load());
+            highCut.prepare (spec.sampleRate, irLoaded.load());
             gain.prepare (spec.sampleRate, irLoaded.load());
         }
 
-        // O Gain só atua com IR carregada: sem IR o bloco passa o sinal intacto. Ao carregar a IR com o Gain fora de 0 dB o ganho
-        // sobe pela rampa de 30 ms; ao remover vai direto a 0 dB (o sinal já é o seco).
+        // Cortes e Volume só atuam com IR carregada: sem IR o bloco passa o sinal intacto. Ao carregar a IR, o Volume sobe pela
+        // rampa de 30 ms e os cortes entram pela transição de 20 ms; ao remover, saem na hora (o sinal já é o seco).
         void process (dsp::ProcessContextReplacing<float>& ctx, const BlockContext&) noexcept override
         {
             const bool hasIr = irLoaded.load();
             if (hasIr)
                 conv.process (ctx);
             auto& block = ctx.getOutputBlock();
-            gain.process (block.getChannelPointer (0), (int) block.getNumSamples(), hasIr);
+            float* x = block.getChannelPointer (0);
+            const int n = (int) block.getNumSamples();
+            lowCut.setCutoffHz (lowCutHz->load());
+            highCut.setCutoffHz (highCutHz->load());
+            lowCut.process (x, n, hasIr);
+            highCut.process (x, n, hasIr);
+            gain.process (x, n, hasIr);
         }
 
-        void reset() noexcept override { conv.reset(); }
+        void reset() noexcept override { conv.reset(); lowCut.reset(); highCut.reset(); }
         bool isMono() const noexcept override { return true; }
 
         bool acceptsFile() const override { return true; }
@@ -240,6 +310,9 @@ namespace
         void clearFile() override { irLoaded.store (false); }
 
     private:
+        std::atomic<float>* lowCutHz;
+        std::atomic<float>* highCutHz;
+        CutFilter lowCut { CutFilter::Type::lowCut }, highCut { CutFilter::Type::highCut };
         OutputGain gain;
         dsp::Convolution conv;
         std::atomic<bool> irLoaded { false };

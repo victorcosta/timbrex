@@ -5,6 +5,8 @@
 #include "Text.h"
 #include <juce_dsp/juce_dsp.h>
 
+#include "dsp/AmpEq.h"
+#include "dsp/CutFilter.h"
 #include "dsp/Delay.h"
 #include "dsp/Reverb.h"
 #include "dsp/NamAmp.h"
@@ -1023,7 +1025,9 @@ namespace
 
         const std::pair<const char*, const char*> names[] = {
             { "delay1.time", "Delay 1: Time" }, { "delay2.mix", "Delay 2: Mix" }, { "delay1.feedback", "Delay 1: Feedback" },
-            { "amp1.bypass", "Amp 1: Bypass" }, { "amp2.normalize", "Amp 2: Normalize" }, { "amp1.gain", "Amp 1: Gain" }, { "cab2.gain", "Cab 2: Gain" },
+            { "amp1.bypass", "Amp 1: Bypass" }, { "amp2.normalize", "Amp 2: Normalize" }, { "amp1.gain", "Amp 1: Output" }, { "cab2.gain", "Cab 2: Volume" },
+            { "amp1.input", "Amp 1: Gain" }, { "amp2.bass", "Amp 2: Bass" }, { "amp1.middle", "Amp 1: Middle" }, { "amp1.treble", "Amp 1: Treble" },
+            { "amp2.presence", "Amp 2: Presence" }, { "cab1.lowcut", "Cab 1: Low Cut" }, { "cab2.highcut", "Cab 2: High Cut" },
             { "gate1.threshold", "Gate 1: Threshold" }, { "cab2.bypass", "Cab 2: Bypass" }, { "room2.damping", "Room 2: High Damp" }, { "room1.size", "Room 1: Decay" }, { "room1.lowdamp", "Room 1: Low Damp" }, { "room2.mod", "Room 2: Mod" },
             { "inputGain", "Input Gain" },
         };
@@ -1041,7 +1045,7 @@ namespace
         for (auto* p : proc.getParameters())
             if (auto* r = dynamic_cast<juce::RangedAudioParameter*> (p))
                 ids.addIfNotAlreadyThere (r->paramID);
-        check (ids.size() == proc.getParameters().size() && ids.size() == 249,   // + 8 do Green Drive (TBX-712) + 2 globais do limitador de saída + 141 + 14 do delay (TBX-407) + 4 do reverb (TBX-408) + 4 do ganho de Amp e Gabinete - 4 (delay: Sync e ping-pong) - 4 (tremolo: Sync e Division), TBX-412 + 4 do reverb (Low Damp e Mod, TBX-413) + 28 de Pitch, Harmonizer e Octaver (TBX-409) + 52 do reverb virando um bloco por tipo (TBX-415: 2 x (7 + 7 + 7 + 5 + 8) - 16)
+        check (ids.size() == proc.getParameters().size() && ids.size() == 263,   // + 14 do TBX-417 (2 x (5 do Amp + 2 do Gabinete)) + 8 do Green Drive (TBX-712) + 2 globais do limitador de saída + 141 + 14 do delay (TBX-407) + 4 do reverb (TBX-408) + 4 do ganho de Amp e Gabinete - 4 (delay: Sync e ping-pong) - 4 (tremolo: Sync e Division), TBX-412 + 4 do reverb (Low Damp e Mod, TBX-413) + 28 de Pitch, Harmonizer e Octaver (TBX-409) + 52 do reverb virando um bloco por tipo (TBX-415: 2 x (7 + 7 + 7 + 5 + 8) - 16)
                juce::String (ids.size()) + " parâmetros com id único (5 globais + 2 instâncias de 20 tipos)"_u);
 
         const auto* group = proc.getParameterTree().getGroupsForParameter (findParam (proc, "delay1.time")).getFirst();
@@ -1736,6 +1740,204 @@ namespace
         b.file = { library, absolute };
         p.chain.push_back (b);
         return preset::toJson (p);
+    }
+
+    // TBX-417: Gain de entrada e EQ no Amp; Low Cut e High Cut no Gabinete. O som dos filtros é testado em EffectsTestsA;
+    // aqui, a ligação: parâmetros, posição na cadeia, só com arquivo, bloco novo neutro, troca de arquivo, preset e desfazer.
+    // (Tudo no padrão = cadeia antiga bit a bit: testChainMatchesFixedChain.)
+    void testAmpCabTone (const juce::File& nam)
+    {
+        std::cout << "Amp: Gain e EQ; Gabinete: Low Cut e High Cut (TBX-417)" << std::endl;
+        constexpr double sr = 48000.0;
+        constexpr int block = 128;
+        const auto irFile = makeTestIr();
+        const auto rich = makeRichSignal ((int) sr, sr, 0.3, 1.0);
+
+        {   // parâmetros: faixa, padrão neutro, versionHint 3 nos novos (os antigos seguem com 2)
+            TimbrexProcessor p;
+            auto* in = dynamic_cast<juce::RangedAudioParameter*> (findParam (p, "amp1.input"));
+            check (in != nullptr && near (in->convertFrom0to1 (in->getDefaultValue()), 0.0f) && near (in->getNormalisableRange().start, -12.0f)
+                       && near (in->getNormalisableRange().end, 12.0f), "amp: Gain de entrada -12 a +12 dB, padrão 0 dB"_u);
+            bool eqOk = true;
+            for (const auto* band : { "bass", "middle", "treble", "presence" })
+            {
+                auto* b = dynamic_cast<juce::RangedAudioParameter*> (findParam (p, "amp1."_u + band));
+                eqOk = eqOk && b != nullptr && near (b->convertFrom0to1 (b->getDefaultValue()), 0.0f) && near (b->getNormalisableRange().start, -12.0f)
+                       && near (b->getNormalisableRange().end, 12.0f) && b->getText (b->convertTo0to1 (6.0f), 20) == "6.0 dB";
+            }
+            check (eqOk, "amp: Bass, Middle, Treble e Presence -12 a +12 dB, padrão 0 dB, texto em dB"_u);
+
+            bool hints = true;
+            for (const auto* id : { "amp1.input", "amp1.bass", "amp2.presence", "cab1.lowcut", "cab2.highcut" })
+                if (auto* r = dynamic_cast<juce::RangedAudioParameter*> (findParam (p, id))) hints = hints && r->getVersionHint() == 3; else hints = false;
+            for (const auto* id : { "amp1.gain", "amp1.normalize", "amp1.bypass", "cab1.gain", "delay1.time" })
+                if (auto* r = dynamic_cast<juce::RangedAudioParameter*> (findParam (p, id))) hints = hints && r->getVersionHint() == 2; else hints = false;
+            check (hints, "versionHint 3 nos parâmetros novos; os antigos seguem com 2"_u);
+
+            auto* low = dynamic_cast<juce::RangedAudioParameter*> (findParam (p, "cab1.lowcut"));
+            auto* high = dynamic_cast<juce::RangedAudioParameter*> (findParam (p, "cab1.highcut"));
+            check (low != nullptr && high != nullptr, "gabinete: Low Cut e High Cut existem"_u);
+            if (low != nullptr && high != nullptr)
+            {
+                check (low->getDefaultValue() == 0.0f && low->getText (0.0f, 20) == "Off" && near (low->convertFrom0to1 (0.0f), CutFilter::lowCutOffHz)
+                           && near (low->convertFrom0to1 (1.0f), CutFilter::lowCutMaxHz),
+                       "Low Cut: padrão Off (todo à esquerda), até 500 Hz ("_u + low->getText (0.0f, 20) + ")");
+                check (high->getDefaultValue() == 1.0f && high->getText (1.0f, 20) == "Off" && near (high->convertFrom0to1 (0.0f), CutFilter::highCutMinHz)
+                           && near (high->convertFrom0to1 (1.0f), CutFilter::highCutOffHz),
+                       "High Cut: padrão Off (todo à direita), de 1 kHz ("_u + high->getText (1.0f, 20) + ")");
+                const float lowMid = low->convertFrom0to1 (0.5f), highMid = high->convertFrom0to1 (0.5f);
+                check (std::abs (lowMid - 100.0f) < 1.5f && std::abs (highMid - 4472.0f) < 15.0f,
+                       "escala logarítmica: meio do knob = "_u + juce::String (lowMid, 1) + " Hz e " + juce::String (highMid, 0) + " Hz");
+                const auto lowText = low->getText (low->convertTo0to1 (85.0f), 20), highText = high->getText (high->convertTo0to1 (6300.0f), 20);
+                check (lowText == "85 Hz" && highText == "6.3 kHz", "texto: "_u + lowText + " e " + highText);
+                const auto nearOff = high->getText (high->convertTo0to1 (19999.0f), 20);
+                check (nearOff == "19.9 kHz", "High Cut em 19.999 Hz não aparece como 20 kHz (só o Off é o extremo): "_u + nearOff);
+                check (near (low->getValueForText ("Off"), 0.0f) && near (high->getValueForText ("Off"), 1.0f)
+                           && std::abs (high->convertFrom0to1 (high->getValueForText ("6.3 kHz")) - 6300.0f) < 1.0f
+                           && std::abs (low->convertFrom0to1 (low->getValueForText ("85 Hz")) - 85.0f) < 1.0f,
+                       "digitar 'Off', '6.3 kHz' e '85 Hz' vira o valor certo"_u);
+            }
+        }
+
+        // Processor só com o bloco `id`, arquivo carregado (ou não) e parâmetros aplicados antes de deixar as rampas chegarem
+        auto make = [&] (const juce::String& id, bool withFile, std::initializer_list<std::pair<const char*, float>> values)
+        {
+            auto p = std::make_unique<TimbrexProcessor>();
+            p->prepareToPlay (sr, block);
+            for (const auto* other : { "gate1", "amp1", "cab1", "delay1", "room1" })
+                if (id != other) p->removeBlock (other);
+            if (withFile)
+                check (p->loadBlockFile (id, id == "amp1" ? nam : irFile).isEmpty(), id + ": arquivo carregado");
+            for (const auto& [param, value] : values)
+                setParam (*p, id + "." + param, value);
+            juce::Thread::sleep (300);
+            renderProcessor (*p, std::vector<float> ((size_t) sr, 0.0f), block);
+            return p;
+        };
+        auto out = [&] (TimbrexProcessor& p, const std::vector<float>& in) { return renderProcessor (p, in, block)[0]; };
+
+        {   // Gain de entrada antes da captura: +6 dB no Gain = a entrada 6 dB mais alta com o Gain em 0
+            const float g = juce::Decibels::decibelsToGain (6.0f);
+            auto hot = rich;
+            for (auto& v : hot) v *= g;
+            auto a = make ("amp1", true, { { "input", 6.0f } });
+            auto b = make ("amp1", true, {});
+            const auto ya = out (*a, rich), yb = out (*b, hot);
+            float err = 0.0f, peak = 0.0f;
+            for (size_t i = 0; i < ya.size(); ++i) { err = juce::jmax (err, std::abs (ya[i] - yb[i])); peak = juce::jmax (peak, std::abs (yb[i])); }
+            check (peak > 1.0e-3f && err < 1.0e-4f * peak + 1.0e-6f, "amp: Gain +6 dB = entrada 6 dB mais alta (antes da captura; erro "_u + juce::String (err, 7) + ")");
+
+            // independentes: Gain +6 e Output -6 não é o mesmo que nada (a captura satura), mas o Output só escala o resultado
+            auto c = make ("amp1", true, { { "input", 6.0f }, { "gain", -6.0f } });
+            const auto yc = out (*c, rich);
+            float errOut = 0.0f;
+            for (size_t i = 0; i < yc.size(); ++i) errOut = juce::jmax (errOut, std::abs (yc[i] - ya[i] / g));
+            check (errOut < 1.0e-4f * peak + 1.0e-6f, "amp: Output -6 dB escala a saída do Gain +6 dB (independentes)"_u);
+
+            // Gain e Output não são a mesma coisa: a captura satura, então +6 dB antes dela não é +6 dB depois
+            auto d = make ("amp1", true, { { "gain", 6.0f } });
+            const auto yd = out (*d, rich);
+            float diff = 0.0f;
+            for (size_t i = 0; i < yd.size(); ++i) diff = juce::jmax (diff, std::abs (yd[i] - ya[i]));
+            check (diff > 0.01f * peak, "amp: Gain +6 dB soa diferente de Output +6 dB (diferença máx "_u + juce::String (diff / peak, 3) + " do pico)");
+        }
+
+        {   // EQ do Amp atua com captura; sem captura, Gain e EQ não mexem em nada
+            auto flat = make ("amp1", true, {});
+            auto bass = make ("amp1", true, { { "bass", 12.0f } });
+            const auto yFlat = out (*flat, rich), yBass = out (*bass, rich);
+            check (yFlat != yBass, "amp: Bass +12 dB muda a saída com captura"_u);
+
+            // depois da captura: a saída com Bass +12 = a saída neutra passada por um AmpEq isolado (passados 100 ms do começo)
+            AmpEq ref;
+            ref.setGainDb (AmpEq::bass, 12.0f);
+            ref.prepare (sr, true);
+            auto yRef = yFlat;
+            for (size_t pos = 0; pos < yRef.size(); pos += block)
+                ref.process (yRef.data() + pos, (int) juce::jmin ((size_t) block, yRef.size() - pos));
+            float err = 0.0f, peak = 0.0f;
+            for (size_t i = (size_t) (0.1 * sr); i < yRef.size(); ++i) { err = juce::jmax (err, std::abs (yRef[i] - yBass[i])); peak = juce::jmax (peak, std::abs (yBass[i])); }
+            check (peak > 1.0e-3f && err < 1.0e-4f * peak, "amp: o EQ vem depois da captura (Bass +12 = captura neutra + EQ isolado; erro "_u
+                                                              + juce::String (err / peak, 7) + " do pico)");
+            auto none = make ("amp1", false, {});
+            auto noneLoud = make ("amp1", false, { { "input", 12.0f }, { "bass", 12.0f }, { "middle", -12.0f }, { "treble", 12.0f }, { "presence", 12.0f } });
+            check (out (*none, rich) == out (*noneLoud, rich), "amp: sem captura, Gain e EQ não mudam a saída (bit a bit)"_u);
+        }
+
+        {   // cortes do Gabinete atuam com IR; sem IR passam intactos
+            auto flat = make ("cab1", true, {});
+            auto cut = make ("cab1", true, { { "lowcut", 300.0f }, { "highcut", 2000.0f } });
+            const auto yf = out (*flat, rich), yc = out (*cut, rich);
+            check (yf != yc && rms (yc) < rms (yf), "gabinete: Low Cut 300 Hz e High Cut 2 kHz tiram energia com IR"_u);
+            auto none = make ("cab1", false, {});
+            auto noneCut = make ("cab1", false, { { "lowcut", 300.0f }, { "highcut", 2000.0f } });
+            check (out (*none, rich) == out (*noneCut, rich), "gabinete: sem IR, os cortes não mudam a saída (bit a bit)"_u);
+        }
+
+        {   // trocar a captura e a IR mantém os ajustes; bloco novo começa neutro; as duas instâncias são independentes
+            TimbrexProcessor p;
+            p.prepareToPlay (sr, block);
+            check (p.loadBlockFile ("amp1", nam).isEmpty() && p.loadBlockFile ("cab1", irFile).isEmpty(), "captura e IR carregadas"_u);
+            setParam (p, "amp1.bass", 6.0f);
+            setParam (p, "amp1.input", -3.0f);
+            setParam (p, "cab1.lowcut", 120.0f);
+            check (p.loadBlockFile ("amp1", nam.getSiblingFile ("lstm.nam")).isEmpty() && p.loadBlockFile ("cab1", irFile).isEmpty(),
+                   "outra captura e a IR de novo carregadas"_u);
+            check (near (param (p, "amp1.bass"), 6.0f) && near (param (p, "amp1.input"), -3.0f) && std::abs (param (p, "cab1.lowcut") - 120.0f) < 0.5f,
+                   "trocar a captura e a IR mantém Gain, EQ e cortes"_u);
+            check (p.addBlock ("amp") == "amp2" && near (param (p, "amp2.bass"), 0.0f) && near (param (p, "amp2.input"), 0.0f),
+                   "segunda instância (amp2) começa neutra e não herda o amp1"_u);
+            p.removeBlock ("amp1");
+            p.removeBlock ("cab1");
+            check (p.addBlock ("amp") == "amp1" && p.addBlock ("cab") == "cab1", "amp1 e cab1 voltam à cadeia"_u);
+            check (near (param (p, "amp1.bass"), 0.0f) && near (param (p, "amp1.input"), 0.0f) && param (p, "cab1.lowcut") <= CutFilter::lowCutOffHz,
+                   "bloco novo começa neutro (EQ 0 dB, Gain 0 dB, Low Cut Off)"_u);
+        }
+
+        {   // preset: restaura os valores; preset antigo (sem os parâmetros novos) carrega neutro e com o gain de antes
+            TempDir tmp;
+            TimbrexProcessor a;
+            useTempSettings (a, tmp);
+            setParam (a, "amp1.bass", 4.5f);
+            setParam (a, "amp1.presence", -7.0f);
+            setParam (a, "amp1.gain", 3.0f);
+            setParam (a, "cab1.highcut", 5000.0f);
+            setParam (a, "cab1.gain", -2.0f);
+            const auto text = a.getPresetJson();
+
+            TimbrexProcessor b;
+            useTempSettings (b, tmp);
+            check (b.loadPresetJson (text).ok && near (param (b, "amp1.bass"), 4.5f) && near (param (b, "amp1.presence"), -7.0f)
+                       && std::abs (param (b, "cab1.highcut") - 5000.0f) < 1.0f && near (param (b, "amp1.gain"), 3.0f),
+                   "preset restaura Gain, EQ, cortes e Output/Volume"_u);
+
+            auto root = juce::JSON::parse (text);
+            for (const auto& blk : *root["chain"].getArray())
+                if (auto* params = blk["params"].getDynamicObject())
+                    for (const auto* name : { "input", "bass", "middle", "treble", "presence", "lowcut", "highcut" })
+                        params->removeProperty (name);
+            TimbrexProcessor c;
+            useTempSettings (c, tmp);
+            setParam (c, "amp1.bass", 9.0f);
+            setParam (c, "cab1.lowcut", 200.0f);
+            check (c.loadPresetJson (juce::JSON::toString (root)).ok && near (param (c, "amp1.bass"), 0.0f)
+                       && param (c, "cab1.lowcut") <= CutFilter::lowCutOffHz && near (param (c, "amp1.gain"), 3.0f) && near (param (c, "cab1.gain"), -2.0f),
+                   "preset antigo: Gain, EQ e cortes neutros; o gain antigo vira Output/Volume"_u);
+        }
+
+        {   // desfazer e refazer: um arraste no Bass
+            TimbrexProcessor p;
+            auto* prm = p.apvts.getParameter ("amp1.bass");
+            prm->beginChangeGesture();
+            for (const float v : { 2.0f, 4.0f, 6.0f })
+                prm->setValueNotifyingHost (prm->convertTo0to1 (v));
+            prm->endChangeGesture();
+            p.undo();
+            const bool undone = near (param (p, "amp1.bass"), 0.0f);
+            p.redo();
+            check (undone && near (param (p, "amp1.bass"), 6.0f), "amp: desfazer e refazer o Bass"_u);
+        }
+        irFile.deleteFile();
     }
 
     void testPresetRoundTrip (const juce::File& nam)
@@ -2723,6 +2925,7 @@ int main (int argc, char** argv)
     testChainStress (wavenet);
     testParameters();
     testOutputGain (wavenet);
+    testAmpCabTone (wavenet);
     testChainApi (wavenet);
     testBypassLatency (wavenet);
     testRemoveWithFile (wavenet);

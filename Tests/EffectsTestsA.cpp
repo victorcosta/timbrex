@@ -4,8 +4,11 @@
 #include <juce_core/juce_core.h>
 #include <juce_dsp/juce_dsp.h>
 
+#include "AllocCounter.h"
 #include "Text.h"
+#include "dsp/AmpEq.h"
 #include "dsp/Compressor.h"
+#include "dsp/CutFilter.h"
 #include "dsp/Drive.h"
 #include "dsp/GreenDrive.h"
 #include "dsp/OutputLimiter.h"
@@ -955,6 +958,270 @@ namespace
 
         sr = oldSr;
     }
+
+    // ------------------------------------------- TBX-417: EQ do Amp e cortes do Gabinete
+
+    // Adaptador mono -> o `run`/`reportCpu`/`checkNoClick` estéreo: processa o canal 0 e copia no 1 (os blocos são mono).
+    template <typename Dsp>
+    struct MonoFx
+    {
+        Dsp& d;
+        bool active = true;
+        void prepare (const juce::dsp::ProcessSpec& s) { d.prepare (s.sampleRate, active); }
+        void process (juce::dsp::ProcessContextReplacing<float>& ctx)
+        {
+            auto& b = ctx.getOutputBlock();
+            d.process (b.getChannelPointer (0), (int) b.getNumSamples(), active);
+            b.getSingleChannelBlock (1).copyFrom (b.getSingleChannelBlock (0));
+        }
+    };
+
+    template <typename Dsp>
+    double monoResponseDb (Dsp& d, double freq)
+    {
+        MonoFx<Dsp> fx { d };
+        fx.prepare ({ sr, (juce::uint32) blockSize, 1 });
+        const size_t count = (size_t) std::lround (0.2 * sr), from = (size_t) std::lround (0.4 * sr);
+        const auto in = sine (freq, 0.1, (int) (from + count));
+        const auto out = run (fx, in).left;
+        return toDb (amplitudeAt (out, from, count, freq) / amplitudeAt (in, from, count, freq));
+    }
+
+    // Saída do `d` (mono) para `in` em blocos de `block` amostras, chamando `beforeBlock(início)` antes de cada um.
+    template <typename Dsp>
+    Signal runMono (Dsp& d, const Signal& in, int block, const std::function<void (int)>& beforeBlock = {}, bool active = true)
+    {
+        juce::ScopedNoDenormals noDenormals;
+        Signal y = in;
+        for (int pos = 0; pos < (int) y.size(); pos += block)
+        {
+            if (beforeBlock) beforeBlock (pos);
+            d.process (y.data() + pos, juce::jmin (block, (int) y.size() - pos), active);
+        }
+        return y;
+    }
+
+    // Comum ao EQ e aos cortes: neutro bit a bit, voltar ao neutro, automação rápida, blocos de 1 a 2048, NaN, alocação, CPU.
+    // `neutral()` deixa o DSP neutro; `colour(i)` o tira do neutro (i alterna entre dois ajustes, para a automação rápida).
+    template <typename Dsp>
+    void checkNeutralAndRobust (const juce::String& name, Dsp& d, const std::function<void()>& neutral, const std::function<void (int)>& colour)
+    {
+        const auto loud = noise ((int) sr, 1.0f);   // 0 dBFS
+        auto bitExact = [] (const Signal& a, const Signal& b, size_t from = 0)
+        {
+            for (size_t i = from; i < a.size(); ++i)
+                if (a[i] != b[i]) return false;
+            return true;
+        };
+
+        neutral();
+        d.prepare (sr, true);
+        check (bitExact (runMono (d, loud, blockSize), loud), name + ": neutro, saída = entrada bit a bit (ruído a 0 dBFS)");
+
+        colour (0);
+        d.prepare (sr, true);
+        check (! bitExact (runMono (d, loud, blockSize), loud), name + ": fora do neutro o som muda");
+
+        // mexe e volta: depois da rampa e da cauda, bit a bit de novo
+        {
+            colour (0);
+            d.prepare (sr, true);
+            const auto half = (int) sr / 2;
+            const auto y = runMono (d, loud, blockSize, [&] (int pos) { if (pos == half - half % blockSize) neutral(); });
+            const size_t settled = (size_t) (half + (int) (0.2 * sr));
+            check (bitExact (y, loud, settled), name + ": voltou ao neutro, 200 ms depois a saída = entrada bit a bit");
+        }
+
+        // desligado (sem captura/IR): passa intacto mesmo fora do neutro
+        colour (0);
+        d.prepare (sr, false);
+        check (bitExact (runMono (d, loud, blockSize, {}, false), loud), name + ": inativo (sem arquivo), saída = entrada bit a bit");
+
+        // ao ficar ativo, entra pela rampa: sem estalo
+        {
+            const auto s = sine (300.0, 0.3, (int) sr);
+            colour (0);
+            d.prepare (sr, true);
+            const auto steady = runMono (d, s, blockSize);
+            d.prepare (sr, false);
+            Signal y = s;
+            const int at = 64 * blockSize;
+            for (int pos = 0; pos < (int) y.size(); pos += blockSize)
+                d.process (y.data() + pos, juce::jmin (blockSize, (int) y.size() - pos), pos >= at);
+            const float regime = juce::jmax (maxStep (s, 0, s.size()), maxStep (steady, (size_t) at, steady.size()));
+            const float event = maxStep (y, (size_t) at - 1, (size_t) at + 4800);
+            check (event <= regime * 1.5f + 1.0e-4f, name + ": ao ficar ativo entra sem estalo (passo " + juce::String (event, 4)
+                                                       + ", regime " + juce::String (regime, 4) + ")");
+        }
+
+        // automação rápida: alterna entre dois ajustes e o neutro a cada bloco; o passo não passa do regime dos ajustes parados
+        {
+            const auto s = sine (300.0, 0.3, (int) sr);
+            float regime = maxStep (s, 0, s.size());
+            for (int i = 0; i < 2; ++i)
+            {
+                colour (i);
+                d.prepare (sr, true);
+                const auto y = runMono (d, s, blockSize);
+                regime = juce::jmax (regime, maxStep (y, y.size() / 2, y.size()));
+            }
+            neutral();
+            d.prepare (sr, true);
+            int k = 0;
+            const auto y = runMono (d, s, blockSize, [&] (int) { const int step = k++ % 3; if (step == 2) neutral(); else colour (step); });
+            const float event = maxStep (y, 0, y.size());
+            check (finiteAndBounded (y, 10.0f) && event <= regime * 1.5f + 1.0e-4f,
+                   name + ": automação rápida (troca a cada bloco, passando pelo neutro) sem estalo (passo " + juce::String (event, 4)
+                       + ", regime " + juce::String (regime, 4) + ")");
+        }
+
+        // blocos de 1 a 2048 amostras: mesma saída
+        {
+            colour (1);
+            d.prepare (sr, true);
+            const auto ref = runMono (d, loud, blockSize);
+            bool same = true;
+            for (const int b : { 1, 37, 512, 2048 })
+            {
+                d.prepare (sr, true);
+                same = same && bitExact (runMono (d, loud, b), ref);
+            }
+            check (same, name + ": blocos de 1, 37, 128, 512 e 2048 amostras dão a mesma saída");
+
+            // também durante a rampa, a cauda e a transição do Off: sai do neutro no começo e volta em 8192 (múltiplo dos blocos)
+            auto sequence = [&] (int b)
+            {
+                neutral();
+                d.prepare (sr, true);
+                return runMono (d, loud, b, [&] (int pos) { if (pos == 0) colour (0); if (pos == 8192) neutral(); });
+            };
+            const auto moving = sequence (128);
+            float worst = 0.0f;
+            for (const int b : { 1, 32, 512, 2048 })
+            {
+                const auto y = sequence (b);
+                for (size_t i = 0; i < y.size(); ++i) worst = juce::jmax (worst, std::abs (y[i] - moving[i]));
+            }
+            check (worst == 0.0f, name + ": mexendo e voltando ao neutro, blocos de 1, 32, 128, 512 e 2048 dão a mesma saída (diferença máx "
+                                      + juce::String (worst, 9) + ")");
+        }
+
+        // NaN na entrada: o estado se recupera; parâmetros extremos e 0 dBFS: finito e com folga (sem limitador)
+        {
+            colour (0);
+            d.prepare (sr, true);
+            auto s = sine (300.0, 0.3, (int) sr / 2);
+            s[1000] = std::numeric_limits<float>::quiet_NaN();
+            const auto y = runMono (d, s, blockSize);
+            check (finiteAndBounded (Signal (y.begin() + 2048, y.end()), 10.0f), name + ": NaN na entrada não contamina o resto (finito a partir do bloco seguinte)");
+            check (finiteAndBounded (runMono (d, loud, blockSize), 16.0f), name + ": ruído a 0 dBFS fora do neutro: finito e abaixo de +24 dBFS");
+        }
+
+        // nenhuma alocação no process, nem ao mexer e nem ao ligar/desligar
+        {
+            colour (0);
+            d.prepare (sr, true);
+            auto y = loud;
+            AllocCounter::allocs = 0;
+            AllocCounter::active = true;
+            for (int pos = 0, k = 0; pos + blockSize <= (int) y.size(); pos += blockSize, ++k)
+            {
+                if (k % 7 == 0) neutral(); else colour (k % 2);
+                d.process (y.data() + pos, blockSize, k % 11 != 0);
+            }
+            AllocCounter::active = false;
+            check (AllocCounter::allocs.load() == 0, name + ": 0 alocações no process (" + juce::String (AllocCounter::allocs.load()) + ")");
+        }
+
+        if (juce::approximatelyEqual (sr, 48000.0))
+        {
+            colour (0);
+            MonoFx<Dsp> fx { d };
+            fx.prepare ({ sr, (juce::uint32) blockSize, 1 });
+            reportCpu ((name + " (fora do neutro, mono)").toRawUTF8(), fx);
+        }
+    }
+
+    void testAmpEq (double rate)
+    {
+        const double oldSr = sr;
+        sr = rate;
+        std::cout << "EQ do Amp (TBX-417) a "_u << rate << " Hz" << std::endl;
+        AmpEq eq;
+        // o 0 dB como o parâmetro entrega (faixa ±12 em passos de 0,1): ~1,8e-7, não 0 exato
+        auto flat = [&] { for (int b = 0; b < AmpEq::numBands; ++b) eq.setGainDb (b, 1.78814e-7f); };
+        auto only = [&] (int band, float db) { flat(); eq.setGainDb (band, db); };
+
+        for (const float g : { 12.0f, -12.0f })
+        {
+            const auto label = juce::String (g > 0 ? "+" : "") + juce::String (g, 0) + " dB";
+            // peaking: o ganho cheio no centro
+            only (AmpEq::middle, g);
+            const double mid = monoResponseDb (eq, 650.0);
+            check (std::abs (mid - g) < 0.5, "Middle " + label + ": " + juce::String (mid, 2) + " dB a 650 Hz");
+            only (AmpEq::treble, g);
+            const double tre = monoResponseDb (eq, 2800.0);
+            check (std::abs (tre - g) < 0.5, "Treble " + label + ": " + juce::String (tre, 2) + " dB a 2,8 kHz");
+
+            // shelf: na frequência de transição sai a metade do ganho (em dB); o ganho cheio só no platô, longe dela
+            only (AmpEq::bass, g);
+            const double bassCorner = monoResponseDb (eq, 120.0), bassPlateau = monoResponseDb (eq, 30.0), bassMid = monoResponseDb (eq, 2000.0);
+            check (std::abs (bassCorner - g / 2) < 0.3 && std::abs (bassPlateau - g) < 0.5 && std::abs (bassMid) < 0.3,
+                   "Bass " + label + ": " + juce::String (bassCorner, 2) + " dB a 120 Hz (metade), " + juce::String (bassPlateau, 2)
+                       + " dB a 30 Hz (platô), " + juce::String (bassMid, 2) + " dB a 2 kHz");
+            only (AmpEq::presence, g);
+            const double presCorner = monoResponseDb (eq, 5500.0), presPlateau = monoResponseDb (eq, 16000.0), presLow = monoResponseDb (eq, 300.0);
+            check (std::abs (presCorner - g / 2) < 0.3 && std::abs (presPlateau - g) < 0.5 && std::abs (presLow) < 0.3,
+                   "Presence " + label + ": " + juce::String (presCorner, 2) + " dB a 5,5 kHz (metade), " + juce::String (presPlateau, 2)
+                       + " dB a 16 kHz (platô), " + juce::String (presLow, 2) + " dB a 300 Hz");
+        }
+        only (AmpEq::middle, 40.0f);
+        check (std::abs (monoResponseDb (eq, 650.0) - 12.0) < 0.5, "ganho fora da faixa é limitado a +12 dB"_u);
+
+        checkNeutralAndRobust<AmpEq> ("EQ do Amp", eq, flat, [&] (int i)
+        {
+            eq.setGainDb (AmpEq::bass, i == 0 ? 12.0f : -12.0f);
+            eq.setGainDb (AmpEq::middle, i == 0 ? -12.0f : 12.0f);
+            eq.setGainDb (AmpEq::treble, i == 0 ? 12.0f : -6.0f);
+            eq.setGainDb (AmpEq::presence, i == 0 ? 12.0f : -12.0f);
+        });
+        sr = oldSr;
+    }
+
+    void testCutFilter (double rate)
+    {
+        const double oldSr = sr;
+        sr = rate;
+        std::cout << "Low Cut e High Cut do Gabinete (TBX-417) a "_u << rate << " Hz" << std::endl;
+        CutFilter low (CutFilter::Type::lowCut), high (CutFilter::Type::highCut);
+
+        low.setCutoffHz (100.0f);
+        // janelas de 0,2 s: só frequências com ciclos inteiros (múltiplas de 5 Hz)
+        const double at = monoResponseDb (low, 100.0), oct1 = monoResponseDb (low, 50.0), oct2 = monoResponseDb (low, 25.0), pass = monoResponseDb (low, 1000.0);
+        check (std::abs (at + 3.0) < 0.3 && std::abs (pass) < 0.2, "Low Cut 100 Hz: " + juce::String (at, 2) + " dB no corte, "
+                                                                       + juce::String (pass, 2) + " dB a 1 kHz");
+        check (std::abs (oct2 + 24.1) < 1.0 && std::abs ((oct1 - oct2) - 12.0) < 1.0, "Low Cut 100 Hz: "_u + juce::String (oct2, 1)
+                   + " dB duas oitavas abaixo, " + juce::String (oct1 - oct2, 1) + " dB/oct (12 dB/oct)");
+
+        high.setCutoffHz (4000.0f);
+        const double hAt = monoResponseDb (high, 4000.0), hOct = monoResponseDb (high, 8000.0), hPass = monoResponseDb (high, 300.0);
+        check (std::abs (hAt + 3.0) < 0.3 && std::abs (hPass) < 0.2 && hOct < -11.0, "High Cut 4 kHz: " + juce::String (hAt, 2) + " dB no corte, "
+                   + juce::String (hOct, 1) + " dB uma oitava acima, " + juce::String (hPass, 2) + " dB a 300 Hz");
+
+        // Off nos extremos; fora da faixa vale o extremo; perto de Nyquist não explode
+        low.setCutoffHz (CutFilter::lowCutOffHz);
+        check (monoResponseDb (low, 30.0) == 0.0, "Low Cut no mínimo = Off (sem filtro)"_u);
+        high.setCutoffHz (CutFilter::highCutOffHz);
+        check (monoResponseDb (high, 15000.0) == 0.0, "High Cut no máximo = Off (sem filtro)"_u);
+        high.setCutoffHz (19900.0f);
+        check (finiteAndBounded (runMono (high, noise ((int) sr / 2, 1.0f), blockSize), 4.0f), "High Cut a 19,9 kHz (acima de 0,45 fs a 44,1 kHz): estável"_u);
+
+        checkNeutralAndRobust<CutFilter> ("Low Cut", low, [&] { low.setCutoffHz (CutFilter::lowCutOffHz); },
+                                          [&] (int i) { low.setCutoffHz (i == 0 ? 300.0f : 80.0f); });
+        checkNeutralAndRobust<CutFilter> ("High Cut", high, [&] { high.setCutoffHz (CutFilter::highCutOffHz); },
+                                          [&] (int i) { high.setCutoffHz (i == 0 ? 1000.0f : 6000.0f); });
+        sr = oldSr;
+    }
 }
 
 int main()
@@ -969,6 +1236,11 @@ int main()
     testSampleRate (96000.0);
     for (const double rate : { 44100.0, 48000.0, 192000.0 })
         testOutputLimiter (rate);
+    for (const double rate : { 44100.0, 48000.0, 96000.0, 192000.0 })
+    {
+        testAmpEq (rate);
+        testCutFilter (rate);
+    }
 
     std::cout << (failures == 0 ? "\nTodos os testes passaram." : "\nHá testes falhando.") << std::endl;
     return failures == 0 ? 0 : 1;

@@ -776,6 +776,55 @@ Cada efeito é um `Block`, com teste automatizado, parâmetros suavizados e cor 
   - `ctest` 7/7 (`TimbrexEffectsTestsA`: `testOutputLimiter`; `TimbrexTests`: `testOutputLimiter` no processor). Revisão de código da thread de áudio sem bloqueador; corrigidos o Inf que travaria o modo sem latência, a ordem dos parâmetros (no fim) e automação desligada.
   - Gravação do usuário pelo preset `estouro`, limitador ligado: volume +4,6 dB -> pico -1,0 dBFS, RMS -14,6 dBFS; +8 dB -> RMS -11,8; +12 dB -> RMS -9,9 dBFS (nível de música no computador).
 
+### TBX-417: EQ e Gain de entrada no Amp; Low Cut, High Cut e Volume no Gabinete
+- **Papel:** dsp-engineer + designer-ui · code-reviewer obrigatório (thread de áudio)
+- **Origem:** pedido do usuário (2026-12-21), antes do próximo pedal. Proposta de viabilidade aprovada com requisitos adicionais (os do aceite abaixo).
+- **Decisões:**
+  - **Amp:** Gain (entrada, antes da captura) → NAM → Normalize → Bass, Middle, Treble, Presence → Output. O EQ é genérico, não um tone stack: em 0 dB não mexe no som da captura. O id `gain` segue sendo o ganho de saída, só com o nome "Output"; o Gain de entrada é o parâmetro novo `input`.
+  - **Gabinete:** IR → Low Cut → High Cut → Volume (o id `gain` com o nome "Volume").
+  - **Faixas iniciais** (calibrar ouvindo): Gain −12 a +12 dB. Bass low shelf 120 Hz (Q 0,71), Middle peaking 650 Hz (Q 0,7), Treble peaking 2,8 kHz (Q 0,7), Presence high shelf 5,5 kHz (Q 0,71), todos ±12 dB. Low Cut Off e 20 a 500 Hz; High Cut 1 a 20 kHz e Off; 12 dB/oct, knob em escala logarítmica.
+  - Parâmetros novos com `versionHint` 3; os antigos não mudam. O formato do preset não muda: o que o preset não tem carrega no padrão neutro.
+  - Sem captura (ou sem IR) o bloco continua passando o sinal intacto.
+  - O app não tem "duplicar bloco"; o que existe é adicionar outra instância, que começa neutra.
+- **Aceite:**
+  - [x] presets, sessões e estados antigos soam bit a bit iguais
+  - [x] EQ todo em 0 dB e cortes em Off: saída = entrada, bit a bit, inclusive depois de mexer e voltar
+  - [x] peaking: ganho no centro = configurado (±0,5 dB); shelf: metade do ganho (em dB) na frequência de transição e o ganho cheio no platô; cortes: −3 dB na frequência escolhida e 12 dB/oct
+  - [x] Gain atua antes da captura (igual a subir a entrada) e Output depois; os dois são independentes
+  - [x] sem estalo ao girar, ao entrar e sair do neutro e do Off, em automação rápida e ao carregar ou remover captura/IR (ver a ressalva nas Evidências)
+  - [x] sem NaN/Inf com parâmetros extremos e entrada a 0 dBFS, recuperando de NaN na entrada, sem depender do limitador de saída
+  - [x] nenhuma alocação, trava ou I/O na thread de áudio
+  - [x] 44,1, 48, 96 e 192 kHz; blocos de 1 a 2048 amostras; as duas instâncias de cada bloco
+  - [x] bloco novo começa neutro; trocar a captura ou a IR mantém os ajustes; o preset restaura os valores; desfazer e refazer; automação VST3/AU pelo id (ids e versionHint testados; host real não testado)
+  - [x] CPU medida, não estimada
+  - [x] painéis conferidos rodando na janela mínima, contra o `docs/DESIGN.md` (Amp a 960×600 com rolagem: decisão do usuário, 2026-12-21)
+  - [x] **o usuário aprova no ouvido** as frequências do EQ, a faixa do Gain e a inclinação dos cortes (2026-12-21)
+- **Evidências (2026-12-21):**
+  - **Código:**
+    - `Source/dsp/AmpEq.*`: 4 biquads em forma direta I, em double. A TDF2 do `ParametricEq` estalava na rampa a 96 e 192 kHz.
+    - `Source/dsp/CutFilter.*`: `StateVariableTPTFilter` com transição de 20 ms para o Off.
+    - `AmpBlock` e `CabBlock` em `Source/chain/BlockTypes.cpp`.
+    - Parâmetros novos (`input`, `bass`, `middle`, `treble`, `presence`, `lowcut`, `highcut`) com versionHint 3. O id `gain` virou "Output" no Amp e "Volume" no Gabinete.
+  - **Testes:** `ctest` 7/7.
+    - `TimbrexEffectsTestsA`: 195 checagens do TBX-417 a 44,1, 48, 96 e 192 kHz.
+    - `TimbrexTests` (`testAmpCabTone`): 35 checagens, com `testParameters` em 263 parâmetros. O `testChainMatchesFixedChain` continua bit a bit.
+    - Medidas a 48 kHz: Bass ±12 dB dá ±6,0 dB a 120 Hz e ±12 dB no platô. O Low Cut em 100 Hz dá −3,0 dB no corte e ~12 dB/oct. O Gain +6 dB fica a 1e-7 da entrada +6 dB, e o EQ do bloco a 1e-7 da captura neutra mais o EQ isolado.
+  - **CPU medida** (DSP isolado, bloco de 128 a 48 kHz, mono): EQ do Amp 0,25 µs, Low Cut 0,50 µs, High Cut 0,51 µs (≤ 0,02% do bloco). A cadeia inteira não foi medida.
+  - **Revisão (code-reviewer):** sem bloqueador de tempo real. Corrigido:
+    - `hasModel()` lido uma vez por bloco.
+    - High Cut entre 19.950 e 19.999 Hz aparecia como "20.0 kHz"; agora mostra "19.9 kHz".
+    - Testes que faltavam: EQ depois da captura, Gain ≠ Output, saída igual com qualquer tamanho de bloco durante a rampa.
+    - O último teste achou um estalo real no `CutFilter`: ao terminar de ir para o Off no meio de um trecho de 32 amostras, o resto do bloco voltava a sair filtrado (até ~46 ms com bloco de 2048), e depois o som pulava para o seco. Corrigido amostra a amostra.
+  - **Ressalvas:**
+    - Um NaN na entrada estraga o resto daquele bloco; o estado zera no fim do bloco.
+    - Ao carregar ou remover a captura ou a IR, os controles novos entram e saem sem estalo, mas a troca do som da captura/IR para o seco continua abrupta (vem de antes desta tarefa).
+  - **Interface:**
+    - No app rodando: painel do Amp com captura a 1228×828, com os 6 knobs numa linha (Gain, Bass, Middle, Treble, Presence, Output).
+    - Na galeria (offscreen): Amp e Gabinete a 1280×800 e a 960×600. O Gabinete fica com Low Cut todo à esquerda, High Cut todo à direita e Volume no centro.
+    - A 960×600 o Amp segue a regra do TBX-311 (knob S com rolagem, como o EQ): todos alcançáveis, mas a 2ª linha fica escondida. O usuário decidiu manter a rolagem.
+  - **Aprovado no ouvido pelo usuário** (2026-12-21), com as frequências e faixas iniciais.
+  - **Pendência:** automação num host real.
+
 Para cada um, o aceite mínimo é: teste com impulso e seno; sem NaN/Inf; sem estalo ao mexer nos parâmetros; CPU medida.
 
 - **Evidências TBX-401/402/403 (DSP):** classes isoladas `Source/dsp/Drive.*`, `Compressor.*`, `ParametricEq.*` (adaptadores `Block` em `Source/chain/BlockTypes.cpp`). Testes em `Tests/EffectsTestsA.cpp` (`TimbrexEffectsTestsA`, passam no `ctest`). CPU por bloco de 128 a 48 kHz estéreo: Drive ~10 µs, Compressor ~1 µs, EQ ~2 µs (cada um < 0,5 % do bloco). Drive informa 6 amostras de latência. **Ligado na cadeia** (ids `<tipo>N.<param>`, `processBypassed` do Drive compensa a latência). **Falta:** UI (knobs/painéis), presets, bpm do host no `BlockContext` (Tremolo sync), EQ dentro do gabinete.

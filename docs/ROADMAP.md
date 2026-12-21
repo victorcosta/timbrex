@@ -983,6 +983,7 @@ Itens planejados para versões posteriores. A numeração identifica as tarefas.
 - **Decisões do usuário (2026-12-18):**
   - Nomes próprios, sem as marcas: TS9 = **Green Drive**, Klon = **Centaurus**, OCD = **ODC**, Bluesbreaker = **BB Drive**.
   - O Drive genérico (boost, overdrive, fuzz) continua e ganha nome próprio: **Ember** (sugestão; brasa, do morno ao fuzz). Só muda o nome exibido; o id `drive` fica, para presets e automação não quebrarem.
+    - **Substituído (usuário, 2026-12-21):** o Drive genérico vai ser excluído (TBX-715); o "Ember" não acontece.
   - Um bloco por pedal, como os reverbs (variantes em blocos separados, e não um seletor de tipo).
 - **Aceite:**
   - [ ] para cada pedal, resposta em frequência e curva de clipagem medidas com seno e varredura, conferidas contra o esquema ou a análise de referência (ex.: pico em ~720 Hz no TS9)
@@ -1011,6 +1012,20 @@ Itens planejados para versões posteriores. A numeração identifica as tarefas.
   - [ ] diferença entre 808 e TS9 medida (resposta, harmônicos, nível) e registrada; decisão do usuário se a chave entra
   - [ ] se entrar: chave no bloco Green Drive, sem estalo ao trocar; presets antigos do Green Drive carregam como TS9 (o som de hoje)
   - [ ] aprovação de ouvido do usuário
+- **Evidências:**
+
+### TBX-715: Excluir o Drive genérico
+- **Papel:** developer + dsp-engineer · **Depende de:** substitutos para os três modos do Drive (overdrive: Green Drive, que já existe; fuzz: Big Fuzz; boost: a definir, ex. o boost do Cruncher)
+- **Origem:** pedido do usuário (2026-12-21): o Drive genérico (TBX-401; boost, overdrive e fuzz por waveshaper) sai do Timbrex quando os pedais modelados o cobrirem. Substitui a decisão do TBX-712 de renomeá-lo para "Ember".
+- **O que pesa:**
+  - Três presets de fábrica usam o bloco `drive`: `crunch`, `highgain` (2 vezes) e `solo`.
+  - Presets do usuário e sessões de DAW com o Drive também precisam abrir.
+  - Ao sair, libera 2 instâncias do pool (`kPoolSize`), que está cheio.
+- **Aceite:**
+  - [ ] decidir com o usuário o destino de cada modo (overdrive, fuzz e boost) e se o preset antigo migra para o pedal novo (versão nova do formato, como no TBX-415) ou carrega sem o bloco, com aviso
+  - [ ] presets de fábrica regravados com os pedais novos e aprovados de ouvido
+  - [ ] presets e sessões antigos com o Drive abrem sem erro, com o comportamento decidido e coberto por teste
+  - [ ] bloco, parâmetros, DSP (`Source/dsp/Drive.*`, se nada mais usar) e testes do Drive removidos; `ctest` verde
 - **Evidências:**
 
 ### TBX-713: Estudar a viabilidade de amps modelados (Fender, Vox e Dumble)

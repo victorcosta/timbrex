@@ -1054,8 +1054,8 @@ namespace
         for (auto* p : proc.getParameters())
             if (auto* r = dynamic_cast<juce::RangedAudioParameter*> (p))
                 ids.addIfNotAlreadyThere (r->paramID);
-        check (ids.size() == proc.getParameters().size() && ids.size() == 331,   // + 8 do Rotary (TBX-414: 2 x (bypass + Speed, Balance, Mix)) + 12 do Cruncher (TBX-718: 2 x (bypass + Volume, Drive, EQ, Air + Headroom)) + 10 do Yellow Distortion (TBX-716: 2 x (bypass + Distortion, Tone, Level + Mode)) + 10 do Rato (TBX-717: 2 x (bypass + Distortion, Filter, Volume + Mode)) + 2 da chave TS9/TS808 do Green Drive (TBX-714: 2 x 1) + 26 de BB Drive, Centauro e ODC (TBX-712: 2 x (4 + 4 + 5)) + 14 do TBX-417 (2 x (5 do Amp + 2 do Gabinete)) + 8 do Green Drive (TBX-712) + 2 globais do limitador de saída + 141 + 14 do delay (TBX-407) + 4 do reverb (TBX-408) + 4 do ganho de Amp e Gabinete - 4 (delay: Sync e ping-pong) - 4 (tremolo: Sync e Division), TBX-412 + 4 do reverb (Low Damp e Mod, TBX-413) + 28 de Pitch, Harmonizer e Octaver (TBX-409) + 52 do reverb virando um bloco por tipo (TBX-415: 2 x (7 + 7 + 7 + 5 + 8) - 16)
-               juce::String (ids.size()) + " parâmetros com id único (5 globais + 2 instâncias de 27 tipos)"_u);
+        check (ids.size() == proc.getParameters().size() && ids.size() == 341,   // + 10 do Big Fuzz (TBX-719: 2 x (bypass + Sustain, Tone, Volume + Version)) + 8 do Rotary (TBX-414: 2 x (bypass + Speed, Balance, Mix)) + 12 do Cruncher (TBX-718: 2 x (bypass + Volume, Drive, EQ, Air + Headroom)) + 10 do Yellow Distortion (TBX-716: 2 x (bypass + Distortion, Tone, Level + Mode)) + 10 do Rato (TBX-717: 2 x (bypass + Distortion, Filter, Volume + Mode)) + 2 da chave TS9/TS808 do Green Drive (TBX-714: 2 x 1) + 26 de BB Drive, Centauro e ODC (TBX-712: 2 x (4 + 4 + 5)) + 14 do TBX-417 (2 x (5 do Amp + 2 do Gabinete)) + 8 do Green Drive (TBX-712) + 2 globais do limitador de saída + 141 + 14 do delay (TBX-407) + 4 do reverb (TBX-408) + 4 do ganho de Amp e Gabinete - 4 (delay: Sync e ping-pong) - 4 (tremolo: Sync e Division), TBX-412 + 4 do reverb (Low Damp e Mod, TBX-413) + 28 de Pitch, Harmonizer e Octaver (TBX-409) + 52 do reverb virando um bloco por tipo (TBX-415: 2 x (7 + 7 + 7 + 5 + 8) - 16)
+               juce::String (ids.size()) + " parâmetros com id único (5 globais + 2 instâncias de 28 tipos)"_u);
 
         const auto* group = proc.getParameterTree().getGroupsForParameter (findParam (proc, "delay1.time")).getFirst();
         check (group != nullptr && group->getName() == "Delay 1", "pasta \"Delay 1\" no host"_u);
@@ -1639,6 +1639,7 @@ namespace
             { "yellowdist", "yellowdist1.mode",    "Yellow Distortion 1: Mode",   { { "yellowdist1.distortion", 0.7f }, { "yellowdist1.level", 1.0f } } },
             { "cruncher",   "cruncher1.headroom",  "Cruncher 1: Headroom",        { { "cruncher1.drive", 0.7f }, { "cruncher1.volume", 1.0f } } },
             { "rotary",     "rotary1.speed",       "Rotary 1: Speed",             { { "rotary1.speed", 1.0f } } },
+            { "bigfuzz",    "bigfuzz1.version",    "Big Fuzz 1: Version",         { { "bigfuzz1.sustain", 0.7f }, { "bigfuzz1.volume", 0.5f } } },
         };
 
         const auto input = makeRichSignal ((int) sr, sr, 0.3, 0.0);
@@ -1675,7 +1676,7 @@ namespace
 
             juce::MessageManager::getInstance()->runDispatchLoopUntil (300);   // timer repassa a latência
             const int latency = proc.getLatencySamples();
-            check ((latency > 0) == juce::StringArray { "drive", "greendrive", "bbdrive", "centauro", "odc", "rato", "yellowdist", "cruncher" }.contains (c.type), id + ": latência informada "_u + juce::String (latency));   // os drives têm o oversampling
+            check ((latency > 0) == juce::StringArray { "drive", "greendrive", "bbdrive", "centauro", "odc", "rato", "yellowdist", "cruncher", "bigfuzz" }.contains (c.type), id + ": latência informada "_u + juce::String (latency));   // os drives têm o oversampling
 
             proc.setBlockEnabled (id, false);
             renderProcessor (proc, input, block);   // rampa de 10 ms
@@ -2293,6 +2294,122 @@ namespace
             }
             std::cout << "    automação da chave: erro máx. " << worstErr << " do pico; posições vizinhas diferem em pelo menos " << apart << std::endl;
             check (worstErr < 0.02f && apart > 5.0f * worstErr, "automação da chave com o áudio rodando: termina igual ao modo fixo (50W -> 25W -> 100W -> 50W)"_u);
+        }
+    }
+
+    // TBX-719: a chave de versão do Big Fuzz (Triangle / Ram's Head / Russian). Parâmetros novos (versionHint 3, padrão Russian): preset antigo ou sem a chave carrega como Russian.
+    void testBigFuzzVersionParameter()
+    {
+        std::cout << "Big Fuzz: chave de versão no bloco, no preset e no estado (TBX-719)" << std::endl;
+        constexpr double sr = 48000.0;
+        constexpr int block = 128;
+        TempDir tmp;
+
+        TimbrexProcessor p;
+        auto* version = dynamic_cast<juce::AudioParameterChoice*> (findParam (p, "bigfuzz1.version"));
+        check (version != nullptr && version->choices == juce::StringArray { "Triangle", "Ram's Head", "Russian" } && version->getIndex() == 2 && version->getVersionHint() == 3
+                   && version->getName (100) == "Big Fuzz 1: Version",
+               "bigfuzz1.version: escolha {Triangle, Ram's Head, Russian}, padrão Russian, versionHint 3, nome \"Big Fuzz 1: Version\""_u);
+        bool allNew = true;
+        for (const char* id : { "bigfuzz1.sustain", "bigfuzz1.tone", "bigfuzz1.volume", "bigfuzz2.sustain", "bigfuzz2.version" })
+            if (auto* q = dynamic_cast<juce::RangedAudioParameter*> (findParam (p, id)); q == nullptr || q->getVersionHint() != 3)
+                allNew = false;
+        check (allNew, "os parâmetros do Big Fuzz têm versionHint 3"_u);
+        check (findParam (p, "bigfuzz1.sustain")->getName (100) == "Big Fuzz 1: Sustain" && findParam (p, "bigfuzz1.tone")->getName (100) == "Big Fuzz 1: Tone"
+                   && findParam (p, "bigfuzz1.volume")->getName (100) == "Big Fuzz 1: Volume",
+               "nomes dos knobs no host: Sustain, Tone e Volume"_u);
+
+        auto makeFuzz = [&] (float versionIndex)
+        {
+            auto q = std::make_unique<TimbrexProcessor>();
+            q->prepareToPlay (sr, block);
+            for (const auto& b : q->getChain())
+                q->removeBlock (b);
+            setParam (*q, ParamIDs::outputGain, 0.0f);
+            q->addBlock ("bigfuzz");
+            setParam (*q, "bigfuzz1.sustain", 0.7f);
+            setParam (*q, "bigfuzz1.tone", 0.5f);
+            setParam (*q, "bigfuzz1.volume", 0.5f);
+            setParam (*q, "bigfuzz1.version", versionIndex);
+            return q;
+        };
+        const auto input = makeRichSignal ((int) sr, sr, 0.3, 0.0);
+        auto settled = [&] (TimbrexProcessor& q) { renderProcessor (q, input, block); return renderProcessor (q, input, block)[0]; };
+        auto maxDiff = [] (const std::vector<float>& x, const std::vector<float>& y)
+        {
+            float d = 0.0f;
+            for (size_t i = 0; i < x.size(); ++i) d = juce::jmax (d, std::abs (x[i] - y[i]));
+            return d;
+        };
+        std::vector<float> fixedOut[3];
+        float peaks[3] {};
+        for (int m = 0; m < 3; ++m)
+        {
+            auto q = makeFuzz ((float) m);
+            fixedOut[m] = settled (*q);
+            for (const float v : fixedOut[m]) peaks[m] = juce::jmax (peaks[m], std::abs (v));
+        }
+        std::cout << "    bloco: pico Triangle " << peaks[0] << ", Ram's Head " << peaks[1] << ", Russian " << peaks[2] << std::endl;
+        check (allFinite (fixedOut[0]) && allFinite (fixedOut[1]) && allFinite (fixedOut[2]) && peaks[0] > 0.05f && peaks[1] > 0.05f && peaks[2] > 0.05f,
+               "bloco: as três versões soam e saem finitas"_u);
+
+        TimbrexProcessor a;
+        useTempSettings (a, tmp);
+        a.addBlock ("bigfuzz");
+        setParam (a, "bigfuzz1.version", 0.0f);
+        const auto text = a.getPresetJson();
+        TimbrexProcessor b;
+        useTempSettings (b, tmp);
+        check (b.loadPresetJson (text).ok && near (param (b, "bigfuzz1.version"), 0.0f), "preset restaura a versão Triangle"_u);
+
+        auto root = juce::JSON::parse (text);
+        for (const auto& blk : *root["chain"].getArray())
+            if (auto* params = blk["params"].getDynamicObject())
+                params->removeProperty ("version");
+        setParam (b, "bigfuzz1.version", 0.0f);
+        check (b.loadPresetJson (juce::JSON::toString (root)).ok && near (param (b, "bigfuzz1.version"), 2.0f), "preset sem a versão: carrega como Russian"_u);
+
+        juce::MemoryBlock saved;
+        a.getStateInformation (saved);
+        TimbrexProcessor c;
+        c.setStateInformation (saved.getData(), (int) saved.getSize());
+        check (near (param (c, "bigfuzz1.version"), 0.0f), "estado do host: ida e volta guarda a versão"_u);
+
+        // desfazer: o arraste da chave (gesto) é um desfazer; automação do host (sem gesto) não entra no histórico
+        {
+            TimbrexProcessor u;
+            useTempSettings (u, tmp);
+            u.addBlock ("bigfuzz");
+            u.getUndoManager().clearUndoHistory();
+            auto* prm = u.apvts.getParameter ("bigfuzz1.version");
+            prm->beginChangeGesture();
+            prm->setValueNotifyingHost (prm->convertTo0to1 (1.0f));
+            prm->endChangeGesture();
+            check (u.canUndo() && near (param (u, "bigfuzz1.version"), 1.0f), "chave Ram's Head por gesto: pode desfazer"_u);
+            u.undo();
+            check (near (param (u, "bigfuzz1.version"), 2.0f) && ! u.canUndo() && u.canRedo(), "desfazer volta ao Russian"_u);
+            u.redo();
+            check (near (param (u, "bigfuzz1.version"), 1.0f) && ! u.canRedo(), "refazer volta ao Ram's Head"_u);
+            u.undo();
+            u.getUndoManager().clearUndoHistory();
+            setParam (u, "bigfuzz1.version", 0.0f);   // automação do host
+            check (near (param (u, "bigfuzz1.version"), 0.0f) && ! u.canUndo(), "automação da chave não entra no histórico"_u);
+        }
+
+        // automação: o host troca a chave com o áudio rodando; depois da rampa de 50 ms e de 2 s o som é o da versão fixa (dentro de 2 % do pico), nos dois sentidos
+        {
+            auto moving = makeFuzz (2.0f);
+            settled (*moving);
+            float worstErr = 0.0f, apart = 1.0e9f;
+            for (const auto& [from, to] : { std::pair { 2, 0 }, { 0, 1 }, { 1, 2 } })
+            {
+                setParam (*moving, "bigfuzz1.version", (float) to);
+                const auto y = settled (*moving);
+                worstErr = juce::jmax (worstErr, maxDiff (y, fixedOut[to]) / peaks[to]);
+                apart = juce::jmin (apart, maxDiff (fixedOut[from], fixedOut[to]) / peaks[to]);
+            }
+            std::cout << "    automação da chave: erro máx. " << worstErr << " do pico; versões vizinhas diferem em pelo menos " << apart << std::endl;
+            check (worstErr < 0.02f && apart > 5.0f * worstErr, "automação da chave com o áudio rodando: termina igual à versão fixa (Russian -> Triangle -> Ram's Head -> Russian)"_u);
         }
     }
 
@@ -3833,6 +3950,7 @@ int main (int argc, char** argv)
     testRatoModeParameter();
     testYellowModeParameter();
     testCruncherHeadroomParameter();
+    testBigFuzzVersionParameter();
     testReplaceBlock (wavenet);
     testChainApi (wavenet);
     testBypassLatency (wavenet);

@@ -2,6 +2,7 @@
 
 #include "dsp/AmpEq.h"
 #include "dsp/BBDrive.h"
+#include "dsp/BigFuzz.h"
 #include "dsp/Centauro.h"
 #include "dsp/Chorus.h"
 #include "dsp/Compressor.h"
@@ -738,6 +739,31 @@ namespace
         std::atomic<float>*air, *headroom;
     };
 
+    // O Big Fuzz (TBX-719): Sustain, Tone e Volume e a chave de versão (Triangle / Ram's Head / Russian: a mesma topologia com os componentes de cada revisão).
+    class BigFuzzBlock final : public PedalBlock<BigFuzz>
+    {
+    public:
+        BigFuzzBlock (AudioProcessorValueTreeState& s, const String& id) : PedalBlock (s, id, "sustain", "tone", "volume"), version (raw (s, id, "version")) {}
+
+        static void addParameters (AudioProcessorParameterGroup& g, const String& prefix, const String& name)
+        {
+            addKnobs (g, prefix, name, { { "sustain", "Sustain" }, { "tone", "Tone" }, { "volume", "Volume" } });
+            g.addChild (std::make_unique<AudioParameterChoice> (pid (prefix, "version", 3), pname (name, "Version"), StringArray { "Triangle", "Ram's Head", "Russian" }, 2));
+        }
+
+        void process (dsp::ProcessContextReplacing<float>& ctx, const BlockContext&) noexcept override
+        {
+            pedal.setSustain (a->load());
+            pedal.setTone (b->load());
+            pedal.setVolume (c->load());
+            pedal.setVersion ((BigFuzz::Version) choiceIndex (version, 2));
+            pedal.process (ctx);
+        }
+
+    private:
+        std::atomic<float>* version;
+    };
+
     // --- Compressor ---------------------------------------------------------------------------
     class CompressorBlock final : public Block
     {
@@ -1174,7 +1200,7 @@ namespace
     template <typename T>
     std::unique_ptr<Block> make (AudioProcessorValueTreeState& s, const String& id) { return std::make_unique<T> (s, id); }
 
-    const std::array<BlockTypeInfo, 27> types {{
+    const std::array<BlockTypeInfo, 28> types {{
         { BlockType::gate,   "gate",   "Gate",     2, GateBlock::addParameters,   make<GateBlock> },
         { BlockType::amp,    "amp",    "Amp",      2, AmpBlock::addParameters,    make<AmpBlock> },
         { BlockType::cab,    "cab",    "Cab", 2, CabBlock::addParameters,    make<CabBlock> },
@@ -1202,6 +1228,7 @@ namespace
         { BlockType::yellowDist, "yellowdist", "Yellow Distortion", 2, YellowDistBlock::addParameters, make<YellowDistBlock> },
         { BlockType::cruncher,   "cruncher",   "Cruncher",      2, CruncherBlock::addParameters,   make<CruncherBlock> },
         { BlockType::rotary,     "rotary",     "Rotary",        2, RotaryBlock::addParameters,     make<RotaryBlock> },
+        { BlockType::bigFuzz,    "bigfuzz",    "Big Fuzz",      2, BigFuzzBlock::addParameters,    make<BigFuzzBlock> },
     }};
 }
 

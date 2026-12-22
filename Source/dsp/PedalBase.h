@@ -6,11 +6,12 @@
 #include <array>
 #include <atomic>
 #include <cmath>
+#include <complex>
 #include <cstring>
 #include <memory>
 #include <type_traits>
 
-/** Peças comuns dos pedais modelados do circuito (BB Drive, Centauro, ODC, Rato, Yellow Distortion e Cruncher; TBX-712, TBX-717, TBX-716 e TBX-718).
+/** Peças comuns dos pedais modelados do circuito (BB Drive, Centauro, ODC, Rato, Yellow Distortion, Cruncher e Big Fuzz; TBX-712, TBX-717, TBX-716, TBX-718 e TBX-719).
     O Green Drive (TBX-712, primeira rodada) tem o laço próprio e não usa isto. */
 namespace analog
 {
@@ -34,17 +35,28 @@ namespace analog
             }
             void reset() noexcept { count = bad = 0; worstStep = 0.0; }
         };
-        Counter opAmp, diodeNode, diodeChain, booster;
+        Counter opAmp, diodeNode, diodeChain, booster, fuzz;
         std::atomic<int> nodeMaxIterations { 0 };   // maior número de iterações que `solveDiodeNode` usou (`diodeNodeIterations` = esgotou)
-        void noteNodeIterations (int n) noexcept { for (int w = nodeMaxIterations.load(); n > w && ! nodeMaxIterations.compare_exchange_weak (w, n);) {} }
-        void reset() noexcept { opAmp.reset(); diodeNode.reset(); diodeChain.reset(); booster.reset(); nodeMaxIterations = 0; }
+        std::atomic<int> fuzzMaxIterations { 0 };   // o mesmo para o Newton do circuito inteiro do Big Fuzz
+        std::atomic<long> fuzzIterations { 0 }, fuzzSamples { 0 };   // iterações e amostras do Big Fuzz (a média por amostra)
+        static void noteMax (std::atomic<int>& m, int n) noexcept { for (int w = m.load(); n > w && ! m.compare_exchange_weak (w, n);) {} }
+        void noteNodeIterations (int n) noexcept { noteMax (nodeMaxIterations, n); }
+        void noteFuzzIterations (int n) noexcept
+        {
+            noteMax (fuzzMaxIterations, n);
+            fuzzIterations.fetch_add (n, std::memory_order_relaxed);
+            fuzzSamples.fetch_add (1, std::memory_order_relaxed);
+        }
+        void reset() noexcept { opAmp.reset(); diodeNode.reset(); diodeChain.reset(); booster.reset(); fuzz.reset(); nodeMaxIterations = fuzzMaxIterations = 0; fuzzIterations = fuzzSamples = 0; }
     };
     inline Exhausted exhausted;
   #define TBX_EXHAUSTED(counter, step) analog::exhausted.counter.add (std::abs (step))
   #define TBX_NODE_ITERATIONS(n) analog::exhausted.noteNodeIterations (n)
+  #define TBX_FUZZ_ITERATIONS(n) analog::exhausted.noteFuzzIterations (n)
 #else
   #define TBX_EXHAUSTED(counter, step) ((void) 0)
   #define TBX_NODE_ITERATIONS(n) ((void) 0)
+  #define TBX_FUZZ_ITERATIONS(n) ((void) 0)
 #endif
 
     /** Polinômio em s, c[k] multiplica s^k. */
@@ -140,6 +152,35 @@ namespace analog
             s.y[0] = y;
         }
     };
+
+    /** Sistema linear complexo (Gauss com pivô), para as fórmulas de pequeno sinal (Yellow Distortion e Big Fuzz). Fora da thread de áudio. */
+    template <int N>
+    std::array<std::complex<double>, N> solveComplex (std::array<std::array<std::complex<double>, N>, N> a, std::array<std::complex<double>, N> b)
+    {
+        using C = std::complex<double>;
+        for (int i = 0; i < N; ++i)
+        {
+            int piv = i;
+            for (int r = i + 1; r < N; ++r)
+                if (std::abs (a[(size_t) r][(size_t) i]) > std::abs (a[(size_t) piv][(size_t) i])) piv = r;
+            std::swap (a[(size_t) i], a[(size_t) piv]);
+            std::swap (b[(size_t) i], b[(size_t) piv]);
+            for (int r = i + 1; r < N; ++r)
+            {
+                const C f = a[(size_t) r][(size_t) i] / a[(size_t) i][(size_t) i];
+                for (int cc = i; cc < N; ++cc) a[(size_t) r][(size_t) cc] -= f * a[(size_t) i][(size_t) cc];
+                b[(size_t) r] -= f * b[(size_t) i];
+            }
+        }
+        std::array<C, N> x {};
+        for (int i = N - 1; i >= 0; --i)
+        {
+            C acc = b[(size_t) i];
+            for (int cc = i + 1; cc < N; ++cc) acc -= a[(size_t) i][(size_t) cc] * x[(size_t) cc];
+            x[(size_t) i] = acc / a[(size_t) i][(size_t) i];
+        }
+        return x;
+    }
 
     // Pot A (logarítmico): 10% da resistência no meio do curso (a mesma lei do Green Drive)
     inline double audioTaper (double x) { return (std::pow (81.0, juce::jlimit (0.0, 1.0, x)) - 1.0) / 80.0; }

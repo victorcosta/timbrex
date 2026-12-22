@@ -177,34 +177,6 @@ namespace
         return { { ny + Poly (0.0, C10) * dw, dw }, { k * nw, dw } };
     }
 
-    // ---------------------------------------------------------------- sistema linear complexo (Gauss com pivô), para as fórmulas de pequeno sinal
-    template <int N>
-    std::array<C, N> solveComplex (std::array<std::array<C, N>, N> a, std::array<C, N> b)
-    {
-        for (int i = 0; i < N; ++i)
-        {
-            int piv = i;
-            for (int r = i + 1; r < N; ++r)
-                if (std::abs (a[(size_t) r][(size_t) i]) > std::abs (a[(size_t) piv][(size_t) i])) piv = r;
-            std::swap (a[(size_t) i], a[(size_t) piv]);
-            std::swap (b[(size_t) i], b[(size_t) piv]);
-            for (int r = i + 1; r < N; ++r)
-            {
-                const C f = a[(size_t) r][(size_t) i] / a[(size_t) i][(size_t) i];
-                for (int cc = i; cc < N; ++cc) a[(size_t) r][(size_t) cc] -= f * a[(size_t) i][(size_t) cc];
-                b[(size_t) r] -= f * b[(size_t) i];
-            }
-        }
-        std::array<C, N> x {};
-        for (int i = N - 1; i >= 0; --i)
-        {
-            C acc = b[(size_t) i];
-            for (int cc = i + 1; cc < N; ++cc) acc -= a[(size_t) i][(size_t) cc] * x[(size_t) cc];
-            x[(size_t) i] = acc / a[(size_t) i][(size_t) i];
-        }
-        return x;
-    }
-
     // F(s) do op-amp pelo nodal em frequência (independente da rede no tempo de `setFeedback`): incógnitas W (cursor), J (ponto de soma) e, no Custom, F (o nó
     // depois do R40, de onde saem o R43 + C30 até J e o R44 até o clipe), com a saída = 1. `yClip` = admitância de F ao terra pelo ramo R44 + C9 + nó dos diodos
     // (só o Custom; a corrente do clipe cai no R40 e muda a tensão do ramo do C30). Devolve J (= V(-)) e F.

@@ -41,6 +41,7 @@ inline BlockStyle blockStyle (const juce::String& instanceOrTypeId)
     if (t == "rato")                                        return { C::drive, "Op-amp distortion" };
     if (t == "yellowdist")                                  return { C::drive, "Hard-clipping distortion" };
     if (t == "cruncher")                                    return { C::drive, "Amp-in-a-box drive" };
+    if (t == "bigfuzz")                                     return { C::drive, "Four-stage fuzz" };
     if (t.contains ("drive") || t.contains ("fuzz") || t.contains ("boost")) return { C::drive, "Drive" };
     if (t == "wah")                                         return { C::eq, "Wah filter" };
     if (t.contains ("eq") || t.contains ("filter"))         return { C::eq, "Parametric EQ" };

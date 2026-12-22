@@ -76,6 +76,106 @@ namespace preset
                     b.id = b.type + b.id.substring (6);
             }
         }
+
+        /** Índice do trecho de `x` (crescente) que contém `v`, e a fração dentro dele (v já limitado à faixa). */
+        template <size_t N>
+        std::pair<size_t, double> segment (const double (&x)[N], double v)
+        {
+            size_t i = 0;
+            while (i < N - 2 && v > x[i + 1])
+                ++i;
+            return { i, (v - x[i]) / (x[i + 1] - x[i]) };
+        }
+
+        /** v2 -> v3 (TBX-715, ADR-005): o Drive genérico saiu; "driveN" vira "greendriveN" (TS9), na mesma posição e com o mesmo
+            bypass. O mapeamento foi medido contra o Drive antigo com guitarra sintética de pico 0,25 (-12 dBFS):
+            Drive: boost e overdrive, (gain - 20) / 16; fuzz, (gain - 18) / 12 (mesma compressão; o Green Drive no mínimo já
+            comprime como o antigo perto de 20 dB). Tone: pela energia de 2,5 a 10 kHz. Level: o RMS de antes; quando nem o Level
+            no máximo chega (falta 1 dB ou mais), um Boost logo depois completa o que falta. Sem instância de Boost livre, ele é
+            pulado com aviso (regra 5), como um Green Drive sem vaga. Um drive depois de outro ligado recebe sinal quente, em que o
+            antigo já saturava e crescia menos: desconta até 5 dB, conforme o gain dele. */
+        void migrateV2toV3 (Preset& p)
+        {
+            static constexpr double gains[] { 0, 10, 18, 22, 26, 30, 36, 40 };                       // gain do Drive, dB
+            static constexpr double tones[] { 500, 1500, 2500, 3800, 5500, 12000 };                  // tone do Drive, Hz
+            static constexpr double toneKnobs[] { 0.0, 0.0, 0.25, 0.9, 0.97, 1.0 };                  // Tone do Green Drive em cada um
+            // dB que o Green Drive em Level 1 fica abaixo do Drive em Level 0 dB (negativo = sobra), por modo, gain e tone
+            static constexpr double deficit[3][8][6] {
+                {   // boost
+                    { -6.7, -5.8, -7.1, -9.0, -9.8, -10.5 }, { 2.9, 3.7, 2.5, 0.5, -0.3, -0.9 }, { 9.3, 10.2, 8.9, 6.9, 6.1, 5.5 },
+                    { 11.6, 12.4, 11.1, 9.1, 8.3, 7.7 }, { 12.6, 13.4, 12.2, 10.2, 9.3, 8.7 }, { 12.9, 13.7, 12.4, 10.4, 9.6, 8.9 },
+                    { 13.1, 13.9, 12.6, 10.7, 9.9, 9.2 }, { 13.7, 14.5, 13.2, 11.3, 10.5, 9.8 },
+                },
+                {   // overdrive
+                    { -6.7, -5.8, -7.1, -9.0, -9.8, -10.5 }, { 3.0, 3.9, 2.6, 0.7, -0.1, -0.8 }, { 9.7, 10.6, 9.3, 7.3, 6.5, 5.9 },
+                    { 12.1, 12.9, 11.6, 9.6, 8.8, 8.2 }, { 13.2, 14.0, 12.7, 10.7, 9.9, 9.2 }, { 13.4, 14.2, 12.9, 10.9, 10.1, 9.4 },
+                    { 13.5, 14.3, 13.1, 11.1, 10.3, 9.6 }, { 14.0, 14.8, 13.6, 11.6, 10.8, 10.1 },
+                },
+                {   // fuzz
+                    { -4.2, -3.3, -4.5, -6.4, -7.2, -7.9 }, { 7.7, 8.7, 7.5, 5.5, 4.8, 4.1 }, { 13.8, 14.8, 13.6, 11.6, 10.9, 10.2 },
+                    { 14.6, 15.6, 14.3, 12.4, 11.6, 10.9 }, { 14.2, 15.1, 13.8, 11.9, 11.1, 10.4 }, { 13.8, 14.7, 13.4, 11.5, 10.7, 10.0 },
+                    { 14.3, 15.2, 13.9, 12.0, 11.2, 10.5 }, { 14.4, 15.3, 14.0, 12.1, 11.3, 10.6 },
+                },
+            };
+
+            juce::StringArray taken;   // ids de Green Drive que o preset já usa: ficam com o dono
+            for (const auto& b : p.chain)
+                if (b.type == "greendrive")
+                    taken.add (b.id);
+
+            std::vector<Block> chain;
+            bool hot = false;   // já passou um drive ligado
+            for (auto& b : p.chain)
+            {
+                if (b.type != "drive")
+                {
+                    chain.push_back (std::move (b));
+                    continue;
+                }
+                auto value = [&b] (const char* name, double fallback, double lo, double hi)
+                {
+                    for (const auto& [n, v] : b.params)
+                        if (n == name)
+                            return juce::jlimit (lo, hi, v);
+                    return fallback;
+                };
+                const int mode = (int) std::lround (value ("mode", 1.0, 0.0, 2.0));   // padrões do Drive: overdrive, 12 dB, 6 kHz, 0 dB
+                const double gain = value ("gain", 12.0, 0.0, 40.0), hz = value ("tone", 6000.0, 500.0, 12000.0),
+                             levelDb = value ("level", 0.0, -24.0, 12.0);
+
+                const auto [i, fg] = segment (gains, gain);
+                const auto j = segment (tones, hz).first;
+                const double ft = std::log (hz / tones[j]) / std::log (tones[j + 1] / tones[j]);
+                auto atGain = [&] (size_t g) { return deficit[mode][g][j] + ft * (deficit[mode][g][j + 1] - deficit[mode][g][j]); };
+                const double missing = atGain (i) + fg * (atGain (i + 1) - atGain (i)) + levelDb
+                                     - (hot ? juce::jlimit (0.0, 5.0, (gain - 14.0) / 4.0) : 0.0);
+                hot = hot || ! b.bypass;
+                auto hundredths = [] (double v) { return std::round (v * 100.0) / 100.0; };
+
+                const double drive = mode == 2 ? (gain - 18.0) / 12.0 : (gain - 20.0) / 16.0;
+                b.type = "greendrive";
+                if (b.id.startsWith ("drive"))
+                    b.id = b.type + b.id.substring (5);
+                if (taken.contains (b.id))
+                    b.id = {};   // instância livre (regra 5)
+                b.params = { { "drive", hundredths (juce::jlimit (0.0, 1.0, drive)) },
+                             { "tone", hundredths (toneKnobs[j] + ft * (toneKnobs[j + 1] - toneKnobs[j])) },
+                             { "level", hundredths (juce::jmin (1.0, std::pow (10.0, missing / 20.0))) },
+                             { "mode", 0.0 } };
+
+                const bool bypass = b.bypass;
+                chain.push_back (std::move (b));
+                if (missing >= 1.0)
+                {
+                    Block boost;
+                    boost.type = "boost";
+                    boost.bypass = bypass;
+                    boost.params = { { "gain", std::round (juce::jmin (26.0, missing) * 10.0) / 10.0 } };
+                    chain.push_back (std::move (boost));
+                }
+            }
+            p.chain = std::move (chain);
+        }
     }
 
     double shortestFloat (float f)
@@ -193,6 +293,8 @@ namespace preset
 
         if (p.version < 2)
             migrateV1toV2 (p);
+        if (p.version < 3)
+            migrateV2toV3 (p);
         out = std::move (p);
         return juce::Result::ok();
     }
@@ -256,6 +358,7 @@ namespace preset
         }
 
         migrateV1toV2 (p);
+        migrateV2toV3 (p);
         out = std::move (p);
         return true;
     }

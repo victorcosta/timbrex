@@ -43,7 +43,6 @@ inline BlockStyle blockStyle (const juce::String& instanceOrTypeId)
     if (t == "cruncher")                                    return { C::drive, "Amp-in-a-box drive" };
     if (t == "bigfuzz")                                     return { C::drive, "Four-stage fuzz" };
     if (t == "boost")                                       return { C::drive, "Clean boost" };
-    if (t.contains ("drive") || t.contains ("fuzz") || t.contains ("boost")) return { C::drive, "Drive" };
     if (t == "wah")                                         return { C::eq, "Wah filter" };
     if (t.contains ("eq") || t.contains ("filter"))         return { C::eq, "Parametric EQ" };
     if (t == "chorus")                                      return { C::modulation, "Chorus and flanger" };

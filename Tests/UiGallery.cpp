@@ -1680,7 +1680,7 @@ namespace
         ov->getPresetButton (1)->setToggleState (true, juce::dontSendNotification);
         ov->getPresetButton (1)->onClick();
         settle();
-        check (rig2.proc.getPresetName() == "British Crunch" && ov->getPickedPreset() == 1 && std::abs (gain->convertFrom0to1 (gain->getValue()) - 5.0f) < 0.15f && rig2.proc.getChain().contains ("drive1"),
+        check (rig2.proc.getPresetName() == "British Crunch" && ov->getPickedPreset() == 1 && std::abs (gain->convertFrom0to1 (gain->getValue()) - 5.0f) < 0.15f && rig2.proc.getChain().contains ("greendrive1"),
                "escolher 'British Crunch' no passo 3 carrega o preset e mantém o ganho calibrado (+5 dB)");
         savePng (*first, dir.getChildFile ("onboarding-3-escolhido.png"), 1.0f);
         first.reset();
@@ -2023,7 +2023,7 @@ namespace
 
         // categorias: navega sem fechar
         sel->selectCategory (Theme::Category::drive);
-        check (sel->isVisible() && sel->getVisibleModels() == juce::StringArray { "drive", "greendrive", "bbdrive", "centauro", "odc", "rato", "yellowdist", "cruncher", "bigfuzz", "boost" }, "categoria Drive: Drive, Green Drive, BB Drive, Centauro, ODC, Rato, Yellow Distortion, Cruncher, Big Fuzz e Boost ("_u + sel->getVisibleModels().joinIntoString (",") + ")");
+        check (sel->isVisible() && sel->getVisibleModels() == juce::StringArray { "greendrive", "bbdrive", "centauro", "odc", "rato", "yellowdist", "cruncher", "bigfuzz", "boost" }, "categoria Drive: Green Drive, BB Drive, Centauro, ODC, Rato, Yellow Distortion, Cruncher, Big Fuzz e Boost ("_u + sel->getVisibleModels().joinIntoString (",") + ")");
         sel->selectCategory (Theme::Category::reverb);
         check (sel->getVisibleModels() == juce::StringArray { "room", "hall", "plate", "spring", "cloud" }, "categoria Reverb: os cinco reverbs"_u);
 
@@ -2125,10 +2125,10 @@ namespace
             if (sel == nullptr) return;
         }
         const int index = proc.getChain().indexOf ("greendrive1");
-        sel->choose ("drive");
+        sel->choose ("bbdrive");
         settle();
-        check (editor->getBlockSelector() == nullptr && proc.getChain()[index] == "drive1" && ! proc.getChain().contains ("greendrive1")
-                   && editor->getSelectedBlock() == "drive1", "trocar para o Drive: mesma posição, fecha e seleciona o Drive"_u);
+        check (editor->getBlockSelector() == nullptr && proc.getChain()[index] == "bbdrive1" && ! proc.getChain().contains ("greendrive1")
+                   && editor->getSelectedBlock() == "bbdrive1", "trocar para o BB Drive: mesma posição, fecha e seleciona o BB Drive"_u);
 
         // clicar num bloco da cadeia fecha; o ✕ fecha
         editor->openBlockSelector();
@@ -2586,7 +2586,7 @@ int main (int argc, char** argv)
             write (banner, out.getChildFile ("logo.png"));
         }
 
-        // Print: preset de fábrica "British Crunch" com uma captura de exemplo no amp e o drive selecionado.
+        // Print: preset de fábrica "British Crunch" com uma captura de exemplo no amp e o Green Drive selecionado.
         {
             TimbrexProcessor proc;
             proc.prepareToPlay (48000.0, 128);
@@ -2603,7 +2603,7 @@ int main (int argc, char** argv)
             std::unique_ptr<juce::AudioProcessorEditor> base (proc.createEditor());
             auto& editor = *dynamic_cast<TimbrexEditor*> (base.get());
             editor.setSize (1280, 800);
-            editor.selectBlock ("drive1");
+            editor.selectBlock ("greendrive1");
             juce::MessageManager::getInstance()->runDispatchLoopUntil (300);
             std::cout << "  preset: " << (result.ok ? "ok" : result.error) << ", cadeia " << proc.getChain().joinIntoString (",") << std::endl;
             write (editor.createComponentSnapshot (editor.getLocalBounds(), true, 1.0f), out.getChildFile ("screenshot.png"));

@@ -219,7 +219,6 @@ target_sources(Timbrex PRIVATE
     Source/dsp/Delay.cpp
     Source/dsp/Tuner.cpp
     ${TIMBREX_UI_SOURCES}
-    Source/dsp/Drive.cpp
     Source/dsp/GreenDrive.cpp
     Source/dsp/BBDrive.cpp
     Source/dsp/Centauro.cpp
@@ -293,7 +292,6 @@ if(TIMBREX_BUILD_TESTS)
         Source/dsp/NamAmp.cpp
         Source/dsp/Delay.cpp
         Source/dsp/Tuner.cpp
-        Source/dsp/Drive.cpp
         Source/dsp/GreenDrive.cpp
         Source/dsp/BBDrive.cpp
         Source/dsp/Centauro.cpp
@@ -363,7 +361,6 @@ if(TIMBREX_BUILD_TESTS)
         Source/dsp/NamAmp.cpp
         Source/dsp/Delay.cpp
         Source/dsp/Tuner.cpp
-        Source/dsp/Drive.cpp
         Source/dsp/GreenDrive.cpp
         Source/dsp/BBDrive.cpp
         Source/dsp/Centauro.cpp
@@ -406,7 +403,6 @@ if(TIMBREX_BUILD_TESTS)
     juce_add_console_app(TimbrexEffectsTestsA PRODUCT_NAME "TimbrexEffectsTestsA")
     target_sources(TimbrexEffectsTestsA PRIVATE
         Tests/EffectsTestsA.cpp
-        Source/dsp/Drive.cpp
         Source/dsp/GreenDrive.cpp
         Source/dsp/BBDrive.cpp
         Source/dsp/Centauro.cpp

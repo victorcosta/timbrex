@@ -1,10 +1,11 @@
 {
   "format": "timbrex",
-  "version": 2,
+  "version": 3,
   "name": "British Crunch",
   "chain": [
     { "id": "gate1", "type": "gate", "params": { "threshold": -66 } },
-    { "id": "drive1", "type": "drive", "params": { "mode": 1, "gain": 18, "tone": 4500, "level": -3 } },
+    { "id": "greendrive1", "type": "greendrive", "params": { "drive": 0, "tone": 0.93, "level": 1, "mode": 0 } },
+    { "id": "boost1", "type": "boost", "params": { "gain": 2.3 } },
     { "id": "amp1", "type": "amp", "params": { "normalize": 1 } },
     { "id": "cab1", "type": "cab" },
     { "id": "eq1", "type": "eq", "params": { "lowcut": 90, "highcut": 8000, "b2freq": 800, "b2gain": 3, "b2q": 1, "b4freq": 2500, "b4gain": 2, "b4q": 1 } },

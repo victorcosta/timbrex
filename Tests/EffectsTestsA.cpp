@@ -1,4 +1,4 @@
-// Testes dos efeitos do M4 (TBX-401 Drive, TBX-402 Compressor, TBX-403 EQ paramétrico).
+// Testes dos efeitos do M4 (TBX-402 Compressor, TBX-403 EQ paramétrico).
 // Rodar: cmake -B build -DTIMBREX_BUILD_TESTS=ON && cmake --build build --target TimbrexEffectsTestsA && ctest --test-dir build
 
 #include <juce_core/juce_core.h>
@@ -14,7 +14,6 @@
 #include "dsp/Centauro.h"
 #include "dsp/Compressor.h"
 #include "dsp/CutFilter.h"
-#include "dsp/Drive.h"
 #include "dsp/GreenDrive.h"
 #include "dsp/ODC.h"
 #include "dsp/OutputLimiter.h"
@@ -205,8 +204,6 @@ namespace
         check (event <= regime * tolerance + 1.0e-4f, what + ": sem estalo ao mexer no parâmetro"_u);
     }
 
-    // ------------------------------------------------------------------ Drive
-
     float thdRatio (const Signal& y, double f0)
     {
         const size_t n = (size_t) std::lround (0.1 * sr), from = y.size() - n;
@@ -246,113 +243,6 @@ namespace
             else if (k % f0bin != 0)      alias += p;
         }
         return 10.0 * std::log10 (alias / fund);
-    }
-
-    void configureDrive (Drive& d, Drive::Mode m, float driveDb, float toneHz = 12000.0f, float levelDb = 0.0f)
-    {
-        d.setMode (m);
-        d.setDriveDb (driveDb);
-        d.setToneHz (toneHz);
-        d.setLevelDb (levelDb);
-    }
-
-    void testDrive()
-    {
-        std::cout << "Drive" << std::endl;
-        Drive d;
-
-        // Impulso: finito, e o pico aparece na latência informada.
-        configureDrive (d, Drive::Mode::boost, 0.0f);
-        d.prepare ({ sr, (juce::uint32) blockSize, 2 });
-        const auto imp = run (d, impulse (2048)).left;
-        size_t peakAt = 0;
-        for (size_t i = 0; i < imp.size(); ++i)
-            if (std::abs (imp[i]) > std::abs (imp[peakAt])) peakAt = i;
-        std::cout << "    latência informada: " << d.getLatencySamples() << " amostras; pico do impulso em " << peakAt << std::endl;
-        check (finiteAndBounded (imp), "impulso: saída finita"_u);
-        check (d.getLatencySamples() > 0, "oversampling informa latência > 0"_u);
-        check (std::abs ((int) peakAt - d.getLatencySamples()) <= 2, "pico do impulso na latência informada (+-2)"_u);
-
-        // Seno: finito, não silencioso, canais iguais.
-        for (auto mode : { Drive::Mode::boost, Drive::Mode::overdrive, Drive::Mode::fuzz })
-        {
-            configureDrive (d, mode, 20.0f);
-            d.prepare ({ sr, (juce::uint32) blockSize, 2 });
-            const auto r = run (d, sine (440.0, 0.3, 9600));
-            check (finiteAndBounded (r.left) && rms (r.left, 4800, 4800) > 0.05, "seno 440 Hz: saída finita e audível (modo "_u + juce::String ((int) mode) + ")");
-            check (r.left == r.right, "canais iguais com entrada igual (modo " + juce::String ((int) mode) + ")");
-        }
-
-        // 0 dBFS e parâmetros extremos (inclusive fora da faixa).
-        bool ok = true;
-        for (auto mode : { Drive::Mode::boost, Drive::Mode::overdrive, Drive::Mode::fuzz })
-            for (float drive : { -50.0f, 0.0f, 40.0f, 500.0f })
-                for (float tone : { 0.0f, 500.0f, 12000.0f, 1.0e6f })
-                    for (float level : { -100.0f, 12.0f, 100.0f })
-                    {
-                        configureDrive (d, mode, drive, tone, level);
-                        d.prepare ({ sr, (juce::uint32) blockSize, 2 });
-                        ok = ok && finiteAndBounded (run (d, sine (997.0, 1.0, 4800)).left, 10.0f)
-                                && finiteAndBounded (run (d, impulse (1024)).left, 10.0f)
-                                && finiteAndBounded (run (d, noise (4800, 1.0f)).left, 10.0f);
-                    }
-        check (ok, "0 dBFS (seno, impulso, ruído) com parâmetros extremos: sem NaN/Inf, saída limitada"_u);
-
-        // THD cresce com o ganho.
-        for (auto mode : { Drive::Mode::boost, Drive::Mode::overdrive, Drive::Mode::fuzz })
-        {
-            std::cout << "    THD (2o a 5o harm.), modo " << (int) mode << ":";
-            float prev = -1.0f, first = 0.0f;
-            bool increasing = true;
-            for (float g : { 0.0f, 10.0f, 20.0f, 30.0f })
-            {
-                configureDrive (d, mode, g);
-                d.prepare ({ sr, (juce::uint32) blockSize, 2 });
-                const float thd = thdRatio (run (d, sine (1000.0, 0.1, 14400)).left, 1000.0);
-                std::cout << " " << (int) g << " dB -> " << std::setprecision (4) << thd;
-                if (prev < 0.0f) first = thd;
-                increasing = increasing && thd > prev * 0.9f;   // o fuzz satura: aceita platô
-                prev = thd;
-            }
-            std::cout << std::endl;
-            increasing = increasing && prev > first * 2.0f;
-            check (increasing, "THD cresce com o ganho (modo " + juce::String ((int) mode) + ")");
-        }
-
-        // Aliasing: seno de 7 kHz saturado; comparado com o mesmo shaper sem oversampling.
-        {
-            constexpr double f0 = 7000.0;
-            configureDrive (d, Drive::Mode::overdrive, 20.0f);
-            d.prepare ({ sr, (juce::uint32) blockSize, 2 });
-            const auto y = run (d, sine (f0, 0.5, 19200)).left;
-            Signal naive = sine (f0, 0.5, 19200);
-            for (auto& s : naive) s = std::tanh (s * 10.0f);   // 20 dB
-            const double withOs = aliasingDb (y, f0), without = aliasingDb (naive, f0);
-            std::cout << "    aliasing (energia fora dos harmônicos / fundamental): com oversampling 4x " << std::fixed << std::setprecision (1)
-                      << withOs << " dB, sem " << without << " dB" << std::endl;
-            check (withOs < without - 15.0, "oversampling 4x reduz o aliasing em mais de 15 dB");
-            check (withOs < -40.0, "aliasing abaixo de -40 dB da fundamental");
-        }
-
-        // Sem estalo: salto de ganho, tone, volume e troca de modo no meio do sinal.
-        const auto in = sine (200.0, 0.3, 128 * 130);
-        configureDrive (d, Drive::Mode::overdrive, 0.0f);
-        // seno grave e pequeno (107 Hz: a mudança cai fora do cruzamento por zero): o salto do regime é minúsculo, então um degrau de ganho sem rampa aparece de longe
-        checkNoClick ("drive 0 -> 30 dB"_u, d, sine (107.0, 0.05, 128 * 130),
-                      [&] { configureDrive (d, Drive::Mode::overdrive, 0.0f); },
-                      [&] { configureDrive (d, Drive::Mode::overdrive, 30.0f); }, 1.25f);
-        checkNoClick ("tone 12 kHz -> 600 Hz", d, in, [&] { configureDrive (d, Drive::Mode::overdrive, 20.0f, 12000.0f); },
-                                                      [&] { configureDrive (d, Drive::Mode::overdrive, 20.0f, 600.0f); });
-        checkNoClick ("volume -12 -> +6 dB", d, in, [&] { configureDrive (d, Drive::Mode::overdrive, 10.0f, 6000.0f, -12.0f); },
-                                                    [&] { configureDrive (d, Drive::Mode::overdrive, 10.0f, 6000.0f, 6.0f); });
-        checkNoClick ("modo overdrive -> boost", d, in, [&] { configureDrive (d, Drive::Mode::overdrive, 20.0f); },
-                                                        [&] { configureDrive (d, Drive::Mode::boost, 20.0f); });
-        checkNoClick ("modo overdrive -> fuzz", d, in, [&] { configureDrive (d, Drive::Mode::overdrive, 20.0f); },
-                                                       [&] { configureDrive (d, Drive::Mode::fuzz, 20.0f); });
-
-        configureDrive (d, Drive::Mode::overdrive, 20.0f);
-        d.prepare ({ sr, (juce::uint32) blockSize, 2 });
-        reportCpu ("Drive (overdrive, 4x)", d);
     }
 
     // ------------------------------------------------------------- Compressor
@@ -630,42 +520,6 @@ namespace
         const int win = (int) std::lround (0.1 * sr);
         const juce::dsp::ProcessSpec spec { sr, (juce::uint32) blockSize, 2 };
 
-        // Drive: impulso na latência, 0 dBFS extremo, THD crescente, tone no máximo.
-        Drive d;
-        configureDrive (d, Drive::Mode::boost, 0.0f);
-        d.prepare (spec);
-        const auto imp = run (d, impulse (2048)).left;
-        size_t peakAt = 0;
-        for (size_t i = 0; i < imp.size(); ++i)
-            if (std::abs (imp[i]) > std::abs (imp[peakAt])) peakAt = i;
-        std::cout << "    Drive: latência " << d.getLatencySamples() << ", pico do impulso em " << peakAt << std::endl;
-        check (finiteAndBounded (imp) && std::abs ((int) peakAt - d.getLatencySamples()) <= 2, "Drive: impulso finito, pico na latência informada"_u + tag);
-
-        bool ok = true;
-        for (auto mode : { Drive::Mode::boost, Drive::Mode::overdrive, Drive::Mode::fuzz })
-        {
-            configureDrive (d, mode, 40.0f, 12000.0f, 12.0f);
-            d.prepare (spec);
-            ok = ok && finiteAndBounded (run (d, sine (997.0, 1.0, win)).left, 10.0f)
-                    && finiteAndBounded (run (d, noise (win, 1.0f)).left, 10.0f);
-        }
-        check (ok, "Drive: 0 dBFS, ganho e tone no máximo, sem NaN/Inf"_u + tag);
-
-        float prev = -1.0f;
-        bool increasing = true;
-        std::cout << "    Drive THD (overdrive):";
-        for (float g : { 0.0f, 10.0f, 20.0f, 30.0f })
-        {
-            configureDrive (d, Drive::Mode::overdrive, g);
-            d.prepare (spec);
-            const float thd = thdRatio (run (d, sine (1000.0, 0.1, 3 * win)).left, 1000.0);
-            std::cout << " " << (int) g << " dB -> " << thd;
-            increasing = increasing && thd > prev;
-            prev = thd;
-        }
-        std::cout << std::endl;
-        check (increasing, "Drive: THD cresce com o ganho"_u + tag);
-
         // Compressor: redução em regime
         Compressor c;
         configureComp (c, -26.0f, 4.0f, 5.0f, 200.0f, 0.0f, 1.0f);
@@ -701,56 +555,6 @@ namespace
         check (finiteAndBounded (run (eq, sine (997.0, 1.0, win)).left, 1.0e4f), "EQ: 0 dBFS com parâmetros extremos finito"_u + tag);
 
         sr = 48000.0;
-    }
-
-    // Tone em 12 kHz com taxa baixa: tan() de pi*fc/fs estourava; o Drive limita o tone a 0,45 fs.
-    void testDriveLowRates()
-    {
-        std::cout << "Drive em taxas baixas (tone no máximo)" << std::endl;
-        for (double rate : { 16000.0, 22050.0, 24000.0 })
-        {
-            sr = rate;
-            Drive d;
-            bool ok = true;
-            for (auto mode : { Drive::Mode::boost, Drive::Mode::overdrive, Drive::Mode::fuzz })
-            {
-                configureDrive (d, mode, 20.0f, 12000.0f);
-                d.prepare ({ sr, (juce::uint32) blockSize, 2 });
-                const auto out = run (d, sine (997.0, 1.0, 9600)).left;
-                ok = ok && finiteAndBounded (out, 10.0f) && rms (out, 4800, 4800) > 0.05;
-            }
-            check (ok, "Drive a "_u + juce::String ((int) rate) + " Hz, tone 12 kHz: saída finita e audível"_u);
-        }
-        sr = 48000.0;
-    }
-
-    // Bloco maior que maximumBlockSize: o Drive processa em pedaços e o resultado é idêntico ao de blocos de 128.
-    void testDriveLargeBlock()
-    {
-        std::cout << "Drive com bloco maior que maximumBlockSize" << std::endl;
-        juce::ScopedNoDenormals noDenormals;
-        const auto in = sine (440.0, 0.4, 1000);
-
-        Drive ref;
-        configureDrive (ref, Drive::Mode::fuzz, 25.0f);
-        ref.prepare ({ sr, (juce::uint32) blockSize, 2 });
-        const auto expected = run (ref, in).left;
-
-        Drive big;
-        configureDrive (big, Drive::Mode::fuzz, 25.0f);
-        big.prepare ({ sr, (juce::uint32) blockSize, 2 });
-        juce::AudioBuffer<float> buf (2, 1000);   // 1000 > 128, de uma vez
-        for (int ch = 0; ch < 2; ++ch)
-            for (int i = 0; i < 1000; ++i)
-                buf.setSample (ch, i, in[(size_t) i]);
-        juce::dsp::AudioBlock<float> block (buf);
-        juce::dsp::ProcessContextReplacing<float> ctx (block);
-        big.process (ctx);
-
-        bool same = true;
-        for (int i = 0; i < 1000; ++i)
-            same = same && buf.getSample (0, i) == expected[(size_t) i] && std::isfinite (buf.getSample (1, i));
-        check (same, "bloco de 1000 amostras (max 128) = mesmo resultado de blocos de 128, finito"_u);
     }
 
     // Green Drive (TS9 modelado do circuito, TBX-712) ---------------------------------------------
@@ -1139,7 +943,7 @@ namespace
     }
 
     // Latência informada = atraso real: o pico do impulso (com o circuito aberto: ganho mínimo e tone no máximo, para o atraso do
-    // próprio circuito ser pequeno) cai na latência do oversampling, +-2 amostras, como no Drive
+    // próprio circuito ser pequeno) cai na latência do oversampling, +-2 amostras, como no Green Drive
     template <typename Fx>
     void checkLatency (const juce::String& name, Fx& fx, int slack = 2)
     {
@@ -4049,11 +3853,8 @@ namespace
 
 int main()
 {
-    testDrive();
     testCompressor();
     testEq();
-    testDriveLowRates();
-    testDriveLargeBlock();
     testGreenDrive();
     testBBDrive();
     testCentauro();

@@ -3,6 +3,7 @@
 
 #include <juce_core/juce_core.h>
 #include "Text.h"
+#include "BinaryData.h"
 #include <juce_dsp/juce_dsp.h>
 
 #include "dsp/AmpEq.h"
@@ -979,7 +980,7 @@ namespace
                     std::this_thread::yield();
 
             // modos discretos dos efeitos novos mudando com o áudio rodando (sem alocação)
-            setParam (proc, "drive1.mode", (float) rng.nextInt (3));
+            setParam (proc, "greendrive1.mode", (float) rng.nextInt (2));
             setParam (proc, "chorus2.mode", (float) rng.nextInt (2));
             setParam (proc, "phaser1.stages", (float) rng.nextInt (6));
             setParam (proc, "wah1.mode", (float) rng.nextInt (2));
@@ -1054,8 +1055,8 @@ namespace
         for (auto* p : proc.getParameters())
             if (auto* r = dynamic_cast<juce::RangedAudioParameter*> (p))
                 ids.addIfNotAlreadyThere (r->paramID);
-        check (ids.size() == proc.getParameters().size() && ids.size() == 345,   // + 4 do Boost (TBX-720: 2 x (bypass + Gain)) + 10 do Big Fuzz (TBX-719: 2 x (bypass + Sustain, Tone, Volume + Version)) + 8 do Rotary (TBX-414: 2 x (bypass + Speed, Balance, Mix)) + 12 do Cruncher (TBX-718: 2 x (bypass + Volume, Drive, EQ, Air + Headroom)) + 10 do Yellow Distortion (TBX-716: 2 x (bypass + Distortion, Tone, Level + Mode)) + 10 do Rato (TBX-717: 2 x (bypass + Distortion, Filter, Volume + Mode)) + 2 da chave TS9/TS808 do Green Drive (TBX-714: 2 x 1) + 26 de BB Drive, Centauro e ODC (TBX-712: 2 x (4 + 4 + 5)) + 14 do TBX-417 (2 x (5 do Amp + 2 do Gabinete)) + 8 do Green Drive (TBX-712) + 2 globais do limitador de saída + 141 + 14 do delay (TBX-407) + 4 do reverb (TBX-408) + 4 do ganho de Amp e Gabinete - 4 (delay: Sync e ping-pong) - 4 (tremolo: Sync e Division), TBX-412 + 4 do reverb (Low Damp e Mod, TBX-413) + 28 de Pitch, Harmonizer e Octaver (TBX-409) + 52 do reverb virando um bloco por tipo (TBX-415: 2 x (7 + 7 + 7 + 5 + 8) - 16)
-               juce::String (ids.size()) + " parâmetros com id único (5 globais + 2 instâncias de 29 tipos)"_u);
+        check (ids.size() == proc.getParameters().size() && ids.size() == 335,   // - 10 do Drive genérico (TBX-715: 2 x (bypass + Mode, Gain, Tone, Level)) + 4 do Boost (TBX-720: 2 x (bypass + Gain)) + 10 do Big Fuzz (TBX-719: 2 x (bypass + Sustain, Tone, Volume + Version)) + 8 do Rotary (TBX-414: 2 x (bypass + Speed, Balance, Mix)) + 12 do Cruncher (TBX-718: 2 x (bypass + Volume, Drive, EQ, Air + Headroom)) + 10 do Yellow Distortion (TBX-716: 2 x (bypass + Distortion, Tone, Level + Mode)) + 10 do Rato (TBX-717: 2 x (bypass + Distortion, Filter, Volume + Mode)) + 2 da chave TS9/TS808 do Green Drive (TBX-714: 2 x 1) + 26 de BB Drive, Centauro e ODC (TBX-712: 2 x (4 + 4 + 5)) + 14 do TBX-417 (2 x (5 do Amp + 2 do Gabinete)) + 8 do Green Drive (TBX-712) + 2 globais do limitador de saída + 141 + 14 do delay (TBX-407) + 4 do reverb (TBX-408) + 4 do ganho de Amp e Gabinete - 4 (delay: Sync e ping-pong) - 4 (tremolo: Sync e Division), TBX-412 + 4 do reverb (Low Damp e Mod, TBX-413) + 28 de Pitch, Harmonizer e Octaver (TBX-409) + 52 do reverb virando um bloco por tipo (TBX-415: 2 x (7 + 7 + 7 + 5 + 8) - 16)
+               juce::String (ids.size()) + " parâmetros com id único (5 globais + 2 instâncias de 28 tipos)"_u);
 
         const auto* group = proc.getParameterTree().getGroupsForParameter (findParam (proc, "delay1.time")).getFirst();
         check (group != nullptr && group->getName() == "Delay 1", "pasta \"Delay 1\" no host"_u);
@@ -1265,13 +1266,13 @@ namespace
         p.redo();
         check (p.getChain()[4] == "hall1" && near (param (p, "hall1.mix"), 0.4f), "refazer troca de novo"_u);
 
-        // Green Drive -> Drive: só o ligado/desligado passa (Level de um drive não é o Level do outro)
+        // Green Drive -> BB Drive: só o ligado/desligado passa (Level de um drive não é o Level do outro)
         check (p.addBlock ("greendrive", 1) == "greendrive1", "Green Drive adicionado"_u);
         setParam (p, "greendrive1.level", 0.9f);
-        const auto drive = p.replaceBlock ("greendrive1", "drive");
-        check (drive == "drive1" && p.getChain()[1] == "drive1", "Green Drive -> Drive na mesma posição"_u);
-        auto* driveLevel = p.apvts.getParameter ("drive1.level");
-        check (driveLevel != nullptr && near (driveLevel->getValue(), driveLevel->getDefaultValue()), "o Level não passa entre drives diferentes"_u);
+        const auto other = p.replaceBlock ("greendrive1", "bbdrive");
+        check (other == "bbdrive1" && p.getChain()[1] == "bbdrive1", "Green Drive -> BB Drive na mesma posição"_u);
+        auto* otherVolume = p.apvts.getParameter ("bbdrive1.volume");
+        check (otherVolume != nullptr && near (otherVolume->getValue(), otherVolume->getDefaultValue()), "o volume não passa entre drives diferentes"_u);
 
         // arquivo: o Amp sai da cadeia sem a captura; desfazer devolve a captura
         check (p.loadBlockFile ("amp1", nam).isEmpty(), "captura carregada no amp1"_u);
@@ -1572,7 +1573,7 @@ namespace
                 case 2: if (chain.size() > 1 && proc.moveBlock (chain[rng.nextInt (chain.size())], rng.nextInt (chain.size()))) { ++done; ++moves; } break;
                 default:
                     if (! chain.isEmpty()) proc.setBlockEnabled (chain[rng.nextInt (chain.size())], rng.nextBool());
-                    setParam (proc, "drive1.mode", (float) rng.nextInt (3));
+                    setParam (proc, "greendrive1.mode", (float) rng.nextInt (2));
                     setParam (proc, "tremolo1.wave", (float) rng.nextInt (2));
                     break;
             }
@@ -1620,7 +1621,6 @@ namespace
             { "plate",      "plate1.damping",      "Plate 1: High Damp",          { { "plate1.mix", 0.6f } } },
             { "spring",     "spring1.spin",        "Spring 1: Spin",              { { "spring1.mix", 0.6f }, { "spring1.spin", 0.9f } } },
             { "cloud",      "cloud1.diffusion",    "Cloud 1: Diffusion",          { { "cloud1.mix", 0.6f }, { "cloud1.diffusion", 0.4f } } },
-            { "drive",      "drive1.gain",         "Drive 1: Gain",              {} },
             { "compressor", "compressor1.threshold", "Compressor 1: Threshold",      { { "compressor1.threshold", -40.0f }, { "compressor1.ratio", 10.0f } } },
             { "eq",         "eq1.b2gain",          "EQ 1: Band 2 Gain",         { { "eq1.b2freq", 330.0f }, { "eq1.b2gain", 12.0f } } },
             { "chorus",     "chorus1.rate",        "Chorus 1: Rate",              {} },
@@ -1677,7 +1677,7 @@ namespace
 
             juce::MessageManager::getInstance()->runDispatchLoopUntil (300);   // timer repassa a latência
             const int latency = proc.getLatencySamples();
-            check ((latency > 0) == juce::StringArray { "drive", "greendrive", "bbdrive", "centauro", "odc", "rato", "yellowdist", "cruncher", "bigfuzz", "boost" }.contains (c.type), id + ": latência informada "_u + juce::String (latency));   // os drives têm o oversampling
+            check ((latency > 0) == juce::StringArray { "greendrive", "bbdrive", "centauro", "odc", "rato", "yellowdist", "cruncher", "bigfuzz", "boost" }.contains (c.type), id + ": latência informada "_u + juce::String (latency));   // os drives têm o oversampling
 
             proc.setBlockEnabled (id, false);
             renderProcessor (proc, input, block);   // rampa de 10 ms
@@ -1692,7 +1692,7 @@ namespace
             check (proc.getLatencySamples() == latency, id + ": a latência não muda com o bypass"_u);
         }
 
-        // Latência total informada ao host muda quando o Drive entra ou sai.
+        // Latência total informada ao host muda quando o Green Drive entra ou sai.
         {
             TimbrexProcessor proc;
             proc.prepareToPlay (sr, block);
@@ -1701,15 +1701,15 @@ namespace
             renderImpulse (proc, 10, false);
             juce::MessageManager::getInstance()->runDispatchLoopUntil (300);
             check (proc.getLatencySamples() == 0, "cadeia vazia: latência 0"_u);
-            proc.addBlock ("drive");
+            proc.addBlock ("greendrive");
             renderImpulse (proc, 10, false);
             juce::MessageManager::getInstance()->runDispatchLoopUntil (300);
-            const int withDrive = proc.getLatencySamples();
-            check (withDrive > 0, "com o Drive na cadeia, a latência informada sobe para "_u + juce::String (withDrive));
-            proc.removeBlock ("drive1");
+            const int withPedal = proc.getLatencySamples();
+            check (withPedal > 0, "com o Green Drive na cadeia, a latência informada sobe para "_u + juce::String (withPedal));
+            proc.removeBlock ("greendrive1");
             renderImpulse (proc, 10, false);
             juce::MessageManager::getInstance()->runDispatchLoopUntil (300);
-            check (proc.getLatencySamples() == 0, "sem o Drive, a latência volta a 0"_u);
+            check (proc.getLatencySamples() == 0, "sem o Green Drive, a latência volta a 0"_u);
         }
 
         // Tremolo sem Sync (TBX-412; volta no TBX-506): o bpm do BlockContext não mexe na taxa (padrão 4 Hz = 8 ciclos em 2 s).
@@ -2664,7 +2664,7 @@ namespace
         TimbrexProcessor a;
         useTempSettings (a, tmp);
         a.setLibraryFolder (tmp.dir.getChildFile ("Biblioteca"));
-        a.addBlock ("drive", 1);
+        a.addBlock ("greendrive", 1);
         a.addBlock ("delay");
         a.addBlock ("chorus", 5);
         a.moveBlock ("room1", 3);
@@ -2678,7 +2678,7 @@ namespace
         setParam (a, ParamIDs::inputGain, 3.0f);
         setParam (a, ParamIDs::outputGain, -3.0f);
         setParam (a, "gate1.threshold", -60.0f);
-        for (const auto* id : { "gate1", "amp1", "cab1", "drive1", "chorus1", "delay1", "room1" })
+        for (const auto* id : { "gate1", "amp1", "cab1", "greendrive1", "chorus1", "delay1", "room1" })
             a.setBlockEnabled (id, true);
         a.setBlockEnabled ("delay2", false);
         check (a.loadBlockFile ("amp1", nam).isEmpty() && a.loadBlockFile ("cab1", ir).isEmpty(), "captura e IR carregadas"_u);
@@ -2887,7 +2887,7 @@ namespace
             const auto& delayTime = p.apvts.getParameter ("delay1.time")->getNormalisableRange();
             const auto& delayFb = p.apvts.getParameter ("delay1.feedback")->getNormalisableRange();
             const auto result = p.loadPresetJson (
-                R"({ "format": "timbrex", "version": 3, "futuro": true, "chain": [
+                R"({ "format": "timbrex", "version": 4, "futuro": true, "chain": [
                      { "id": "delay1", "type": "delay", "params": { "time": 99999, "feedback": -5, "inexistente": 3 } },
                      { "id": "flanger9000", "type": "flanger9000" },
                      { "id": "delay1", "type": "delay", "params": { "mix": 0.5 } },
@@ -2940,6 +2940,136 @@ namespace
             check (! p.loadPreset (tmp.dir.getChildFile ("naoexiste.timbrex")).ok, "arquivo de preset inexistente: erro"_u);
         }
         ir.deleteFile();
+    }
+
+    // TBX-715: o Drive genérico saiu; presets v2 e estados de sessão com o bloco `drive` abrem como Green Drive (+ Boost quando
+    // o Level dele não chega), na mesma posição e com o nível próximo do que era.
+    void testDriveMigration()
+    {
+        std::cout << "Migração v2 -> v3: Drive genérico -> Green Drive (TBX-715)" << std::endl;
+        constexpr double sr = 48000.0;
+        constexpr int block = 128;
+        TempDir tmp;
+
+        auto input = makeRichSignal ((int) sr, sr, 1.0, 2.0);
+        const float peak = juce::findMaximum (input.data(), (int) input.size());
+        for (auto& v : input) v *= 0.25f / peak;   // -12 dBFS, o nível em que o mapeamento foi medido
+
+        const auto drive = [] (const char* id, const char* params, bool bypass)
+        {
+            return juce::String ("{ \"id\": \"") + id + "\", \"type\": \"drive\", \"bypass\": " + (bypass ? "true" : "false") + ", \"params\": " + params + " }";
+        };
+        const auto v2 = [] (const juce::String& blocks)
+        {
+            return R"({ "format": "timbrex", "version": 2, "global": { "outputGain": 0 }, "chain": [ )" + blocks + " ] }";
+        };
+        const auto levelDb = [&] (TimbrexProcessor& p)
+        {
+            p.prepareToPlay (sr, block);
+            renderProcessor (p, std::vector<float> ((size_t) sr / 2, 0.0f), block);
+            return 20.0 * std::log10 ((double) rms (renderProcessor (p, input, block)[0]));
+        };
+
+        // RMS de saída (dB) medido no Drive antigo, antes de ser removido, com o mesmo sinal
+        struct Case { const char* name; const char* params; double oldDb; };
+        for (const auto& c : { Case { "boost",     R"({ "mode": 0, "gain": 14, "tone": 5000, "level": 0 })",  -10.65 },
+                               Case { "overdrive", R"({ "mode": 1, "gain": 18, "tone": 4500, "level": -3 })", -10.36 },
+                               Case { "fuzz",      R"({ "mode": 2, "gain": 30, "tone": 3000, "level": -6 })",  -6.64 } })
+            for (const bool bypass : { false, true })
+            {
+                TimbrexProcessor p;
+                useTempSettings (p, tmp);
+                const auto r = p.loadPresetJson (v2 (R"({ "id": "gate1", "type": "gate", "params": { "threshold": -100 } }, )" + drive ("drive1", c.params, bypass)
+                                                     + R"(, { "id": "delay1", "type": "delay" })"));
+                const auto chain = p.getChain();
+                const juce::String what = juce::String (c.name) + (bypass ? " desligado" : "");
+                check (r.ok && r.warnings.isEmpty() && ! r.newerVersion && chain[1] == "greendrive1" && chain[chain.size() - 1] == "delay1"
+                           && chain.size() == (chain.contains ("boost1") ? 4 : 3) && (! chain.contains ("boost1") || chain[2] == "boost1"),
+                       what + ": Green Drive na posição do Drive (" + chain.joinIntoString (",") + ")");
+                check ((param (p, "greendrive1.bypass") > 0.5f) == bypass && (! chain.contains ("boost1") || (param (p, "boost1.bypass") > 0.5f) == bypass),
+                       what + ": bypass preservado");
+                if (! bypass)
+                {
+                    const double got = levelDb (p);
+                    check (std::abs (got - c.oldDb) < 2.0, what + ": nível "_u + juce::String (got, 1) + " dB, era " + juce::String (c.oldDb, 1) + " dB");
+                }
+            }
+
+        const juce::String two = drive ("drive1", R"({ "mode": 0, "gain": 14, "tone": 5000, "level": 0 })", false) + ", "
+                               + drive ("drive2", R"({ "mode": 1, "gain": 32, "tone": 3800, "level": -6 })", false);
+        {
+            TimbrexProcessor p;
+            useTempSettings (p, tmp);
+            const auto r = p.loadPresetJson (v2 (two));
+            check (r.ok && r.warnings.isEmpty() && p.getChain() == juce::StringArray { "greendrive1", "boost1", "greendrive2" },
+                   "dois drives (ao segundo falta menos de 1 dB, sem Boost): " + p.getChain().joinIntoString (","));
+            const double got = levelDb (p);
+            check (std::abs (got - (-6.35)) < 2.0, "dois drives: nível "_u + juce::String (got, 1) + " dB, era -6.4 dB");
+            const auto saved = p.getPresetJson();
+            check (! saved.contains ("\"drive\",") && juce::JSON::parse (saved)["version"] == juce::var (3), "salvar grava a versão 3, sem o bloco drive"_u);
+        }
+        {   // id ocupado: o Green Drive que já existia fica com o dele
+            TimbrexProcessor p;
+            useTempSettings (p, tmp);
+            const auto r = p.loadPresetJson (v2 (R"({ "id": "greendrive1", "type": "greendrive", "params": { "drive": 0.9 } }, )"
+                                                 + drive ("drive1", R"({ "mode": 1, "gain": 22 })", false)));
+            check (r.ok && r.warnings.isEmpty() && p.getChain()[0] == "greendrive1" && p.getChain()[1] == "greendrive2"
+                       && near (param (p, "greendrive1.drive"), 0.9f) && std::abs (param (p, "greendrive2.drive") - 0.13f) < 0.006f,
+                   "id ocupado: instância livre, sem mexer no dono ("_u + p.getChain().joinIntoString (",") + ")");
+        }
+        {   // sem instância livre: pula com aviso (ADR-005, regra 5)
+            TimbrexProcessor p;
+            useTempSettings (p, tmp);
+            const auto r = p.loadPresetJson (v2 (R"({ "id": "greendrive1", "type": "greendrive" }, { "id": "greendrive2", "type": "greendrive" }, )"
+                                                 + drive ("drive1", R"({ "gain": 0 })", false)));
+            check (r.ok && r.warnings.size() == 1 && p.getChain() == juce::StringArray { "greendrive1", "greendrive2" }, "sem vaga: pulado com um aviso"_u);
+        }
+        {   // Boost de compensação sem instância livre: o Green Drive entra, o Boost é pulado com aviso
+            TimbrexProcessor p;
+            useTempSettings (p, tmp);
+            const auto r = p.loadPresetJson (v2 (R"({ "id": "boost1", "type": "boost" }, { "id": "boost2", "type": "boost" }, )"
+                                                 + drive ("drive1", R"({ "mode": 1, "gain": 22 })", false)));
+            check (r.ok && r.warnings.size() == 1 && r.warnings[0].contains ("boost")
+                       && p.getChain() == juce::StringArray { "boost1", "boost2", "greendrive1" }, "sem Boost livre: pulado com um aviso"_u);
+        }
+        {   // estado de sessão do host: o JSON v2 e o XML antigo
+            TimbrexProcessor a, b;
+            useTempSettings (a, tmp);
+            const auto json = v2 (two);
+            a.setStateInformation (json.toRawUTF8(), (int) json.getNumBytesAsUTF8());
+            check (a.getChain() == juce::StringArray { "greendrive1", "boost1", "greendrive2" }, "estado do host v2: migrado"_u);
+
+            juce::XmlElement xml ("Timbrex");
+            xml.setAttribute ("chain", "gate1,drive1");
+            for (const auto& [id, value] : std::initializer_list<std::pair<const char*, double>> {
+                     { "drive1.mode", 2.0 }, { "drive1.gain", 30.0 }, { "drive1.tone", 3000.0 }, { "drive1.level", -6.0 }, { "drive1.bypass", 1.0 } })
+            {
+                auto* e = xml.createNewChildElement ("PARAM");
+                e->setAttribute ("id", id);
+                e->setAttribute ("value", value);
+            }
+            juce::MemoryBlock data;
+            juce::AudioProcessor::copyXmlToBinary (xml, data);
+            useTempSettings (b, tmp);
+            b.setStateInformation (data.getData(), (int) data.getSize());
+            check (b.getChain()[1] == "greendrive1" && param (b, "greendrive1.bypass") > 0.5f && near (param (b, "greendrive1.drive"), 1.0f),
+                   "estado XML antigo com drive: migrado ("_u + b.getChain().joinIntoString (",") + ")");
+        }
+        // presets de fábrica: já na versão atual e sem aviso
+        for (int i = 0; i < BinaryData::namedResourceListSize; ++i)
+        {
+            const juce::String resource (BinaryData::namedResourceList[i]);
+            if (! resource.endsWith ("_timbrex"))
+                continue;
+            int size = 0;
+            const char* data = BinaryData::getNamedResource (BinaryData::namedResourceList[i], size);
+            const auto text = juce::String::fromUTF8 (data, size);
+            TimbrexProcessor p;
+            useTempSettings (p, tmp);
+            const auto r = p.loadPresetJson (text);
+            check (r.ok && r.warnings.isEmpty() && juce::JSON::parse (text)["version"] == juce::var (preset::currentVersion),
+                   resource + ": versão atual, sem aviso"_u);
+        }
     }
 
     // Item de revisão: remover e readicionar o mesmo id em menos de 20 ms, e arquivo do estado que não carrega.
@@ -3146,7 +3276,7 @@ namespace
             TimbrexProcessor q;
             q.getUndoManager().clearUndoHistory();
             const auto j0 = q.getPresetJson();
-            q.addBlock ("drive", 1);
+            q.addBlock ("greendrive", 1);
             q.addBlock ("delay");
             q.moveBlock ("room1", 0);
             auto* t = q.apvts.getParameter ("delay2.time");
@@ -3248,10 +3378,10 @@ namespace
                 const auto r = p.loadPresetJson (R"({ "format": "timbrex", "version": )" + juce::String (v) + R"(, "chain": [] })");
                 check (! r.ok && r.error.isNotEmpty(), "version "_u + v + " recusada"_u);
             }
-            const auto r = p.loadPresetJson (R"({ "format": "timbrex", "version": 3, "chain": [] })");
+            const auto r = p.loadPresetJson (R"({ "format": "timbrex", "version": 4, "chain": [] })");
             check (r.ok && r.newerVersion && p.isPresetFromNewerVersion(), "versão mais nova: LoadResult::newerVersion e isPresetFromNewerVersion()"_u);
             check (p.loadPresetJson (p.getPresetJson()).newerVersion == false && ! p.isPresetFromNewerVersion(), "preset da versão atual: sem a marca"_u);
-            p.loadPresetJson (R"({ "format": "timbrex", "version": 3, "chain": [] })");
+            p.loadPresetJson (R"({ "format": "timbrex", "version": 4, "chain": [] })");
             const auto f = tmp.dir.getChildFile ("novo.timbrex");
             check (p.savePreset (f).isEmpty() && ! p.isPresetFromNewerVersion() && juce::JSON::parse (f.loadFileAsString())["version"] == juce::var (preset::currentVersion), "salvar grava a versão atual e tira a marca"_u);
         }
@@ -4007,6 +4137,7 @@ int main (int argc, char** argv)
     testPresetRoundTrip (wavenet);
     testPresetFiles (wavenet);
     testPresetMigration (wavenet);
+    testDriveMigration();
     testRaceFixes (wavenet);
     testUndo (wavenet);
     testReviewFixes (wavenet);

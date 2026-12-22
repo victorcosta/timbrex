@@ -10,7 +10,6 @@
 #include "dsp/Cruncher.h"
 #include "dsp/CutFilter.h"
 #include "dsp/Delay.h"
-#include "dsp/Drive.h"
 #include "dsp/GreenDrive.h"
 #include "dsp/Harmonizer.h"
 #include "dsp/MixLaw.h"
@@ -476,51 +475,6 @@ namespace
             }
             writePos = (writePos + n) & (ringSize - 1);
         }
-    };
-
-    // --- Drive (boost, overdrive, fuzz) --------------------------------------------------------
-    class DriveBlock final : public Block
-    {
-    public:
-        DriveBlock (AudioProcessorValueTreeState& s, const String& instanceId)
-            : Block (instanceId, raw (s, instanceId, "bypass")), mode (raw (s, instanceId, "mode")), gain (raw (s, instanceId, "gain")),
-              tone (raw (s, instanceId, "tone")), level (raw (s, instanceId, "level")) {}
-
-        static void addParameters (AudioProcessorParameterGroup& g, const String& prefix, const String& name)
-        {
-            g.addChild (std::make_unique<AudioParameterChoice> (pid (prefix, "mode"), pname (name, "Mode"),
-                                                                StringArray { "Boost", "Overdrive", "Fuzz" }, 1),
-                        std::make_unique<Float> (pid (prefix, "gain"), pname (name, "Gain"),
-                                                 NormalisableRange<float> (0.0f, 40.0f, 0.1f), 12.0f, Attr().withStringFromValueFunction (formatDb)),
-                        std::make_unique<Float> (pid (prefix, "tone"), pname (name, "Tone"),
-                                                 NormalisableRange<float> (500.0f, 12000.0f, 1.0f, 0.4f), 6000.0f, Attr().withStringFromValueFunction (formatHz)),
-                        std::make_unique<Float> (pid (prefix, "level"), pname (name, "Level"),
-                                                 NormalisableRange<float> (-24.0f, 12.0f, 0.1f), 0.0f, Attr().withStringFromValueFunction (formatDb)));
-        }
-
-        void prepare (const dsp::ProcessSpec& spec) override
-        {
-            drive.prepare (spec);
-            dry.prepare();
-        }
-
-        void process (dsp::ProcessContextReplacing<float>& ctx, const BlockContext&) noexcept override
-        {
-            drive.setMode ((Drive::Mode) choiceIndex (mode, 2));
-            drive.setDriveDb (gain->load());
-            drive.setToneHz (tone->load());
-            drive.setLevelDb (level->load());
-            drive.process (ctx);
-        }
-
-        void processBypassed (dsp::ProcessContextReplacing<float>& ctx) noexcept override { dry.process (ctx, drive.getLatencySamples()); }
-        void reset() noexcept override { drive.reset(); }
-        int getLatencySamples() const noexcept override { return drive.getLatencySamples(); }
-
-    private:
-        std::atomic<float>*mode, *gain, *tone, *level;
-        Drive drive;
-        DryDelay dry;
     };
 
     // --- Green Drive (TBX-712): o overdrive verde clássico, modelado do circuito ----------------
@@ -1221,7 +1175,7 @@ namespace
     template <typename T>
     std::unique_ptr<Block> make (AudioProcessorValueTreeState& s, const String& id) { return std::make_unique<T> (s, id); }
 
-    const std::array<BlockTypeInfo, 29> types {{
+    const std::array<BlockTypeInfo, 28> types {{
         { BlockType::gate,   "gate",   "Gate",     2, GateBlock::addParameters,   make<GateBlock> },
         { BlockType::amp,    "amp",    "Amp",      2, AmpBlock::addParameters,    make<AmpBlock> },
         { BlockType::cab,    "cab",    "Cab", 2, CabBlock::addParameters,    make<CabBlock> },
@@ -1231,7 +1185,6 @@ namespace
         { BlockType::plate,  "plate",  "Plate",    2, ReverbBlock<::Reverb::Type::plate>::addParameters,  make<ReverbBlock<::Reverb::Type::plate>> },
         { BlockType::spring, "spring", "Spring",   2, ReverbBlock<::Reverb::Type::spring>::addParameters, make<ReverbBlock<::Reverb::Type::spring>> },
         { BlockType::cloud,  "cloud",  "Cloud",    2, ReverbBlock<::Reverb::Type::cloud>::addParameters,  make<ReverbBlock<::Reverb::Type::cloud>> },
-        { BlockType::drive,      "drive",      "Drive",         2, DriveBlock::addParameters,      make<DriveBlock> },
         { BlockType::compressor, "compressor", "Compressor",    2, CompressorBlock::addParameters, make<CompressorBlock> },
         { BlockType::eq,         "eq",         "EQ",            2, EqBlock::addParameters,         make<EqBlock> },
         { BlockType::chorus,     "chorus",     "Chorus",         2, ChorusBlock::addParameters,    make<ChorusBlock> },

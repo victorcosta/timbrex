@@ -181,8 +181,9 @@ namespace analog
         f(u) = iOc - (g1 + g2) v(u) - i(u), com iOc = (vin - h1) g1 + h2 g2, é decrescente e a raiz tem |i| <= |iOc|, então fica em [-U, U],
         U = asinh (|iOc| / 2 Is): Newton protegido por bisseção. O chute inicial é a tensão do nó sem diodos presa em +-0,6 V por par
         (perto da raiz quando conduz, exato quando não): 2 a 4 iterações. Devolve a tensão do nó e a corrente da cadeia em `i`.
+        `gChain` (opcional) recebe a condutância di/dv da cadeia na raiz (quem acopla o clipe a outra rede linearizada, como o Yellow no Custom, precisa da inclinação).
         Sem alocação; sempre finita para entrada finita. */
-    inline double solveDiodeChain (double vin, double h1, double g1, double h2, double g2, const Diode& d, double n, double rSeries, double& i) noexcept
+    inline double solveDiodeChain (double vin, double h1, double g1, double h2, double g2, const Diode& d, double n, double rSeries, double& i, double* gChain = nullptr) noexcept
     {
         const double a = n * d.nVt, twoIs = 2.0 * d.Is, gSum = g1 + g2;
         const double iOc = (vin - h1) * g1 + h2 * g2;
@@ -206,32 +207,38 @@ namespace analog
                 u = next;
                 break;
             }
-            u = (next > lo && next < hi) ? next : 0.5 * (lo + hi);
+            u = (next >= lo && next <= hi) ? next : 0.5 * (lo + hi);
         }
         if (k == 40)
             TBX_EXHAUSTED (diodeChain, step);
         i = twoIs * (sh - ch * step);   // linearizado no último passo
+        if (gChain != nullptr)
+            *gChain = twoIs * ch / (a + rSeries * twoIs * ch);
         return v - (a + rSeries * twoIs * ch) * step;
     }
 
     // Integrador do op-amp (polo dominante) com a entrada diferencial em tanh: dv/dt = slew tanh (e / Vlin), com e = V+ - F{v}.
     // Em pequeno sinal é v' = wT e (wT = 2 pi GBW, Vlin = slew / wT); com |e| grande o v anda na taxa máxima do op-amp (o slew).
     // Trapézio: g(v) = v - vPrev - halfT (u (v) + uPrev) = 0, com F{v} = hist + b0 v (b0 > 0: a parte instantânea da realimentação).
-    // g é crescente e |u| <= slew, então a raiz fica em [lo, hi]: Newton, e bisseção se o passo sair do intervalo. No máximo 12 iterações.
+    // g é crescente e |u| <= slew, então a raiz fica em [lo, hi]. Newton com salvaguarda (como o `rtsafe` do Numerical Recipes): a cada passo o intervalo
+    // encolhe pelo sinal de g, e só vale o passo de Newton se cair dentro dele e reduzir |g| pela metade; senão, bisseção. Com a tanh saturada o Newton
+    // puro cicla entre a parte plana e a íngreme sem nunca sair do intervalo (a bisseção por "saiu do intervalo" não age). Para com o passo abaixo de
+    // 1e-10 V (a bisseção sozinha leva ~35 iterações de [lo, hi] até aí; 40 de limite). Em regime a raiz sai em 2 a 4.
     inline double solveOpAmp (double vPrev, double uPrev, double vPlus, double hist, double b0, double halfT, double slew, double invVlin) noexcept
     {
         double lo = vPrev + halfT * (uPrev - slew), hi = vPrev + halfT * (uPrev + slew);
-        double v = juce::jlimit (lo, hi, vPrev + 2.0 * halfT * uPrev), step = 0.0;
-        for (int n = 0; n < 12; ++n)
+        double v = juce::jlimit (lo, hi, vPrev + 2.0 * halfT * uPrev), step = 0.0, gPrev = HUGE_VAL;
+        for (int n = 0; n < 40; ++n)
         {
             const double t = std::tanh ((vPlus - hist - b0 * v) * invVlin);
             const double g = v - vPrev - halfT * (slew * t + uPrev);
             (g > 0.0 ? hi : lo) = v;
             step = g / (1.0 + halfT * slew * invVlin * b0 * (1.0 - t * t));
-            if (std::abs (step) < 1.0e-12)
+            if (std::abs (step) < 1.0e-10)
                 return v - step;
             const double next = v - step;
-            v = (next >= lo && next <= hi) ? next : 0.5 * (lo + hi);
+            v = (std::abs (g) <= 0.5 * gPrev && next >= lo && next <= hi) ? next : 0.5 * (lo + hi);
+            gPrev = std::abs (g);
         }
         TBX_EXHAUSTED (opAmp, step);
         return v;
@@ -250,6 +257,7 @@ namespace analog
     `Derived` fornece (todos noexcept, na thread de áudio):
       - `prepareFilters()`: depois de `sampleRate`/`osRate` conhecidos; zera os suavizadores e calcula os filtros fixos;
       - `snap()`: leva os knobs aos alvos, sem rampa, e recalcula os filtros;
+      - (opcional) `Channel restState() const`: o estado de repouso, quando não for zero (a recuperação de NaN e o `snap` partem dele);
       - `bool isMoving()`: algum knob em rampa;
       - `updateFilters (int baseSamples)`: avança os suavizadores e recalcula os filtros da taxa sobreamostrada;
       - `double tickOs (Channel&, double)`: uma amostra na taxa sobreamostrada, do circuito inteiro (também o que vem depois do último
@@ -334,7 +342,7 @@ public:
                     {
                         for (int i = 0; i < len; ++i)
                             if (! std::isfinite (x[i])) x[i] = 0.0f;
-                        s = {};
+                        s = self().restState();
                     }
                 }
                 start += len;
@@ -352,6 +360,10 @@ protected:
     static constexpr int maxChannels = 2, factor = 1 << osOrder;
 
     Derived& self() noexcept { return static_cast<Derived&> (*this); }
+
+    /** Estado de um canal em repouso: é para onde um NaN/Inf interno leva o estado. Zero por padrão; o `Derived` esconde esta função com a sua quando o
+        repouso não é zero (o Yellow Distortion: transistor no ponto de operação e capacitores carregados). */
+    Channel restState() const noexcept { return {}; }
 
     // Os estados são só doubles: considera iguais os que diferem menos que 1e-12 (relativo)
     bool statesConverged() const noexcept

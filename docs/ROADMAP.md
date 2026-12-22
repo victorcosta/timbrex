@@ -1055,7 +1055,7 @@ Comum aos pedais novos (TBX-716 a TBX-720): pedido do usuário (2026-12-21). Cad
 - **Oversampling por pedal:** avaliado em cada um (fidelidade, aliasing e CPU); 4× não é obrigatório. Cada tarefa registra o fator escolhido, com a medida de aliasing e de CPU que o justifica.
 - **Chaves de modo:** trocar o modo não estala (rampa ou crossfade) e os testes cobrem cada modo.
 - **Reaproveitamento:** Rato, Yellow Distortion e Cruncher clipam com diodos ao terra (com R em série e capacitor), e não na realimentação como o Green Drive. O resolvedor desse nó (trapézio + Newton, com o tipo de diodo como parâmetro: 1N914/4148, LED, BAT41) vira código comum no segundo pedal que o usar, não antes. O Big Fuzz tem outro tipo de estágio (transistor com realimentação) e não reaproveita o resolvedor.
-- **Limite de instâncias:** cada tipo tem `maxInstances` (2) instâncias criadas no pool desde a abertura do app, com os parâmetros sempre expostos ao host. Todas são preparadas no `prepareToPlay`. O `kPoolSize` (`Source/chain/Chain.h`) é o tamanho da cadeia e precisa ser ≥ a soma das instâncias. Hoje: 20 tipos, 40 de 40.
+- **Limite de instâncias:** cada tipo tem `maxInstances` (2) instâncias criadas no pool desde a abertura do app, com os parâmetros sempre expostos ao host. Todas são preparadas no `prepareToPlay`. O `kPoolSize` (`Source/chain/Chain.h`) é o tamanho da cadeia e precisa ser ≥ a soma das instâncias. Hoje (2026-12-22): 25 tipos, 50 de 50.
   - Até o TBX-715: cada tarefa que cria um tipo sobe o `kPoolSize` em 2 e atualiza a contagem de parâmetros do `testParameters`. O teste confere que a soma das instâncias cabe no `kPoolSize`.
   - Conta: BB Drive, Centauro e ODC (TBX-712), Yellow, Rato, Cruncher, Big Fuzz e Boost são 8 tipos novos, ou seja, 28 tipos e 56 instâncias. Se o TBX-715 excluir o Drive, ficam 54; se o Drive ficar como legado oculto, continuam 56.
   - Custo real de cada tipo: ~2 × (3 a 6) parâmetros a mais no host, a memória de 2 instâncias e o tempo do `prepare`. Cada tarefa mede a memória por instância.
@@ -1072,7 +1072,7 @@ Comum aos pedais novos (TBX-716 a TBX-720): pedido do usuário (2026-12-21). Cad
 - **Riscos:** o Custom depende de um único esquema traçado; o vale do tone diverge entre as fontes (−20 dB x −14,5 dB); trocar de modo sem estalo.
 - **Decisão do usuário:** a chave Standard/Custom fica. Se o Custom não puder ser validado por inteiro contra o esquema, a tarefa documenta quais características dele são aproximações sonoras (e de onde vêm), sem apresentá-las como modelo do circuito.
 - **Aceite:**
-  - [ ] pequeno sinal igual à fórmula do esquema (Distortion e Tone em 0, 0,5 e 1; 100 Hz a 8 kHz; ±0,5 dB); 72 Hz com Distortion mínimo; vale de médios perto de 500 Hz
+  - [ ] pequeno sinal igual à fórmula do esquema (Distortion e Tone em 0, 0,5 e 1; 100 Hz a 8 kHz; ±0,5 dB); 72 Hz com Distortion máximo (corrigido: no mínimo o corte é ~3 Hz); vale de médios perto de 500 Hz
   - [ ] clipping simétrico; Custom com pico ~2× o do Standard; troca de modo sem estalo
   - [ ] Custom: cada estágio marcado como "conferido no esquema" ou "aproximação sonora", com a fonte; as aproximações registradas nas Evidências
   - [ ] oversampling escolhido por medida (aliasing abaixo de −60 dB com ganho alto, CPU); sem NaN/Inf; nenhuma alocação na thread de áudio; CPU e latência medidas
@@ -1086,7 +1086,11 @@ Comum aos pedais novos (TBX-716 a TBX-720): pedido do usuário (2026-12-21). Cad
   - **Custom x Standard, medido:** pico no nó dos diodos 2,81× (saída 2,25×); com Distortion no máximo o Custom concentra o ganho abaixo de ~400 Hz (−9 a −12 dB de 1 a 5 kHz) e o vale do tone fica raso. Mais grave, menos "fizzy" e mais alto.
   - **Testes:** pequeno sinal igual à fórmula nos dois modos (erro até 0,04 dB até 6 kHz e 0,48 dB em 10/16 kHz), nas quatro taxas; clipe simétrico no Standard; troca de modo sem estalo; NaN, estéreo, 0 alocações; preset sem `mode` carrega Standard. `ctest` 7/7.
   - **Oversampling 4×**, com o aliasing abaixo do alvo: −43,6 / −35,5 / −30,5 dB a 1,23 / 2,21 / 3,31 kHz no Standard (nas notas graves, −53 a −75 dB). A borda do clipe (limitada pelo slew) passa dos 96 kHz do 4×. O 8× dá −57,7 dB, mas custaria 55% do bloco no pior caso a 192 kHz. CPU a 4×: 4,5% (L = R) e 8,6% (L ≠ R) a 48 kHz.
-  - **Falta:** revisão de código; ouvido do usuário (Custom x Standard, o fizz do Standard no máximo, e se o aliasing a 4× incomoda nas notas agudas; o 8× é uma constante só).
+  - **Revisão (code-reviewer) e correções, 2026-12-22:**
+    - **R40 compartilhado no Custom:** o esquema mostra saída → R35 → nó A → R40 → nó F, com o ramo R43 + C30 e o R44 até o clipe saindo de F. Agora modelado assim: a corrente do clipe cai no R40 antes da realimentação. Custom − Standard com Distortion no máximo passou a ter mais agudo (−10,4 dB em 2 kHz, antes −11,8); o pico quase não muda (2,79×). O aliasing do Custom piorou ~6 dB (−42,6 dB a 1,23 kHz), um efeito físico do modelo.
+    - **Newton que não convergia (achado pelos contadores do commit abb2399):** o do op-amp (Rato e Yellow) ciclava com a tanh saturada; agora é Newton com salvaguarda (bisseção quando o passo não reduz o erro pela metade), com 0 esgotadas nas quatro taxas. O do booster parava contra limites que não eram do circuito (a base vai a −20 V com 10 V na entrada); agora usa o limite de junção do SPICE (`pnjlim`), com 0 esgotadas até 100 V de ruído e CPU 8 a 15% menor.
+    - Textos: o Standard é o DS-1 (DS1-A) e o Custom é o DS-1 com as mudanças da posição Custom do DS-1W, com as aproximações listadas. C28 de 1 µF não modelado: o corte com Distortion no máximo iria de 72 Hz a 34 Hz (+2,1 dB em 72 Hz). NaN recupera para o estado de repouso do pedal (antes ficava um estouro de ~0,09 V). Latência medida pela fase: 6,000 amostras, igual à informada. C7 = 0 sem modo parasita.
+  - **Falta:** ouvido do usuário (Custom x Standard, o fizz do Standard no máximo, e se o aliasing a 4× incomoda nas notas agudas; o 8× é uma constante só).
 
 ### TBX-717: Rato (Pro Co RAT e RAT 2)
 - **Papel:** dsp-engineer · **Relacionado a:** TBX-712 (Drives clássicos). Ver o parágrafo comum acima do TBX-716 (Yellow Distortion).

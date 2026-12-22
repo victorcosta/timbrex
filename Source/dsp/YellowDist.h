@@ -7,7 +7,10 @@
 /** Ordem do oversampling (1 = 2x, 2 = 4x), escolhida por medida: ver o teste do Yellow Distortion (aliasing e CPU) e o ROADMAP (TBX-716). */
 inline constexpr int yellowOsOrder = 2;
 
-/** Yellow Distortion: modelo do circuito do Boss DS-1 (revisão pós-1994) e do DS-1W (Waza Craft), componente a componente.
+/** Yellow Distortion: o Boss DS-1 (revisão pós-1994, esquema "DS1-A"), componente a componente, e a chave Standard / Custom do DS-1W (Waza Craft).
+    O Standard é o DS-1. O Custom não é o DS-1W inteiro: é o DS-1 mais as mudanças da posição Custom do DS-1W (clipe, realimentação do op-amp, tone e
+    Level) lidas de um esquema traçado por amador, com aproximações (op-amp discreto modelado como o NJM2904, capacitores SMD sem valor no traçado, diodos
+    genéricos, R36 + C26 e o C28 de 1 µF não modelados).
     Fontes (detalhes e o que é calibração em YellowDist.cpp):
       - DS-1: análise e esquema "DS1-A" do ElectroSmash (https://www.electrosmash.com/posts/boss-ds1-distortion-anaysis/);
       - DS-1W: esquema traçado por dylan159 no freestompboxes (https://www.freestompboxes.org/viewtopic.php?t=32664), fonte única e amadora;
@@ -24,10 +27,10 @@ inline constexpr int yellowOsOrder = 2;
       -> tone (passa-baixas 6,8 k / 0,1 µF e passa-altas 22 nF / 2,2 k + 6,8 k; pot de 20 k) e Level (100 k linear)
       -> buffer de saída (47 nF / 500 k; 1 µF / 100 k).
 
-    Chave Standard / Custom (DS-1W): o Standard é o circuito acima. O Custom muda o clipe (2 pares de diodos em série com 470 ohm), a realimentação do op-amp
-    (R43 + C30 do topo do pot ao ponto de soma, sem o C7), o tone (33 nF e 68 nF) e o Level (carga de 47 k no cursor). Cada estágio do Custom está
-    marcado em YellowDist.cpp como "conferido no esquema" ou "aproximação sonora", com a fonte: o op-amp discreto dele, o C30 e os diodos não puderam ser
-    validados por inteiro. A troca é uma rampa de 50 ms.
+    Chave Standard / Custom: o Standard é o circuito acima. O Custom muda o clipe (2 pares de diodos em série com 470 ohm e R40 + R44 de série), a
+    realimentação do op-amp (R43 + C30 em paralelo com o topo do pot, ligados depois do R40, que é o mesmo R40 da série do clipe, e sem o C7), o tone (33 nF e
+    68 nF) e o Level (carga de 47 k no cursor). Cada estágio do Custom está marcado em YellowDist.cpp como "conferido no esquema" ou "aproximação", com a
+    fonte: o op-amp discreto dele, o C30 e os diodos não puderam ser validados por inteiro. A troca é uma rampa de 50 ms.
 
     Unidade: 1,0 da amostra = 1 V no circuito. Processa até 2 canais. */
 struct YellowChannel
@@ -39,7 +42,8 @@ struct YellowChannel
     double b = 0.0, c = 0.0, e = 0.0;         // booster: base, coletor e emissor (V, absolutos)
     double vC2 = 0.0, i2 = 0.0, vC3 = 0.0, i3 = 0.0, vC4 = 0.0, i4 = 0.0, vC5 = 0.0, i5 = 0.0;   // capacitores do booster (trapézio): tensão e corrente
     double vo = 0.0, u = 0.0;                 // op-amp: saída (em torno do Vref) e a corrente da entrada diferencial do passo anterior
-    double vC9 = 0.0, i9 = 0.0, iChain = 0.0; // nó dos diodos: capacitor de acoplamento (tensão e corrente) e a corrente da cadeia de diodos
+    double vC9 = 0.0, i9 = 0.0;               // nó dos diodos: capacitor de acoplamento (tensão e corrente; a corrente é a do clipe, que o R40 do Custom também lê)
+    double v = 0.0, iDiodes = 0.0, gDiodes = 0.0;   // nó dos diodos da amostra anterior: tensão, corrente e condutância da cadeia (o R40 do Custom acopla o clipe à realimentação)
 };
 
 class YellowDist : public PedalBase<YellowDist, YellowChannel, yellowOsOrder>
@@ -85,6 +89,7 @@ private:
 
     void prepareFilters();
     void snap() noexcept;
+    Channel restState() const noexcept { return rest; }
     bool isMoving() noexcept { return distortion.isSmoothing() || tone.isSmoothing() || level.isSmoothing() || mode.isSmoothing(); }
     void updateFilters (int baseSamples) noexcept;
     double tickOs (Channel& s, double x) noexcept;
@@ -101,8 +106,8 @@ private:
     // op-amp
     double halfT = 0.0, slew = 0.0, invVlin = 0.0;
     // realimentação do op-amp: a rede física com os estados dos capacitores (o Distortion mexe nas resistências, os capacitores seguem carregados),
-    // resolvida em forma fechada: V(-) = fbB0 V(saída) + histórico
-    double fbYt = 0.0, fbG7 = 0.0, fbG8 = 0.0, fbR8 = 0.0, fbG30 = 0.0, fbR30 = 0.0, fbS = 0.0, fbB0 = 0.0, fbInvD = 0.0;
+    // resolvida em forma fechada: V(-) = (fbB0a + fbB0b alpha) V(saída) + histórico
+    double fbYt = 0.0, fbG7 = 0.0, fbG8 = 0.0, fbR8 = 0.0, fbG30 = 0.0, fbR30 = 0.0, fbS = 0.0, fbB0a = 0.0, fbB0b = 0.0, fbInvD = 0.0;
     // nó dos diodos (na posição atual da chave)
     double r9 = 0.0, g1 = 0.0, chainPairs = 1.0, chainR = 0.0;
     juce::SmoothedValue<float> distortion { 0.5f }, tone { 0.5f }, level { 0.5f }, mode { 0.0f };

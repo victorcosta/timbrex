@@ -8,6 +8,9 @@ namespace
     // ====================================================================================================================================
     // Componentes. Nomes do esquema "DS1-A" do ElectroSmash (DS-1) e, no Custom, do esquema traçado do DS-1W (dylan159, freestompboxes, 2023-05-23).
     //
+    // O Standard é o DS-1 (DS1-A). O Custom NÃO é o DS-1W inteiro: é o DS-1 mais as mudanças da posição Custom do DS-1W (clipe, realimentação, tone e Level),
+    // lidas do traçado, com as aproximações listadas abaixo.
+    //
     // Regra do projeto para o Custom: o que não pôde ser validado por inteiro contra o esquema aparece como aproximação, com a fonte, e não como modelo
     // do circuito. O traçado é de um DS-1W emprestado, fonte única e amadora ("confiante, especialmente no caminho do sinal", sem garantia de estar
     // livre de erro); os capacitores SMD não têm valor nele. Cada estágio do Custom, com a marca:
@@ -18,13 +21,19 @@ namespace
     //      2SC4117GR (DS-1: 2SC2240): não modelados.
     //   2. Op-amp: DISCRETO (par diferencial de JFET, espelho de corrente, PNP e seguidor NPN, todos com fonte de corrente), sem GBW, slew nem excursão
     //      no traçado; o autor só diz que o ganho em malha aberta é alto e que a malha fechada coincide com a do DS-1W. APROXIMAÇÃO: o NJM2904 nos dois modos.
-    //   3. Realimentação (R39 22 k, R40 1 k, R43 150 k): CONFERIDO. C30 (SMD sem valor): APROXIMAÇÃO, 2,7 nF = o C10 do "DS-R", a versão simplificada do mesmo
+    //   3. Realimentação (R39 22 k, R40 1 k, R43 150 k): CONFERIDO, e a topologia também, lida no traçado: o R40 é um resistor só (saída do op-amp -> R35 100 ohm
+    //      -> nó A, onde o pot Distortion pega a realimentação -> R40 -> nó F), e do F saem o R43 + C30 (até o ponto de soma, pela chave U2B) e o R44 (até o clipe).
+    //      A realimentação do ramo do C30 é tirada depois do R40 e a corrente do clipe cai nele (~1 V com os diodos conduzindo): o modelo tem isso (corrente do
+    //      clipe em série com o R40 no ramo do C30; `feedbackNodal`, `tickOs`). O R35 fica dentro da malha (o pot e o ponto de soma são alimentados depois dele,
+    //      então ele não entra em série com o clipe). C30 (SMD sem valor): APROXIMAÇÃO, 2,7 nF = o C10 do "DS-R", a versão simplificada do mesmo
     //      autor (CC BY-NC-SA; só o valor entra), que ele diz ter a mesma resposta em malha fechada do DS-1W na simulação. R36 3,3 k + C26 100 nF (do ponto
     //      de soma ao terra): NÃO MODELADO, o autor escreve que como estão no traçado o ganho fica alto em qualquer posição do Distortion, o que não bate
     //      com a experiência dele, desconfia de um fator 10 no valor e os omite no DS-R (seguiu-se o autor). C28 1 µF no terra do pot (o 0,47 µF do DS-1):
-    //      o traçado mostra 1 µF nos dois modos, é do pedal (DS-1 x DS-1W) e não da chave: mantém-se 0,47 µF. C7 100 pF: não existe no trecho da
-    //      realimentação do traçado (CONFERIDO pela ausência) e vai a zero no Custom.
-    //   4. Clipe: D12/D14 + R47 470 ohm + D13/D15 (a chave U2A os põe em curto no Standard) e R40 + R44 = 2 k de série: CONFERIDO. Os diodos são "D" genérico
+    //      o traçado mostra 1 µF nos dois modos, é do pedal (DS-1 x DS-1W) e não da chave: mantém-se 0,47 µF (efeito não modelado, pela mesma fórmula do ganho do
+    //      op-amp: com o Distortion no máximo o corte de -3 dB iria de 72 Hz para 34 Hz, o ganho subiria 3,9 dB a 40 Hz, 2,1 dB a 72 Hz, 1,3 dB a 100 Hz e 0,4 dB a
+    //      200 Hz; o teste do Yellow confere esses números). C7 100 pF: não existe no trecho da realimentação do traçado (CONFERIDO pela ausência)
+    //      e vai a zero no Custom.
+    //   4. Clipe: D12/D14 + R47 470 ohm + D13/D15 (a chave U2A os põe em curto no Standard) e R40 + R44 = 2 k de série (o R40 é o mesmo do item 3): CONFERIDO. Os diodos são "D" genérico
     //      (duplos SMD): APROXIMAÇÃO, 1N4148. C33 (acoplamento, SMD sem valor): APROXIMAÇÃO, 0,47 µF como no Standard.
     //   5. Tone: C38 33 nF (o Standard usa o C39 22 nF), C41 68 nF (Standard: C43 100 nF), R61 6,8 k, R62 2,2 k, R63 6,8 k, pot 20 k: CONFERIDO.
     //   6. Level: pot 100 k linear e, no Custom, R71 47 k ao Vref (com C46 10 µF): CONFERIDO ("o volume é com taper no Custom", diz o autor).
@@ -44,7 +53,8 @@ namespace
     // coletor em 5,8 V e o ganho de alta frequência em 35 dB, os dois números do ElectroSmash (betaF = 200 daria 4,7 V e 36,2 dB).
     constexpr double Is = 1.0e-14, Vt = 0.02585, betaF = 70.0, betaR = 3.0;
 
-    // Op-amp de ganho variável: Distortion 100 k linear (a lei do esquema), R13 4,7 k + C8 0,47 µF no terra, C7 100 pF sobre a parte da realimentação.
+    // Op-amp de ganho variável: Distortion 100 k linear (a lei do esquema), R13 4,7 k + C8 0,47 µF no terra (o traçado do DS-1W tem C28 1 µF: ver o item 3), C7 100 pF sobre
+    // a parte da realimentação.
     constexpr double potD = 100.0e3, R13 = 4.7e3, C8 = 0.47e-6, C7 = 100.0e-12;
 
     // Op-amp (NJM2904, entre os op-amps que o ElectroSmash lista para o DS1-A; folha de dados Nisshinbo): GBW 0,6 MHz e slew 0,5 V/µs típicos. Excursão em
@@ -65,12 +75,12 @@ namespace
 
     // ---- Custom (DS-1W): valores e a marca de cada um na tabela acima ----
     constexpr double R39 = 22.0e3, R40 = 1.0e3, R43 = 150.0e3, C30 = 2.7e-9;   // realimentação (C30: aproximação)
-    constexpr double R14custom = 2.0e3, R47 = 470.0;                            // R40 + R44; R47 entre os dois pares
+    constexpr double R44 = 1.0e3, R47 = 470.0, R14custom = R40 + R44;           // série até os diodos (R40 + R44, o R40 é um só); R47 entre os dois pares
     constexpr double C11custom = 33.0e-9, C12custom = 68.0e-9;                  // tone: C38 e C41
     constexpr double R71 = 47.0e3;                                              // carga do Level
 
     // Parâmetros do circuito na posição `m` da chave (0 = Standard, 1 = Custom). Em `m` entre os dois (a rampa de 50 ms) cada parâmetro anda em linha
-    // reta: o capacitor C30 e a carga R71 entram aos poucos, o C7 sai, o segundo par de diodos e o R47 crescem.
+    // reta: o capacitor C30 e a carga R71 entram aos poucos, o C7 sai, o segundo par de diodos e o R47 crescem (o R14 de 2,2 k vira R40 + R44).
     struct ModeParams { double c7, c30, r14, pairs, rChain, c11, c12, g71; };
     ModeParams modeParams (double m)
     {
@@ -83,7 +93,8 @@ namespace
     // com C2, R4 e C3 já eliminados), o capacitor C4 (condutância g4 e histórico ih4) e o ramo C5 + R10 do coletor (g5, h5).
     struct BoosterTerms { double alpha, beta, g4, ih4, g5, h5; };
 
-    // Newton 3x3 nas tensões absolutas b, c, e (KCL dos três nós). Passo limitado a 0,2 V; as exponenciais saturam em 50 Vt. Sem alocação.
+    // Newton 3x3 nas tensões absolutas b, c, e (KCL dos três nós), com o limite de junção abaixo; as exponenciais saturam em 50 Vt. Sem alocação.
+    const double vcrit = Vt * std::log (Vt / (std::sqrt (2.0) * Is)), boxV = 1000.0;   // vcrit = 0,73 V; boxV: só rede de segurança (o sinal e a alimentação ficam bem abaixo)
     void boosterNewton (const BoosterTerms& k, double& b, double& c, double& e, int maxIter) noexcept
     {
         double m = 0.0;
@@ -115,12 +126,21 @@ namespace
             double d2 = (j11 * (r2 * j33 - j23 * r3) - r1 * (j21 * j33 - j23 * j31) + j13 * (j21 * r3 - r2 * j31)) / det;
             double d3 = (j11 * (j22 * r3 - r2 * j32) - j12 * (j21 * r3 - r2 * j31) + r1 * (j21 * j32 - j22 * j31)) / det;
             m = std::max ({ std::abs (d1), std::abs (d2), std::abs (d3) });
-            d1 = juce::jlimit (-0.15, 0.15, d1);   // as junções (b, e) andam devagar; o coletor, que não tem exponencial, anda até 3 V por passo
-            d3 = juce::jlimit (-0.15, 0.15, d3);
-            d2 = juce::jlimit (-3.0, 3.0, d2);
-            b = juce::jlimit (-2.0, 12.0, b + d1);
-            c = juce::jlimit (-2.0, 12.0, c + d2);
-            e = juce::jlimit (-2.0, 6.0, e + d3);
+            // Limite das junções (o pnjlim do SPICE) no passo inteiro: se vbe ou vbc passa do vcrit (a exponencial já domina), o passo é escalado
+            // para que a junção ande só Vt ln (1 + passo / Vt) (e, vindo de uma junção muito acima, caia direto ao vcrit). Sem isso o Newton salta
+            // para o lado direito da exponencial, de onde só volta a Vt por iteração (20 a 40 iterações) e acaba parando longe da raiz.
+            double lam = 1.0;
+            const double v0s[2] = { vbe, vbc }, dvs[2] = { d1 - d3, d1 - d2 };
+            for (int j = 0; j < 2; ++j)
+                if (v0s[j] + dvs[j] > vcrit && std::abs (dvs[j]) > 2.0 * Vt)
+                {
+                    const double arg = 1.0 + dvs[j] / Vt;
+                    const double vLimited = v0s[j] > 0.0 ? (arg > 0.0 ? v0s[j] + Vt * std::log (arg) : vcrit) : Vt * std::log ((v0s[j] + dvs[j]) / Vt);
+                    lam = std::min (lam, (vLimited - v0s[j]) / dvs[j]);
+                }
+            b = juce::jlimit (-boxV, boxV, b + lam * d1);
+            c = juce::jlimit (-boxV, boxV, c + lam * d2);
+            e = juce::jlimit (-boxV, boxV, e + lam * d3);
             if (m < 1.0e-6)   // Newton é quadrático: o erro depois deste passo é ~m^2 / (2 Vt) = 2e-11 V
                 return;
         }
@@ -185,17 +205,35 @@ namespace
         return x;
     }
 
-    // F(s) do op-amp pelo nodal em frequência (independente da rede no tempo de `setFeedback`): incógnitas W (cursor) e J (ponto de soma), saída = 1.
-    C feedbackNodal (double hz, double p, const ModeParams& mp)
+    // F(s) do op-amp pelo nodal em frequência (independente da rede no tempo de `setFeedback`): incógnitas W (cursor), J (ponto de soma) e, no Custom, F (o nó
+    // depois do R40, de onde saem o R43 + C30 até J e o R44 até o clipe), com a saída = 1. `yClip` = admitância de F ao terra pelo ramo R44 + C9 + nó dos diodos
+    // (só o Custom; a corrente do clipe cai no R40 e muda a tensão do ramo do C30). Devolve J (= V(-)) e F.
+    struct Feedback { C j, f; };
+    Feedback feedbackNodal (double hz, double p, const ModeParams& mp, C yClip)
     {
         const C s (0.0, juce::MathConstants<double>::twoPi * hz);
         const double rt = std::max (potD * p, 1.0e-3);
         const C yt = (1.0 + s * rt * mp.c7) / rt;                              // saída -> cursor: Rt || C7
         const C yb = 1.0 / (potD * (1.0 - p) + R13 + 1.0 / (s * C8));          // cursor -> terra
-        const C yc = mp.c30 > 0.0 ? 1.0 / (R40 + R43 + 1.0 / (s * mp.c30)) : C (0.0);   // saída -> ponto de soma
         const double y39 = 1.0 / R39;
-        const auto x = solveComplex<2> ({ { { yt + yb + y39, -y39 }, { -y39, y39 + yc } } }, { yt, yc });
-        return x[1];
+        if (mp.c30 > 0.0)
+        {
+            const C y43 = 1.0 / (R43 + 1.0 / (s * mp.c30));                    // F -> ponto de soma
+            const double y40 = 1.0 / R40;
+            const auto x = solveComplex<3> ({ { { yt + yb + y39, -y39, 0.0 }, { -y39, y39 + y43, -y43 }, { 0.0, -y43, y40 + y43 + yClip } } }, { yt, 0.0, y40 });
+            return { x[1], x[2] };
+        }
+        const auto x = solveComplex<2> ({ { { yt + yb + y39, -y39 }, { -y39, y39 } } }, { yt, 0.0 });
+        return { x[1], 1.0 };
+    }
+
+    // Ganho do estágio do op-amp, 1 / (F + s / wT) (`gbwHz` = 0: ideal), e a tensão em F para saída = 1
+    C ampStage (double hz, double p, const ModeParams& mp, C yClip, double gbwHz, C& f)
+    {
+        const C s (0.0, juce::MathConstants<double>::twoPi * hz);
+        const auto fb = feedbackNodal (hz, p, mp, yClip);
+        f = fb.f;
+        return 1.0 / (fb.j + (gbwHz > 0.0 ? s / (juce::MathConstants<double>::twoPi * gbwHz) : C (0.0)));
     }
 }
 
@@ -209,9 +247,8 @@ YellowDist::Bias YellowDist::boosterBias()
 
 std::complex<double> YellowDist::ampGain (double hz, float distortionKnob, Mode m, double gbwHz)
 {
-    const C s (0.0, juce::MathConstants<double>::twoPi * hz);
-    const C f = feedbackNodal (hz, juce::jlimit (0.0f, 1.0f, distortionKnob), modeParams (m == Mode::custom ? 1.0 : 0.0));
-    return 1.0 / (f + (gbwHz > 0.0 ? s / (juce::MathConstants<double>::twoPi * gbwHz) : C (0.0)));
+    C f;
+    return ampStage (hz, juce::jlimit (0.0f, 1.0f, distortionKnob), modeParams (m == Mode::custom ? 1.0 : 0.0), 0.0, gbwHz, f);
 }
 
 namespace
@@ -267,13 +304,27 @@ std::complex<double> YellowDist::linearResponse (double hz, float distortionKnob
 
     const C hboost = boosterResponse (hz);
 
-    const C hamp = ampGain (hz, distortionKnob, m, opGbw);
-
     // nó dos diodos parados: R14 + C9 do op-amp; a carga é o par (condutância de pequeno sinal da cadeia), C10 e o tone
     const auto tone = toneNodal (hz, tk, lk, mp);
     const double gd = 1.0 / (mp.pairs * diode.nVt / (2.0 * diode.Is) + mp.rChain);
-    const C zl = 1.0 / (gd + s * C10 + tone.y), zs = mp.r14 + 1.0 / (s * C9);
-    const C hnode = zl / (zl + zs);
+    const C zl = 1.0 / (gd + s * C10 + tone.y);
+
+    // Standard: o op-amp tem o clipe como carga ideal (fonte de tensão), e a fonte do nó é a saída. Custom: o R40 é compartilhado, a realimentação do C30 sai
+    // de F (depois dele) e é carregada pelo clipe, e o nó dos diodos é alimentado por F através do R44 + C9.
+    C hamp, hnode;
+    if (m == Mode::custom)
+    {
+        const C zc = R44 + 1.0 / (s * C9);
+        C f;
+        hamp = ampStage (hz, juce::jlimit (0.0f, 1.0f, distortionKnob), mp, 1.0 / (zc + zl), opGbw, f);
+        hnode = f * zl / (zl + zc);
+    }
+    else
+    {
+        C f;
+        hamp = ampStage (hz, juce::jlimit (0.0f, 1.0f, distortionKnob), mp, 0.0, opGbw, f);
+        hnode = zl / (zl + mp.r14 + 1.0 / (s * C9));
+    }
 
     const double tauA = C13 * Rload, tauB = C14 * R23;
     const C hout = s * tauA / (1.0 + s * tauA) * s * tauB / (1.0 + s * tauB);
@@ -331,7 +382,7 @@ void YellowDist::setFeedback (double d, double m) noexcept
 {
     const auto mp = modeParams (m);
     const double T = 1.0 / osRate, rt = potD * d, rb = R13 + potD * (1.0 - d), g39 = 1.0 / R39;
-    fbG7 = 2.0 * mp.c7 / T;
+    fbG7 = mp.c7 > 1.0e-15 ? 2.0 * mp.c7 / T : 0.0;   // sem o C7 (Custom) o estado do trapézio com g = 0 só alternaria de sinal a cada amostra
     fbYt = 1.0 / std::max (rt, 1.0e-3) + fbG7;
     fbR8 = T / (2.0 * C8);
     fbG8 = 1.0 / (rb + fbR8);
@@ -344,7 +395,8 @@ void YellowDist::setFeedback (double d, double m) noexcept
         fbR30 = fbG30 = 0.0;
     fbS = fbYt + fbG8 + g39;
     const double den = fbS * (g39 + fbG30) - g39 * g39;
-    fbB0 = (fbYt * g39 + fbS * fbG30) / den;
+    fbB0a = fbYt * g39 / den;
+    fbB0b = fbS * fbG30 / den;   // o `alpha` do acoplamento do R40 (tickOs) multiplica esta parte: b0 = fbB0a + fbB0b alpha
     fbInvD = 1.0 / den;
     lastDistortion = (float) d;
 }
@@ -405,9 +457,22 @@ double YellowDist::tickOs (Channel& s, double x) noexcept
 #endif
 
     // Op-amp: a saída é o estado do integrador, presa nos trilhos (preso, a derivada é zero). V(-) = b0 vo + hist, da rede de realimentação.
+    // No Custom o R40 é um só (saída -> R40 -> nó F; o R43 + C30 e o R44 saem de F): a corrente do clipe i1 cai nele antes do ramo do C30, uma fonte em série
+    // (R40 i1) no ramo. i1 depende do clipe, que depende da saída: entra como o primeiro passo de Newton do nó dos diodos a partir da raiz anterior (com os
+    // históricos de agora), i1 = i10 + sigma vSrc, o que muda só a fonte do ramo (alpha vo) e o histórico, sem resolver o clipe dentro do laço do op-amp.
+    // Fica de fora o termo G R40^2 sigma (< 0,3 %) da corrente do ramo. (Medido: com o i1 da amostra anterior, sem o passo de Newton, o laço de ganho ~0,3 positivo
+    // errava 0,2 dB contra a fórmula entre 4 e 10 kHz; com duas passadas completas (op-amp e clipe) o erro era o mesmo de agora, por 80 % mais CPU no Custom.)
     constexpr double g39 = 1.0 / R39;
     const double ih7 = fbG7 * s.fbV7 + s.fbI7, h8 = s.fbV8 + fbR8 * s.fbI8, h30 = s.fbV30 + fbR30 * s.fbI30;
-    const double hist = (g39 * (fbG8 * h8 - ih7) - fbS * fbG30 * h30) * fbInvD, b0 = fbB0;
+    const double h1 = s.vC9 + r9 * s.i9, yHist = load.history (s.load), gl = load.b[0], h2 = -yHist / gl;
+    double alpha = 1.0, h30c = h30;
+    if (fbG30 > 0.0)
+    {
+        const double gSum = g1 + gl + s.gDiodes, vNode0 = (-g1 * h1 + gl * h2 - s.iDiodes + s.gDiodes * s.v) / gSum;   // nó dos diodos a vSrc = 0
+        alpha = 1.0 - R40 * g1 * (gl + s.gDiodes) / gSum;
+        h30c = h30 + R40 * g1 * (-h1 - vNode0);
+    }
+    const double hist = (g39 * (fbG8 * h8 - ih7) - fbS * fbG30 * h30c) * fbInvD, b0 = fbB0a + fbB0b * alpha;
     const double vFree = analog::solveOpAmp (s.vo, s.u, vPlus, hist, b0, halfT, slew, invVlin);
     const double vo = juce::jlimit (railLo, railHi, vFree);
     double u = slew * std::tanh ((vPlus - hist - b0 * vo) * invVlin);
@@ -417,16 +482,21 @@ double YellowDist::tickOs (Channel& s, double x) noexcept
     probe.opMax = juce::jmax (probe.opMax, vo);
     probe.opMin = juce::jmin (probe.opMin, vo);
 #endif
+    const double i30 = fbG30 * (alpha * vo - (b0 * vo + hist) - h30c);   // corrente do ramo R43 + C30 (só no Custom: fbG30 = 0 no Standard)
     {
         const double j = b0 * vo + hist, w = (fbYt * vo - ih7 + fbG8 * h8 + g39 * j) / fbS;
-        s.fbV7 = vo - w;
-        s.fbI7 = fbG7 * s.fbV7 - ih7;
+        if (fbG7 > 0.0)
+        {
+            s.fbV7 = vo - w;
+            s.fbI7 = fbG7 * s.fbV7 - ih7;
+        }
+        else
+            s.fbV7 = s.fbI7 = 0.0;
         const double i8 = fbG8 * (w - h8);
         s.fbV8 += fbR8 * (i8 + s.fbI8);
         s.fbI8 = i8;
         if (fbG30 > 0.0)
         {
-            const double i30 = fbG30 * (vo - j - h30);
             s.fbV30 += fbR30 * (i30 + s.fbI30);
             s.fbI30 = i30;
         }
@@ -436,11 +506,12 @@ double YellowDist::tickOs (Channel& s, double x) noexcept
     s.vo = vo;
     s.u = u;
 
-    // Nó dos diodos: vo -> R14 + C9 -> nó; a carga (C10 e o tone, admitância Y em forma de Norton) e a cadeia de diodos ao Vref.
-    const double h1 = s.vC9 + r9 * s.i9;
-    const double yHist = load.history (s.load), gl = load.b[0];
-    const double v = analog::solveDiodeChain (vo, h1, g1, -yHist / gl, gl, diode, chainPairs, chainR, s.iChain);
-    const double i1 = (vo - v - h1) * g1;
+    // Nó dos diodos: a fonte da cadeia é F = vo - R40 i30, com o R40 + R44 (o R14 do Custom) em série; a carga é C10 e o tone (admitância Y em forma de Norton)
+    // e a cadeia de diodos ao Vref.
+    const double vSrc = vo - R40 * i30;
+    const double v = analog::solveDiodeChain (vSrc, h1, g1, h2, gl, diode, chainPairs, chainR, s.iDiodes, &s.gDiodes);
+    const double i1 = (vSrc - v - h1) * g1;
+    s.v = v;
     s.vC9 += r9 * (i1 + s.i9);
     s.i9 = i1;
 #ifdef TIMBREX_TESTING

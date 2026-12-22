@@ -6,11 +6,11 @@
 
 /** Ordem do oversampling (0 = nenhum, 1 = 2x, 2 = 4x), escolhida por medida (ganho 26 dB, seno de 0,25 V, que prende o op-amp no trilho, aliasing até 20 kHz a 1,23 / 2,21 / 3,31 kHz;
     erro de pequeno sinal em 10 e 16 kHz; CPU de um bloco de 128 com L = R a 48 kHz; latência): 1x -47,8 / -41,5 / -35,7 dB, 1,6 dB, 7 us, 0 (reprova: erro de resposta e aliasing);
-    2x -61,5 / -55,0 / -48,9 dB, 0,24 dB, 16 us, 4 amostras; 4x -74,8 / -66,3 / -63,0 dB, 0,05 dB, 34 us, 6 amostras. Fica 2x: abaixo de 20 dB o circuito é linear (aliasing < -140 dB, sem clipe),
-    o clipe só entra com o op-amp no trilho, e 2x já fica mais limpo que o Cruncher a 4x. O teste do Boost (testBoost) mede os três de novo se a ordem mudar. */
-inline constexpr int boostOsOrder = 1;
+    2x -61,5 / -55,0 / -48,9 dB, 0,24 dB, 16 us, 4 amostras; 4x -74,8 / -66,3 / -63,0 dB, 0,05 dB, 27 a 36 us (1,0 a 1,35 %), 6 amostras. Fica 4x: abaixo de 20 dB o circuito é linear (aliasing < -140 dB),
+    mas com +26 dB uma guitarra normal já prende o op-amp no trilho, e a 2x o aliasing ficava em -49 dB a 3,3 kHz (a 4x, -63 dB). O teste do Boost (testBoost) mede de novo se a ordem mudar. */
+inline constexpr int boostOsOrder = 2;
 
-/** Boost: o impulsionador limpo do MXR Micro Amp, componente a componente. Um op-amp não inversor com o ganho num pot (0 a 26 dB), sem tone e sem clipe:
+/** Boost: o impulsionador limpo do MXR Micro Amp, componente a componente. Um op-amp não inversor com o ganho num pot (0 a 26 dB), sem tone e sem diodos:
     limpo com folga em ganho baixo e, empurrado, o op-amp bate nos trilhos (o "levemente sujo" do boost, sem diodos).
     Fonte: análise e esquema do ElectroSmash (https://www.electrosmash.com/mxr-microamp; só os valores dos componentes, dados) e o datasheet do TL061 (TI, SLOS074).
     O que é calibração está em Boost.cpp. O boost do JHS AT+ não tem esquema nem valores públicos e não é modelado.
@@ -19,7 +19,7 @@ inline constexpr int boostOsOrder = 1;
       -> TL061 não inversor: 1 + Zf / Zg, Zf = 56 k || 47 pF, Zg = Gain (pot de 500 k, aqui calculado em dB) + 2,7 k + 4,7 µF. O op-amp é o polo
          dominante (GBW), com a entrada diferencial em tanh (slew) e a saída presa pelos trilhos: o laço fechado é resolvido por amostra (`analog::solveOpAmp`,
          o mesmo do Rato), então a resposta, o slew e a saturação vêm dos mesmos dados do componente
-      -> saída: 15 µF / 10 k (graves abaixo de ~1 Hz) e o divisor 470 ohm / 10 k (-0,40 dB).
+      -> saída: 15 µF e 470 ohm em série, 10 k ao terra (graves abaixo de ~1 Hz) = divisor de -0,40 dB, com a saída sem carga.
 
     Controle: o ganho em dB na faixa de passagem (0 a +26 dB, o do circuito inteiro com o divisor de saída); a resistência do pot sai da fórmula do ganho. O pedal tem
     um pot de 500 k que só chega a ~+0,5 dB; aqui o pot vai até 1,2 M para o 0 dB ser unitário (sem coloração).

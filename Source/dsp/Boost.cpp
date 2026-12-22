@@ -9,15 +9,18 @@ namespace
     constexpr double C1 = 0.1e-6, R2 = 10.0e6;              // entrada: acoplamento e polarização do "+" (R1, 22 M, fica antes do C1 e só carrega a fonte)
     constexpr double R4 = 56.0e3, C2 = 47.0e-12;            // realimentação (topo)
     constexpr double R6 = 2.7e3, C3 = 4.7e-6;               // perna ao terra, depois do pot: o C3 faz o ganho em CC ser 1
-    constexpr double C5 = 15.0e-6, R9 = 470.0, R10 = 10.0e3;   // saída: acoplamento, e o divisor R9 (série) / R10 (paralelo)
-    constexpr double tauIn = C1 * R2, tauOut = C5 * R10;    // 0,16 Hz e 1,06 Hz (a mesma conta do ElectroSmash: C5 com R10)
+    // Saída: C5 e R9 em série com a saída do op-amp e R10 ao terra (o ElectroSmash escreve Zout = R10 || (R9 + Zop) e Gv = (1 + R4 / (R5 + R6)) R10 / (R9 + R10)). Com a saída
+    // sem carga isso é um divisor e um passa-altas só, de constante C5 (R9 + R10) (o ElectroSmash simplifica para C5 R10, por R10 >> R9: 1,06 Hz contra os 1,01 Hz daqui).
+    // APROXIMAÇÃO: a posição exata de R9 em relação ao C5 não foi vista no esquema (só o texto e as fórmulas); em série com o C5, antes ou depois dele, o resultado é o mesmo.
+    constexpr double C5 = 15.0e-6, R9 = 470.0, R10 = 10.0e3;
+    constexpr double tauIn = C1 * R2, tauOut = C5 * (R9 + R10);   // 0,16 Hz e 1,01 Hz
     constexpr double outGain = R10 / (R9 + R10);            // 0,955 (-0,40 dB), com a saída sem carga
 
-    // Op-amp TL061 (TI SLOS074, TL06x), nos valores típicos: GBW 1 MHz e slew 3,5 V/us (a ±15 V). CALIBRAÇÃO, o que não é do datasheet: o datasheet dá a excursão
-    // de saída a ±15 V (±13,5 V típico com 10 k) e uma curva contra a alimentação; a 9 V ela vira ~1,5 V dos trilhos, ou seja ±3,0 V em torno do Vref (4,5 V). Os
-    // trilhos são simétricos de propósito (sem dado da assimetria desta unidade) e a curva de saturação é a do Rato: o integrador do op-amp preso nos trilhos.
-    // Na conferência do texto do datasheet baixado (o PDF não é legível por máquina) só a existência do gráfico "Maximum Peak Output Voltage" foi verificada;
-    // GBW e slew são os valores de memória da tabela de características elétricas e valem como aproximação até alguém conferir na folha.
+    // Op-amp TL061 (TI SLOS074, TL06x): GBW 1 MHz e slew 3,5 V/us. Os dois valores típicos conferem com a página do produto na TI (ti.com/product/TL061, que também dá
+    // 1,5 V de folga da saída aos trilhos e alimentação total de 7 a 30 V), mas essa página não diz em que alimentação foram medidos: pela folha, de memória, é ±15 V; a 9 V
+    // eles tendem a ser menores (o op-amp real, mais lento e com menos banda do que aqui; não medido). O PDF da folha não é legível por máquina aqui. `Vlin` (o limite linear do
+    // slew, `slew / (2 pi GBW)`, ~0,56 V) é derivado desses dois, não vem da folha. CALIBRAÇÃO, o que não é do datasheet: a 9 V a folga de 1,5 V dos trilhos dá ±3,0 V em
+    // torno do Vref (4,5 V). Os trilhos são simétricos de propósito (sem dado da assimetria desta unidade) e a curva de saturação é a do Rato: o integrador do op-amp preso nos trilhos.
     const Boost::OpAmp tl061 { "TL061", 1.0e6, 3.5e6, 3.0, -3.0 };
 
     // Entrada e saída: um passa-altas de um polo cada

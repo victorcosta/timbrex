@@ -566,8 +566,8 @@ namespace
         DryDelay dry;
     };
 
-    // --- BB Drive, Centauro e ODC (TBX-712): overdrives clássicos modelados do circuito ----------------
-    // Knobs de 0 a 1, como no pedal. Os três têm o mesmo molde do Green Drive: 3 knobs + bypass, latência do oversampling compensada.
+    // --- Pedais modelados do circuito: BB Drive, Centauro e ODC (TBX-712), Rato, Yellow Distortion, Cruncher, Big Fuzz, Boost etc. ----------------
+    // Knobs de 0 a 1, como no pedal (o Boost, em dB). Todos têm o mesmo molde do Green Drive: até 3 knobs + bypass, latência do oversampling compensada.
     // Parâmetros novos: versionHint 3.
     template <class Pedal>
     class PedalBlock : public Block

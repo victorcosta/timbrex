@@ -56,7 +56,7 @@ public:
 
     bool hasModel() const noexcept { return modelLoaded.load(); }
 
-    /** Carga da rede cronometrada ao carregar (e no prepare), em fração do prazo do callback; 0 sem captura (ADR-008 §1). */
+    /** Carga da captura, com a reamostragem, cronometrada ao carregar (e no prepare), em fração do prazo do callback; 0 sem captura (ADR-008 §1). */
     float getModelLoad() const noexcept { return modelLoaded.load() ? modelLoad.load() : 0.0f; }
 
     /** Taxa de amostragem em que a captura foi treinada (0 se desconhecida). */

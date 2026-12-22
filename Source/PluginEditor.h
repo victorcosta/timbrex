@@ -39,9 +39,10 @@ public:
     /** `restoreFocus`: devolve o foco a quem abriu (fechar sem escolher); depois de uma escolha o foco vai para o bloco. */
     void closeBlockSelector (bool restoreFocus = true);
     ui::BlockSelector* getBlockSelector() const { return selector.get(); }
-    /** A escolha do seletor, pela regra do orçamento (ADR-008 §2): faz, pede confirmação ou recusa. `changeId` vazio = acrescentar. */
+    /** A escolha do seletor, pela regra de CPU (ADR-008): faz ou pergunta antes. `changeId` vazio = acrescentar. */
     void chooseModel (const juce::String& changeId, const juce::String& typeId);
     ui::ConfirmBanner& getConfirmBanner() { return confirm; }
+    ui::CpuPanel& getCpuPanel() { return cpuPanel; }
     void setTunerOpen (bool open);
 
     // --- Escala e tamanho (DESIGN.md §2): 75% a 200%, salva nas preferências; o tamanho mínimo é de 960×600 na escala ---
@@ -89,7 +90,13 @@ private:
     juce::String withBudgetNote (const juce::String& text);
     /** O pico estimado subiu de nível por fora (preset, sessão, automação, buffer): avisa uma vez. */
     void announceBudget();
-    ui::StatusBar::Cpu readCpu() const;
+    /** Uma edição da interface acima de 85 % estimados (ADR-008): pergunta, faz direto se já houve um "sim" para essa carga, ou recusa se a
+        trava das preferências estiver ligada e passar de 100 %. A pergunta só vale enquanto a cadeia, os arquivos, o preset e o áudio forem os mesmos. */
+    void askConfirm (const budget::Check&, const juce::String& what, const juce::String& action, std::function<void()> yes);
+    juce::String sessionState() const;   // preset, taxa e buffer
+    juce::String editState() const;      // o mesmo, com a cadeia e os arquivos
+    ui::CpuReading readCpu();
+    void setCpuPanelOpen (bool);
     void showMessage (const juce::String& text, bool isError) { status.showMessage (text, isError); }
 
     TimbrexLookAndFeel lookAndFeel;   // antes dos filhos: é destruído depois deles
@@ -106,6 +113,11 @@ private:
     std::optional<Theme::Category> lastAddCategory;                    // a última categoria do Add Block, nesta janela
     ui::StatusBar status;
     ui::ConfirmBanner confirm;
+    ui::CpuPanel cpuPanel;
+    float acceptedPeak = 0.0f;                      // o pico estimado do último "sim" (desce com a cadeia); 0 = nenhum em vigor
+    juce::String acceptedSession, acceptedState;    // preset e áudio dele; e a cadeia da última conferência
+    ui::DeviceMisses deviceDropouts;
+    juce::String confirmState;   // editState() de quando a pergunta abriu
     budget::Level announced = budget::Level::ok;   // o último nível avisado
     ui::PresetBrowser browser;
     ui::TunerOverlay tuner;

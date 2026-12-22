@@ -115,42 +115,74 @@ inline bool acceptsFile (const BlockStyle& style, const juce::File& file)
 }
 
 inline juce::String percent (float proportion) { return juce::String (juce::roundToInt (proportion * 100.0f)) + "%"; }
+/** "~78%": todo valor estimado aparece com o til. */
+inline juce::String estimated (float proportion) { return "~" + percent (proportion); }
 
-/** O que dizer de uma edição acima do orçamento (ADR-008 §2); vazio se couber. `what`: "Yellow Distortion", "this capture". */
-inline juce::String budgetText (const budget::Check& check, const juce::String& what, int bufferSize)
+/** A pergunta de uma edição que pode estalar (ADR-008, Revisão §1). `what`: "Yellow Distortion", "this capture". */
+inline juce::String budgetQuestion (const budget::Check& check, const juce::String& what)
 {
+    return capitalised (what) + (check.level == budget::Level::over ? " is likely to cause dropouts" : " may cause dropouts")
+           + " (estimated peak " + estimated (check.peak) + ").";
+}
+
+/** O aviso sobre a cadeia montada; vazio com folga. */
+inline juce::String budgetNote (const budget::Check& check)
+{
+    const auto peak = " (estimated peak " + estimated (check.peak) + ").";
     switch (check.level)
     {
         case budget::Level::ok:      return {};
-        case budget::Level::warn:    return "Close to the CPU limit (estimated peak " + percent (check.peak) + ").";
-        case budget::Level::confirm: return capitalised (what) + " may cause dropouts (estimated peak " + percent (check.peak) + "). A larger audio buffer helps.";
-        case budget::Level::refuse:  return "Not enough CPU for " + what + " at " + juce::String (bufferSize) + " samples (estimated peak "
-                                            + percent (check.peak) + "). Try a larger buffer.";
+        case budget::Level::warn:    return "Close to the CPU limit" + peak;
+        case budget::Level::confirm: return "Dropouts are possible" + peak;
+        case budget::Level::over:    return "Dropouts are likely" + peak;
     }
     return {};
 }
 
-/** Pede confirmação antes de uma edição que pode estalar: pergunta, nome da ação e o que fazer se a resposta for sim. */
-using AskConfirm = std::function<void (const juce::String& question, const juce::String& action, std::function<void()> onYes)>;
+/** O que tentar. É estimativa: "may", nunca promessa. */
+inline juce::String budgetAdvice (const budget::Check& check, double sampleRate, bool isPlugin)
+{
+    if (check.betterBuffer > 0)
+        return "A " + juce::String (check.betterBuffer) + "-sample buffer" + (isPlugin ? " in your host" : "") + " may help (estimated "
+               + estimated (check.betterPeak) + "), with more latency.";
+    return sampleRate > 48000.0 ? "Consider removing a block or trying a lower sample rate" + juce::String (isPlugin ? " in your host" : "") + " (usually lighter, but adds latency)."
+                                : juce::String ("A larger buffer may not be enough. Consider removing a block.");
+}
+
+inline bool isPlugin (const juce::AudioProcessor& p) { return p.wrapperType != juce::AudioProcessor::wrapperType_Standalone && p.wrapperType != juce::AudioProcessor::wrapperType_Undefined; }
+
+/** Uma edição que pode estalar: o editor pergunta (ou não, se já houve um "sim" para essa carga, ou recusa com a trava ligada) e chama
+    `yes` se for para fazer. `action`: "Add Anyway". */
+using AskConfirm = std::function<void (const budget::Check&, const juce::String& what, const juce::String& action, std::function<void()> yes)>;
 
 /** Carrega o arquivo no bloco (botão Carregar e arrastar e soltar), pela regra do orçamento. Devolve a mensagem do status (vazia se
-    ficou esperando a confirmação); `isError` diz se falhou. */
+    ficou esperando a confirmação: aí o resultado sai por `onMessage`); `isError` diz se falhou. */
 inline juce::String loadFileIntoBlock (TimbrexProcessor& processor, const juce::String& instanceId, const juce::File& file, bool& isError,
-                                       const AskConfirm& askConfirm)
+                                       const AskConfirm& askConfirm, const std::function<void (const juce::String&, bool)>& onMessage)
 {
+    const auto loaded = [&processor, name = capitalised (blockStyle (instanceId).fileNoun) + " loaded: " + file.getFileNameWithoutExtension()]
+    {
+        const auto note = budgetNote (processor.getEstimate());
+        return note.isEmpty() ? name : name + ". " + note;
+    };
     budget::Check check;
     const auto error = processor.loadBlockFile (instanceId, file, &check);
     isError = error.isNotEmpty();
     if (isError && check.level >= budget::Level::confirm)
     {
-        const auto text = budgetText (check, "this " + blockStyle (instanceId).fileNoun, processor.getBlockSize());
-        if (check.level == budget::Level::refuse || ! askConfirm)
-            return text;
+        const auto what = "this " + blockStyle (instanceId).fileNoun;
+        if (! askConfirm)
+            return budgetQuestion (check, what);
         isError = false;
-        askConfirm (text, "Load Anyway", [&processor, instanceId, file] { processor.loadBlockFile (instanceId, file); });
+        askConfirm (check, what, "Load Anyway", [&processor, instanceId, file, onMessage, loaded]
+        {
+            const auto failure = processor.loadBlockFile (instanceId, file);
+            if (onMessage)
+                onMessage (failure.isEmpty() ? loaded() : failure, failure.isNotEmpty());
+        });
         return {};
     }
-    return isError ? error : capitalised (blockStyle (instanceId).fileNoun) + " loaded: " + file.getFileNameWithoutExtension();
+    return isError ? error : loaded();
 }
 
 /** A interface em inglês mostra ponto decimal. A entrada de vírgula continua aceita nos knobs (TBX-723). */

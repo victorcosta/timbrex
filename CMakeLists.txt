@@ -201,6 +201,7 @@ set(TIMBREX_UI_SOURCES
     Source/ui/panels/ChainView.cpp
     Source/ui/panels/BlockPanel.cpp
     Source/ui/panels/StatusBar.cpp
+    Source/ui/panels/CpuMeter.cpp
     Source/ui/panels/Tuner.cpp
     Source/ui/panels/Onboarding.cpp
     Source/ui/panels/PresetBrowser.cpp

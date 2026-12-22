@@ -9,7 +9,8 @@ namespace ui
 
 namespace
 {
-    constexpr int cpuBarWidth = 56;
+    constexpr int itemGap = 18, dotWidth = 12;
+    int widthOf (const juce::String& text) { return text.isEmpty() ? 0 : juce::GlyphArrangement::getStringWidthInt (font (Type::small), text); }
     const juce::String hints = "Space on/off · T tuner"_u;
 }
 
@@ -17,35 +18,58 @@ StatusBar::StatusBar()
 {
     setTitle ("Status");
     setAccessible (true);
+    addChildComponent (meter);
 }
 
-void StatusBar::update (double sampleRate, int bufferSize, int latencySamples, const Cpu& now)
+void StatusBar::update (int bufferSize, int latencySamples, const CpuReading& cpu)
 {
-    const bool on = sampleRate > 0.0;
+    const double sampleRate = cpu.sampleRate;
+    const bool on = cpu.isOn();
     const auto newRate    = on ? juce::String (sampleRate / 1000.0, sampleRate == std::floor (sampleRate / 1000.0) * 1000.0 ? 0 : 1) + " kHz" : juce::String();
     const auto newBuffer  = on ? juce::String (bufferSize) + " samples" : juce::String();
     const auto newLatency = on ? juce::String (1000.0 * latencySamples / sampleRate, 1) + " ms" : juce::String();
-    const auto newCpu      = on ? percent (now.average) : juce::String();
-    const auto newPeak     = on ? percent (now.peak) : juce::String();
-    const auto newHeadroom = on ? percent (juce::jmax (0.0f, 1.0f - now.estimated)) : juce::String();
 
-    const double ms = juce::Time::getMillisecondCounterHiRes();
-    if (now.dropouts > lastDropouts)
-        dropoutsUntil = ms + 10000.0;
-    lastDropouts = now.dropouts;
-    const auto newDropouts = on && ms < dropoutsUntil ? juce::String (now.dropouts) : juce::String();
+    meter.set (cpu);
+    if (on != audioOn || newRate != rate || newBuffer != buffer || newLatency != latency)
+    {
+        audioOn = on;
+        rate = newRate; buffer = newBuffer; latency = newLatency;
+        meter.setVisible (on);
+        repaint();
+    }
+    setDescription (on ? "Audio on, " + rate + ", " + buffer + ", latency " + latency + ". " + meter.getDescription() : "No audio");
+    resized();
+}
 
-    if (on == audioOn && newRate == rate && newBuffer == buffer && newLatency == latency && newCpu == cpu && newPeak == cpuPeak
-        && newHeadroom == headroom && newDropouts == dropouts)
-        return;
+std::vector<StatusBar::Item> StatusBar::items() const
+{
+    std::vector<Item> out { { {}, audioOn ? "Audio on" : "No audio" } };
+    if (audioOn && (message.isEmpty() || getWidth() >= 1200))   // com mensagem numa janela estreita, os dados fixos dão lugar a ela
+    {
+        out.push_back ({ rate, {} });
+        out.push_back ({ buffer, {} });
+        out.push_back ({ "Latency ", latency });
+    }
+    return out;
+}
 
-    audioOn = on;
-    rate = newRate; buffer = newBuffer; latency = newLatency; cpu = newCpu; cpuPeak = newPeak; headroom = newHeadroom; dropouts = newDropouts;
-    shown = now;
-    setDescription (on ? "Audio on, " + rate + ", " + buffer + ", latency " + latency + ", CPU " + cpu + ", peak " + cpuPeak + ", headroom "
-                             + headroom + " (blocks that are off count as on)" + (dropouts.isEmpty() ? juce::String() : ", dropouts " + dropouts)
-                       : "No audio");
-    repaint();
+void StatusBar::resized()
+{
+    int x = Space::l + dotWidth;
+    for (const auto& i : items())
+        x += widthOf (i.label) + widthOf (i.value) + itemGap;
+    const juce::Rectangle<int> area (x - Space::xs, 1, meter.getPreferredWidth(), getHeight() - 1);
+    if (area != meter.getBounds())
+    {
+        meter.setBounds (area);
+        repaint();
+    }
+}
+
+juce::Rectangle<int> StatusBar::getMessageArea() const
+{
+    auto r = getLocalBounds().reduced (Space::l, 0);
+    return r.withLeft (juce::jmin (r.getRight(), (audioOn ? meter.getRight() : Space::l + dotWidth + widthOf ("No audio")) + itemGap));
 }
 
 void StatusBar::showMessage (const juce::String& text, bool isError)
@@ -56,6 +80,7 @@ void StatusBar::showMessage (const juce::String& text, bool isError)
         stopTimer();
     else
         startTimer (4000);
+    resized();   // a mensagem pode tirar os dados fixos da frente do medidor
     repaint();
 }
 
@@ -73,53 +98,19 @@ void StatusBar::paint (juce::Graphics& g)
     const auto f = font (Type::small);
     g.setFont (f);
 
-    // um trecho: texto apagado + valor em destaque, 18 px de distância do próximo
-    const auto item = [&] (const juce::String& label, const juce::String& value, juce::Colour valueColour = textSecondary)
-    {
-        const int lw = label.isEmpty() ? 0 : juce::GlyphArrangement::getStringWidthInt (f, label + " ");
-        const int vw = juce::GlyphArrangement::getStringWidthInt (f, value);
-        auto a = r.removeFromLeft (lw + vw);
-        g.setColour (textMuted);
-        g.drawText (label, a.removeFromLeft (lw), juce::Justification::centredLeft, false);
-        g.setColour (valueColour);
-        g.drawText (value, a, juce::Justification::centredLeft, false);
-        r.removeFromLeft (18);
-    };
-
     // ponto verde = áudio rodando
     g.setColour (audioOn ? success : textMuted);
     g.fillEllipse (juce::Rectangle<float> (6.0f, 6.0f).withCentre ({ (float) r.getX() + 3.0f, (float) r.getCentreY() }));
-    r.removeFromLeft (12);
-    item ({}, audioOn ? "Audio on" : "No audio");
-
-    if (audioOn)
+    r.removeFromLeft (dotWidth);
+    for (const auto& i : items())   // texto apagado + valor em destaque
     {
-        // com mensagem numa janela estreita, os dados fixos do áudio dão lugar a ela
-        if (message.isEmpty() || getWidth() >= 1200)
-        {
-            item (rate, {});
-            item (buffer, {});
-            item ("Latency", latency);
-        }
-
-        // barra: a parte cheia é a média, o traço é o pico; a cor é a do nível estimado da cadeia (ADR-008 §2)
-        const auto level = budget::levelFor (juce::jmax (shown.estimated, shown.average));
-        const auto colour = level == budget::Level::ok ? success : level == budget::Level::warn ? accent : danger;
-        const auto bar = r.removeFromLeft (cpuBarWidth).toFloat().withSizeKeepingCentre ((float) cpuBarWidth, 6.0f);
-        g.setColour (bgSunken);
-        g.fillRoundedRectangle (bar, 3.0f);
-        g.setColour (colour);
-        g.fillRoundedRectangle (bar.withWidth (juce::jmax (6.0f, bar.getWidth() * juce::jlimit (0.0f, 1.0f, shown.average))), 3.0f);
-        g.setColour (textPrimary);
-        g.fillRect (bar.withWidth (2.0f).translated ((bar.getWidth() - 2.0f) * juce::jlimit (0.0f, 1.0f, shown.peak), 0.0f));
-        r.removeFromLeft (Space::s);
-
-        item ("CPU", cpu);
-        item ("Peak", cpuPeak, shown.peak >= 1.0f ? danger : textSecondary);
-        item ("Headroom", headroom, level == budget::Level::ok ? textSecondary : colour);
-        if (dropouts.isNotEmpty())
-            item ("Dropouts", dropouts, danger);
+        g.setColour (textMuted);
+        g.drawText (i.label, r.removeFromLeft (widthOf (i.label)), juce::Justification::centredLeft, false);
+        g.setColour (textSecondary);
+        g.drawText (i.value, r.removeFromLeft (widthOf (i.value)), juce::Justification::centredLeft, false);
+        r.removeFromLeft (itemGap);
     }
+    r = getMessageArea();
 
     messageArea = {};
     if (hasError())   // erro fica até ser fechado: × no fim, clique na mensagem fecha

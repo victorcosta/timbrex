@@ -33,7 +33,18 @@ TimbrexEditor::TimbrexEditor (TimbrexProcessor& p)
     chain.onSelect = [this] (const juce::String& id) { selectBlock (id); };
     chain.onAddRequested = [this] { openBlockSelector(); };
     chain.onMessage = message;
-    chain.onConfirm = [this] (const juce::String& q, const juce::String& action, std::function<void()> yes) { confirm.ask (q, action, std::move (yes)); };
+    chain.onConfirm = [this] (const budget::Check& check, const juce::String& what, const juce::String& action, std::function<void()> yes)
+    {
+        askConfirm (check, what, action, std::move (yes));
+    };
+    status.getCpuMeter().onClick = [this] { setCpuPanelOpen (! cpuPanel.isVisible()); };
+    cpuPanel.onClose = [this] { status.getCpuMeter().setToggleState (false, juce::dontSendNotification); status.getCpuMeter().grabKeyboardFocus(); };
+    cpuPanel.onReset = [this]
+    {
+        processor.resetLateBlocks();
+        deviceDropouts.reset();
+        cpuPanel.set (readCpu());
+    };
     tuner.onClose = [this] { setTunerOpen (false); };
     topBar.onSettings = [this]
     {
@@ -52,6 +63,7 @@ TimbrexEditor::TimbrexEditor (TimbrexProcessor& p)
     topBar.onSlot = [this] (int slot)
     {
         const auto result = session.selectSlot (slot);
+        acceptedPeak = 0.0f;   // o "sim" era para a cadeia do outro lado
         if (! result.ok)
             showMessage (result.error, true);
         syncChain();
@@ -67,6 +79,7 @@ TimbrexEditor::TimbrexEditor (TimbrexProcessor& p)
     addAndMakeVisible (chain);
     addAndMakeVisible (status);
     addChildComponent (confirm);
+    addChildComponent (cpuPanel);
     addChildComponent (browser);
     addChildComponent (tuner);
     addChildComponent (onboarding);
@@ -119,6 +132,7 @@ void TimbrexEditor::openBlockSelector (const juce::String& changeId)
     if (panel != nullptr)
         panel->setVisible (false);
     addAndMakeVisible (*selector);
+    cpuPanel.toFront (false);
     browser.toFront (false);
     tuner.toFront (false);
     onboarding.toFront (false);
@@ -128,15 +142,54 @@ void TimbrexEditor::openBlockSelector (const juce::String& changeId)
 
 void TimbrexEditor::chooseModel (const juce::String& changeId, const juce::String& typeId)
 {
+    const auto* type = findBlockType (typeId);
+    const auto name = juce::String::fromUTF8 (type->displayName);
+    int used = 0;
+    for (const auto& id : processor.getChain())
+        used += preset::typeOf (id) == typeId ? 1 : 0;
+    if (used >= type->maxInstances)
+        return showMessage (name + ": all " + juce::String (type->maxInstances) + " are in use. Delete one to add another.", true);
+
     const auto check = changeId.isEmpty() ? processor.checkAdd (typeId) : processor.checkReplace (changeId, typeId);
     const auto doIt = [this, changeId, typeId] { changeId.isEmpty() ? addModel (typeId) : changeModel (changeId, typeId); };
     if (check.level < budget::Level::confirm)
         return doIt();
+    askConfirm (check, name, changeId.isEmpty() ? "Add Anyway" : "Change Anyway", doIt);
+}
 
-    const auto text = ui::budgetText (check, juce::String::fromUTF8 (findBlockType (typeId)->displayName), processor.getBlockSize());
-    if (check.level == budget::Level::refuse)   // a cadeia fica como está, e o seletor aberto para escolher outro
-        return showMessage (text, true);
-    confirm.ask (text, changeId.isEmpty() ? "Add Anyway" : "Change Anyway", doIt);
+void TimbrexEditor::askConfirm (const budget::Check& check, const juce::String& what, const juce::String& action, std::function<void()> yes)
+{
+    if (check.level == budget::Level::over && ui::Preferences::getBlockOverload())
+        return showMessage ("Blocked: " + what + " would take the estimated peak to " + ui::estimated (check.peak) + ". You can turn this off in Settings.", true);
+    if (processor.getEstimatedPeak() < 0.80f)   // a cadeia tem folga: um "sim" antigo não encobre o salto de volta
+        acceptedPeak = 0.0f;
+    if (! budget::needsConfirm (check, acceptedPeak))
+        return yes();
+
+    confirmState = editState();
+    confirm.ask (ui::budgetQuestion (check, what), ui::budgetAdvice (check, processor.getCurrentSampleRate(), ui::isPlugin (processor)), action,
+                 check.level == budget::Level::over, [this, state = confirmState, peak = check.peak, yes = std::move (yes)]
+    {
+        if (state != editState())
+            return showMessage ("The chain changed in the meantime. Try again.", true);
+        acceptedPeak = peak;
+        acceptedSession = sessionState();
+        acceptedState = state;
+        yes();
+    });
+}
+
+juce::String TimbrexEditor::sessionState() const
+{
+    return processor.getPresetName() + "\n" + juce::String (processor.getCurrentSampleRate()) + "\n" + juce::String (processor.getBlockSize());
+}
+
+juce::String TimbrexEditor::editState() const
+{
+    juce::StringArray parts { sessionState() };
+    for (const auto& id : processor.getChain())
+        parts.add (id + "=" + processor.getBlockFile (id).getFullPathName());
+    return parts.joinIntoString ("\n");
 }
 
 void TimbrexEditor::addModel (const juce::String& typeId)
@@ -165,37 +218,65 @@ void TimbrexEditor::changeModel (const juce::String& changeId, const juce::Strin
 
 juce::String TimbrexEditor::withBudgetNote (const juce::String& text)
 {
-    const float peak = processor.getEstimatedPeak();
-    announced = budget::levelFor (peak);
-    return announced == budget::Level::ok ? text : text + ". " + ui::budgetText ({ budget::Level::warn, peak }, {}, 0);
+    const auto estimate = processor.getEstimate();
+    announced = estimate.level;
+    const auto note = ui::budgetNote (estimate);
+    return note.isEmpty() ? text : text + ". " + note;
 }
 
 void TimbrexEditor::announceBudget()
 {
-    const float peak = processor.getEstimatedPeak();
-    const auto level = budget::levelFor (peak);
-    if (level > announced)
+    const auto estimate = processor.getEstimate();
+    if (acceptedPeak > 0.0f)
     {
-        announced = level;
-        if (level == budget::Level::refuse)
-            showMessage ("This chain needs more CPU than there is at " + juce::String (processor.getBlockSize()) + " samples (estimated peak "
-                             + ui::percent (peak) + "). Try a larger buffer.", true);
-        else
-            showMessage (ui::budgetText ({ budget::Level::warn, peak }, {}, 0), false);
+        if (sessionState() != acceptedSession)
+            acceptedPeak = 0.0f;   // outro preset ou outro áudio: o "sim" não vale mais
+        else if (const auto state = editState(); state != acceptedState)
+        {   // desce com a cadeia (tirar um bloco não deixa crédito para outro), mas não com a oscilação da medida
+            acceptedState = state;
+            acceptedPeak = juce::jmin (acceptedPeak, estimate.peak);
+        }
     }
-    else if (peak < 0.65f)   // com folga abaixo do limite, para a oscilação da medida não repetir o aviso
+
+    if (estimate.level > announced)
+    {
+        announced = estimate.level;
+        const bool over = estimate.level == budget::Level::over;
+        showMessage (ui::budgetNote (estimate) + (over ? " Click the CPU meter for details." : ""), over);
+    }
+    else if (estimate.peak < 0.65f)   // com folga abaixo do limite, para a oscilação da medida não repetir o aviso
         announced = budget::Level::ok;
 }
 
-ui::StatusBar::Cpu TimbrexEditor::readCpu() const
+ui::CpuReading TimbrexEditor::readCpu()
 {
-    int dropouts = processor.getOverruns();
+    ui::CpuReading r;
+    r.sampleRate = processor.getCurrentSampleRate();
+    r.average = processor.getCpuLoad();
+    r.peak = processor.getCpuPeak();
+    r.estimate = processor.getEstimate();
+    r.calibrating = processor.isCalibrating();
+    r.misses = processor.getLateBlocks();
+    r.plugin = ui::isPlugin (processor);
    #if JucePlugin_Build_Standalone
-    if (auto* holder = juce::StandalonePluginHolder::getInstance())   // os do dispositivo contam também o que acontece fora do processBlock
-        if (auto* device = holder->deviceManager.getCurrentAudioDevice(); device != nullptr && device->getXRunCount() >= 0)
-            dropouts = device->getXRunCount();
+    if (auto* holder = juce::StandalonePluginHolder::getInstance())   // o do dispositivo conta também o que acontece fora do processBlock
+        if (auto* device = holder->deviceManager.getCurrentAudioDevice(); device != nullptr && device->getXRunCount() >= 0)   // -1: não informa
+        {
+            r.misses = deviceDropouts.read (device->getName(), device->getXRunCount());
+            r.fromDevice = true;
+        }
    #endif
-    return { processor.getCpuLoad(), processor.getCpuPeak(), processor.getEstimatedPeak(), dropouts };
+    return r;
+}
+
+void TimbrexEditor::setCpuPanelOpen (bool open)
+{
+    if (! open)
+        return cpuPanel.close();
+    auto& meter = status.getCpuMeter();
+    cpuPanel.set (readCpu());
+    cpuPanel.open (getLocalArea (&meter, meter.getLocalBounds()));
+    meter.setToggleState (true, juce::dontSendNotification);
 }
 
 void TimbrexEditor::closeBlockSelector (bool restoreFocus)
@@ -232,6 +313,7 @@ void TimbrexEditor::selectBlock (const juce::String& id)
         if (panel->getLibraryBrowser() != nullptr)
             library.rescan (processor.getLibraryFolder());   // acha arquivos novos; o cache só relê o que mudou
         addAndMakeVisible (*panel);
+        cpuPanel.toFront (false);
         browser.toFront (false);
         tuner.toFront (false);
         onboarding.toFront (false);
@@ -291,6 +373,7 @@ void TimbrexEditor::requestLoadPreset (const ui::PresetSession::Entry& entry)
 void TimbrexEditor::loadPresetNow (const ui::PresetSession::Entry& entry)
 {
     const auto result = session.load (entry);
+    acceptedPeak = 0.0f;   // o "sim" era para a cadeia anterior
     if (! result.ok)
         showMessage (result.error, true);
     else
@@ -388,6 +471,14 @@ juce::PopupMenu TimbrexEditor::buildSettingsMenu()
     juce::PopupMenu menu;
     menu.addSubMenu ("Output limiter (ceiling -1 dBFS)", limiterMenu);
     menu.addSeparator();
+    menu.addItem ("Block edits above 100% estimated CPU", true, ui::Preferences::getBlockOverload(), [safe = SafePointer<TimbrexEditor> (this)]
+    {
+        const bool on = ! ui::Preferences::getBlockOverload();
+        ui::Preferences::setBlockOverload (on);
+        if (safe != nullptr && safe->selector != nullptr)
+            safe->selector->setBlockOverload (on);
+    });
+    menu.addSeparator();
     menu.addSubMenu ("Interface scale", scaleMenu);
     menu.addItem ("Reduce motion", true, Theme::reducedMotion().load(),
                   [] { const bool on = ! Theme::reducedMotion().load(); Theme::reducedMotion() = on; ui::Preferences::setReducedMotion (on); });
@@ -432,12 +523,20 @@ void TimbrexEditor::timerCallback()
     if (ticks++ % 3 == 0)   // 10 Hz: cadeia, valores dos cartões, arquivo e status
     {
         syncChain();
+        if (confirm.isVisible() && confirmState != editState())
+        {
+            confirm.dismiss();   // a pergunta era sobre outra cadeia
+            showMessage ("The chain changed in the meantime. Try again.", false);
+        }
         if (selector != nullptr)
             selector->refresh();   // instâncias em uso mudam por fora (desfazer, preset, host)
         syncPresetBar();   // "modificado" também muda por fora (automação do host)
         // Latência de processamento: um buffer + o atraso informado ao host (reamostragem). Não inclui o conversor/driver.
         const int buffer = processor.getBlockSize();
-        status.update (processor.getCurrentSampleRate(), buffer, buffer + processor.getLatencySamples(), readCpu());
+        const auto cpu = readCpu();
+        status.update (buffer, buffer + processor.getLatencySamples(), cpu);
+        if (cpuPanel.isVisible())
+            cpuPanel.set (cpu);
         announceBudget();
     }
 }
@@ -541,6 +640,8 @@ void TimbrexEditor::resized()
     if (selector != nullptr)
         selector->setBounds (r.reduced (Theme::Space::l));   // a área do painel (o painel deixa a mesma margem)
     confirm.setBounds (r.reduced (Theme::Space::xxl, Theme::Space::xl).removeFromBottom (ui::ConfirmBanner::height));
+    if (cpuPanel.isVisible())
+        cpuPanel.setAnchor (getLocalArea (&status.getCpuMeter(), status.getCpuMeter().getLocalBounds()));
     browser.setBounds (getLocalBounds());
     tuner.setBounds (getLocalBounds());
     onboarding.setBounds (getLocalBounds());

@@ -48,7 +48,9 @@ public:
     bool isModelEnabled (const juce::String& typeId) const;
     bool isCurrent (const juce::String& typeId) const;
     juce::String getUsageText (const juce::String& typeId) const;   // "1 of 4 in use"; vazio se nenhuma em uso
-    juce::String getBudgetText (const juce::String& typeId) const;  // "May cause dropouts", "Not enough CPU"...; vazio se couber
+    juce::String getBudgetText (const juce::String& typeId) const;  // "May cause dropouts", "Likely dropouts"...; vazio se couber
+    /** Trava opcional das preferências: com ela, o que passa de 100 % não pode ser escolhido. */
+    void setBlockOverload (bool);
     juce::String getEmptyText() const { return "No matching effects"; }
     void choose (const juce::String& typeId);         // como clicar no cartão
 
@@ -79,6 +81,7 @@ private:
     const juce::String current;                       // instância trocada (Change Model); vazio no Add Block
     std::vector<Model> models;
     std::pair<double, int> config;                    // taxa e buffer com que o orçamento dos modelos foi calculado
+    bool blockOverload = false;
     Theme::Category category;
     juce::String query;
 

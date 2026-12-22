@@ -275,7 +275,10 @@ void TimbrexProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
     if (numSamples > 0)
     {
         const double seconds = juce::Time::highResolutionTicksToSeconds (juce::Time::getHighResolutionTicks() - startTicks);
-        cpuPeak.store (juce::jmax (cpuPeak.load(), (float) (seconds * currentSampleRate.load() / numSamples)));
+        const auto load = (float) (seconds * currentSampleRate.load() / numSamples);
+        cpuPeak.store (juce::jmax (cpuPeak.load(), load));
+        if (load > 1.0f && ! isNonRealtime())
+            lateBlocks.fetch_add (1, std::memory_order_relaxed);
     }
 }
 
@@ -617,12 +620,32 @@ float TimbrexProcessor::getEstimatedPeak() const
     return peakOf (items, items);
 }
 
+budget::Check TimbrexProcessor::checkEdit (float before, const std::vector<budget::Item>& edited, const std::vector<budget::Item>& running) const
+{
+    auto c = budget::check (before, peakOf (edited, running));
+    if (c.level >= budget::Level::warn)
+        budget::suggestBuffer (c, edited, currentSampleRate.load(), blockSize.load(), budget::scale (running, currentSampleRate.load(), budgetPrior.load()));
+    return c;
+}
+
+budget::Check TimbrexProcessor::getEstimate() const
+{
+    const auto items = budgetItems();
+    return checkEdit (0.0f, items, items);
+}
+
+bool TimbrexProcessor::isCalibrating() const
+{
+    const auto items = budgetItems();
+    return std::any_of (items.begin(), items.end(), [] (const auto& item) { return item.on && item.mean < 0.0f; });
+}
+
 budget::Check TimbrexProcessor::checkAdd (const juce::String& typeId) const
 {
     const auto running = budgetItems();
     auto edited = running;
     edited.push_back (newBudgetItem (typeId, running));
-    return budget::check (peakOf (running, running), peakOf (edited, running));
+    return checkEdit (peakOf (running, running), edited, running);
 }
 
 budget::Check TimbrexProcessor::checkReplace (const juce::String& instanceId, const juce::String& typeId) const
@@ -632,7 +655,7 @@ budget::Check TimbrexProcessor::checkReplace (const juce::String& instanceId, co
     auto edited = running;
     if (const int index = model.order.indexOf (instanceId); index >= 0)
         edited[(size_t) index] = newBudgetItem (typeId, running);
-    return budget::check (peakOf (running, running), peakOf (edited, running));
+    return checkEdit (peakOf (running, running), edited, running);
 }
 
 // ---------------------------------------------------------------------------
@@ -697,7 +720,10 @@ juce::String TimbrexProcessor::loadBlockFile (const juce::String& instanceId, co
             auto edited = running;
             edited[(size_t) index].fileLoad = fileLoad;
             edited[(size_t) index].mean = -1.0f;
-            *gate = budget::check (peakOf (running, running), peakOf (edited, running));
+            // Um arquivo que não pesa mais que o atual não aumenta a carga: o medido e o estimado não se comparam, os custos dos arquivos sim.
+            const float current = running[(size_t) index].fileLoad;
+            const bool noHeavier = current > 0.0f && fileLoad <= current;
+            *gate = checkEdit (peakOf (noHeavier ? edited : running, running), edited, running);
             return gate->level < budget::Level::confirm;
         };
     if (const auto error = applyBlockFile (instanceId, after, accept); error.isNotEmpty())

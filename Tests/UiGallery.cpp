@@ -39,6 +39,7 @@ struct TimbrexProcessorTestAccess
         p.findBlock (id)->meanLoad.store (mean);
         p.findBlock (id)->excessLoad.store (excess);
     }
+    static void addLateBlocks (TimbrexProcessor& p, int n) { p.lateBlocks.fetch_add (n); }
 };
 
 namespace
@@ -1730,7 +1731,7 @@ namespace
         if (! hasPeer)
             std::cout << "  info  sem janela disponível: checagens de acessibilidade e foco real puladas\n";
 
-        // ordem de Tab: barra superior -> cadeia -> painel, da esquerda para a direita
+        // ordem de Tab: barra superior -> cadeia -> painel -> medidor de CPU, da esquerda para a direita
         const auto traverser = editor->createKeyboardFocusTraverser();
         const auto order = traverser->getAllComponents (editor.get());
         const auto regionOf = [&] (juce::Component* c)
@@ -1738,7 +1739,8 @@ namespace
             if (c->findParentComponentOfClass<ui::TopBar>() != nullptr)    return 0;
             if (c->findParentComponentOfClass<ui::ChainView>() != nullptr) return 1;
             if (c->findParentComponentOfClass<ui::BlockPanel>() != nullptr) return 2;
-            return 3;
+            if (c->findParentComponentOfClass<ui::StatusBar>() != nullptr) return 3;   // o medidor de CPU, por último
+            return 4;
         };
         const auto xOf = [&] (juce::Component* c) { return editor->getLocalPoint (c, c->getLocalBounds().getCentre()).x; };
         juce::StringArray names;
@@ -1754,7 +1756,7 @@ namespace
         }
         std::cout << "  info  ordem de Tab (região:nome): " << names.joinIntoString (" > ").toStdString() << "\n";
         const auto count = [&] (int region) { return (int) std::count_if (order.begin(), order.end(), [&] (auto* c) { return regionOf (c) == region; }); };
-        check (count (0) >= 2 && count (1) >= 7 && count (2) >= 4 && count (3) == 0, "Tab alcança barra ("_u + juce::String (count (0)) + "), cadeia (" + juce::String (count (1)) + ") e painel (" + juce::String (count (2)) + "), nada fora delas");
+        check (count (0) >= 2 && count (1) >= 7 && count (2) >= 4 && count (3) == 1 && count (4) == 0, "Tab alcança barra ("_u + juce::String (count (0)) + "), cadeia (" + juce::String (count (1)) + ") e painel (" + juce::String (count (2)) + "), nada fora delas");
         check (regionsOk, "ordem de Tab: barra superior, depois cadeia, depois painel");
         check (leftToRight, "ordem de Tab: esquerda para a direita na barra e na cadeia");
 
@@ -2174,6 +2176,208 @@ namespace
     }
 
     // TBX-702: medidor na barra de status, aviso no seletor, confirmação e recusa, com custos postos à mão
+    // Contraste WCAG entre duas cores opacas
+    double contrast (juce::Colour a, juce::Colour b)
+    {
+        const auto luminance = [] (juce::Colour c)
+        {
+            const auto lin = [] (float v) { return v <= 0.04045f ? v / 12.92 : std::pow ((v + 0.055) / 1.055, 2.4); };
+            return 0.2126 * lin (c.getFloatRed()) + 0.7152 * lin (c.getFloatGreen()) + 0.0722 * lin (c.getFloatBlue());
+        };
+        const double la = luminance (a), lb = luminance (b);
+        return (juce::jmax (la, lb) + 0.05) / (juce::jmin (la, lb) + 0.05);
+    }
+
+    // Medidor e painel de CPU (ADR-008, Revisão §2): textos, contadores, teclado e legibilidade na janela mínima
+    void testCpuMeter (const juce::File& dir)
+    {
+        std::cout << "Medidor de CPU: barra, painel e janela minima (TBX-702)\n";
+        const auto settle = [] { juce::MessageManager::getInstance()->runDispatchLoopUntil (250); };
+
+        // leitura: cores e marcador
+        using namespace Theme::Colours;
+        for (const auto& [name, text] : { std::pair { "normal", textSecondary }, { "fixo", textMuted }, { "aviso", accent }, { "risco", danger } })
+            check (contrast (text, bgRaised) >= 4.5, juce::String ("contraste do texto ") + name + " na barra: " + juce::String (contrast (text, bgRaised), 1) + ":1 (mínimo 4,5)"_u);
+        for (const auto& [name, text] : { std::pair { "normal", textSecondary }, { "aviso", accent }, { "risco", danger } })
+            check (contrast (text, bgHover) >= 4.5 && contrast (text, bgPanel) >= 4.5, juce::String ("contraste do texto ") + name + " com o mouse em cima e no painel: " + juce::String (contrast (text, bgHover), 1) + ":1");
+        check (contrast (textPrimary, bgSunken) >= 3.0 && contrast (textPrimary, bgRaised) >= 3.0, "marcador de pico contra o contorno e o fundo: "_u + juce::String (contrast (textPrimary, bgRaised), 1) + ":1 (mínimo 3)"_u);
+
+        Rig rig;
+        auto& proc = rig.proc;
+        proc.prepareToPlay (48000.0, 32);
+        auto editor = makeEditor (proc);
+        editor->setSize (960, 600);
+        editor->addToDesktop (0);
+        editor->setVisible (true);
+        settle();
+        auto* bar = findAll<ui::StatusBar> (*editor)[0];
+        auto& meter = bar->getCpuMeter();
+
+        // o pior caso de largura: estimativa, calibração e contagem ao mesmo tempo, com mensagem
+        const auto reading = [] (float average, float peak, float estimatedPeak, bool calibrating, int misses, bool device, bool plugin)
+        {
+            ui::CpuReading r;
+            r.sampleRate = 48000.0;
+            r.average = average;
+            r.peak = peak;
+            r.estimate = budget::check (0.0f, estimatedPeak);
+            r.calibrating = calibrating;
+            r.misses = misses;
+            r.fromDevice = device;
+            r.plugin = plugin;
+            return r;
+        };
+        struct Case { const char* file; ui::CpuReading cpu; const char* message; bool isError; };
+        const Case cases[] {
+            { "medidor-folga", reading (0.12f, 0.16f, 0.18f, false, 0, true, false), "", false },
+            { "medidor-calibrando", reading (0.18f, 0.18f, 0.30f, true, 0, true, false), "", false },
+            { "medidor-aviso", reading (0.52f, 0.54f, 0.78f, false, 0, true, false), "Close to the CPU limit (estimated peak ~78%).", false },
+            { "medidor-pior", reading (0.98f, 1.24f, 1.18f, true, 1234, false, true), "Dropouts are likely (estimated peak ~118%). Click the CPU meter for details.", true },
+        };
+        for (const auto& c : cases)
+        {
+            bar->update (32, 80, reading (0.0f, 0.0f, 0.0f, false, 0, c.cpu.fromDevice, false));   // zera a contagem anterior
+            bar->showMessage (c.message, c.isError);
+            bar->update (32, 80, c.cpu);
+            const int textRight = meter.getX() + meter.getPreferredWidth();
+            const int messageWidth = juce::GlyphArrangement::getStringWidthInt (Theme::font (Theme::Type::small), c.message) + (c.isError ? 20 : 0);
+            check (meter.getRight() <= bar->getWidth() && textRight < bar->getMessageArea().getX() && messageWidth <= bar->getMessageArea().getWidth(),
+                   juce::String (c.file) + " em 960 px: medidor inteiro ('" + meter.getText() + "') e " + juce::String (bar->getMessageArea().getWidth()) + " px para a mensagem, que ocupa " + juce::String (messageWidth));
+            for (const float scale : { 0.75f, 1.0f, 1.5f, 2.0f })
+                savePng (*bar, dir.getChildFile (juce::String (c.file) + "-960-" + juce::String (juce::roundToInt (scale * 100.0f)) + ".png"), scale);
+        }
+        bar->showMessage ({}, false);
+
+        // painel: abre pelo teclado, cabe na janela mínima, diz tudo, e Escape devolve o foco
+        auto& panel = editor->getCpuPanel();
+        meter.grabKeyboardFocus();
+        static_cast<juce::Component&> (meter).keyPressed (juce::KeyPress (juce::KeyPress::returnKey));
+        settle();
+        check (panel.isVisible() && panel.hasKeyboardFocus (true), "Enter no medidor abre o painel, com o foco nele"_u);
+        // pelo caminho real das teclas: Espaço abre sem mexer no bloco, Tab alcança o Reset e não sai do painel
+        const auto press = [&] (int key, juce::ModifierKeys mods = {}) { editor->getPeer()->handleKeyPress (juce::KeyPress (key, mods, 0)); settle(); };
+        panel.close();
+        meter.grabKeyboardFocus();
+        const auto* bypass = proc.apvts.getRawParameterValue (editor->getSelectedBlock() + ".bypass");
+        const float bypassBefore = bypass->load();
+        press (juce::KeyPress::spaceKey);
+        check (panel.isVisible() && juce::approximatelyEqual (bypass->load(), bypassBefore), "Espaço no medidor abre o painel e não liga nem desliga o bloco"_u);
+        press (juce::KeyPress::tabKey);
+        check (panel.getResetButton().hasKeyboardFocus (false), "Tab alcança o Reset"_u);
+        press (juce::KeyPress::tabKey);
+        check (panel.hasKeyboardFocus (true), "Tab não sai do painel"_u);
+        TimbrexProcessorTestAccess::addLateBlocks (proc, 3);
+        panel.getResetButton().grabKeyboardFocus();
+        press (juce::KeyPress::spaceKey);
+        check (proc.getLateBlocks() == 0 && panel.isVisible(), "Espaço no Reset zera a contagem"_u);
+        {
+            const auto resetAt = panel.getResetButton().getBounds();
+            panel.set (reading (0.52f, 0.68f, 0.78f, false, 0, false, false));
+            const auto grown = panel.getResetButton().getBounds();
+            panel.set (reading (0.12f, 0.16f, 0.18f, false, 0, false, false));
+            check (grown != resetAt && panel.getResetButton().getBounds() == grown, "a sugestão que some não tira o Reset do lugar"_u);
+        }
+
+        // o contador do dispositivo: reabrir ou trocar não perde o total nem conta duas vezes
+        ui::DeviceMisses device;
+        check (device.read ("A", 5) == 5 && device.read ("A", 7) == 7 && device.read ("A", 2) == 9 && device.read ("B", 4) == 13 && device.read ("B", 4) == 13,
+               "dropouts do dispositivo: soma ao reabrir e ao trocar"_u);
+        device.reset();
+        check (device.read ("B", 4) == 0 && device.read ("B", 6) == 2, "dropouts do dispositivo: depois do Reset, só os novos"_u);
+        for (const auto& [file, cpu] : { std::pair { "painel-app", reading (0.52f, 0.68f, 0.78f, false, 3, true, false) },
+                                         { "painel-sem-contador", reading (0.12f, 0.16f, 0.18f, true, 0, false, false) },
+                                         { "painel-plugin", reading (0.81f, 0.97f, 1.18f, false, 1234, false, true) } })
+        {
+            panel.set (cpu);
+            const auto text = panel.getDescription();
+            check (editor->getLocalBounds().contains (panel.getBox()) && panel.getBox().contains (panel.getResetButton().getBounds()),
+                   juce::String (file) + ": cabe em 960x600 (" + juce::String (panel.getBox().getWidth()) + "x" + juce::String (panel.getBox().getHeight()) + ")");
+            check (text.contains ("It isn't your computer's total CPU use") && text.contains ("conservative") && text.contains ("doesn't guarantee") && text.contains ("Estimated peak: ~"),
+                   juce::String (file) + ": explica o valor, a estimativa conservadora e que não é garantia"_u);
+            check (cpu.plugin ? text.contains ("Late blocks, since reset: 1234") && text.contains ("not your host's dropouts") && text.contains ("Your host and other plugins")
+                              : cpu.fromDevice ? text.contains ("Dropouts, since reset: 3") && text.contains ("reported by the audio device")
+                                               : text.contains ("doesn't report dropouts") && text.contains ("Late blocks, since reset: 0") && text.contains ("calibrating"),
+                   juce::String (file) + ": o contador diz o que conta"_u);
+            savePng (*editor, dir.getChildFile (juce::String (file) + "-960.png"), 1.0f);
+            savePng (*editor, dir.getChildFile (juce::String (file) + "-960-75.png"), 0.75f);
+        }
+        check (panel.keyPressed (juce::KeyPress (juce::KeyPress::escapeKey)) && ! panel.isVisible() && meter.hasKeyboardFocus (false), "Escape fecha e devolve o foco ao medidor"_u);
+
+        // sugestão: no plugin, a mudança é no host; nunca promete
+        budget::Check c = budget::check (0.0f, 0.9f);
+        c.betterBuffer = 128;
+        c.betterPeak = 0.58f;
+        check (ui::budgetAdvice (c, 48000.0, false) == "A 128-sample buffer may help (estimated ~58%), with more latency."
+                   && ui::budgetAdvice (c, 48000.0, true).contains ("in your host may help") && ui::budgetAdvice ({}, 96000.0, false).contains ("adds latency"),
+               "sugestões: estimativa, host e o preço em latência"_u);
+
+        // Reset zera só a contagem; ela passa dos 10 s da barra
+        TimbrexProcessorTestAccess::addLateBlocks (proc, 7);
+        settle();
+        meter.triggerClick();
+        settle();
+        check (panel.getDescription().contains ("Late blocks, since reset: 7") && meter.getText().contains ("Late blocks 7"), "a contagem aparece na barra e no painel"_u);
+        panel.getResetButton().triggerClick();
+        settle();
+        check (proc.getLateBlocks() == 0 && panel.getDescription().contains ("since reset: 0") && ! meter.getText().contains ("Late"), "Reset zera a contagem nos dois"_u);
+        panel.close();
+    }
+
+    // O "sim" dado de um lado do A/B não vale do outro (ADR-008, Revisão §1)
+    void testAcceptedPerSlot()
+    {
+        std::cout << "Confirmacao de CPU por lado do A/B (TBX-702)\n";
+        using Access = TimbrexProcessorTestAccess;
+        const auto settle = [] { juce::MessageManager::getInstance()->runDispatchLoopUntil (250); };
+        Rig rig;
+        auto& proc = rig.proc;
+        proc.prepareToPlay (48000.0, 128);
+        auto editor = makeEditor (proc);
+        editor->setSize (1280, 800);
+        settle();
+        const auto slot = [&] (const juce::String& name)
+        {
+            for (auto* b : findAll<juce::TextButton> (*findAll<ui::TopBar> (*editor)[0]))
+                if (b->getButtonText() == name && b->onClick)
+                    b->onClick();
+            settle();
+        };
+        const auto setChain = [&]
+        {
+            for (const auto& id : proc.getChain())
+                proc.removeBlock (id);
+            proc.addBlock ("greendrive");
+            proc.addBlock ("delay");
+            Access::setLoad (proc, "greendrive1", 0.0288f, 0.83f);
+            settle();
+        };
+        auto& banner = editor->getConfirmBanner();
+        slot ("B");
+        setChain();
+        slot ("A");
+        setChain();
+        editor->chooseModel ({}, "yellowdist");
+        check (banner.isVisible(), "lado A: pergunta ('"_u + banner.getText() + "')");
+        banner.getYesButton().onClick();
+        settle();
+        check (proc.getChain().contains ("yellowdist1"), "lado A: aceito"_u);
+
+        slot ("B");
+        const float peakB = proc.getEstimatedPeak();
+        const float withBoost = proc.checkAdd ("boost").peak;
+        check (! proc.getChain().contains ("yellowdist1") && withBoost > 0.85f && withBoost < 0.95f,
+               "lado B: outra cadeia, também cheia ("_u + juce::String (juce::roundToInt (100.0f * peakB)) + " %, com o Boost " + juce::String (juce::roundToInt (100.0f * withBoost)) + " %)");
+        editor->chooseModel ({}, "boost");
+        check (banner.isVisible() && ! proc.getChain().contains ("boost1"), "lado B: o 'sim' do A não vale, pergunta de novo ('"_u + banner.getText() + "')");
+        banner.getYesButton().onClick();
+        settle();
+        check (proc.getChain().contains ("boost1"), "lado B: aceito"_u);
+        slot ("A");
+        editor->chooseModel ({}, "boost");
+        check (banner.isVisible() && ! proc.getChain().contains ("boost1"), "de volta ao A: o 'sim' do B também não vale ('"_u + banner.getText() + "')");
+        banner.getCancelButton().onClick();
+    }
+
     void testBudgetUi (const juce::File& dir)
     {
         std::cout << "Orcamento de CPU na interface (TBX-702)\n";
@@ -2195,13 +2399,18 @@ namespace
         editor->setVisible (true);
         settle();
         auto* bar = findAll<ui::StatusBar> (*editor)[0];
-        check (bar->getDescription().contains ("CPU 0%") && bar->getDescription().contains ("peak 0%") && bar->getDescription().contains ("headroom 9"),
-               "status: média, pico e folga ('"_u + bar->getDescription() + "')");
+        auto& meter = bar->getCpuMeter();
+        check (bar->getDescription().contains ("CPU average 0%") && bar->getDescription().contains ("peak 0%") && bar->getDescription().contains ("estimated peak ~"),
+               "status: média, pico e estimativa para o leitor de tela ('"_u + bar->getDescription() + "')");
+        check (meter.getText() == "CPU 0%"_u + " · Calibrating…"_u, "com folga e um bloco sem medida: só a média e a calibração ('"_u + meter.getText() + "')");
+        Access::setLoad (proc, "delay1", 0.003f, 0.0f);
+        settle();
+        check (meter.getText() == "CPU 0%", "tudo medido e com folga: só a média ('"_u + meter.getText() + "')");
         savePng (*bar, dir.getChildFile ("status-folga.png"), 2.0f);
 
         setExcess (0.75f);
         settle();
-        check (bar->getDescription().contains ("headroom 2") && bar->getMessage().contains ("Close to the CPU limit"), "a cadeia passou de 70 %: avisa ('"_u + bar->getMessage() + "')");
+        check (meter.getText().contains ("Est. peak ~7") && bar->getMessage().contains ("Close to the CPU limit") && bar->getMessage().contains ("~7"), "a cadeia passou de 70 %: avisa ('"_u + bar->getMessage() + "')");
         savePng (*bar, dir.getChildFile ("status-perto-do-limite.png"), 2.0f);
 
         // 85 a 100 %: pergunta antes, e o seletor continua aberto
@@ -2219,38 +2428,166 @@ namespace
         savePng (*editor, dir.getChildFile ("orcamento-confirmar-1280.png"), 1.0f);
         editor->keyPressed (juce::KeyPress (juce::KeyPress::escapeKey));
         check (! banner.isVisible() && editor->getBlockSelector() != nullptr && proc.getChain() == before, "Escape cancela só a pergunta"_u);
+        // só com o teclado: a pergunta abre no Cancel, Tab vai ao "Add Anyway" e Enter confirma
         sel->choose ("yellowdist");
-        banner.getYesButton().triggerClick();
+        settle();
+        check (banner.getCancelButton().hasKeyboardFocus (false), "a pergunta abre com o foco no Cancel"_u);
+        editor->getPeer()->handleKeyPress (juce::KeyPress (juce::KeyPress::tabKey));
+        check (banner.getYesButton().hasKeyboardFocus (false), "Tab vai do Cancel ao 'Add Anyway'"_u);
+        editor->getPeer()->handleKeyPress (juce::KeyPress (juce::KeyPress::returnKey));
         settle();
         check (proc.getChain().contains ("yellowdist1") && editor->getSelectedBlock() == "yellowdist1" && editor->getBlockSelector() == nullptr, "'Add Anyway' adiciona e fecha o seletor"_u);
+        // o "sim" vale para essa carga: não repete a pergunta, até ela subir mais de 5 pontos; a medida que oscila não conta
+        setExcess (0.70f);
+        settle();
+        setExcess (0.82f);
+        settle();
+        editor->chooseModel ({}, "boost");
+        check (! banner.isVisible() && proc.getChain().contains ("boost1") && bar->getMessage().contains ("Dropouts are possible"),
+               "pouco acima do aceito: faz sem perguntar, e avisa ('"_u + bar->getMessage() + "')");
+        settle();
+        editor->chooseModel ({}, "cruncher");
+        check (banner.isVisible() && ! proc.getChain().contains ("cruncher1"), "as pequenas somadas passam de 5 pontos: pergunta de novo ('"_u + banner.getText() + "')");
+        banner.getCancelButton().triggerClick();
+        settle();
         proc.removeBlock ("yellowdist1");
+        proc.removeBlock ("boost1");
+        settle();
+        editor->chooseModel ({}, "yellowdist");
+        check (banner.isVisible() && ! proc.getChain().contains ("yellowdist1"), "tirar o bloco não deixa crédito: acrescentar de novo pergunta"_u);
+        banner.getYesButton().triggerClick();   // aceita ~92 %
+        settle();
+        setExcess (0.38f);   // a medida assentou com folga (~48 %); um Green Drive igual leva a ~90 %, perto do aceito, mas é um salto grande
+        settle();
+        editor->chooseModel ({}, "greendrive");
+        check (banner.isVisible() && ! proc.getChain().contains ("greendrive2"), "com folga, o 'sim' antigo não encobre um salto grande ('"_u + banner.getText() + "')");
+        banner.getCancelButton().triggerClick();
+        settle();
+        proc.removeBlock ("yellowdist1");
+        settle();
 
-        // >= 100 %: recusa e diz por quê
+        // >= 100 %: pergunta mais forte, com o que tentar, e o usuário pode seguir
         setExcess (0.96f);
         editor->openBlockSelector();
         sel = editor->getBlockSelector();
         sel->selectCategory (Theme::Category::drive);
-        check (! sel->isModelEnabled ("yellowdist") && sel->getBudgetText ("yellowdist") == "Not enough CPU" && sel->isModelEnabled ("boost") == (proc.checkAdd ("boost").level != budget::Level::refuse),
-               "seletor: o Yellow aparece com 'Not enough CPU' e não pode ser escolhido"_u);
-        savePng (*editor, dir.getChildFile ("seletor-recusa-1280.png"), 1.0f);
-        editor->chooseModel ({}, "yellowdist");   // o orçamento piorou com o seletor aberto: a escolha confere de novo
-        check (proc.getChain() == before && bar->hasError() && bar->getMessage().contains ("Not enough CPU for Yellow Distortion at 128 samples"), "recusa: a cadeia fica igual ('"_u + bar->getMessage() + "')");
+        check (sel->isModelEnabled ("yellowdist") && sel->getBudgetText ("yellowdist") == "Likely dropouts", "seletor: acima de 100 % aparece 'Likely dropouts' e pode ser escolhido"_u);
+        savePng (*editor, dir.getChildFile ("seletor-acima-1280.png"), 1.0f);
+        sel->choose ("yellowdist");
+        settle();
+        check (banner.isVisible() && banner.isStrongWarning() && banner.getText().contains ("is likely to cause dropouts (estimated peak ~10") && banner.getDetail().contains ("may help (estimated ~"),
+               "acima de 100 %: pergunta mais forte ('"_u + banner.getText() + " " + banner.getDetail() + "')");
         editor->setSize (960, 600);
         settle();
-        savePng (*editor, dir.getChildFile ("orcamento-recusa-960.png"), 1.0f);
+        savePng (*editor, dir.getChildFile ("orcamento-acima-960.png"), 1.0f);
+        for (const auto& [text, type] : { std::pair { banner.getText(), Theme::Type::body }, { banner.getDetail(), Theme::Type::small },
+                                          { ui::budgetAdvice ({}, 96000.0, false), Theme::Type::small } })
+            check (juce::GlyphArrangement::getStringWidthInt (Theme::font (type), text) <= banner.getYesButton().getX() - 2 * Theme::Space::m,
+                   "o texto cabe inteiro na faixa em 960 px ('"_u + text + "')");
+        banner.getYesButton().triggerClick();
+        settle();
+        check (proc.getChain().contains ("yellowdist1"), "acima de 100 %, 'Add Anyway' adiciona"_u);
+
+        // com a trava das preferências, recusa a edição; preset, desfazer e refazer passam
+        ui::Preferences::setBlockOverload (true);
+        proc.removeBlock ("yellowdist1");
+        setExcess (0.96f);
+        const auto held = proc.getChain();
+        editor->openBlockSelector();
+        sel = editor->getBlockSelector();
+        sel->selectCategory (Theme::Category::drive);
+        check (! sel->isModelEnabled ("yellowdist") && sel->getBudgetText ("yellowdist") == "Blocked above 100%", "trava: o cartão fica indisponível e diz por quê"_u);
+        sel->choose ("yellowdist");
+        settle();
+        check (proc.getChain() == held && ! banner.isVisible() && bar->hasError() && bar->getMessage().contains ("You can turn this off in Settings"), "trava: recusa e diz onde desligar ('"_u + bar->getMessage() + "')");
         editor->closeBlockSelector();
+        editor->undoRequested();
+        const bool undone = proc.getChain().contains ("yellowdist1");
+        editor->redoRequested();
+        check (undone && ! proc.getChain().contains ("yellowdist1"), "trava: desfazer e refazer não são barrados"_u);
+        proc.undo();
+        const auto heavyPreset = proc.getPresetJson();
+        proc.redo();
+        check (proc.loadPresetJson (heavyPreset).ok && proc.getChain().contains ("yellowdist1"), "trava: preset não é barrado"_u);
+        proc.removeBlock ("yellowdist1");
+        proc.setStateInformation (heavyPreset.toRawUTF8(), (int) heavyPreset.getNumBytesAsUTF8());
+        check (proc.getChain().contains ("yellowdist1"), "trava: sessão do host não é barrada"_u);
+        proc.removeBlock ("yellowdist1");
+        ui::Preferences::setBlockOverload (false);
+        settle();
+
+        // no limite de instâncias: o cartão diz, e clicar nele também
+        for (int n = 1; n <= 4; ++n)
+            proc.addBlock ("tremolo");
+        editor->openBlockSelector();
+        sel = editor->getBlockSelector();
+        sel->selectCategory (Theme::Category::modulation);
+        const auto full = proc.getChain();
+        sel->choose ("tremolo");
+        check (proc.getChain() == full && editor->getBlockSelector() != nullptr && bar->getMessage() == "Tremolo: all 4 are in use. Delete one to add another.",
+               "limite de 4: mensagem clara ('"_u + bar->getMessage() + "')");
+        check (sel->getUsageText ("tremolo") == "4 of 4 in use" && dynamic_cast<juce::Button*> (sel->getTile ("tremolo"))->getTooltip().contains ("Delete one"), "limite de 4: o cartão mostra '4 of 4 in use' e a dica"_u);
+        editor->closeBlockSelector();
+        for (int n = 1; n <= 4; ++n)
+            proc.removeBlock ("tremolo" + juce::String (n));
 
         // Change Model: trocar por um mais leve é sempre possível
         editor->openBlockSelector ("greendrive1");
         check (editor->getBlockSelector()->isModelEnabled ("boost") && editor->getBlockSelector()->getBudgetText ("boost").isEmpty(), "Change Model: trocar por um mais leve cabe"_u);
         editor->closeBlockSelector();
 
+        // arquivo solto no cartão, entre 85 e 100 %: a pergunta fica, e a resposta tem mensagem
+        editor->setSize (1280, 800);
+        proc.addBlock ("amp");
+        setExcess (0.87f);
+        settle();
+        const auto capture = dir.getChildFile ("orcamento.nam");
+        check (juce::File (TIMBREX_EXAMPLE_MODELS).getChildFile ("lstm.nam").copyFileTo (capture), "captura de teste copiada"_u);
+        auto* view = findAll<ui::ChainView> (*editor)[0];
+        const auto drop = [&]
+        {
+            auto* card = cardNamed (*editor, "Amp");
+            const auto at = view->getLocalPoint (card, card->getLocalBounds().getCentre());
+            proc.clearBlockFile ("amp1");
+            proc.prepareToPlay (48000.0, 64);   // outro buffer: esquece o "sim" anterior
+            settle();
+            proc.prepareToPlay (48000.0, 128);
+            setExcess (0.87f);
+            settle();
+            view->filesDropped ({ capture.getFullPathName() }, at.x, at.y);
+            settle();
+        };
+        drop();
+        check (banner.isVisible() && proc.getBlockFile ("amp1") == juce::File() && editor->getSelectedBlock() == "amp1", "soltar a captura no cartão pede confirmação ('"_u + banner.getText() + "')");
+        savePng (*editor, dir.getChildFile ("orcamento-soltar-1280.png"), 1.0f);
+        banner.getYesButton().triggerClick();
+        settle();
+        check (proc.getBlockFile ("amp1") == capture && bar->getMessage().contains ("Capture loaded") && ! bar->hasError(), "'Load Anyway' carrega e avisa ('"_u + bar->getMessage() + "')");
+
+        drop();
+        proc.removeBlock ("delay1");
+        settle();
+        check (! banner.isVisible(), "a cadeia mudou: a pergunta velha some"_u);
+
+        drop();
+        proc.addBlock ("delay");
+        banner.getYesButton().onClick();   // antes de o timer fechar a pergunta
+        check (proc.getBlockFile ("amp1") == juce::File() && bar->hasError(), "'Load Anyway' de uma pergunta velha não age ('"_u + bar->getMessage() + "')");
+
+        settle();
+        drop();
+        capture.deleteFile();
+        banner.getYesButton().triggerClick();
+        settle();
+        check (bar->hasError() && bar->getMessage().contains ("not found"), "'Load Anyway' com o arquivo apagado diz o erro ('"_u + bar->getMessage() + "')");
+        proc.removeBlock ("amp1");
+
         // preset de fábrica acima do limite: abre e avisa (a 192 kHz/32, onde os modelos custam 4x mais)
         proc.prepareToPlay (192000.0, 32);
         for (int n = 1; n <= 4; ++n)
             proc.addBlock ("yellowdist");
         settle();
-        check (bar->getMessage().contains ("This chain needs more CPU"), "cadeia acima de 100 %: aviso que fica ('"_u + bar->getMessage() + "')");
+        check (bar->hasError() && bar->getMessage().contains ("Dropouts are likely"), "cadeia acima de 100 %: aviso que fica ('"_u + bar->getMessage() + "')");
     }
 
     // TBX-724: com a janela baixa (< 700 px de altura lógica) a cadeia fica compacta e o painel de baixo ganha altura
@@ -2754,6 +3091,8 @@ int main (int argc, char** argv)
     testStatusMessages();
     testCompactChain (dir);
     testBlockSelector (dir);
+    testCpuMeter (dir);
+    testAcceptedPerSlot();
     testBudgetUi (dir);
     testDensePanels (dir);
     prefsFile.deleteFile();

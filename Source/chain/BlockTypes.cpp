@@ -46,7 +46,7 @@ namespace
     // Os antigos nunca mudam.
     ParameterID pid (const String& prefix, const char* param, int version = 2)
     {
-        return { prefix + "." + param, prefix.getTrailingIntValue() > 2 ? 3 : version };
+        return { prefix + "." + param, prefix.getTrailingIntValue() > 2 ? jmax (3, version) : version };
     }
     String pname (const String& prefix, const String& param)  { return prefix + ": " + param; }
     int choiceIndex (const std::atomic<float>* p, int last) noexcept { return jlimit (0, last, roundToInt (p->load())); }

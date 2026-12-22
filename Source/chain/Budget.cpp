@@ -12,7 +12,8 @@ namespace
     // Bench do ADR-008 (TimbrexTests --bench 1, Apple M5, 48 kHz, 128 amostras), em µs por callback, já sem a cadeia vazia:
     // média com L = R, média com L != R na entrada e a mediana do excesso do p99 nos buffers de 32, 64 e 128.
     // Gerar de novo ao acrescentar um tipo. Amp e cab são 0: o custo deles é o do arquivo (Item::fileLoad).
-    struct Row { const char* type; float mean, stereoMean, excess; Channels out; };
+    // `hops`: trabalha em saltos, e o pico em µs cresce com a taxa (Octaver: 58 a 48 kHz, 213 a 192 kHz); nos outros ele quase não muda.
+    struct Row { const char* type; float mean, stereoMean, excess; Channels out; bool hops = false; };
     constexpr std::array<Row, 28> table {{
         { "gate", 0.8f, 0.8f, 0.1f, Channels::mono },
         { "amp", 0.0f, 0.0f, 20.1f, Channels::mono },
@@ -21,7 +22,7 @@ namespace
         { "room", 25.9f, 25.9f, 6.8f, Channels::stereo },
         { "hall", 19.0f, 19.0f, 1.8f, Channels::stereo },
         { "plate", 8.1f, 8.1f, 0.6f, Channels::stereo },
-        { "spring", 9.0f, 9.0f, 4.5f, Channels::same },
+        { "spring", 9.0f, 9.0f, 4.5f, Channels::same, true },
         { "cloud", 48.9f, 48.9f, 6.5f, Channels::stereo },
         { "compressor", 1.0f, 1.0f, 0.1f, Channels::same },
         { "eq", 1.9f, 1.9f, 0.1f, Channels::same },
@@ -29,9 +30,9 @@ namespace
         { "phaser", 1.5f, 1.5f, 0.1f, Channels::stereo },
         { "tremolo", 0.4f, 0.4f, 0.1f, Channels::same },
         { "wah", 0.8f, 0.8f, 0.1f, Channels::same },
-        { "pitch", 8.2f, 8.2f, 27.9f, Channels::same },
-        { "harmonizer", 11.9f, 11.9f, 16.4f, Channels::same },
-        { "octaver", 15.3f, 15.3f, 57.6f, Channels::same },
+        { "pitch", 8.2f, 8.2f, 27.9f, Channels::same, true },
+        { "harmonizer", 11.9f, 11.9f, 16.4f, Channels::same, true },
+        { "octaver", 15.3f, 15.3f, 57.6f, Channels::same, true },
         { "greendrive", 51.2f, 87.3f, 7.3f, Channels::same },
         { "bbdrive", 55.9f, 97.8f, 5.7f, Channels::same },
         { "centauro", 48.1f, 81.4f, 9.1f, Channels::same },
@@ -117,8 +118,8 @@ float peak (const std::vector<Item>& chain, double sampleRate, int blockSize, fl
             const float now = estimatedMean (item, r, stereo, sampleRate, k);
             if (item.mean > 0.25f * estimatedMean (item, r, item.measuredStereo, sampleRate, 1.0f))   // vale também a de antes de desligar
                 total += item.mean * now / estimatedMean (item, r, item.measuredStereo, sampleRate, k) + item.excess;
-            else   // o excesso (saltos do pitch, cache frio) é fixo em µs e cresce com a taxa
-                total += now + (float) (r.excess * 1.0e-6 * k * (sampleRate / 48000.0) * sampleRate / blockSize);
+            else   // o excesso é fixo em µs por callback
+                total += now + (float) (r.excess * 1.0e-6 * k * (r.hops ? sampleRate / 48000.0 : 1.0) * sampleRate / blockSize);
         }
         stereo = stereoAfter (r, stereo);
     }
@@ -127,13 +128,35 @@ float peak (const std::vector<Item>& chain, double sampleRate, int blockSize, fl
 
 Level levelFor (float p)
 {
-    return p < 0.70f ? Level::ok : p < 0.85f ? Level::warn : p < 1.0f ? Level::confirm : Level::refuse;
+    return p < 0.70f ? Level::ok : p < 0.85f ? Level::warn : p < 1.0f ? Level::confirm : Level::over;
 }
 
 Check check (float before, float after)
 {
     const auto level = levelFor (after);
     return { after <= before ? juce::jmin (level, Level::warn) : level, after };
+}
+
+void suggestBuffer (Check& c, std::vector<Item> chain, double sampleRate, int blockSize, float k)
+{
+    for (int from = blockSize, n = juce::nextPowerOfTwo (blockSize + 1); n <= 1024; from = n, n *= 2)
+    {
+        for (auto& item : chain)
+            item.excess *= (float) from / (float) n;
+        if (const float p = peak (chain, sampleRate, n, k); levelFor (p) == Level::ok)
+        {
+            c.betterBuffer = n;
+            c.betterPeak = p;
+            return;
+        }
+    }
+}
+
+bool needsConfirm (const Check& c, float accepted)
+{
+    if (c.level < Level::confirm)
+        return false;
+    return accepted <= 0.0f || c.peak > accepted + 0.05f || (c.level == Level::over && levelFor (accepted) < Level::over);
 }
 
 } // namespace budget

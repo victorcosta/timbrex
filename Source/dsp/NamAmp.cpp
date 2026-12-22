@@ -8,11 +8,55 @@
 #include <algorithm>
 #include <array>
 #include <cstring>
+#include <map>
+#include <mutex>
+#include <tuple>
 
 namespace
 {
     constexpr double targetLoudnessDb = -18.0;   // mesmo alvo do plugin oficial do NAM
     constexpr double maxNormalizeGainDb = 24.0;  // proteção contra metadado absurdo
+}
+
+namespace
+{
+    nlohmann::json withoutWeights (const nlohmann::json& j)
+    {
+        auto out = j;
+        if (out.is_object())
+            out.erase ("weights");
+        if (out.is_structured())
+            for (auto& child : out)
+                child = withoutWeights (child);
+        return out;
+    }
+
+    /** A rede sem os pesos: capturas com a mesma arquitetura e o mesmo tamanho fazem as mesmas contas. */
+    size_t networkId (const nam::dspData& data)
+    {
+        return std::hash<std::string>() (data.architecture + withoutWeights (data.config).dump());
+    }
+
+    /** O que decide o custo de uma captura: a rede, a taxa em que ela roda (a declarada, ou a do host se não houver), a taxa do host (se for
+        outra, há reamostragem nos dois sentidos) e o maior buffer. */
+    using CostKey = std::tuple<size_t, double, double, int>;
+
+    /** O custo é cronometrado uma vez por chave e vale para o app inteiro. Assim duas capturas iguais custam o mesmo,
+        e "não é mais pesada que a atual" é exato: sem folga para o ruído do relógio, não dá para subir a carga aos poucos (ADR-008). */
+    template <typename Measure>
+    float loadOf (const CostKey& key, Measure&& measure)
+    {
+        static std::mutex lock;   // interface e prepareToPlay; nunca a thread de áudio
+        static std::map<CostKey, float> known;
+        {
+            const std::lock_guard<std::mutex> guard (lock);
+            if (const auto it = known.find (key); it != known.end())
+                return it->second;
+        }
+        const float load = measure();
+        const std::lock_guard<std::mutex> guard (lock);
+        return known.emplace (key, load).first->second;   // outra thread mediu antes: vale a dela
+    }
 }
 
 /** Uma captura pronta para a thread de áudio. Toda a memória é alocada em configure(). */
@@ -28,7 +72,8 @@ struct NamAmp::Model
     Resampler down, up;
     std::vector<float> dspIn, dspOut, upOut, fifo;
     int dspBlock = 0, fifoCount = 0;
-    float load = 0.0f;              // carga da rede: tempo ÷ prazo
+    float load = 0.0f;              // carga da captura, com a reamostragem: tempo ÷ prazo
+    size_t network = 0;             // networkId()
 
     void configure (double newHostRate, int newMaxBlock)
     {
@@ -62,27 +107,30 @@ struct NamAmp::Model
         // Reset() também faz o "prewarm" da rede, fora da thread de áudio.
         const double rate = resample ? modelRate : hostRate;
         dsp->Reset (rate, dspBlock);
-        load = measureLoad (rate);
-        dsp->Reset (rate, dspBlock);   // a medição mexeu no estado (LSTM): a captura entra sempre do mesmo ponto
+        load = loadOf ({ network, rate, hostRate, maxBlock }, [this] { return measureLoad(); });
+        dsp->Reset (rate, dspBlock);   // a medição mexeu no estado (LSTM, reamostradores): a captura entra sempre do mesmo ponto
+        resetStreams();
     }
 
-    /** Mediana de algumas passadas de silêncio (o custo da rede não depende do sinal). */
-    float measureLoad (double rate)
+    /** Mediana de algumas passadas de silêncio pelo process() inteiro (o custo não depende do sinal). */
+    float measureLoad()
     {
-        std::vector<float> silence ((size_t) dspBlock, 0.0f);
-        float* in[]  = { silence.data() };
-        float* out[] = { dspOut.data() };
+        const juce::ScopedNoDenormals noDenormals;   // como no callback
+        std::vector<float> mono ((size_t) maxBlock);
         std::array<juce::int64, 9> ticks {};
-        const int passes = std::max (1, 256 / dspBlock);
+        const int passes = std::max (1, 256 / maxBlock);
         for (auto& t : ticks)
         {
             const auto start = juce::Time::getHighResolutionTicks();
             for (int i = 0; i < passes; ++i)
-                dsp->process (in, out, dspBlock);
+            {
+                std::fill (mono.begin(), mono.end(), 0.0f);
+                process (mono.data(), maxBlock);
+            }
             t = juce::Time::getHighResolutionTicks() - start;
         }
         std::nth_element (ticks.begin(), ticks.begin() + ticks.size() / 2, ticks.end());
-        return (float) (juce::Time::highResolutionTicksToSeconds (ticks[ticks.size() / 2]) * rate / (passes * dspBlock));
+        return (float) (juce::Time::highResolutionTicksToSeconds (ticks[ticks.size() / 2]) * hostRate / (passes * maxBlock));
     }
 
     void resetStreams() noexcept
@@ -189,10 +237,13 @@ juce::String NamAmp::loadModel (const juce::File& file, const std::function<bool
         return "File not found: " + file.getFullPathName();
 
     std::unique_ptr<nam::DSP> model;
+    size_t network = 0;
 
     try
     {
-        model = nam::get_dsp (std::filesystem::path (file.getFullPathName().toStdString()));
+        nam::dspData data;
+        model = nam::get_dsp (std::filesystem::path (file.getFullPathName().toStdString()), data);
+        network = networkId (data);
     }
     catch (const std::exception& e)
     {
@@ -215,6 +266,7 @@ juce::String NamAmp::loadModel (const juce::File& file, const std::function<bool
 
     auto m = std::make_unique<Model>();
     m->dsp = std::move (model);
+    m->network = network;
     if (m->dsp->HasLoudness())
     {
         const double gainDb = juce::jlimit (-maxNormalizeGainDb, maxNormalizeGainDb, targetLoudnessDb - m->dsp->GetLoudness());

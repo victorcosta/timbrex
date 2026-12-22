@@ -25,12 +25,15 @@ namespace budget
         bool measuredStereo = false; // havia L != R na entrada quando foi medido (setMeasuredStereo)
     };
 
-    enum class Level { ok, warn, confirm, refuse };
+    /** A estimativa só avisa: em `confirm` e `over` a interface pergunta, e quem decide é o usuário (ADR-008, Revisão §1). */
+    enum class Level { ok, warn, confirm, over };
 
     struct Check
     {
         Level level = Level::ok;
         float peak = 0.0f;           // pico estimado depois da edição
+        int betterBuffer = 0;        // suggestBuffer(); 0 = nenhum buffer até 1024 basta
+        float betterPeak = 0.0f;     // pico estimado com ele
     };
 
     /** A cadeia que está tocando: anota em cada bloco se ele roda em estéreo agora (os pedais custam até 1,9x com L != R). */
@@ -46,6 +49,14 @@ namespace budget
 
     /** A regra para uma edição que leva o pico de `before` a `after`. A que não aumenta a carga nunca é barrada. */
     Check check (float before, float after);
+
+    /** Preenche o menor buffer maior que o atual em que o pico estimado desta cadeia fica abaixo do aviso. O excesso é fixo em µs,
+        então um prazo maior o dilui; a média quase não muda. */
+    void suggestBuffer (Check&, std::vector<Item> chain, double sampleRate, int blockSize, float scale);
+
+    /** Depois de um "sim" no pico `accepted`: pergunta de novo se a carga subir mais de 5 pontos (somando as edições pequenas) ou
+        passar de 100 %. `accepted` 0 = nada aceito. */
+    bool needsConfirm (const Check&, float accepted);
 
     inline constexpr float defaultScale = 1.5f;   // callback do CoreAudio ÷ laço contínuo do bench (ADR-008 §5)
 }

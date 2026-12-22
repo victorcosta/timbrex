@@ -1,4 +1,6 @@
 #include "BlockSelector.h"
+#include "../Preferences.h"
+#include "../components/PanelKeys.h"
 
 using namespace Theme;
 
@@ -66,8 +68,9 @@ struct BlockSelector::Tile final : juce::Button
         // no limite continua alcançável pelo Tab e pelo leitor de tela, que diz por que não dá para escolher
         const bool full = m.used >= m.max;
         const auto note = full ? usageText + ". Delete one to free a slot."
-                               : juce::StringArray { usageText, warning.isEmpty() ? warning : warning + " (estimated peak " + percent (m.budget.peak) + ")" }.joinIntoString (". ").trimCharactersAtStart (". ");
+                               : juce::StringArray { usageText, warning.isEmpty() ? warning : warning + " (estimated peak " + estimated (m.budget.peak) + ")" }.joinIntoString (". ").trimCharactersAtStart (". ");
         setDescription (current ? juce::String ("Current") : note);
+        setTooltip (available ? juce::String() : note);
         setWantsKeyboardFocus (true);
         setAlpha (available ? 1.0f : 0.45f);
     }
@@ -164,6 +167,7 @@ bool BlockSelector::matches (const Model& m, const juce::String& q)
 BlockSelector::BlockSelector (TimbrexProcessor& p, const juce::String& currentInstance, std::optional<Category> initialCategory)
     : processor (p), current (currentInstance), models (catalog (p, currentInstance)), config (p.getCurrentSampleRate(), p.getBlockSize())
 {
+    blockOverload = Preferences::getBlockOverload();
     setTitle (isChangeMode() ? "Change Model" : "Add Block");
     setWantsKeyboardFocus (true);
 
@@ -239,6 +243,12 @@ void BlockSelector::refresh()
     }
 }
 
+void BlockSelector::setBlockOverload (bool shouldBlock)
+{
+    blockOverload = shouldBlock;
+    rebuild();
+}
+
 void BlockSelector::selectCategory (Category c)
 {
     category = c;
@@ -270,7 +280,7 @@ bool BlockSelector::isCurrent (const juce::String& typeId) const { return isChan
 bool BlockSelector::isModelEnabled (const juce::String& typeId) const
 {
     const auto* m = find (typeId);
-    return m != nullptr && (isCurrent (typeId) || (m->used < m->max && m->budget.level != budget::Level::refuse));
+    return m != nullptr && (isCurrent (typeId) || (m->used < m->max && ! (blockOverload && m->budget.level == budget::Level::over)));
 }
 
 juce::String BlockSelector::getUsageText (const juce::String& typeId) const
@@ -289,21 +299,21 @@ juce::String BlockSelector::getBudgetText (const juce::String& typeId) const
         case budget::Level::ok:      return {};
         case budget::Level::warn:    return "Near the CPU limit";
         case budget::Level::confirm: return "May cause dropouts";
-        case budget::Level::refuse:  return "Not enough CPU";
+        case budget::Level::over:    return blockOverload ? "Blocked above 100%" : "Likely dropouts";
     }
     return {};
 }
 
 void BlockSelector::choose (const juce::String& typeId)
 {
-    if (! isModelEnabled (typeId))
+    if (find (typeId) == nullptr)
         return;
     if (isCurrent (typeId))   // o mesmo modelo: nada muda
     {
         close();
         return;
     }
-    if (onChoose)
+    if (onChoose)   // também no que não pode ser escolhido: quem abriu diz por quê
         onChoose (typeId);
 }
 
@@ -500,7 +510,7 @@ bool BlockSelector::keyPressed (const juce::KeyPress& key)
         close();
         return true;
     }
-    return ! key.getModifiers().isCommandDown();
+    return keepKeysInPanel (*this, key);
 }
 
 void BlockSelector::visibilityChanged()

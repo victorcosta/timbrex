@@ -48,6 +48,8 @@ public:
 
     /** Carrega; ok = false deixa tudo como estava. Os de fábrica mantêm o ganho de entrada e o volume de saída de agora. */
     preset::LoadResult load (const Entry&);
+    /** Preset novo, com a cadeia vazia. Desfazer devolve também o preset atual, o "modificado" e o A/B. */
+    void newPreset();
     /** Anterior (-1) ou próximo (+1) na mesma pasta do atual (fábrica: entre os de fábrica), dando a volta. */
     std::optional<Entry> neighbour (int direction) const;
 
@@ -72,6 +74,8 @@ private:
     juce::String baseline;
     std::array<juce::String, 2> slots;
     int slot = 0;
+
+    JUCE_DECLARE_WEAK_REFERENCEABLE (PresetSession)   // o histórico de desfazer vive no processor e pode sobreviver ao editor
 };
 
 } // namespace ui

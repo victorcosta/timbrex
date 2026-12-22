@@ -18,6 +18,7 @@ public:
     std::function<void()> onSettings;   // o editor abre o menu sob o botão
     std::function<void (int direction)> onStepPreset;   // -1 anterior, +1 próximo
     std::function<void()> onBrowsePresets;               // clique no nome
+    std::function<void()> onNew;
     std::function<void()> onSave;
     std::function<void (int slot)> onSlot;               // A/B: 0 = A, 1 = B
     std::function<void()> onUndo, onRedo;
@@ -64,6 +65,7 @@ private:
     PresetButton preset;
     IconButton prevPreset { Icons::Id::chevronLeft, "Previous preset" };
     IconButton nextPreset { Icons::Id::chevronRight, "Next preset" };
+    IconTextButton newPreset { "New", Icons::Id::plus };
     IconTextButton save { "Save", Icons::Id::save };
     juce::TextButton abA { "A" }, abB { "B" };
     IconButton undo { Icons::Id::undo, "Undo" }, redo { Icons::Id::redo, "Redo" };

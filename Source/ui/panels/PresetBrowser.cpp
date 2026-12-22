@@ -44,6 +44,9 @@ PresetBrowser::PresetBrowser (PresetSession& s) : session (s), list ("presets", 
     list.setTitle ("Presets");
     list.addMouseListener (this, true);   // a seleção acompanha o mouse, como num menu
 
+    newButton.setTitle ("New preset");
+    newButton.setTooltip ("New preset with an empty chain (Cmd/Ctrl+N)");
+    newButton.onClick = [this] { if (onNew) onNew(); };
     saveButton.setColour (juce::TextButton::buttonColourId, Colours::accent);   // botão primário
     saveButton.onClick = [this] { submitSave(); };
     discardButton.setColour (juce::TextButton::buttonColourId, Colours::danger);
@@ -65,7 +68,7 @@ PresetBrowser::PresetBrowser (PresetSession& s) : session (s), list ("presets", 
         dir.revealToUser();
     };
 
-    for (auto* c : std::initializer_list<juce::Component*> { &search, &list, &nameField, &folderBox, &saveButton, &openFolderButton })
+    for (auto* c : std::initializer_list<juce::Component*> { &search, &newButton, &list, &nameField, &folderBox, &saveButton, &openFolderButton })
         addAndMakeVisible (c);
     addChildComponent (discardButton);
     addChildComponent (cancelButton);
@@ -373,6 +376,8 @@ void PresetBrowser::resized()
 
     auto r = panel.reduced (Space::m);
     searchArea = r.removeFromTop (fieldHeight);
+    newButton.setBounds (searchArea.removeFromRight (64));
+    searchArea.removeFromRight (Space::s);
     search.setBounds (searchArea);
     r.removeFromTop (Space::s);
 

@@ -3659,6 +3659,71 @@ namespace
         void changeListenerCallback (juce::ChangeBroadcaster*) override { ++count; }
     };
 
+    // TBX-725: preset novo = cadeia vazia, num passo só de desfazer. O que é do app e a calibração não mudam.
+    void testNewPreset (const juce::File& nam)
+    {
+        std::cout << "Preset novo (TBX-725)" << std::endl;
+        constexpr double sr = 48000.0;
+        TimbrexProcessor p;
+        p.prepareToPlay (sr, 128);
+        check (p.loadPresetJson (R"({ "format": "timbrex", "version": 99, "name": "Meu", "global": { "inputGain": 6, "outputGain": -12 }, "chain": [ { "id": "amp1", "type": "amp" }, { "id": "delay2", "type": "delay", "params": { "mix": 0.7 } } ] })").ok
+                   && p.loadBlockFile ("amp1", nam).isEmpty(), "(preset com captura, delay e ganhos próprios)"_u);
+        setParam (p, ParamIDs::tunerMute, 0.0f);
+        setParam (p, ParamIDs::limiter, 0.0f);
+        p.setBlockEnabled ("delay2", false);
+        const auto before = p.getPresetJson();
+        juce::String calls;
+
+        p.newPreset ([&] (bool isNew) { calls << (isNew ? "novo " : "volta "); });
+        check (p.getChain().isEmpty() && p.getPresetName().isEmpty() && p.getBlockFile ("amp1") == juce::File() && ! p.isPresetFromNewerVersion(), "cadeia vazia, sem nome e sem captura"_u);
+        check (near (param (p, ParamIDs::inputGain), 6.0f) && near (param (p, ParamIDs::outputGain), -12.0f) && param (p, ParamIDs::limiter) < 0.5f && param (p, ParamIDs::tunerMute) < 0.5f,
+               "ganho de entrada, volume, limitador e afinador não mudam"_u);
+
+        const auto in = makeRichSignal ((int) sr / 2, sr, 0.3, 0.0);
+        renderProcessor (p, in, 128);   // troca de cadeia e rampas
+        const auto y = renderProcessor (p, in, 128)[0];
+        const float gain = juce::Decibels::decibelsToGain (6.0f - 12.0f);
+        float err = 0.0f;
+        for (size_t i = 0; i < y.size(); ++i) err = juce::jmax (err, std::abs (y[i] - gain * in[i]));
+        check (err < 1.0e-4f, "cadeia vazia: o som passa limpo, só com os ganhos (erro "_u + juce::String (err, 7) + ")");
+
+        check (p.undo() && p.getPresetJson() == before && p.getBlockFile ("amp1") == nam && p.isPresetFromNewerVersion(), "um desfazer traz tudo de volta: blocos, valores, nome e captura"_u);
+        check (p.redo() && p.getChain().isEmpty() && p.getPresetName().isEmpty() && near (param (p, ParamIDs::inputGain), 6.0f), "refazer volta ao preset novo"_u);
+        check (calls == "novo volta novo ", "quem pediu é avisado em cada sentido ("_u + calls.trim() + ")");
+        p.undo();
+        check (p.canUndo() && p.undo() && param (p, "delay2.bypass") < 0.5f, "o histórico de antes do preset novo continua valendo"_u);
+
+        // com o áudio rodando: o maior salto entre amostras ao começar o preset novo (e ao desfazer) não passa do regime. Sem Delay: ele repete, depois do fade, o transitório com que
+        // a captura entra na cadeia, também ao carregar um preset (não é da troca)
+        check (p.loadPresetJson (R"({ "format": "timbrex", "version": 3, "chain": [ { "id": "amp1", "type": "amp" }, { "id": "eq1", "type": "eq" } ] })").ok
+                   && p.loadBlockFile ("amp1", nam.getSiblingFile ("wavenet_a1_standard.nam")).isEmpty(), "(amp com captura e EQ)");
+        juce::MidiBuffer midi;
+        int phase = 0;
+        float last = 0.0f;
+        const auto maxStep = [&] (int blocks)
+        {
+            float m = 0.0f;
+            for (int b = 0; b < blocks; ++b)
+            {
+                juce::AudioBuffer<float> buf (2, 128);
+                for (int i = 0; i < 128; ++i, ++phase)
+                    for (int ch = 0; ch < 2; ++ch)
+                        buf.setSample (ch, i, 0.1f * (float) std::sin (juce::MathConstants<double>::twoPi * 220.0 * phase / sr));
+                p.processBlock (buf, midi);
+                for (int i = 0; i < 128; ++i) { m = juce::jmax (m, std::abs (buf.getSample (0, i) - last)); last = buf.getSample (0, i); }
+            }
+            return m;
+        };
+        maxStep (400);
+        const float full = maxStep (200);
+        p.newPreset();
+        const float toNew = maxStep (200), clean = maxStep (200);
+        p.undo();
+        const float back = maxStep (400);
+        check (toNew <= 1.2f * juce::jmax (full, clean) && back <= 1.2f * juce::jmax (full, clean), "sem estalo: maior salto "_u + juce::String (toNew, 4) + " ao começar e " + juce::String (back, 4) + " ao desfazer (regime "
+                   + juce::String (full, 4) + " com a cadeia, " + juce::String (clean, 4) + " sem)");
+    }
+
     void testUndo (const juce::File& nam)
     {
         std::cout << "Desfazer e refazer (TBX-207)" << std::endl;
@@ -4770,6 +4835,7 @@ int main (int argc, char** argv)
     testDriveMigration();
     testRaceFixes (wavenet);
     testUndo (wavenet);
+    testNewPreset (wavenet);
     testReviewFixes (wavenet);
     testOutputLimiter();
 

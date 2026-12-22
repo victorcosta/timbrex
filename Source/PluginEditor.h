@@ -65,6 +65,8 @@ public:
     /** Carrega o preset; com mudanças não salvas abre o navegador pedindo confirmação antes de descartar. */
     void requestLoadPreset (const ui::PresetSession::Entry&);
     void stepPreset (int direction);
+    /** Cmd/Ctrl+N e os botões New: cadeia vazia, "Untitled". Com mudanças não salvas, pergunta antes na faixa de confirmação. */
+    void newPresetRequested();
     /** Cmd/Ctrl+S e o botão Salvar: grava por cima do preset atual, ou abre o "Salvar como" se ele não tem arquivo. */
     void saveRequested();
     void undoRequested();
@@ -79,6 +81,7 @@ private:
     void timerCallback() override;
     void changeListenerCallback (juce::ChangeBroadcaster*) override;   // histórico de desfazer mudou
     void loadPresetNow (const ui::PresetSession::Entry&);
+    void startNewPreset();
     void saveAs (const juce::String& name, const juce::String& folder);
     void syncPresetBar();
     void syncChain();

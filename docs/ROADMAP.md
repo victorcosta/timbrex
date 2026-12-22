@@ -6,11 +6,11 @@ Plano mestre do projeto. Os agentes pegam daqui a próxima tarefa aberta, na ord
 - TBX-414 (Rotary): testar e aceitar.
 - TBX-701 (orçamento de CPU, ADR-008) e TBX-702 (medidor de recursos): aprovados; o Logic funcionou bem no uso, em outra máquina. Falta, no Logic: cadeia pesada, automação e salvar e reabrir.
 
-**Aprovadas pelo usuário em 2026-12-22:** TBX-721 (Block Context Menu), TBX-722 (Block Selector; falta o leitor de tela), TBX-723 (UI Language), TBX-724 (Compact Chain), TBX-712 (drives clássicos), TBX-714 (chave 808/TS9), TBX-715 (excluir o Drive genérico), TBX-716 (Yellow Distortion), TBX-717 (Rato), TBX-718 (Cruncher), TBX-719 (Big Fuzz), TBX-720 (Boost) e TBX-728 (Drive Review).
+**Aprovadas pelo usuário em 2026-12-22:** TBX-721 (Block Context Menu), TBX-722 (Block Selector; falta o leitor de tela), TBX-723 (UI Language), TBX-724 (Compact Chain), TBX-712 (drives clássicos), TBX-714 (chave 808/TS9), TBX-715 (excluir o Drive genérico), TBX-716 (Yellow Distortion), TBX-717 (Rato), TBX-718 (Cruncher), TBX-719 (Big Fuzz), TBX-720 (Boost), TBX-725 (New Preset) e TBX-728 (Drive Review).
 
 **TBX-417 concluído** (EQ e Gain no Amp; cortes e Volume no Gabinete; aprovado no ouvido em 2026-12-21).
 
-**Próximas, nesta ordem** (decisão do usuário, 2026-12-21 e 2026-12-22): TBX-725 (New Preset) → TBX-726 (Delete Presets) → TBX-727 (Local Block Transition) → TBX-703 (delay duplo estéreo) → TBX-708 (cadeia com caminhos paralelos) → TBX-709 (acoplamento da UI; atualizar o graphify antes de iniciar) → TBX-713 (amps modelados) → TBX-705 (oitavador polifônico) → TBX-706 (pitch bend). O TBX-704 (Cloud) já foi feito dentro do TBX-415 (reverbs de referência).
+**Próximas, nesta ordem** (decisão do usuário, 2026-12-21 e 2026-12-22): TBX-726 (Delete Presets) → TBX-727 (Local Block Transition) → TBX-729 (Delay Echo Click) → TBX-703 (delay duplo estéreo) → TBX-708 (cadeia com caminhos paralelos) → TBX-709 (acoplamento da UI; atualizar o graphify antes de iniciar) → TBX-713 (amps modelados) → TBX-705 (oitavador polifônico) → TBX-706 (pitch bend). O TBX-704 (Cloud) já foi feito dentro do TBX-415 (reverbs de referência).
 
 Legenda de modelos: **Opus** (arquitetura, decisões difíceis) · **Sonnet** (DSP, UI, planejamento, revisão) · **Haiku** (código de tarefa bem definida, testes, CI). Modelo é preferência: se o Haiku travar duas vezes, suba para o Sonnet.
 
@@ -1371,14 +1371,19 @@ Comum aos pedais novos (TBX-716 a TBX-720): pedido do usuário (2026-12-21). Cad
 - **Proposta:** botão `New` na barra de presets (ao lado do nome e do Save) e no navegador de presets. Ele começa um preset `Untitled` com a **cadeia vazia** (hoje o app abre com Gate, Amp, Cab, Delay e Room; `defaultChain` em `Source/PluginProcessor.cpp`), mantendo o ganho de entrada, o volume de saída e as preferências do app. O editor já suporta cadeia vazia (mensagem e ＋).
   - Com mudanças não salvas, pede confirmação antes, como ao trocar de preset.
   - É uma operação só de desfazer, e o áudio passa limpo com a cadeia vazia (sem estalo ao trocar).
-  - Decidir com o usuário: só cadeia vazia, ou também modelos prontos (ex.: só Amp + Cab).
+  - **Escolha:** só cadeia vazia, que é o pedido original. Modelos prontos ficam para se o usuário pedir.
 - **Aceite:**
-  - [ ] `New` na barra e no navegador, com atalho e nome acessível; cadeia vazia, nome `Untitled`, sem ponto de modificado
-  - [ ] confirmação quando há mudanças não salvas; cancelar mantém tudo
-  - [ ] ganho de entrada, volume de saída, limitador e afinador não mudam; desfazer volta ao preset anterior
-  - [ ] salvar o preset novo cria o arquivo na pasta do usuário (o `Save` abre o "Save as")
-  - [ ] testes de sessão e de galeria; conferido rodando a 1280×800 e a 960×600
-- **Evidências:**
+  - [x] `New` na barra e no navegador, com atalho e nome acessível; cadeia vazia, nome `Untitled`, sem ponto de modificado
+  - [x] confirmação quando há mudanças não salvas; cancelar mantém tudo
+  - [x] ganho de entrada, volume de saída, limitador e afinador não mudam; desfazer volta ao preset anterior
+  - [x] salvar o preset novo cria o arquivo na pasta do usuário (o `Save` abre o "Save as")
+  - [x] testes de sessão e de galeria; conferido rodando a 1280×800 e a 960×600
+- **Evidências (2026-12-22):**
+  - **Implementado:** `TimbrexProcessor::newPreset` (uma ação de desfazer, reusa o `applyPreset`), `PresetSession::newPreset` (desfazer devolve também o preset atual, o ponto e o A/B), `New` na barra e no navegador e Cmd/Ctrl+N. Com mudanças não salvas, pergunta na `ConfirmBanner`.
+  - **Diferente de carregar um preset:** o histórico de desfazer de antes continua valendo.
+  - **Barra a 960 px:** a caixa do nome cede largura para o botão caber.
+  - **Testes:** `testNewPreset` no `TimbrexTests` (valores, captura, marca de versão mais nova, som limpo, sem estalo) e no `TimbrexUiGallery` (botões, atalho, confirmar e cancelar, desfazer e refazer, Save as, 960×600). `ctest` 7/7.
+  - **Aprovado pelo usuário (2026-12-22):** testado no app.
 
 ### TBX-726: Delete Presets
 - **Papel:** designer-ui + developer · **Relacionado a:** TBX-725 (New Preset)
@@ -1444,6 +1449,19 @@ Comum aos pedais novos (TBX-716 a TBX-720): pedido do usuário (2026-12-21). Cad
   1. **Não converter:** nada a manter. Converter agora também erraria nos presets salvos nas compilações de teste, que já têm o som novo e a mesma versão 3. Um preset antigo com o Centauro abriria 11 a 25 dB mais alto.
   2. **Converter o knob de nível ao abrir (formato v4, ADR-005):** nível parecido, timbre novo. Custa uma migração e a tabela dela para sempre; no fim do curso o nível não fecha.
   3. **Blocos legados ocultos com o DSP antigo:** som idêntico. Quatro DSPs a mais para manter, com os erros de circuito.
+
+### TBX-729: Delay Echo Click
+- **Papel:** dsp-engineer · **Relacionado a:** TBX-727 (Local Block Transition), que pode resolver isto junto
+- **Origem:** achado nos testes do TBX-725 (New Preset); mapeado a pedido do usuário (2026-12-22) para fazer depois.
+- **Defeito:** com uma captura no Amp e um Delay de Mix alto depois dele, carregar um preset deixa um estalo que o eco repete. Já existia antes do TBX-725. Aparece também ao desfazer um preset novo.
+- **Medido** (48 kHz, blocos de 128, seno de 220 Hz a 0,1, Delay de 380 ms com Mix 0,7), maior salto entre amostras, regime x ao carregar: `wavenet_a1_standard.nam` 0,089 x 0,156; `A2.nam` 0,019 x 0,039 (0,11 ao desfazer). Os picos se repetem a cada 380 ms. Sem Delay não há salto.
+- **Causa provável, a confirmar:** o fade da troca (`swapGain`, `Source/chain/Chain.cpp`) age só na saída da cadeia. O transitório com que a captura entra fica escondido pelo fade, mas é gravado na linha do Delay e volta no eco. O `applyPreset` também publica a cadeia antes de carregar os arquivos.
+- **Aceite:**
+  - [ ] causa confirmada por medida
+  - [ ] teste que falha antes: com o Delay a 0,7, carregar um preset e desfazer não passam de 1,2x o regime, inclusive nos ecos
+  - [ ] nenhuma alocação nem trava na thread de áudio; `ctest` verde
+  - [ ] aprovado de ouvido pelo usuário
+- **Evidências:**
 
 ### TBX-713: Estudar a viabilidade de amps modelados (Fender, Vox e Dumble)
 - **Papel:** software-architect + dsp-engineer · **Relacionado a:** amp NAM (M1), TBX-712 (Drives clássicos)

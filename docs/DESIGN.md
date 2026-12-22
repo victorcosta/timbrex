@@ -18,7 +18,7 @@ Janela padrão de 1280×800 na tela (escala 100%), redimensionável, com escala 
 
 ```
 ┌──────────────────────────────────────────────────────────────────────────┐
-│ BARRA SUPERIOR (56)  logo · ◀ preset ▶ · salvar · A/B · ↶ ↷ · afinador · ⚙ │
+│ BARRA SUPERIOR (56)  logo · ◀ preset ▶ · novo · salvar · A/B · ↶ ↷ · afinador · ⚙ │
 ├────┬──────────────────────────────────────────────────────┬─────┬────────┤
 │ IN │  CADEIA (240)                                        │ VOL │  OUT   │
 │ ▮  │  [Gate]──[Drive]──[Amp NAM]──[Cab]───────[Delay]──＋  │  ◠  │   ▮    │
@@ -30,7 +30,7 @@ Janela padrão de 1280×800 na tela (escala 100%), redimensionável, com escala 
 └──────────────────────────────────────────────────────────────────────────┘
 ```
 
-- **Barra superior:** marca, seletor de preset (setas para anterior e próximo; clique no nome abre o navegador), indicador de modificado (ponto âmbar), salvar, comparação A/B, desfazer/refazer, afinador e configurações de áudio.
+- **Barra superior:** marca, seletor de preset (setas para anterior e próximo; clique no nome abre o navegador), indicador de modificado (ponto âmbar), New (preset novo), salvar, comparação A/B, desfazer/refazer, afinador e configurações de áudio.
 - **Cadeia:** cartões de bloco ligados por um "cabo". O medidor de entrada fica na ponta esquerda. Na ponta direita, o **volume de saída** (`outputGain`, knob S com rótulo "Volume" numa coluna estreita, categoria Dynamics; no host o parâmetro se chama "Output Volume") fica imediatamente antes do medidor OUT — último controle pelo qual o sinal passa, sempre visível, sem precisar selecionar um bloco. O botão ＋ no fim da faixa (e entre blocos, ao passar o mouse) adiciona um bloco.
 - **Cadeia compacta (TBX-724):** com a janela abaixo de 700 px de altura lógica (ex.: 960×600, ou 1280×800 com escala de 125%), a cadeia passa de 240 para 104 px. Os cartões ficam com 64 px de altura: ícone de 16 px e nome na 1ª linha, valor-chave na 2ª (com reticências), footswitch à direita, faixa da categoria no topo; os medidores encolhem para 56 px. Seleção, footswitch, arraste, clique direito, teclado e leitor de tela continuam iguais. A altura que sobra vai para o painel do bloco.
 - **Painel do bloco:** controles do bloco selecionado, em tamanho confortável. No amp e no gabinete, o lado direito vira o navegador de arquivos (capturas `.nam`, IRs `.wav`).
@@ -133,7 +133,7 @@ Fonte **Inter** (licença OFL), embutida no binário via `juce_add_binary_data`.
 - Marcas em 0, -6, -12, -24 e -48 dB.
 
 ### Confirmação dentro da janela
-- Faixa de 56 px sobre o rodapé do painel (`ConfirmBanner`), em `bg.panel` com borda `accent`: pergunta, a ação em `danger` e Cancel, que abre com o foco. Escape cancela. Embaixo da pergunta, em `type.small`, o que tentar. Usada quando uma edição pode causar falhas no áudio (a partir de 85 % estimados); acima de 100 % a borda fica em `danger`. O usuário pode sempre seguir, a menos que ligue a trava em Settings. No seletor de blocos, o cartão mostra antes "Near the CPU limit", "May cause dropouts" ou "Likely dropouts".
+- Faixa de 56 px sobre o rodapé do painel (`ConfirmBanner`), em `bg.panel` com borda `accent`: pergunta, a ação em `danger` e Cancel, que abre com o foco. Escape cancela. Embaixo da pergunta, em `type.small`, o que tentar. Usada também pelo New quando há mudanças não salvas ("Discard Changes"). Usada quando uma edição pode causar falhas no áudio (a partir de 85 % estimados); acima de 100 % a borda fica em `danger`. O usuário pode sempre seguir, a menos que ligue a trava em Settings. No seletor de blocos, o cartão mostra antes "Near the CPU limit", "May cause dropouts" ou "Likely dropouts".
 
 ### Seletor de preset
 - `◀  Nome do preset  ▶` com ponto âmbar quando há mudança não salva. Clique no nome abre o navegador (busca, pastas, favoritos, presets de fábrica).
@@ -175,6 +175,7 @@ Fonte **Inter** (licença OFL), embutida no binário via `juce_add_binary_data`.
 | Trocar o modelo | clique no nome do bloco no painel (chevron): o mesmo seletor em Change Model; o bloco novo entra na mesma posição, num desfazer só |
 | Remover bloco | Delete/Backspace com o bloco selecionado, ou clique direito no cartão → **Delete** (com ícone de lixeira) |
 | Trocar preset | ◀ ▶ ou ← → |
+| Preset novo | Cmd/Ctrl+N, ou New na barra e no navegador: cadeia vazia e "Untitled"; ganho de entrada e volume ficam; um desfazer só (TBX-725) |
 | Salvar | Cmd/Ctrl+S |
 | Desfazer / refazer | Cmd/Ctrl+Z / Shift+Cmd/Ctrl+Z |
 | Tuner | T |

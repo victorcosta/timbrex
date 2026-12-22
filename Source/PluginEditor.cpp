@@ -57,6 +57,8 @@ TimbrexEditor::TimbrexEditor (TimbrexProcessor& p)
 
     topBar.onStepPreset = [this] (int direction) { stepPreset (direction); };
     topBar.onBrowsePresets = [this] { if (browser.isOpen()) browser.close(); else openPresetBrowser (false); };
+    topBar.onNew = [this] { newPresetRequested(); };
+    browser.onNew = [this] { newPresetRequested(); };
     topBar.onSave = [this] { saveRequested(); };
     topBar.onUndo = [this] { undoRequested(); };
     topBar.onRedo = [this] { redoRequested(); };
@@ -394,6 +396,25 @@ void TimbrexEditor::stepPreset (int direction)
         showMessage ("No other preset in this folder.", false);
 }
 
+void TimbrexEditor::newPresetRequested()
+{
+    browser.close();
+    if (! session.isModified())
+        return startNewPreset();
+    confirmState = editState();
+    confirm.ask ("“"_u + session.getName() + "” has unsaved changes."_u, "Starting a new preset discards them. Undo brings them back.", "Discard Changes", false, [this] { startNewPreset(); });
+}
+
+void TimbrexEditor::startNewPreset()
+{
+    closeBlockSelector (false);
+    session.newPreset();
+    acceptedPeak = 0.0f;   // o "sim" era para a cadeia anterior
+    syncChain();
+    syncPresetBar();
+    showMessage ("New preset. Use the + button to add a block.", false);
+}
+
 void TimbrexEditor::saveRequested()
 {
     if (! session.canSaveInPlace())
@@ -568,6 +589,7 @@ bool TimbrexEditor::keyPressed (const juce::KeyPress& k)
         if (code == '-' || code == juce::KeyPress::numberPadSubtract)                   return stepScale (-1), true;
         if (code == '0' || code == juce::KeyPress::numberPad0)                          return setUiScale (1.0f), true;
         const auto letter = juce::CharacterFunctions::toLowerCase ((juce::juce_wchar) code);
+        if (letter == 'n')                                                              return newPresetRequested(), true;
         if (letter == 's')                                                              return saveRequested(), true;
         if (letter == 'z')                                                              return mods.isShiftDown() ? redoRequested() : undoRequested(), true;
         return false;

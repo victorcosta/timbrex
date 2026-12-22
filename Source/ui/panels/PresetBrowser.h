@@ -20,6 +20,7 @@ public:
     std::function<void (const PresetSession::Entry&)> onOpenEntry;      // clique ou Enter num preset
     std::function<void (const PresetSession::Entry&)> onConfirmDiscard; // "Descartar e abrir"
     std::function<void (const juce::String& name, const juce::String& folder)> onSave;
+    std::function<void()> onNew;
     std::function<void()> onClose;
 
     /** Abre embaixo de `anchor` (coordenadas do pai). `saveMode`: o foco vai para o campo do nome. */
@@ -79,7 +80,7 @@ private:
     juce::TextEditor search, nameField;
     juce::ListBox list;
     juce::ComboBox folderBox;
-    juce::TextButton saveButton { "Save" }, discardButton { "Discard and open" }, cancelButton { "Cancel" }, openFolderButton { "Open folder" };
+    juce::TextButton newButton { "New" }, saveButton { "Save" }, discardButton { "Discard and open" }, cancelButton { "Cancel" }, openFolderButton { "Open folder" };
 
     juce::Rectangle<int> anchorBox, panel, searchArea, bannerArea, saveLabelArea, dividerArea, pathArea;
     Icons::Cached searchIcon;

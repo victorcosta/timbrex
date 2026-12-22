@@ -131,6 +131,22 @@ preset::LoadResult PresetSession::load (const Entry& e)
     return result;
 }
 
+void PresetSession::newPreset()
+{
+    processor.newPreset ([weak = juce::WeakReference<PresetSession> (this), was = current, wasBaseline = baseline, wasSlots = slots, wasSlot = slot] (bool isNew)
+    {
+        auto* self = weak.get();
+        if (self == nullptr)
+            return;
+        if (isNew)
+            return self->adopt (std::nullopt, true);
+        self->current = was;
+        self->baseline = wasBaseline;
+        self->slots = wasSlots;
+        self->slot = wasSlot;
+    });
+}
+
 std::optional<PresetSession::Entry> PresetSession::neighbour (int direction) const
 {
     const auto inGroup = [this] (const Entry& e)

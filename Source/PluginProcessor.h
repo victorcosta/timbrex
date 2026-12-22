@@ -119,6 +119,9 @@ public:
         `presetFolder`: onde procurar o arquivo de captura em último caso. Limpa o histórico de desfazer. */
     preset::LoadResult loadPresetJson (const juce::String& json, const juce::File& presetFolder = {});
     preset::LoadResult loadPreset (const juce::File& file);
+    /** Preset novo: cadeia vazia e sem nome; o ganho de entrada e o volume de saída ficam. Uma ação só de desfazer, e o histórico de antes continua.
+        `onSwitch` roda depois de aplicar, na hora e a cada desfazer (false) e refazer (true). */
+    void newPreset (std::function<void (bool isNew)> onSwitch = {});
     /** Grava o preset (nome = nome do arquivo). Vazio = ok, senão a mensagem de erro. */
     juce::String savePreset (const juce::File& file);
 
@@ -191,7 +194,7 @@ private:
     int chainLatency() const;
 
     preset::Preset capturePreset() const;
-    preset::LoadResult applyPreset (const preset::Preset&, const juce::File& presetFolder);
+    preset::LoadResult applyPreset (const preset::Preset&, const juce::File& presetFolder, bool clearHistory = true);
     /** Arquivos do preset aplicado; roda na thread da interface (o host pode chamar o estado de outra). Devolve os avisos. */
     juce::StringArray applyPresetFiles (const std::vector<std::pair<juce::String, preset::FileRef>>& wanted, const juce::File& presetFolder);
     /** Uma ação desfazível numa transação própria. */

@@ -966,7 +966,25 @@ juce::String TimbrexProcessor::savePreset (const juce::File& file)
     return {};
 }
 
-preset::LoadResult TimbrexProcessor::applyPreset (const preset::Preset& src, const juce::File& presetFolder)
+void TimbrexProcessor::newPreset (std::function<void (bool)> onSwitch)
+{
+    auto before = capturePreset();
+    if (isPresetFromNewerVersion())
+        before.version = preset::currentVersion + 1;   // desfazer devolve também essa marca
+    preset::Preset empty;
+    empty.inputGain = before.inputGain;
+    empty.outputGain = before.outputGain;
+
+    const auto go = [this, onSwitch] (const preset::Preset& p, bool isNew)
+    {
+        applyPreset (p, {}, false);
+        if (onSwitch) onSwitch (isNew);
+        return true;
+    };
+    performUndoable ([go, empty] { return go (empty, true); }, [go, before] { return go (before, false); });
+}
+
+preset::LoadResult TimbrexProcessor::applyPreset (const preset::Preset& src, const juce::File& presetFolder, bool clearHistory)
 {
     preset::LoadResult result;
     result.ok = true;
@@ -1064,7 +1082,8 @@ preset::LoadResult TimbrexProcessor::applyPreset (const preset::Preset& src, con
     if (juce::MessageManager::existsAndIsCurrentThread())
     {
         result.warnings.addArray (applyPresetFiles (wanted, presetFolder));
-        undoManager.clearUndoHistory();
+        if (clearHistory)
+            undoManager.clearUndoHistory();
     }
     else
     {

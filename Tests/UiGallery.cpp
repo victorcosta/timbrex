@@ -1336,6 +1336,106 @@ namespace
         return (float) std::sqrt (sum / (double) n);
     }
 
+    // TBX-725: New na barra, no navegador e em Cmd/Ctrl+N; confirmação, desfazer e Save as
+    void testNewPreset (const juce::File& dir)
+    {
+        std::cout << "Preset novo na interface (TBX-725)\n";
+        const auto settle = [] { juce::MessageManager::getInstance()->runDispatchLoopUntil (250); };
+        const juce::ModifierKeys cmd (juce::ModifierKeys::commandModifier);
+        libraryDir.deleteRecursively();
+        resetPrefs (true);
+        Rig rig;
+        auto& proc = rig.proc;
+        auto editor = makeEditor (proc);
+        editor->setSize (1280, 800);
+        editor->addToDesktop (0);
+        editor->setVisible (true);
+        settle();
+        auto& session = editor->getPresetSession();
+        auto& browser = editor->getPresetBrowser();
+        auto& confirm = editor->getConfirmBanner();
+        auto* topBar = findAll<ui::TopBar> (*editor)[0];
+        const auto button = [] (juce::Component& root, const juce::String& text) -> juce::TextButton*
+        {
+            for (auto* b : findAll<juce::TextButton> (root))
+                if (b->getButtonText() == text)
+                    return b;
+            return nullptr;
+        };
+        const auto tweak = [&]
+        {
+            auto* p = proc.apvts.getParameter ("room1.mix");
+            p->beginChangeGesture();
+            p->setValueNotifyingHost (p->getValue() < 0.5f ? 0.8f : 0.2f);
+            p->endChangeGesture();
+            settle();
+        };
+        const auto isNew = [&] { return proc.getChain().isEmpty() && topBar->getPresetName() == "Untitled" && ! topBar->isModified() && ! session.isModified() && ! session.canSaveInPlace(); };
+
+        check (session.saveAs ("Base", {}).isEmpty(), "(preset 'Base' salvo)");
+        auto* newButton = button (*topBar, "New");
+        check (newButton != nullptr && newButton->isVisible() && newButton->getTitle() == "New preset", "barra: botão 'New', nome acessível 'New preset'"_u);
+        if (newButton == nullptr) return;
+
+        newButton->onClick();   // sem mudanças: direto
+        settle();
+        check (isNew() && ! confirm.isVisible() && findAll<ui::BlockCard> (*editor).empty() && findAll<ui::BlockPanel> (*editor).empty(), "New sem mudanças: cadeia vazia, 'Untitled', sem ponto e sem pergunta"_u);
+        savePng (*editor, dir.getChildFile ("preset-novo-1280.png"), 1.0f);
+        editor->undoRequested();
+        settle();
+        check (proc.getPresetName() == "Base" && ! topBar->isModified() && session.canSaveInPlace() && ! proc.getChain().isEmpty(), "desfazer volta ao 'Base', sem ponto, e o Save grava nele de novo"_u);
+
+        tweak();   // com mudanças: pergunta
+        const auto edited = proc.getPresetJson();
+        check (editor->keyPressed (key ('n', cmd)) && confirm.isVisible() && confirm.getText().contains ("Base") && proc.getPresetJson() == edited, "Cmd+N com mudanças pergunta antes ('"_u + confirm.getText() + "')");
+        savePng (*editor, dir.getChildFile ("preset-novo-confirmar.png"), 1.0f);
+        confirm.getCancelButton().onClick();
+        check (! confirm.isVisible() && proc.getPresetJson() == edited && session.isModified(), "Cancel mantém tudo"_u);
+        editor->keyPressed (key ('n', cmd));
+        confirm.getYesButton().onClick();
+        settle();
+        check (isNew(), "confirmar começa o preset novo"_u);
+        editor->undoRequested();
+        settle();
+        check (proc.getPresetJson() == edited && topBar->isModified() && session.canSaveInPlace(), "desfazer devolve o 'Base' com as mudanças não salvas e o ponto"_u);
+        editor->redoRequested();
+        settle();
+        check (isNew(), "refazer volta ao preset novo"_u);
+
+        // Save num preset novo pede o nome e cria o arquivo; depois um bloco acende o ponto
+        check (editor->keyPressed (key ('s', cmd)) && editor->isPresetBrowserOpen() && browser.getNameField().isEmpty(), "Save abre o 'Save as' com o nome vazio"_u);
+        browser.getNameField().setText ("Do Zero", true);
+        settle();
+        browser.getSaveButton().onClick();
+        settle();
+        check (libraryDir.getChildFile ("Presets/Do Zero.timbrex").existsAsFile() && proc.getPresetName() == "Do Zero" && session.canSaveInPlace(), "e grava na pasta do usuário"_u);
+        proc.addBlock ("amp");
+        settle();
+        check (topBar->isModified(), "acrescentar um bloco acende o ponto"_u);
+        check (session.save().isEmpty(), "(salvo)");
+
+        // pelo navegador, com o seletor de blocos aberto por baixo
+        editor->openBlockSelector();
+        editor->openPresetBrowser (false);
+        auto* browserNew = button (browser, "New");
+        check (browserNew != nullptr && browserNew->isVisible() && browserNew->getTitle() == "New preset", "navegador: botão 'New'"_u);
+        savePng (*editor, dir.getChildFile ("preset-novo-navegador.png"), 1.0f);
+        if (browserNew != nullptr) browserNew->onClick();
+        settle();
+        check (isNew() && ! editor->isPresetBrowserOpen() && editor->getBlockSelector() == nullptr, "New no navegador começa o preset e fecha o navegador e o seletor"_u);
+
+        editor->setSize (960, 600);
+        settle();
+        bool overlap = false;
+        for (auto* a : topBar->getChildren())
+            for (auto* b : topBar->getChildren())
+                overlap = overlap || (a != b && a->isVisible() && b->isVisible() && a->getBounds().intersects (b->getBounds())) || ! topBar->getLocalBounds().contains (a->getBounds());
+        check (! overlap, "a 960 px nada se sobrepõe nem sai da barra"_u);
+        savePng (*editor, dir.getChildFile ("preset-novo-960.png"), 1.0f);
+        editor.reset();
+        resetPrefs (true);
+    }
+
     void testPresets (const juce::File& dir)
     {
         std::cout << "Presets, A/B, desfazer e arquivo não encontrado (TBX-307)\n";
@@ -3088,6 +3188,7 @@ int main (int argc, char** argv)
     testFocusAndAccessibility (dir);
     testOnboarding (dir);
     testPresets (dir);
+    testNewPreset (dir);
     testLibrary (dir);
     testStatusMessages();
     testCompactChain (dir);

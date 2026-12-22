@@ -518,19 +518,21 @@ namespace
     };
 
     // --- Green Drive (TBX-712): o overdrive verde clássico, modelado do circuito ----------------
-    // Knobs de 0 a 1, como no pedal (Drive é o pot A de 500k, Tone o de 20k, Level o B de 100k).
+    // Knobs de 0 a 1, como no pedal (Drive é o pot A de 500k, Tone o de 20k, Level o B de 100k). A chave TS9/TS808 (TBX-714) entra depois
+    // dos knobs, com versionHint 3 e padrão TS9: presets e sessões antigos carregam como TS9 (o som de antes).
     class GreenDriveBlock final : public Block
     {
     public:
         GreenDriveBlock (AudioProcessorValueTreeState& s, const String& instanceId)
             : Block (instanceId, raw (s, instanceId, "bypass")), drive (raw (s, instanceId, "drive")), tone (raw (s, instanceId, "tone")),
-              level (raw (s, instanceId, "level")) {}
+              level (raw (s, instanceId, "level")), mode (raw (s, instanceId, "mode")) {}
 
         static void addParameters (AudioProcessorParameterGroup& g, const String& prefix, const String& name)
         {
             const auto pct = Attr().withStringFromValueFunction (formatPct);
             for (const auto& [id, label] : { std::pair { "drive", "Drive" }, { "tone", "Tone" }, { "level", "Level" } })
                 g.addChild (std::make_unique<Float> (pid (prefix, id), pname (name, label), NormalisableRange<float> (0.0f, 1.0f, 0.01f), 0.5f, pct));
+            g.addChild (std::make_unique<AudioParameterChoice> (pid (prefix, "mode", 3), pname (name, "Mode"), StringArray { "TS9", "TS808" }, 0));
         }
 
         void prepare (const dsp::ProcessSpec& spec) override
@@ -544,6 +546,7 @@ namespace
             pedal.setDrive (drive->load());
             pedal.setTone (tone->load());
             pedal.setLevel (level->load());
+            pedal.setMode (choiceIndex (mode, 1) == 1 ? GreenDrive::Mode::ts808 : GreenDrive::Mode::ts9);
             pedal.process (ctx);
         }
 
@@ -552,7 +555,7 @@ namespace
         int getLatencySamples() const noexcept override { return pedal.getLatencySamples(); }
 
     private:
-        std::atomic<float>*drive, *tone, *level;
+        std::atomic<float>*drive, *tone, *level, *mode;
         GreenDrive pedal;
         DryDelay dry;
     };

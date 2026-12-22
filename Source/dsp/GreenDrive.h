@@ -17,6 +17,10 @@
       -> tone: 1k + 0,22 µF (e 10k ao bias) no +; pot de 20k do + ao -, cursor em 220 + 0,22 µF; realimentação de 1k.
          Função de transferência exata do esquema, discretizada pela bilinear (a 4x).
       -> level: 1k + pot de 100k B (linear, como no esquema).
+      -> seguidor de emissor de saída: o 808 e o TS9 diferem aqui (e no op-amp, que não entra no modelo): 100 Ω em série e 10k
+         ao terra no 808, 470 Ω e 100k no TS9 (Keen). No modelo só entra o divisor desses dois resistores: o 808 sai 0,046 dB
+         abaixo do TS9. O TS9 é a referência e mantém o ganho de sempre (não aplica o divisor dele, ~-0,04 dB), para presets
+         e sessões antigos saírem bit a bit iguais. O que ficou fora, com o motivo, está em `outputDivider` (GreenDrive.cpp).
 
     Unidade: 1,0 da amostra = 1 V no circuito (guitarra calibrada pelo app com pico em ~-12 dBFS = ~0,25 V; o Keen
     cita 30 a 100 mV típicos). Processa todos os canais do contexto (até 2), cada um com o seu estado. */
@@ -25,6 +29,8 @@ class GreenDrive
 public:
     void prepare (const juce::dsp::ProcessSpec& spec);   // aloca (oversampling)
     void process (juce::dsp::ProcessContextReplacing<float>& context) noexcept;
+
+    enum class Mode { ts9, ts808 };
     void reset() noexcept;
     int getLatencySamples() const noexcept { return latency.load(); }
 
@@ -32,9 +38,10 @@ public:
     void setDrive (float knob) noexcept;
     void setTone (float knob) noexcept;
     void setLevel (float knob) noexcept;
+    void setMode (Mode m) noexcept;   // a troca passa por uma rampa de 50 ms (sem estalo)
 
     /** Resposta de pequeno sinal (diodos quase desligados) do circuito, pela fórmula. Os testes comparam o DSP com ela. */
-    static std::complex<double> linearResponse (double hz, float drive, float tone, float level);
+    static std::complex<double> linearResponse (double hz, float drive, float tone, float level, Mode mode = Mode::ts9);
 
     static constexpr double voltsPerUnit = 1.0;
 
@@ -56,7 +63,7 @@ private:
     double sampleRate = 48000.0, hp1a = 0.0, hp1b = 0.0, hp2a = 0.0, hp2b = 0.0;
     std::array<Channel, maxChannels> state {};
     std::array<double, 5> tb {};   // b0 b1 b2 a1 a2 do tone
-    juce::SmoothedValue<float> drive { 0.5f }, tone { 0.5f }, level { 0.5f };
+    juce::SmoothedValue<float> drive { 0.5f }, tone { 0.5f }, level { 0.5f }, outputRatio { 1.0f };   // outputRatio: ganho do modo em relação ao TS9
     float lastTone = -1.0f;
     bool snapToTargets = true;
 };

@@ -1022,7 +1022,12 @@ Itens planejados para versões posteriores. A numeração identifica as tarefas.
   - [ ] diferença entre 808 e TS9 medida (resposta, harmônicos, nível) e registrada; decisão do usuário se a chave entra
   - [ ] se entrar: chave no bloco Green Drive, sem estalo ao trocar; presets antigos do Green Drive carregam como TS9 (o som de hoje)
   - [ ] aprovação de ouvido do usuário
-- **Evidências:**
+- **Evidências (2026-12-21):**
+  - **Fontes:** R.G. Keen, "The Technology of the Tube Screamer": TS808, TS9 e TS9 reissue são a mesma placa; só mudam o op-amp e os dois resistores de saída (808: 100 Ω e 10k; TS9: 470 Ω e 100k), e os originais usavam o mesmo JRC4558. O próprio Keen calcula a diferença de amplitude como inaudível.
+  - **Implementado:** parâmetro `greendrive<n>.mode` {TS9, TS808}, padrão TS9, versionHint 3; um ganho com rampa de 50 ms junto do Level. TS9 sai bit a bit igual a antes (hash da saída inteira idêntico); preset sem `mode` carrega como TS9.
+  - **Medido:** o TS808 sai **−0,046 dB** em relação ao TS9, plano de 40 Hz a 10 kHz, com os mesmos harmônicos e o mesmo clipping. Troca sem estalo, 0 alocações, latência igual (6 amostras). `ctest` 7/7.
+  - **Fora do modelo (inaudível ou sem medida):** o corte do acoplamento de saída (0,03 dB em 20 Hz), a impedância de descida do seguidor (sem efeito numa captura NAM) e o corte do seguidor do 808, que só aparece com mais de ~1,7 V na entrada (pode importar com um Boost forte na frente).
+  - **Decisão do usuário pendente:** pela regra de não exagerar diferenças, a chave praticamente não muda o som. Manter, tirar, ou trocar por uma variação audível documentada (ex.: a mod clássica do capacitor de 47 nF para 100 nF, com mais graves). Os rótulos "TS9" e "TS808" levam as marcas; o id `mode` não muda se forem trocados.
 
 ### TBX-715: Excluir o Drive genérico
 - **Papel:** developer + dsp-engineer · **Depende de:** nada além do Green Drive, que já existe

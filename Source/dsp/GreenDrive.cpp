@@ -4,7 +4,7 @@
 
 namespace
 {
-    // Componentes (TS9; o TS808 só muda o buffer de saída, que não pesa no som: Keen)
+    // Componentes (TS9; o TS808 só muda o op-amp e os dois resistores do buffer de saída, ver `outputDivider`)
     constexpr double C1 = 0.02e-6, R1 = 1.0e3, R2 = 510.0e3;   // entrada: acoplamento e bias do seguidor
     constexpr double C2 = 1.0e-6, R5 = 10.0e3;                 // acoplamento até o clipping
     constexpr double R6 = 4.7e3, C3 = 0.047e-6;                // Zi: 720 Hz
@@ -14,6 +14,24 @@ namespace
     constexpr double toneMax = 20.0e3, R11 = 220.0, C9 = 0.22e-6, R17 = 1.0e3;
     constexpr double R18 = 1.0e3, levelMax = 100.0e3;
     constexpr double opampSwing = 3.5;                         // 4558 a 9 V: ~±3,5 V em torno do bias
+
+    // Buffer de saída (R.G. Keen, tabela de resistores por modelo): série e shunt ao terra depois do emissor, com 10 µF no meio.
+    // Único elemento do modelo que muda entre os modos: o divisor dos dois resistores (808: 0,990099; TS9: 0,995322; 0,046 dB).
+    // FORA do modelo, por medida e por falta de dado:
+    //  - corner do acoplamento de saída (10 µF): 1,6 Hz no 808 e 0,16 Hz no TS9; em 20 Hz são 0,03 dB, inaudível;
+    //  - impedância de descida do seguidor, que Keen diz cair pela metade no 808, para ~5 k (na descida o transistor só desliga: o
+    //    808 empurra a entrada do amp para baixo com o dobro da força). O efeito é sobre a grade de uma válvula; o Timbrex alimenta uma captura
+    //    NAM, sem impedância de entrada. O corte do próprio seguidor (emissor em ~3,9 V = 4,5 V - 0,6 V, estimado; Re 10 k) só
+    //    chega a -1,96 V no 808 (-3,55 V no TS9). A saída do Green Drive fica em ±0,5 a 0,7 V com a guitarra calibrada
+    //    (0,25 V) e só passa de 2 V com entrada de ~1,7 V para cima (medido no teste), bem acima de guitarra;
+    //  - o op-amp: os dois vinham com o JRC4558; Keen atribui o som a trocar o op-amp (recuperação nos cantos do clipping), mas
+    //    é teoria dele, sem medida, e não separa 808 de TS9. Sem dado, não dá para modelar.
+    double outputDivider (GreenDrive::Mode mode)
+    {
+        constexpr double rSeries808 = 100.0, rShunt808 = 10.0e3, rSeries9 = 470.0, rShunt9 = 100.0e3;
+        return mode == GreenDrive::Mode::ts808 ? rShunt808 / (rShunt808 + rSeries808) : rShunt9 / (rShunt9 + rSeries9);
+    }
+    float outputRatioFor (GreenDrive::Mode mode) { return (float) (outputDivider (mode) / outputDivider (GreenDrive::Mode::ts9)); }   // TS9 = 1 exato
 
     // Pot A (logarítmico): 10% da resistência no meio do curso
     double audioTaper (double x) { return (std::pow (81.0, x) - 1.0) / 80.0; }
@@ -36,7 +54,7 @@ namespace
     double diodeCurrent (double v) { return Is * (std::exp (v / nVt) - std::exp (-v / nVt)); }
 }
 
-std::complex<double> GreenDrive::linearResponse (double hz, float driveKnob, float toneKnob, float levelKnob)
+std::complex<double> GreenDrive::linearResponse (double hz, float driveKnob, float toneKnob, float levelKnob, Mode mode)
 {
     const std::complex<double> s (0.0, juce::MathConstants<double>::twoPi * hz);
     const auto in1 = s / (s + 1.0 / (C1 * (R1 + R2)));
@@ -46,7 +64,7 @@ std::complex<double> GreenDrive::linearResponse (double hz, float driveKnob, flo
     const auto zi = R6 + 1.0 / (s * C3);
     const auto t = toneAnalog (toneKnob);
     const auto toneH = (t.n0 + t.n1 * s) / (t.d0 + t.d1 * s + t.d2 * s * s);
-    return in1 * in2 * (1.0 + zf / zi) * toneH * levelGain (levelKnob);
+    return in1 * in2 * (1.0 + zf / zi) * toneH * levelGain (levelKnob) * (double) outputRatioFor (mode);
 }
 
 void GreenDrive::prepare (const juce::dsp::ProcessSpec& spec)
@@ -66,7 +84,7 @@ void GreenDrive::prepare (const juce::dsp::ProcessSpec& spec)
     hp1a = K / (K + w1); hp1b = (K - w1) / (K + w1);
     hp2a = K / (K + w2); hp2b = (K - w2) / (K + w2);
 
-    for (auto* v : { &drive, &tone, &level })
+    for (auto* v : { &drive, &tone, &level, &outputRatio })
     {
         v->reset (sampleRate, 0.05);
         v->setCurrentAndTargetValue (v->getTargetValue());
@@ -87,6 +105,7 @@ void GreenDrive::reset() noexcept
 void GreenDrive::setDrive (float knob) noexcept { drive.setTargetValue (juce::jlimit (0.0f, 1.0f, knob)); }
 void GreenDrive::setTone (float knob) noexcept  { tone.setTargetValue (juce::jlimit (0.0f, 1.0f, knob)); }
 void GreenDrive::setLevel (float knob) noexcept { level.setTargetValue (juce::jlimit (0.0f, 1.0f, knob)); }
+void GreenDrive::setMode (Mode m) noexcept      { outputRatio.setTargetValue (outputRatioFor (m)); }
 
 void GreenDrive::updateTone (double t) noexcept
 {
@@ -107,7 +126,7 @@ void GreenDrive::process (juce::dsp::ProcessContextReplacing<float>& context) no
     const double T = 1.0 / (sampleRate * oversamplingFactor), h = 0.5 * T, a3 = T / (2.0 * C3);
     if (snapToTargets)
     {   // 1º bloco depois do prepare/reset: os knobs já começam no valor do preset, sem rampa (o Level subiria de -6 dB)
-        for (auto* v : { &drive, &tone, &level })
+        for (auto* v : { &drive, &tone, &level, &outputRatio })
             v->setCurrentAndTargetValue (v->getTargetValue());
         updateTone (tone.getCurrentValue());
         snapToTargets = false;
@@ -199,7 +218,7 @@ void GreenDrive::process (juce::dsp::ProcessContextReplacing<float>& context) no
 
         for (int i = 0; i < n; ++i)
         {
-            const float g = (float) levelGain (level.getNextValue());
+            const float g = (float) (levelGain (level.getNextValue()) * outputRatio.getNextValue());
             for (int ch = 0; ch < channels; ++ch)
                 sub.getChannelPointer ((size_t) ch)[i] *= g;
         }

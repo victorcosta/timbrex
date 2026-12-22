@@ -1045,7 +1045,7 @@ namespace
         for (auto* p : proc.getParameters())
             if (auto* r = dynamic_cast<juce::RangedAudioParameter*> (p))
                 ids.addIfNotAlreadyThere (r->paramID);
-        check (ids.size() == proc.getParameters().size() && ids.size() == 289,   // + 26 de BB Drive, Centauro e ODC (TBX-712: 2 x (4 + 4 + 5)) + 14 do TBX-417 (2 x (5 do Amp + 2 do Gabinete)) + 8 do Green Drive (TBX-712) + 2 globais do limitador de saída + 141 + 14 do delay (TBX-407) + 4 do reverb (TBX-408) + 4 do ganho de Amp e Gabinete - 4 (delay: Sync e ping-pong) - 4 (tremolo: Sync e Division), TBX-412 + 4 do reverb (Low Damp e Mod, TBX-413) + 28 de Pitch, Harmonizer e Octaver (TBX-409) + 52 do reverb virando um bloco por tipo (TBX-415: 2 x (7 + 7 + 7 + 5 + 8) - 16)
+        check (ids.size() == proc.getParameters().size() && ids.size() == 291,   // + 2 da chave TS9/TS808 do Green Drive (TBX-714: 2 x 1) + 26 de BB Drive, Centauro e ODC (TBX-712: 2 x (4 + 4 + 5)) + 14 do TBX-417 (2 x (5 do Amp + 2 do Gabinete)) + 8 do Green Drive (TBX-712) + 2 globais do limitador de saída + 141 + 14 do delay (TBX-407) + 4 do reverb (TBX-408) + 4 do ganho de Amp e Gabinete - 4 (delay: Sync e ping-pong) - 4 (tremolo: Sync e Division), TBX-412 + 4 do reverb (Low Damp e Mod, TBX-413) + 28 de Pitch, Harmonizer e Octaver (TBX-409) + 52 do reverb virando um bloco por tipo (TBX-415: 2 x (7 + 7 + 7 + 5 + 8) - 16)
                juce::String (ids.size()) + " parâmetros com id único (5 globais + 2 instâncias de 23 tipos)"_u);
 
         const auto* group = proc.getParameterTree().getGroupsForParameter (findParam (proc, "delay1.time")).getFirst();
@@ -1837,6 +1837,67 @@ namespace
     // TBX-417: Gain de entrada e EQ no Amp; Low Cut e High Cut no Gabinete. O som dos filtros é testado em EffectsTestsA;
     // aqui, a ligação: parâmetros, posição na cadeia, só com arquivo, bloco novo neutro, troca de arquivo, preset e desfazer.
     // (Tudo no padrão = cadeia antiga bit a bit: testChainMatchesFixedChain.)
+    // TBX-714: a chave TS9 / TS808 do Green Drive. Parâmetro novo (versionHint 3, padrão TS9): preset antigo carrega como TS9 e o som de antes.
+    void testGreenDriveModeParameter()
+    {
+        std::cout << "Green Drive: chave TS9 / TS808 no bloco, no preset e no estado (TBX-714)" << std::endl;
+        constexpr double sr = 48000.0;
+        constexpr int block = 128;
+        TempDir tmp;
+
+        TimbrexProcessor p;
+        auto* mode = dynamic_cast<juce::AudioParameterChoice*> (findParam (p, "greendrive1.mode"));
+        check (mode != nullptr && mode->choices == juce::StringArray { "TS9", "TS808" } && mode->getIndex() == 0 && mode->getVersionHint() == 3
+                   && mode->getName (100) == "Green Drive 1: Mode",
+               "greendrive1.mode: escolha {TS9, TS808}, padrão TS9, versionHint 3, nome \"Green Drive 1: Mode\""_u);
+        auto* old = dynamic_cast<juce::RangedAudioParameter*> (findParam (p, "greendrive2.level"));
+        check (old != nullptr && old->getVersionHint() == 2, "os parâmetros antigos do Green Drive seguem com versionHint 2"_u);
+
+        // o bloco muda o nível em ~0,046 dB (o divisor do buffer de saída) e só isso: o modo 0 é o som de antes
+        auto renderWith = [&] (float modeIndex)
+        {
+            TimbrexProcessor q;
+            q.prepareToPlay (sr, block);
+            for (const auto& b : q.getChain())
+                q.removeBlock (b);
+            setParam (q, ParamIDs::outputGain, 0.0f);
+            q.addBlock ("greendrive");
+            setParam (q, "greendrive1.drive", 1.0f);
+            setParam (q, "greendrive1.level", 1.0f);
+            setParam (q, "greendrive1.mode", modeIndex);
+            const auto input = makeRichSignal ((int) sr, sr, 0.3, 0.0);
+            renderProcessor (q, input, block);
+            return renderProcessor (q, input, block)[0];
+        };
+        const auto y9 = renderWith (0.0f), y808 = renderWith (1.0f);
+        const double diffDb = 20.0 * std::log10 (rms (y808) / rms (y9));
+        check (allFinite (y9) && allFinite (y808) && std::abs (diffDb + 0.0457) < 0.01, "bloco: TS808 "_u + juce::String (diffDb, 3) + " dB em relação ao TS9 (esperado -0,046 dB)"_u);
+
+        // preset: guarda o modo; o preset antigo (sem "mode") carrega como TS9, mesmo sobre um processor em TS808
+        TimbrexProcessor a;
+        useTempSettings (a, tmp);
+        a.addBlock ("greendrive");
+        setParam (a, "greendrive1.mode", 1.0f);
+        const auto text = a.getPresetJson();
+        TimbrexProcessor b;
+        useTempSettings (b, tmp);
+        check (b.loadPresetJson (text).ok && near (param (b, "greendrive1.mode"), 1.0f), "preset restaura o modo TS808"_u);
+
+        auto root = juce::JSON::parse (text);
+        for (const auto& blk : *root["chain"].getArray())
+            if (auto* params = blk["params"].getDynamicObject())
+                params->removeProperty ("mode");
+        setParam (b, "greendrive1.mode", 1.0f);
+        check (b.loadPresetJson (juce::JSON::toString (root)).ok && near (param (b, "greendrive1.mode"), 0.0f), "preset antigo (sem o modo): carrega como TS9"_u);
+
+        // estado do host: ida e volta guarda o modo
+        juce::MemoryBlock saved;
+        a.getStateInformation (saved);
+        TimbrexProcessor c;
+        c.setStateInformation (saved.getData(), (int) saved.getSize());
+        check (near (param (c, "greendrive1.mode"), 1.0f), "estado do host: ida e volta guarda o modo"_u);
+    }
+
     void testAmpCabTone (const juce::File& nam)
     {
         std::cout << "Amp: Gain e EQ; Gabinete: Low Cut e High Cut (TBX-417)" << std::endl;
@@ -3018,6 +3079,7 @@ int main (int argc, char** argv)
     testParameters();
     testOutputGain (wavenet);
     testAmpCabTone (wavenet);
+    testGreenDriveModeParameter();
     testReplaceBlock (wavenet);
     testChainApi (wavenet);
     testBypassLatency (wavenet);

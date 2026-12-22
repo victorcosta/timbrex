@@ -1361,6 +1361,144 @@ namespace
 
     // Os três pedais em outras taxas (44,1 / 96 / 192 kHz): pequeno sinal = fórmula, estável com 10 V e latência > 0.
     // A 192 kHz o oversampling roda a 768 kHz, com polos de ~100 Hz: confere que os filtros de ordem alta em double aguentam.
+    // ---------------------------------------------------------------- Green Drive: chave TS9 / TS808 (TBX-714)
+    // A diferença entre os modos vem do buffer de saída (Keen): no modelo, só o divisor 100 Ω / 10k (808) contra 470 Ω / 100k (TS9).
+    void testGreenDriveMode()
+    {
+        std::cout << "Green Drive: chave TS9 / TS808 (TBX-714)" << std::endl;
+        using Mode = GreenDrive::Mode;
+        GreenDrive g;
+        auto setup = [&] (Mode m, float drive, float tone, float level)
+        {
+            g.setDrive (drive); g.setTone (tone); g.setLevel (level); g.setMode (m);
+            g.prepare ({ sr, (juce::uint32) blockSize, 2 });
+        };
+        const Mode modes[] = { Mode::ts9, Mode::ts808 };
+        const auto name = [] (Mode m) { return m == Mode::ts9 ? "TS9" : "TS808"; };
+
+        // 1. TS9 (o padrão) = o som de antes da chave. Referência: saída da versão sem a chave (seno de 220 Hz + ruído, drive 0,7,
+        //    tone 0,6, level 0,8), capturada antes da mudança (a tolerância cobre só a diferença de libm entre plataformas).
+        //    Na máquina de desenvolvimento a saída inteira tem o mesmo hash bit a bit (conferido na entrega).
+        {
+            auto in = sine (220.0, 0.15, 4800);
+            const auto nz = noise (4800, 0.05f);
+            for (size_t i = 0; i < in.size(); ++i) in[i] += nz[i];
+            GreenDrive plain;   // sem setMode
+            plain.setDrive (0.7f); plain.setTone (0.6f); plain.setLevel (0.8f);
+            plain.prepare ({ sr, (juce::uint32) blockSize, 2 });
+            const auto y = run (plain, in).left;
+            const std::pair<size_t, float> golden[] = { { 2000, 0.311667740f }, { 2311, -0.263299227f }, { 2622, 0.202109769f }, { 2933, -0.162517354f },
+                                                        { 3244, -0.065573409f }, { 3555, 0.185127407f }, { 3866, -0.300041080f }, { 4177, 0.277077079f } };
+            float worstGolden = 0.0f;
+            for (const auto& [i, v] : golden) worstGolden = juce::jmax (worstGolden, std::abs (y[i] - v));
+            check (worstGolden < 1.0e-6f && std::abs (rms (y, 0, y.size()) - 0.207338905) < 1.0e-6,
+                   "TS9 por padrão = saída de antes da chave (8 amostras e RMS; erro máx. "_u + juce::String (worstGolden, 9) + ")");
+
+            g.setDrive (0.7f); g.setTone (0.6f); g.setLevel (0.8f); g.setMode (Mode::ts9);
+            g.prepare ({ sr, (juce::uint32) blockSize, 2 });
+            const auto explicitTs9 = run (g, in).left;
+            check (explicitTs9 == y, "setMode (TS9) explícito = sem chamar setMode, bit a bit"_u);
+        }
+
+        // 2. Pequeno sinal de cada modo = a fórmula do esquema (com o divisor do modo)
+        for (const auto m : modes)
+        {
+            double worst = 0.0;
+            for (const auto& [drive, tone] : { std::pair { 0.0f, 0.5f }, { 0.5f, 0.5f }, { 1.0f, 0.0f }, { 1.0f, 1.0f }, { 0.5f, 1.0f } })
+                for (double f : { 40.0, 100.0, 300.0, 720.0, 1500.0, 3000.0, 6000.0 })
+                {
+                    setup (m, drive, tone, 1.0f);
+                    const double got = smallSignalDb (g, f), want = toDb (std::abs (GreenDrive::linearResponse (f, drive, tone, 1.0f, m)));
+                    worst = juce::jmax (worst, std::abs (got - want));
+                    if (std::abs (got - want) > 0.5) std::cout << "    " << name (m) << " drive " << drive << " tone " << tone << " " << f << " Hz: " << got << " dB, fórmula " << want << std::endl;
+                }
+            check (worst < 0.5, juce::String (name (m)) + ": pequeno sinal igual à fórmula do esquema (5 ajustes x 7 frequências, erro máx. "_u + juce::String (worst, 2) + " dB)");
+        }
+
+        // 3. A diferença medida entre os modos. Resposta (pequeno sinal), nível, harmônicos e picos de um sinal quente.
+        const double expectedDb = toDb (0.990099 / 0.995322);   // Keen: divisor 100 Ω / 10k contra 470 Ω / 100k
+        double dMin = 1.0e9, dMax = -1.0e9;
+        for (double f : { 40.0, 100.0, 300.0, 720.0, 1500.0, 3000.0, 6000.0, 10000.0 })
+        {
+            setup (Mode::ts9, 0.5f, 0.5f, 1.0f);
+            const double a = smallSignalDb (g, f);
+            setup (Mode::ts808, 0.5f, 0.5f, 1.0f);
+            const double d = smallSignalDb (g, f) - a;
+            dMin = juce::jmin (dMin, d); dMax = juce::jmax (dMax, d);
+        }
+        std::cout << "    resposta, TS808 menos TS9 (40 Hz a 10 kHz, drive e tone 0,5): " << std::fixed << std::setprecision (4) << dMin << " a " << dMax << " dB (esperado " << expectedDb << " dB, o divisor do buffer)" << std::endl;
+        check (std::abs (dMin - expectedDb) < 0.01 && std::abs (dMax - expectedDb) < 0.01 && dMax - dMin < 0.01,
+               "resposta: o TS808 fica "_u + juce::String (-dMax, 3) + " dB abaixo do TS9, plano em frequência (sem diferença de timbre no modelo)"_u);
+
+        setup (Mode::ts9, 1.0f, 0.5f, 1.0f);
+        const auto h9 = hotSine (g, 200.0, 0.25);
+        setup (Mode::ts808, 1.0f, 0.5f, 1.0f);
+        const auto h8 = hotSine (g, 200.0, 0.25);
+        const double dLevel = toDb (h8.h1 / h9.h1), dH2 = toDb (h8.h2 / h8.h1) - toDb (h9.h2 / h9.h1), dH3 = toDb (h8.h3 / h8.h1) - toDb (h9.h3 / h9.h1);
+        std::cout << "    seno de 0,25 V a 200 Hz, drive máx.: TS9 pico +" << h9.peakPos << " / -" << h9.peakNeg << " V, TS808 +" << h8.peakPos << " / -" << h8.peakNeg
+                  << " V; nível " << dLevel << " dB; 2º harmônico " << dH2 << " dB e 3º " << dH3 << " dB relativos à fundamental" << std::endl;
+        check (std::abs (dLevel - expectedDb) < 0.01 && std::abs (dH2) < 0.001 && std::abs (dH3) < 0.001,
+               "sinal quente: nível "_u + juce::String (dLevel, 3) + " dB e harmônicos iguais (o divisor vem depois do clipping, só escala)"_u);
+        check (std::abs (toDb (h8.peakPos / h9.peakPos) - expectedDb) < 0.01 && std::abs (toDb (h8.peakNeg / h9.peakNeg) - expectedDb) < 0.01,
+               "picos dos dois lados escalam igual: o modelo não tem assimetria entre os modos (ver o que ficou fora em GreenDrive.cpp)"_u);
+
+        // 4. Troca de modo sem estalo: a rampa de 50 ms leva a saída do TS9 à do TS808 (e de volta), sem salto
+        const auto guitarish = sine (220.0, 0.02, 24000), hotSignal = sine (220.0, 0.25, 24000);
+        for (const auto& [from, to] : { std::pair { Mode::ts9, Mode::ts808 }, { Mode::ts808, Mode::ts9 } })
+        {
+            const juce::String label = juce::String ("Green Drive: ") + name (from) + " -> " + name (to);
+            checkNoClick (label + " (sinal fraco)", g, guitarish, [&] { g.setDrive (0.5f); g.setTone (0.5f); g.setLevel (1.0f); g.setMode (from); }, [&] { g.setMode (to); });
+            checkNoClick (label + " (sinal quente)", g, hotSignal, [&] { g.setDrive (1.0f); g.setTone (0.5f); g.setLevel (1.0f); g.setMode (from); }, [&] { g.setMode (to); });
+
+            // o ganho (saída trocando / saída fixa no modo de partida) muda de 1 para o ganho do modo novo, em rampa, e termina igual à saída fixa no modo novo
+            auto render = [&] (Mode start, bool switchAtBlock60)
+            {
+                setup (start, 1.0f, 0.5f, 1.0f);
+                return run (g, hotSignal, [&] (int blk) { if (switchAtBlock60 && blk == 60) g.setMode (to); }).left;
+            };
+            const auto fixedFrom = render (from, false), fixedTo = render (to, false), moving = render (from, true);
+            // `gain` = saída trocando / saída fixa no modo de partida (só onde a saída é grande, para não dividir ruído); o maior degrau
+            // entre amostras vizinhas é o do fim da rampa do SmoothedValue (float: ~4e-5, o erro acumulado dela), contra ~5e-3 de um salto direto
+            double rampStep = 0.0, tailErr = 0.0, lastGain = 0.0;
+            long lastIdx = -1;
+            for (size_t i = 60 * blockSize - 64; i < moving.size(); ++i)
+            {
+                if (i + 4000 >= moving.size())
+                    tailErr = juce::jmax (tailErr, (double) std::abs (moving[i] - fixedTo[i]));
+                if (std::abs (fixedFrom[i]) < 0.2f) continue;
+                const double gain = (double) moving[i] / fixedFrom[i];
+                if (lastIdx >= 0 && (long) i - lastIdx <= 4) rampStep = juce::jmax (rampStep, std::abs (gain - lastGain));
+                lastIdx = (long) i; lastGain = gain;
+            }
+            std::cout << std::scientific << std::setprecision (2) << "    " << name (from) << " -> " << name (to) << ": maior degrau do ganho entre amostras vizinhas " << rampStep
+                      << " (um salto direto daria " << std::abs (1.0 - std::pow (10.0, expectedDb / 20.0)) << "), erro final contra o modo fixo " << tailErr << std::fixed << std::endl;
+            check (rampStep < 2.0e-4 && tailErr < 1.0e-6, label + ": o ganho muda em rampa e termina igual ao modo fixo"_u);
+        }
+
+        // 5. Latência inalterada pela chave, estéreo, robustez, alocação e CPU nos dois modos
+        for (const auto m : modes)
+        {
+            setup (m, 1.0f, 0.5f, 1.0f);
+            check (g.getLatencySamples() == 6, juce::String (name (m)) + ": latência 6 amostras, como antes da chave ("_u + juce::String (g.getLatencySamples()) + ")");
+            bool ok = true;
+            for (float drive : { 0.0f, 1.0f })
+                for (float tone : { 0.0f, 1.0f })
+                {
+                    setup (m, drive, tone, 1.0f);
+                    ok = ok && survives (g, 5.0f);
+                }
+            check (ok, juce::String (name (m)) + ": seno de 10 V, ruído e impulso nos extremos: sem NaN/Inf"_u);
+            checkStereo (juce::String ("Green Drive ") + name (m), g, [&] { setup (m, 1.0f, 0.5f, 1.0f); });
+        }
+        setup (Mode::ts808, 0.5f, 0.5f, 0.5f);
+        checkNoAllocations ("Green Drive", g, [&] (int k) { g.setDrive ((float) (k % 11) / 10.0f); g.setTone ((float) (k % 7) / 6.0f); g.setLevel ((float) (k % 5) / 4.0f);
+                                                              g.setMode (k % 13 < 6 ? Mode::ts808 : Mode::ts9); });
+        setup (Mode::ts808, 1.0f, 0.5f, 1.0f);
+        reportCpu ("Green Drive TS808 (L = R)", g);
+        setup (Mode::ts9, 1.0f, 0.5f, 1.0f);
+        reportCpu ("Green Drive TS9 (L = R)", g);
+    }
+
     void testPedalSampleRates (double rate)
     {
         const double oldSr = sr;
@@ -1749,6 +1887,7 @@ int main()
     testBBDrive();
     testCentauro();
     testODC();
+    testGreenDriveMode();
     for (const double rate : { 44100.0, 96000.0, 192000.0 })
         testPedalSampleRates (rate);
     testSampleRate (44100.0);

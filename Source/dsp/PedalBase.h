@@ -1,0 +1,220 @@
+#pragma once
+
+#include <juce_dsp/juce_dsp.h>
+
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <cmath>
+#include <cstring>
+#include <memory>
+#include <type_traits>
+
+/** Peças comuns dos pedais modelados do circuito (BB Drive, Centauro, ODC; TBX-712).
+    O Green Drive (TBX-712, primeira rodada) tem o laço próprio e não usa isto. */
+namespace analog
+{
+    constexpr int maxOrder = 6;
+
+    /** Polinômio em s, c[k] multiplica s^k. */
+    struct Poly
+    {
+        std::array<double, maxOrder + 1> c {};
+        Poly (double c0 = 0.0, double c1 = 0.0) { c[0] = c0; c[1] = c1; }
+    };
+
+    inline Poly operator+ (Poly a, const Poly& b) { for (size_t k = 0; k < a.c.size(); ++k) a.c[k] += b.c[k]; return a; }
+    inline Poly operator* (double k, Poly a)      { for (auto& v : a.c) v *= k; return a; }
+    inline Poly operator* (const Poly& a, const Poly& b)
+    {
+        Poly r;
+        for (size_t i = 0; i < a.c.size(); ++i)
+            for (size_t j = 0; j < b.c.size(); ++j)
+            {
+                const double p = a.c[i] * b.c[j];
+                if (i + j <= (size_t) maxOrder) r.c[i + j] += p;
+                else jassert (p == 0.0);   // grau acima do suportado
+            }
+        return r;
+    }
+
+    /** 1 + s tau: um polo (ou zero) de constante de tempo tau. */
+    inline Poly pole (double tau) { return { 1.0, tau }; }
+
+    /** H(s) = n(s) / d(s). */
+    struct Tf { Poly n, d; };
+    inline Tf operator* (const Tf& a, const Tf& b) { return { a.n * b.n, a.d * b.d }; }
+
+    /** H(s) discretizada pela bilinear (s = K (z-1)/(z+1), K = 2 fs) e rodada em forma direta II transposta, em double.
+        Os estados ficam fora (cada canal tem os seus), os coeficientes são compartilhados. */
+    template <int N>
+    struct Iir
+    {
+        static_assert (N >= 1 && N <= maxOrder);
+        using State = std::array<double, (size_t) N>;
+
+        std::array<double, N + 1> b { 1.0 }, a {};   // a[0] = 1 (normalizado)
+
+        void set (const Tf& h, double K) noexcept
+        {
+            std::array<double, N + 1> bb {}, aa {};
+            double kPow = 1.0;
+            for (int k = 0; k <= maxOrder; ++k, kPow *= K)
+            {
+                if (k > N) { jassert (h.n.c[(size_t) k] == 0.0 && h.d.c[(size_t) k] == 0.0); continue; }
+                // p(w) = (1 - w)^k (1 + w)^(N-k), w = 1/z
+                std::array<double, N + 1> p {};
+                p[0] = 1.0;
+                int deg = 0;
+                for (int i = 0; i < N; ++i, ++deg)
+                    for (int j = deg + 1; j >= 1; --j)
+                        p[(size_t) j] += (i < k ? -1.0 : 1.0) * p[(size_t) j - 1];
+                for (size_t j = 0; j <= (size_t) N; ++j)
+                {
+                    bb[j] += h.n.c[(size_t) k] * kPow * p[j];
+                    aa[j] += h.d.c[(size_t) k] * kPow * p[j];
+                }
+            }
+            const double inv = 1.0 / aa[0];
+            for (size_t j = 0; j <= (size_t) N; ++j) { b[j] = bb[j] * inv; a[j] = aa[j] * inv; }
+        }
+
+        double process (double x, State& z) const noexcept
+        {
+            const double y = b[0] * x + z[0];
+            for (size_t i = 0; i + 1 < (size_t) N; ++i)
+                z[i] = b[i + 1] * x - a[i + 1] * y + z[i + 1];
+            z[(size_t) N - 1] = b[(size_t) N] * x - a[(size_t) N] * y;
+            return y;
+        }
+    };
+
+    // Pot A (logarítmico): 10% da resistência no meio do curso (a mesma lei do Green Drive)
+    inline double audioTaper (double x) { return (std::pow (81.0, juce::jlimit (0.0, 1.0, x)) - 1.0) / 80.0; }
+
+    /** Limite do op-amp na alimentação: linear até perto do teto, canto arredondado de 4ª potência (op-amp real
+        satura com um joelho curto). shortcut: curva única para os três pedais; trocar por curva medida se o ouvido pedir. */
+    inline double softLimit (double x, double limit) noexcept
+    {
+        const double a = x / limit, a2 = a * a;
+        return x / std::sqrt (std::sqrt (1.0 + a2 * a2));
+    }
+}
+
+/** Laço comum: oversampling, sub-blocos, L = R calculado uma vez, rampa dos knobs.
+    `Derived` fornece (todos noexcept, na thread de áudio):
+      - `prepareFilters()`: depois de `sampleRate`/`osRate` conhecidos; zera os suavizadores e calcula os filtros fixos;
+      - `snap()`: leva os knobs aos alvos, sem rampa, e recalcula os filtros;
+      - `bool isMoving()`: algum knob em rampa;
+      - `updateFilters (int baseSamples)`: avança os suavizadores e recalcula os filtros da taxa sobreamostrada;
+      - `double tickOs (Channel&, double)`: uma amostra na taxa sobreamostrada, do circuito inteiro (também o que vem depois do último
+        clipe, que assim vale a fórmula analógica na bilinear a 2 fs x fator e não perde precisão nos agudos). */
+template <class Derived, class Channel, int osOrder>
+class PedalBase
+{
+public:
+    void prepare (const juce::dsp::ProcessSpec& spec)
+    {
+        sampleRate = spec.sampleRate > 0.0 ? spec.sampleRate : 48000.0;
+        osRate = sampleRate * factor;
+        maxBlock = juce::jmax (1, (int) spec.maximumBlockSize);
+        numChannels = juce::jlimit (1, maxChannels, (int) spec.numChannels);
+
+        oversampling = std::make_unique<juce::dsp::Oversampling<float>> (
+            (size_t) numChannels, (size_t) osOrder, juce::dsp::Oversampling<float>::filterHalfBandPolyphaseIIR, true, true);
+        oversampling->initProcessing ((size_t) maxBlock);
+        latency.store ((int) std::lround (oversampling->getLatencyInSamples()));
+
+        self().prepareFilters();
+        reset();
+    }
+
+    void reset() noexcept
+    {
+        if (oversampling != nullptr)
+            oversampling->reset();
+        state.fill ({});
+        snapToTargets = true;
+    }
+
+    int getLatencySamples() const noexcept { return latency.load(); }
+
+    void process (juce::dsp::ProcessContextReplacing<float>& context) noexcept
+    {
+        auto& block = context.getOutputBlock();
+        jassert ((int) block.getNumChannels() <= numChannels);
+        const int channels = juce::jmin ((int) block.getNumChannels(), numChannels);
+        const int total = (int) block.getNumSamples();
+        if (snapToTargets)
+        {   // 1º bloco depois do prepare/reset: os knobs já começam no valor do preset, sem rampa
+            self().snap();
+            snapToTargets = false;
+        }
+
+        for (int pos = 0; pos < total; pos += maxBlock)
+        {
+            const int n = juce::jmin (maxBlock, total - pos);
+            auto sub = block.getSubBlock ((size_t) pos, (size_t) n).getSubsetChannelBlock (0, (size_t) channels);
+
+            for (int ch = 0; ch < channels; ++ch)   // um NaN travaria os estados para sempre
+            {
+                float* x = sub.getChannelPointer ((size_t) ch);
+                for (int i = 0; i < n; ++i)
+                    if (! std::isfinite (x[i])) x[i] = 0.0f;
+            }
+
+            // L = R (o normal antes do amp: a cadeia é mono até um efeito estéreo): calcula um canal e copia. Só depois que os
+            // estados dos dois canais voltam a coincidir; antes disso cada um segue o seu, para não haver salto no canal 2.
+            const bool same = channels == 2 && std::equal (sub.getChannelPointer (0), sub.getChannelPointer (0) + n, sub.getChannelPointer (1))
+                              && statesConverged();
+            const int computed = same ? 1 : channels;
+
+            auto up = oversampling->processSamplesUp (sub);
+            const int nOs = n * factor;
+            for (int start = 0; start < nOs;)
+            {
+                const int len = self().isMoving() ? factor : nOs - start;   // knob girando: coeficientes a cada amostra
+                self().updateFilters (len / factor);
+                for (int ch = 0; ch < computed; ++ch)
+                {
+                    auto& s = state[(size_t) ch];
+                    float* x = up.getChannelPointer ((size_t) ch) + start;
+                    for (int i = 0; i < len; ++i)
+                        x[i] = (float) self().tickOs (s, (double) x[i]);
+                }
+                start += len;
+            }
+            if (same)
+            {
+                std::copy (up.getChannelPointer (0), up.getChannelPointer (0) + nOs, up.getChannelPointer (1));
+                state[1] = state[0];
+            }
+            oversampling->processSamplesDown (sub);
+        }
+    }
+
+protected:
+    static constexpr int maxChannels = 2, factor = 1 << osOrder;
+
+    Derived& self() noexcept { return static_cast<Derived&> (*this); }
+
+    // Os estados são só doubles: considera iguais os que diferem menos que 1e-12 (relativo)
+    bool statesConverged() const noexcept
+    {
+        static_assert (std::is_trivially_copyable_v<Channel> && sizeof (Channel) % sizeof (double) == 0);
+        std::array<double, sizeof (Channel) / sizeof (double)> a, b;
+        std::memcpy (a.data(), &state[0], sizeof (Channel));
+        std::memcpy (b.data(), &state[1], sizeof (Channel));
+        for (size_t i = 0; i < a.size(); ++i)
+            if (std::abs (a[i] - b[i]) > 1.0e-12 * (1.0 + std::abs (a[i])))
+                return false;
+        return true;
+    }
+
+    std::unique_ptr<juce::dsp::Oversampling<float>> oversampling;
+    std::atomic<int> latency { 0 };   // escrito no prepare, lido pelo timer do processor
+    int maxBlock = 0, numChannels = 0;
+    double sampleRate = 48000.0, osRate = 48000.0 * factor;
+    std::array<Channel, maxChannels> state {};
+    bool snapToTargets = true;
+};

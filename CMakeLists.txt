@@ -221,6 +221,9 @@ target_sources(Timbrex PRIVATE
     ${TIMBREX_UI_SOURCES}
     Source/dsp/Drive.cpp
     Source/dsp/GreenDrive.cpp
+    Source/dsp/BBDrive.cpp
+    Source/dsp/Centauro.cpp
+    Source/dsp/ODC.cpp
     Source/dsp/Compressor.cpp
     Source/dsp/AmpEq.cpp
     Source/dsp/CutFilter.cpp
@@ -284,6 +287,9 @@ if(TIMBREX_BUILD_TESTS)
         Source/dsp/Tuner.cpp
         Source/dsp/Drive.cpp
         Source/dsp/GreenDrive.cpp
+        Source/dsp/BBDrive.cpp
+        Source/dsp/Centauro.cpp
+        Source/dsp/ODC.cpp
         Source/dsp/Compressor.cpp
         Source/dsp/AmpEq.cpp
         Source/dsp/CutFilter.cpp
@@ -345,6 +351,9 @@ if(TIMBREX_BUILD_TESTS)
         Source/dsp/Tuner.cpp
         Source/dsp/Drive.cpp
         Source/dsp/GreenDrive.cpp
+        Source/dsp/BBDrive.cpp
+        Source/dsp/Centauro.cpp
+        Source/dsp/ODC.cpp
         Source/dsp/Compressor.cpp
         Source/dsp/AmpEq.cpp
         Source/dsp/CutFilter.cpp
@@ -379,6 +388,9 @@ if(TIMBREX_BUILD_TESTS)
         Tests/EffectsTestsA.cpp
         Source/dsp/Drive.cpp
         Source/dsp/GreenDrive.cpp
+        Source/dsp/BBDrive.cpp
+        Source/dsp/Centauro.cpp
+        Source/dsp/ODC.cpp
         Source/dsp/Compressor.cpp
         Source/dsp/AmpEq.cpp
         Source/dsp/CutFilter.cpp

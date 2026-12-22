@@ -1045,8 +1045,8 @@ namespace
         for (auto* p : proc.getParameters())
             if (auto* r = dynamic_cast<juce::RangedAudioParameter*> (p))
                 ids.addIfNotAlreadyThere (r->paramID);
-        check (ids.size() == proc.getParameters().size() && ids.size() == 263,   // + 14 do TBX-417 (2 x (5 do Amp + 2 do Gabinete)) + 8 do Green Drive (TBX-712) + 2 globais do limitador de saída + 141 + 14 do delay (TBX-407) + 4 do reverb (TBX-408) + 4 do ganho de Amp e Gabinete - 4 (delay: Sync e ping-pong) - 4 (tremolo: Sync e Division), TBX-412 + 4 do reverb (Low Damp e Mod, TBX-413) + 28 de Pitch, Harmonizer e Octaver (TBX-409) + 52 do reverb virando um bloco por tipo (TBX-415: 2 x (7 + 7 + 7 + 5 + 8) - 16)
-               juce::String (ids.size()) + " parâmetros com id único (5 globais + 2 instâncias de 20 tipos)"_u);
+        check (ids.size() == proc.getParameters().size() && ids.size() == 289,   // + 26 de BB Drive, Centauro e ODC (TBX-712: 2 x (4 + 4 + 5)) + 14 do TBX-417 (2 x (5 do Amp + 2 do Gabinete)) + 8 do Green Drive (TBX-712) + 2 globais do limitador de saída + 141 + 14 do delay (TBX-407) + 4 do reverb (TBX-408) + 4 do ganho de Amp e Gabinete - 4 (delay: Sync e ping-pong) - 4 (tremolo: Sync e Division), TBX-412 + 4 do reverb (Low Damp e Mod, TBX-413) + 28 de Pitch, Harmonizer e Octaver (TBX-409) + 52 do reverb virando um bloco por tipo (TBX-415: 2 x (7 + 7 + 7 + 5 + 8) - 16)
+               juce::String (ids.size()) + " parâmetros com id único (5 globais + 2 instâncias de 23 tipos)"_u);
 
         const auto* group = proc.getParameterTree().getGroupsForParameter (findParam (proc, "delay1.time")).getFirst();
         check (group != nullptr && group->getName() == "Delay 1", "pasta \"Delay 1\" no host"_u);
@@ -1623,6 +1623,9 @@ namespace
             { "harmonizer", "harmonizer1.voice2",  "Harmonizer 1: Voice 2",       {} },
             { "octaver",    "octaver1.down",       "Octaver 1: Down",             {} },
             { "greendrive", "greendrive1.drive",   "Green Drive 1: Drive",        { { "greendrive1.drive", 1.0f }, { "greendrive1.level", 1.0f } } },
+            { "bbdrive",    "bbdrive1.gain",       "BB Drive 1: Gain",            { { "bbdrive1.gain", 0.7f }, { "bbdrive1.volume", 1.0f } } },
+            { "centauro",   "centauro1.treble",    "Centauro 1: Treble",          { { "centauro1.gain", 0.7f }, { "centauro1.output", 1.0f } } },
+            { "odc",        "odc1.mode",           "ODC 1: HP/LP",                { { "odc1.drive", 0.7f }, { "odc1.volume", 1.0f } } },
         };
 
         const auto input = makeRichSignal ((int) sr, sr, 0.3, 0.0);
@@ -1659,7 +1662,7 @@ namespace
 
             juce::MessageManager::getInstance()->runDispatchLoopUntil (300);   // timer repassa a latência
             const int latency = proc.getLatencySamples();
-            check ((latency > 0) == (juce::String (c.type).endsWith ("drive")), id + ": latência informada "_u + juce::String (latency));
+            check ((latency > 0) == juce::StringArray { "drive", "greendrive", "bbdrive", "centauro", "odc" }.contains (c.type), id + ": latência informada "_u + juce::String (latency));   // os drives têm o oversampling
 
             proc.setBlockEnabled (id, false);
             renderProcessor (proc, input, block);   // rampa de 10 ms

@@ -1,6 +1,8 @@
 #include "BlockTypes.h"
 
 #include "dsp/AmpEq.h"
+#include "dsp/BBDrive.h"
+#include "dsp/Centauro.h"
 #include "dsp/Chorus.h"
 #include "dsp/Compressor.h"
 #include "dsp/CutFilter.h"
@@ -10,6 +12,7 @@
 #include "dsp/Harmonizer.h"
 #include "dsp/MixLaw.h"
 #include "dsp/NamAmp.h"
+#include "dsp/ODC.h"
 #include "dsp/ParametricEq.h"
 #include "dsp/Phaser.h"
 #include "dsp/PitchShifter.h"
@@ -554,6 +557,102 @@ namespace
         DryDelay dry;
     };
 
+    // --- BB Drive, Centauro e ODC (TBX-712): overdrives clássicos modelados do circuito ----------------
+    // Knobs de 0 a 1, como no pedal. Os três têm o mesmo molde do Green Drive: 3 knobs + bypass, latência do oversampling compensada.
+    template <class Pedal>
+    class PedalBlock : public Block
+    {
+    public:
+        PedalBlock (AudioProcessorValueTreeState& s, const String& instanceId, const char* k1, const char* k2, const char* k3)
+            : Block (instanceId, raw (s, instanceId, "bypass")), a (raw (s, instanceId, k1)), b (raw (s, instanceId, k2)), c (raw (s, instanceId, k3)) {}
+
+        static void addKnobs (AudioProcessorParameterGroup& g, const String& prefix, const String& name,
+                              std::initializer_list<std::pair<const char*, const char*>> knobs)
+        {
+            const auto pct = Attr().withStringFromValueFunction (formatPct);
+            for (const auto& [id, label] : knobs)
+                g.addChild (std::make_unique<Float> (pid (prefix, id), pname (name, label), NormalisableRange<float> (0.0f, 1.0f, 0.01f), 0.5f, pct));
+        }
+
+        void prepare (const dsp::ProcessSpec& spec) override
+        {
+            pedal.prepare (spec);
+            dry.prepare();
+        }
+
+        void processBypassed (dsp::ProcessContextReplacing<float>& ctx) noexcept override { dry.process (ctx, pedal.getLatencySamples()); }
+        void reset() noexcept override { pedal.reset(); }
+        int getLatencySamples() const noexcept override { return pedal.getLatencySamples(); }
+
+    protected:
+        std::atomic<float>*a, *b, *c;
+        Pedal pedal;
+        DryDelay dry;
+    };
+
+    class BBDriveBlock final : public PedalBlock<BBDrive>
+    {
+    public:
+        BBDriveBlock (AudioProcessorValueTreeState& s, const String& id) : PedalBlock (s, id, "gain", "tone", "volume") {}
+
+        static void addParameters (AudioProcessorParameterGroup& g, const String& prefix, const String& name)
+        {
+            addKnobs (g, prefix, name, { { "gain", "Gain" }, { "tone", "Tone" }, { "volume", "Volume" } });
+        }
+
+        void process (dsp::ProcessContextReplacing<float>& ctx, const BlockContext&) noexcept override
+        {
+            pedal.setGain (a->load());
+            pedal.setTone (b->load());
+            pedal.setVolume (c->load());
+            pedal.process (ctx);
+        }
+    };
+
+    class CentauroBlock final : public PedalBlock<Centauro>
+    {
+    public:
+        CentauroBlock (AudioProcessorValueTreeState& s, const String& id) : PedalBlock (s, id, "gain", "treble", "output") {}
+
+        static void addParameters (AudioProcessorParameterGroup& g, const String& prefix, const String& name)
+        {
+            addKnobs (g, prefix, name, { { "gain", "Gain" }, { "treble", "Treble" }, { "output", "Output" } });
+        }
+
+        void process (dsp::ProcessContextReplacing<float>& ctx, const BlockContext&) noexcept override
+        {
+            pedal.setGain (a->load());
+            pedal.setTreble (b->load());
+            pedal.setOutput (c->load());
+            pedal.process (ctx);
+        }
+    };
+
+    // A chave HP/LP é física no pedal, então entra como opção do bloco (regra de exceção do roadmap).
+    class ODCBlock final : public PedalBlock<ODC>
+    {
+    public:
+        ODCBlock (AudioProcessorValueTreeState& s, const String& id) : PedalBlock (s, id, "drive", "tone", "volume"), peak (raw (s, id, "mode")) {}
+
+        static void addParameters (AudioProcessorParameterGroup& g, const String& prefix, const String& name)
+        {
+            addKnobs (g, prefix, name, { { "drive", "Drive" }, { "tone", "Tone" }, { "volume", "Volume" } });
+            g.addChild (std::make_unique<AudioParameterChoice> (pid (prefix, "mode"), pname (name, "HP/LP"), StringArray { "HP", "LP" }, 0));
+        }
+
+        void process (dsp::ProcessContextReplacing<float>& ctx, const BlockContext&) noexcept override
+        {
+            pedal.setDrive (a->load());
+            pedal.setTone (b->load());
+            pedal.setVolume (c->load());
+            pedal.setHighPeak (choiceIndex (peak, 1) == 0);
+            pedal.process (ctx);
+        }
+
+    private:
+        std::atomic<float>* peak;
+    };
+
     // --- Compressor ---------------------------------------------------------------------------
     class CompressorBlock final : public Block
     {
@@ -945,7 +1044,7 @@ namespace
     template <typename T>
     std::unique_ptr<Block> make (AudioProcessorValueTreeState& s, const String& id) { return std::make_unique<T> (s, id); }
 
-    const std::array<BlockTypeInfo, 20> types {{
+    const std::array<BlockTypeInfo, 23> types {{
         { BlockType::gate,   "gate",   "Gate",     2, GateBlock::addParameters,   make<GateBlock> },
         { BlockType::amp,    "amp",    "Amp",      2, AmpBlock::addParameters,    make<AmpBlock> },
         { BlockType::cab,    "cab",    "Cab", 2, CabBlock::addParameters,    make<CabBlock> },
@@ -966,6 +1065,9 @@ namespace
         { BlockType::harmonizer, "harmonizer", "Harmonizer",    2, HarmonizerBlock::addParameters, make<HarmonizerBlock> },
         { BlockType::octaver,    "octaver",    "Octaver",       2, OctaverBlock::addParameters,    make<OctaverBlock> },
         { BlockType::greenDrive, "greendrive", "Green Drive",   2, GreenDriveBlock::addParameters, make<GreenDriveBlock> },   // no fim: não muda a ordem dos parâmetros
+        { BlockType::bbDrive,    "bbdrive",    "BB Drive",      2, BBDriveBlock::addParameters,    make<BBDriveBlock> },
+        { BlockType::centauro,   "centauro",   "Centauro",      2, CentauroBlock::addParameters,   make<CentauroBlock> },
+        { BlockType::odc,        "odc",        "ODC",           2, ODCBlock::addParameters,        make<ODCBlock> },
     }};
 }
 

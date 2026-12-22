@@ -7,14 +7,18 @@
 #include "AllocCounter.h"
 #include "Text.h"
 #include "dsp/AmpEq.h"
+#include "dsp/BBDrive.h"
+#include "dsp/Centauro.h"
 #include "dsp/Compressor.h"
 #include "dsp/CutFilter.h"
 #include "dsp/Drive.h"
 #include "dsp/GreenDrive.h"
+#include "dsp/ODC.h"
 #include "dsp/OutputLimiter.h"
 #include "dsp/ParametricEq.h"
 
 #include <cmath>
+#include <complex>
 #include <functional>
 #include <iomanip>
 #include <vector>
@@ -871,6 +875,516 @@ namespace
         check (alias < -50.0, "seno de 2 kHz no drive máximo: aliasing "_u + juce::String (alias, 1) + " dB (oversampling 4x)");
     }
 
+    // ---------------------------------------------------------------- BB Drive, Centauro e ODC (TBX-712)
+    using Cx = std::complex<double>;
+
+    // Fundamental de y (módulo e fase) numa janela de ciclos inteiros, para um seno de entrada de amplitude `amp`: H = Y / (-j amp)
+    Cx gainAt (const Signal& y, double f, double amp)
+    {
+        const size_t count = (size_t) std::lround (std::floor (0.4 * f) / f * sr), from = y.size() - count;
+        Cx acc;
+        for (size_t i = 0; i < count; ++i)
+            acc += (double) y[from + i] * std::polar (1.0, -2.0 * pi * f * (double) (from + i) / sr);
+        return 2.0 * acc / (double) count / Cx (0.0, -amp);
+    }
+
+    // Ganho de pequeno sinal (0,1 mV: os diodos e MOSFETs ficam parados) em dB; `fx` já preparado com os knobs
+    template <typename Fx>
+    double smallSignalDb (Fx& fx, double f, double amp = 1.0e-4)
+    {
+        return toDb (std::abs (gainAt (run (fx, sine (f, amp, (int) sr)).left, f, amp)));
+    }
+
+    // Pico (V) e harmônicos de um seno de amplitude `amp` em f0, depois de 1 s (regime)
+    struct Hot { float peakPos, peakNeg; double h1, h2, h3; };
+    template <typename Fx>
+    Hot hotSine (Fx& fx, double f0, double amp)
+    {
+        const auto y = run (fx, sine (f0, amp, (int) sr)).left;
+        const size_t n = (size_t) std::lround (std::floor (0.5 * f0) / f0 * sr), from = y.size() - n;
+        Hot h { 0.0f, 0.0f, amplitudeAt (y, from, n, f0), amplitudeAt (y, from, n, 2.0 * f0), amplitudeAt (y, from, n, 3.0 * f0) };
+        for (size_t i = from; i < y.size(); ++i) { h.peakPos = juce::jmax (h.peakPos, y[i]); h.peakNeg = juce::jmax (h.peakNeg, -y[i]); }
+        return h;
+    }
+
+    // L e R diferentes saem iguais a processar cada um sozinho; a troca mono -> estéreo -> mono não deixa rastro
+    template <typename Fx>
+    void checkStereo (const juce::String& name, Fx& fx, const std::function<void()>& setup)
+    {
+        auto runStereo = [&] (const Signal& l, const Signal& r)
+        {
+            juce::ScopedNoDenormals noDenormals;
+            Result out;
+            juce::AudioBuffer<float> buf (2, blockSize);
+            for (size_t pos = 0; pos < l.size(); pos += blockSize)
+            {
+                const int len = (int) juce::jmin ((size_t) blockSize, l.size() - pos);
+                for (int i = 0; i < len; ++i) { buf.setSample (0, i, l[pos + (size_t) i]); buf.setSample (1, i, r[pos + (size_t) i]); }
+                juce::dsp::AudioBlock<float> block (buf);
+                auto sub = block.getSubBlock (0, (size_t) len);
+                juce::dsp::ProcessContextReplacing<float> ctx (sub);
+                fx.process (ctx);
+                for (int i = 0; i < len; ++i) { out.left.push_back (buf.getSample (0, i)); out.right.push_back (buf.getSample (1, i)); }
+            }
+            return out;
+        };
+        const int half = (int) sr / 2;
+        const auto sl = sine (220.0, 0.1, 3 * half), sOther = sine (330.0, 0.05, 3 * half);
+        Signal sr2 (sl);   // R = L, depois diferente no meio, depois igual de novo
+        std::copy (sOther.begin() + half, sOther.begin() + 2 * half, sr2.begin() + half);
+        setup();
+        const auto st = runStereo (sl, sr2);
+        setup();
+        const auto monoL = run (fx, sl).left;
+        setup();
+        const auto monoR = run (fx, sr2).left;
+        float errL = 0.0f, errR = 0.0f;
+        for (size_t i = 0; i < sl.size(); ++i)
+        {
+            errL = juce::jmax (errL, std::abs (st.left[i] - monoL[i]));
+            errR = juce::jmax (errR, std::abs (st.right[i] - monoR[i]));
+        }
+        check (errL < 1.0e-5f && errR < 1.0e-5f, name + ": estéreo: L e R (iguais, diferentes, iguais) = cada um sozinho (erro "_u + juce::String (juce::jmax (errL, errR), 7) + ")");
+    }
+
+    // Nenhuma alocação no process, nem ao mexer nos knobs (`wiggle (k)` mexe nos setters, dentro da janela contada)
+    template <typename Fx>
+    void checkNoAllocations (const juce::String& name, Fx& fx, const std::function<void (int)>& wiggle)
+    {
+        juce::ScopedNoDenormals noDenormals;
+        juce::AudioBuffer<float> buf (2, blockSize);
+        juce::dsp::AudioBlock<float> block (buf);
+        juce::dsp::ProcessContextReplacing<float> ctx (block);
+        const auto src = noise (blockSize, 0.5f);
+        AllocCounter::allocs = 0;
+        for (int k = 0; k < 600; ++k)
+        {
+            for (int i = 0; i < blockSize; ++i) { buf.setSample (0, i, src[(size_t) i]); buf.setSample (1, i, k % 3 == 0 ? src[(size_t) i] : -src[(size_t) i]); }
+            AllocCounter::active = true;
+            wiggle (k);
+            fx.process (ctx);
+            AllocCounter::active = false;
+        }
+        check (AllocCounter::allocs.load() == 0, name + ": 0 alocações no process, com L = R, L diferente de R e mexendo nos knobs ("_u + juce::String (AllocCounter::allocs.load()) + ")");
+    }
+
+    // CPU com L e R diferentes (depois de um efeito estéreo, o caso mais caro); o L = R vem do reportCpu
+    template <typename Fx>
+    void reportCpuStereo (const juce::String& name, Fx& fx)
+    {
+        juce::ScopedNoDenormals noDenormals;
+        juce::AudioBuffer<float> buf (2, blockSize);
+        const auto src = noise (blockSize, 0.5f);
+        juce::dsp::AudioBlock<float> block (buf);
+        juce::dsp::ProcessContextReplacing<float> ctx (block);
+        auto fill = [&] { for (int i = 0; i < blockSize; ++i) { buf.setSample (0, i, src[(size_t) i]); buf.setSample (1, i, src[(size_t) (blockSize - 1 - i)]); } };
+        for (int i = 0; i < 2000; ++i) { fill(); fx.process (ctx); }
+        constexpr int iterations = 20000;
+        double total = 0.0;
+        for (int i = 0; i < iterations; ++i)
+        {
+            fill();
+            const auto t0 = juce::Time::getHighResolutionTicks();
+            fx.process (ctx);
+            total += (double) (juce::Time::getHighResolutionTicks() - t0);
+        }
+        const double us = juce::Time::highResolutionTicksToSeconds ((juce::int64) total) * 1.0e6 / iterations, budgetUs = blockSize / sr * 1.0e6;
+        std::cout << "  CPU " << name.toRawUTF8() << " (L e R diferentes): " << std::fixed << std::setprecision (2) << us << " us/bloco ("
+                  << 100.0 * us / budgetUs << " % do orçamento do bloco)" << std::endl;
+        check (us < budgetUs * 0.15, name + ": CPU com L e R diferentes abaixo de 15 % do bloco");
+    }
+
+    // CPU com os knobs sempre em rampa (o pior caso: os coeficientes são recalculados a cada amostra do host)
+    template <typename Fx>
+    void reportCpuMoving (const juce::String& name, Fx& fx, const std::function<void (int)>& wiggle)
+    {
+        juce::ScopedNoDenormals noDenormals;
+        juce::AudioBuffer<float> buf (2, blockSize);
+        const auto src = noise (blockSize, 0.5f);
+        juce::dsp::AudioBlock<float> block (buf);
+        juce::dsp::ProcessContextReplacing<float> ctx (block);
+        auto fill = [&] { for (int ch = 0; ch < 2; ++ch) for (int i = 0; i < blockSize; ++i) buf.setSample (ch, i, src[(size_t) i]); };
+        for (int i = 0; i < 2000; ++i) { fill(); wiggle (i); fx.process (ctx); }
+        constexpr int iterations = 10000;
+        double total = 0.0;
+        for (int i = 0; i < iterations; ++i)
+        {
+            fill();
+            wiggle (i);
+            const auto t0 = juce::Time::getHighResolutionTicks();
+            fx.process (ctx);
+            total += (double) (juce::Time::getHighResolutionTicks() - t0);
+        }
+        const double us = juce::Time::highResolutionTicksToSeconds ((juce::int64) total) * 1.0e6 / iterations, budgetUs = blockSize / sr * 1.0e6;
+        std::cout << "  CPU " << name.toRawUTF8() << " (knobs em rampa, L = R): " << std::fixed << std::setprecision (2) << us << " us/bloco ("
+                  << 100.0 * us / budgetUs << " % do orçamento do bloco)" << std::endl;
+        check (us < budgetUs * 0.15, name + ": CPU com os knobs em rampa abaixo de 15 % do bloco");
+    }
+
+    // Seno de 10 V, ruído e impulso: finito e preso pela alimentação (`limit` em V)
+    template <typename Fx>
+    bool survives (Fx& fx, float limit)
+    {
+        return finiteAndBounded (run (fx, sine (997.0, 10.0, 4800)).left, limit) && finiteAndBounded (run (fx, noise (4800, 1.0f)).left, limit)
+            && finiteAndBounded (run (fx, impulse (1024)).left, limit);
+    }
+
+    // Aliasing de um seno de 0,25 V com os knobs no máximo (o pior caso), a 3 fundamentais que não dividem a taxa (os harmônicos
+    // dobrados não caem em cima dos harmônicos): 1,23 kHz (nota aguda realista), 2,21 e 3,31 kHz (extremo). Janela de 3 s para assentar.
+    template <typename Fx>
+    void checkAliasing (const juce::String& name, Fx& fx, const std::function<void()>& setup, int factor)
+    {
+        double a[3] {};
+        int i = 0;
+        for (const double f0 : { 1230.0, 2210.0, 3310.0 })
+        {
+            setup();
+            a[i++] = aliasingDb (run (fx, sine (f0, 0.25, 144000)).left, f0);
+        }
+        check (a[0] < -50.0 && a[1] < -40.0 && a[2] < -35.0, name + ": aliasing com o ganho no máximo e 0,25 V: 1,23 kHz "_u + juce::String (a[0], 1) + " dB, 2,21 kHz "
+                                                            + juce::String (a[1], 1) + " dB, 3,31 kHz " + juce::String (a[2], 1) + " dB (oversampling " + juce::String (factor) + "x)");
+    }
+
+    // BB Drive (Marshall Bluesbreaker modelado do circuito, TBX-712) ---------------------------------
+    void testBBDrive()
+    {
+        std::cout << "BB Drive (Bluesbreaker)" << std::endl;
+        BBDrive p;
+        auto setup = [&] (float gain, float tone, float volume)
+        {
+            p.setGain (gain); p.setTone (tone); p.setVolume (volume);
+            p.prepare ({ sr, (juce::uint32) blockSize, 2 });
+        };
+
+        // 1. Pequeno sinal = a fórmula do circuito (entrada, 2 estágios, filtro de 6,8 k, tone e volume)
+        double worst = 0.0;
+        for (const auto& [gain, tone] : { std::pair { 0.0f, 0.5f }, { 0.5f, 0.5f }, { 1.0f, 0.0f }, { 1.0f, 1.0f }, { 0.5f, 1.0f } })
+            for (double f : { 40.0, 100.0, 300.0, 720.0, 1500.0, 3000.0, 6000.0 })
+            {
+                setup (gain, tone, 1.0f);
+                const double got = smallSignalDb (p, f), want = toDb (std::abs (BBDrive::linearResponse (f, gain, tone, 1.0f)));
+                worst = juce::jmax (worst, std::abs (got - want));
+                if (std::abs (got - want) > 0.5) std::cout << "    gain " << gain << " tone " << tone << " " << f << " Hz: " << got << " dB, fórmula " << want << std::endl;
+            }
+        check (worst < 0.5, "pequeno sinal igual à fórmula do esquema (5 ajustes x 7 frequências, erro máx. "_u + juce::String (worst, 2) + " dB)");
+
+        // 2. O que define o BB: o estágio 1 só dá ganho nos agudos (sem graves), e o Gain mexe nos dois estágios (1 x 2 a 22 x 22)
+        setup (1.0f, 1.0f, 1.0f);
+        const double hi = smallSignalDb (p, 3000.0), lo = smallSignalDb (p, 100.0);
+        check (hi - lo > 12.0, "gain no máximo: 3 kHz "_u + juce::String (hi - lo, 1) + " dB acima de 100 Hz (estágio 1 sem ganho nos graves)"_u);
+        setup (0.0f, 1.0f, 1.0f);
+        const double minGain = smallSignalDb (p, 1500.0);
+        setup (1.0f, 1.0f, 1.0f);
+        const double maxGain = smallSignalDb (p, 1500.0);
+        std::cout << "    1,5 kHz: gain 0 = " << minGain << " dB, gain 1 = " << maxGain << " dB" << std::endl;
+        check (maxGain - minGain > 30.0 && maxGain - minGain < 50.0, "gain 0 -> 1 em 1,5 kHz: "_u + juce::String (maxGain - minGain, 1) + " dB (estágio 2 de 2 a 22 e o estágio 1 de 1 a ~13)"_u);
+        setup (0.5f, 0.0f, 1.0f);
+        const double dark = smallSignalDb (p, 4000.0);
+        setup (0.5f, 1.0f, 1.0f);
+        const double bright = smallSignalDb (p, 4000.0);
+        check (bright - dark > 4.0, "tone 0 -> 1: 4 kHz sobe "_u + juce::String (bright - dark, 1) + " dB");
+        setup (0.5f, 0.5f, 1.0f);
+        const double v1 = smallSignalDb (p, 1000.0);
+        setup (0.5f, 0.5f, 0.5f);
+        const double vh = smallSignalDb (p, 1000.0);
+        check (std::abs ((vh - v1) + 20.0) < 0.1, "volume 0,5: "_u + juce::String (vh - v1, 2) + " dB (pot A: 10 % no meio do curso)");
+        setup (0.5f, 0.5f, 0.0f);
+        check (rms (run (p, sine (300.0, 0.2, 9600)).left, 4800, 4800) < 1.0e-6, "volume 0: mudo"_u);
+
+        // 3. Clipagem: diodos em série (limiar ~1,2 V) na realimentação do estágio 2, simétrica, e só com muito gain
+        setup (1.0f, 1.0f, 1.0f);
+        const auto hot = hotSine (p, 200.0, 0.25);
+        std::cout << "    200 Hz, 0,25 V, gain máx.: pico +" << hot.peakPos << " / -" << hot.peakNeg << " V, 2º " << toDb (hot.h2 / hot.h1) << " dB, 3º " << toDb (hot.h3 / hot.h1) << " dB" << std::endl;
+        check (toDb (hot.h2 / hot.h1) < -40.0 && toDb (hot.h3 / hot.h1) > -35.0, "seno de 0,25 V no gain máximo: 2º harmônico "_u + juce::String (toDb (hot.h2 / hot.h1), 1)
+                                                                        + " dB, 3º "_u + juce::String (toDb (hot.h3 / hot.h1), 1) + " dB (simétrico)"_u);
+        check (hot.peakPos > 0.8f && hot.peakPos < 3.6f && std::abs (hot.peakPos - hot.peakNeg) < 0.05f * hot.peakPos,
+               "saída presa pelos diodos (1,2 V + 6,8 k): pico "_u + juce::String (hot.peakPos, 2) + " V");
+        float last = -1.0f;
+        bool rising = true;
+        for (float gain : { 0.0f, 0.5f, 1.0f })
+        {
+            setup (gain, 1.0f, 1.0f);
+            const float thd = thdRatio (run (p, sine (300.0, 0.05, (int) sr)).left, 300.0);
+            rising = rising && thd > last;
+            last = thd;
+        }
+        check (rising, "THD sobe com o gain (0, 0,5, 1) num seno de 50 mV"_u);
+
+        // 4. Robustez, DC, latência e estalo
+        bool ok = true;
+        for (float gain : { 0.0f, 1.0f })
+            for (float tone : { 0.0f, 1.0f })
+            {
+                setup (gain, tone, 1.0f);
+                ok = ok && survives (p, 5.0f);
+            }
+        check (ok, "seno de 10 V, ruído e impulso nos extremos: sem NaN/Inf, preso pela alimentação do op-amp"_u);
+        setup (0.5f, 0.5f, 1.0f);
+        const auto dc = run (p, Signal ((size_t) sr, 0.5f)).left;
+        check (std::abs (dc.back()) < 1.0e-3f, "DC na entrada não passa (acoplamentos): "_u + juce::String (dc.back(), 5));
+        check (p.getLatencySamples() > 0, "oversampling informa latência: "_u + juce::String (p.getLatencySamples()) + " amostras");
+        const auto guitarish = sine (220.0, 0.02, 24000);
+        checkNoClick ("BB Drive: gain 0 -> 1", p, guitarish, [&] { p.setGain (0.0f); p.setTone (0.5f); p.setVolume (1.0f); }, [&] { p.setGain (1.0f); });
+        checkNoClick ("BB Drive: tone 0 -> 1", p, guitarish, [&] { p.setGain (0.5f); p.setTone (0.0f); p.setVolume (1.0f); }, [&] { p.setTone (1.0f); });
+        checkNoClick ("BB Drive: volume 0,3 -> 1", p, guitarish, [&] { p.setGain (0.5f); p.setTone (0.5f); p.setVolume (0.3f); }, [&] { p.setVolume (1.0f); });
+
+        // 5. Estéreo, alocação, CPU, aliasing
+        checkStereo ("BB Drive", p, [&] { setup (1.0f, 0.5f, 1.0f); });
+        setup (0.5f, 0.5f, 0.5f);
+        checkNoAllocations ("BB Drive", p, [&] (int k) { p.setGain ((float) (k % 11) / 10.0f); p.setTone ((float) (k % 7) / 6.0f); p.setVolume ((float) (k % 5) / 4.0f); });
+        setup (1.0f, 1.0f, 1.0f);
+        reportCpu ("BB Drive (L = R)", p);
+        setup (1.0f, 1.0f, 1.0f);
+        reportCpuStereo ("BB Drive", p);
+        setup (0.5f, 0.5f, 0.5f);
+        reportCpuMoving ("BB Drive", p, [&] (int k) { const float v = k % 2 == 0 ? 0.2f : 0.8f; p.setGain (v); p.setTone (v); p.setVolume (v); });
+        std::cout << "    memória: " << sizeof (BBDrive) << " bytes por instância no objeto, fora os buffers do oversampling (~ " << (1 << bbDriveOsOrder) * 4 * 2 * 3 / 2
+                  << " bytes por amostra do bloco máximo)" << std::endl;
+        checkAliasing ("BB Drive", p, [&] { setup (1.0f, 1.0f, 1.0f); }, 1 << bbDriveOsOrder);
+    }
+
+    // Centauro (Klon Centaur modelado do circuito, TBX-712) -----------------------------------------
+    void testCentauro()
+    {
+        std::cout << "Centauro (Klon Centaur)" << std::endl;
+        Centauro p;
+        auto setup = [&] (float gain, float treble, float output)
+        {
+            p.setGain (gain); p.setTreble (treble); p.setOutput (output);
+            p.prepare ({ sr, (juce::uint32) blockSize, 2 });
+        };
+
+        // 1. Pequeno sinal = a fórmula do circuito (buffer, 3 caminhos, soma, treble e output)
+        double worst = 0.0;
+        for (const auto& [gain, treble] : { std::pair { 0.0f, 0.5f }, { 0.5f, 0.5f }, { 1.0f, 0.0f }, { 1.0f, 1.0f }, { 0.5f, 1.0f } })
+            for (double f : { 40.0, 100.0, 300.0, 720.0, 1500.0, 3000.0, 6000.0 })
+            {
+                setup (gain, treble, 1.0f);
+                const double got = smallSignalDb (p, f, 3.0e-5), want = toDb (std::abs (Centauro::linearResponse (f, gain, treble, 1.0f)));
+                worst = juce::jmax (worst, std::abs (got - want));
+                if (std::abs (got - want) > 0.5) std::cout << "    gain " << gain << " treble " << treble << " " << f << " Hz: " << got << " dB, fórmula " << want << std::endl;
+            }
+        check (worst < 0.5, "pequeno sinal igual à fórmula do esquema (5 ajustes x 7 frequências, erro máx. "_u + juce::String (worst, 2) + " dB)");
+
+        // 2. O que define o Klon: o caminho limpo soma com o clipado. Com sinal alto o clipado satura e o limpo continua linear.
+        //    Tira-se da saída o limpo (pela fórmula) e sobra o que o clipe deixou passar.
+        constexpr double f1k = 1000.0;
+        const Cx clean = Centauro::cleanResponse (f1k, 0.5f, 0.5f, 1.0f);
+        double clip[3] {};
+        int idx = 0;
+        for (const double amp : { 0.5, 1.0, 2.0 })
+        {
+            setup (0.5f, 0.5f, 1.0f);
+            clip[idx++] = std::abs (gainAt (run (p, sine (f1k, amp, (int) sr)).left, f1k, amp) - clean) * amp;
+        }
+        std::cout << "    1 kHz, gain 0,5: parte clipada (V) com 0,5 / 1 / 2 V na entrada = " << clip[0] << " / " << clip[1] << " / " << clip[2]
+                  << "; limpo (pela fórmula) = " << std::abs (clean) << " x a entrada" << std::endl;
+        check (clip[2] < 1.6 * clip[0] && clip[2] > clip[0], "sinal 4x maior: a parte clipada cresce só "_u + juce::String (clip[2] / clip[0], 2) + "x (satura), a limpa 4x (soma limpo + clipado)");
+        setup (0.5f, 0.5f, 1.0f);
+        const double small = std::abs (Centauro::linearResponse (f1k, 0.5f, 0.5f, 1.0f)), big = std::abs (gainAt (run (p, sine (f1k, 2.0, (int) sr)).left, f1k, 2.0));
+        check (big < 0.3 * small, "ganho cai de "_u + juce::String (toDb (small), 1) + " dB (pequeno sinal) para " + juce::String (toDb (big), 1) + " dB com 2 V: o clipe comprime, o limpo fica");
+        setup (0.5f, 0.0f, 1.0f);
+        const double t0 = smallSignalDb (p, 5000.0, 3.0e-5), l0 = smallSignalDb (p, 100.0, 3.0e-5);
+        setup (0.5f, 1.0f, 1.0f);
+        const double t1 = smallSignalDb (p, 5000.0, 3.0e-5), l1 = smallSignalDb (p, 100.0, 3.0e-5);
+        check (t1 - t0 > 20.0 && std::abs (l1 - l0) < 1.0, "treble 0 -> 1: 5 kHz sobe "_u + juce::String (t1 - t0, 1) + " dB, 100 Hz muda " + juce::String (l1 - l0, 2) + " dB (shelving de 408 Hz)");
+        setup (0.0f, 0.5f, 1.0f);
+        const double g0 = smallSignalDb (p, 1000.0, 3.0e-5);
+        setup (1.0f, 0.5f, 1.0f);
+        const double g1 = smallSignalDb (p, 1000.0, 3.0e-5);
+        check (g1 - g0 > 20.0 && g1 - g0 < 40.0, "gain 0 -> 1 em 1 kHz: "_u + juce::String (g0, 1) + " -> " + juce::String (g1, 1) + " dB (+" + juce::String (g1 - g0, 1) + ")");
+        setup (0.5f, 0.5f, 0.5f);
+        const double o5 = smallSignalDb (p, 1000.0, 3.0e-5);
+        setup (0.5f, 0.5f, 1.0f);
+        const double o1 = smallSignalDb (p, 1000.0, 3.0e-5);
+        setup (0.5f, 0.5f, 0.0f);
+        check (o5 < o1 - 15.0 && rms (run (p, sine (300.0, 0.2, 9600)).left, 4800, 4800) < 1.0e-6,
+              "output 0,5: "_u + juce::String (o5 - o1, 1) + " dB do máximo (pot log); output 0: mudo"_u);
+
+        // 3. Clipagem dos diodos de germânio (simétrica) e o limite da alimentação da soma (+-12 V)
+        setup (1.0f, 0.5f, 1.0f);
+        const auto hot = hotSine (p, 200.0, 0.25);
+        std::cout << "    200 Hz, 0,25 V, gain máx.: pico +" << hot.peakPos << " / -" << hot.peakNeg << " V, 2º " << toDb (hot.h2 / hot.h1) << " dB, 3º " << toDb (hot.h3 / hot.h1) << " dB" << std::endl;
+        check (toDb (hot.h2 / hot.h1) < -40.0 && toDb (hot.h3 / hot.h1) > -35.0, "seno de 0,25 V no gain máximo: 2º harmônico "_u + juce::String (toDb (hot.h2 / hot.h1), 1)
+                                                                        + " dB, 3º "_u + juce::String (toDb (hot.h3 / hot.h1), 1) + " dB (simétrico)"_u);
+        check (hot.peakPos > 1.0f && hot.peakPos < 12.5f, "pico de saída "_u + juce::String (hot.peakPos, 2) + " V, dentro da alimentação de +18 / -9 V"_u);
+        float last = -1.0f;
+        bool rising = true;
+        for (float gain : { 0.0f, 0.5f, 1.0f })
+        {
+            setup (gain, 0.5f, 1.0f);
+            const float thd = thdRatio (run (p, sine (300.0, 0.05, (int) sr)).left, 300.0);
+            rising = rising && thd > last;
+            last = thd;
+        }
+        check (rising, "THD sobe com o gain (0, 0,5, 1) num seno de 50 mV"_u);
+
+        // 4. Robustez, DC, latência e estalo
+        bool ok = true;
+        for (float gain : { 0.0f, 1.0f })
+            for (float treble : { 0.0f, 1.0f })
+            {
+                setup (gain, treble, 1.0f);
+                ok = ok && survives (p, 13.0f);
+            }
+        check (ok, "seno de 10 V, ruído e impulso nos extremos: sem NaN/Inf, preso pela alimentação (+-12 V)"_u);
+        setup (0.5f, 0.5f, 1.0f);
+        const auto dc = run (p, Signal ((size_t) sr, 0.5f)).left;
+        check (std::abs (dc.back()) < 1.0e-3f, "DC na entrada não passa (acoplamentos): "_u + juce::String (dc.back(), 5));
+        check (p.getLatencySamples() > 0, "oversampling informa latência: "_u + juce::String (p.getLatencySamples()) + " amostras");
+        const auto guitarish = sine (220.0, 0.02, 24000);
+        checkNoClick ("Centauro: gain 0 -> 1", p, guitarish, [&] { p.setGain (0.0f); p.setTreble (0.5f); p.setOutput (0.5f); }, [&] { p.setGain (1.0f); }, 2.0f);   // o pot muda o ganho do op-amp: transitório contínuo de ~16 ms, sem salto
+        checkNoClick ("Centauro: treble 0 -> 1", p, guitarish, [&] { p.setGain (0.5f); p.setTreble (0.0f); p.setOutput (0.5f); }, [&] { p.setTreble (1.0f); });
+        checkNoClick ("Centauro: output 0,3 -> 1", p, guitarish, [&] { p.setGain (0.5f); p.setTreble (0.5f); p.setOutput (0.3f); }, [&] { p.setOutput (1.0f); });
+
+        // 5. Estéreo, alocação, CPU, aliasing
+        checkStereo ("Centauro", p, [&] { setup (1.0f, 0.5f, 0.5f); });
+        setup (0.5f, 0.5f, 0.5f);
+        checkNoAllocations ("Centauro", p, [&] (int k) { p.setGain ((float) (k % 11) / 10.0f); p.setTreble ((float) (k % 7) / 6.0f); p.setOutput ((float) (k % 5) / 4.0f); });
+        setup (1.0f, 1.0f, 0.5f);
+        reportCpu ("Centauro (L = R)", p);
+        setup (1.0f, 1.0f, 0.5f);
+        reportCpuStereo ("Centauro", p);
+        setup (0.5f, 0.5f, 0.5f);
+        reportCpuMoving ("Centauro", p, [&] (int k) { const float v = k % 2 == 0 ? 0.2f : 0.8f; p.setGain (v); p.setTreble (v); p.setOutput (v); });
+        std::cout << "    memória: " << sizeof (Centauro) << " bytes por instância no objeto, fora os buffers do oversampling (~ " << (1 << centauroOsOrder) * 4 * 2 * 3 / 2
+                  << " bytes por amostra do bloco máximo)" << std::endl;
+        checkAliasing ("Centauro", p, [&] { setup (1.0f, 1.0f, 0.5f); }, 1 << centauroOsOrder);
+    }
+
+    // ODC (Fulltone OCD modelado do circuito, TBX-712) ---------------------------------------------
+    void testODC()
+    {
+        std::cout << "ODC (Fulltone OCD)" << std::endl;
+        ODC p;
+        auto setup = [&] (float drive, float tone, float volume, bool hp = true)
+        {
+            p.setDrive (drive); p.setTone (tone); p.setVolume (volume); p.setHighPeak (hp);
+            p.prepare ({ sr, (juce::uint32) blockSize, 2 });
+        };
+
+        // 1. Pequeno sinal = a fórmula do circuito (os dois op-amps, o filtro do clipe, a chave HP/LP, o tone e o volume)
+        double worst = 0.0;
+        struct Setting { float drive, tone; bool hp; };
+        for (const auto& c : { Setting { 0.0f, 0.5f, true }, { 0.5f, 0.5f, true }, { 1.0f, 0.0f, false }, { 1.0f, 1.0f, true }, { 0.5f, 1.0f, false } })
+            for (double f : { 40.0, 100.0, 300.0, 720.0, 1500.0, 3000.0, 6000.0 })
+            {
+                setup (c.drive, c.tone, 1.0f, c.hp);
+                const double got = smallSignalDb (p, f, 5.0e-5), want = toDb (std::abs (ODC::linearResponse (f, c.drive, c.tone, 1.0f, c.hp)));
+                worst = juce::jmax (worst, std::abs (got - want));
+                if (std::abs (got - want) > 0.5) std::cout << "    drive " << c.drive << " tone " << c.tone << (c.hp ? " HP " : " LP ") << f << " Hz: " << got << " dB, fórmula " << want << std::endl;
+            }
+        check (worst < 0.5, "pequeno sinal igual à fórmula do esquema (5 ajustes x 7 frequências, erro máx. "_u + juce::String (worst, 2) + " dB)");
+
+        // 2. O que define o OCD: mid hump do op-amp 1, chave HP/LP, clipe assimétrico por MOSFET
+        setup (1.0f, 1.0f, 1.0f);
+        double peakDb = -200.0, peakHz = 0.0;
+        for (const double f : { 100.0, 200.0, 300.0, 500.0, 700.0, 1000.0, 1500.0, 2000.0, 4000.0, 8000.0 })
+            if (const double g = smallSignalDb (p, f, 5.0e-5); g > peakDb) { peakDb = g; peakHz = f; }
+        check (peakHz >= 300.0 && peakHz <= 1500.0, "drive e tone no máximo: o ganho máximo ("_u + juce::String (peakDb, 1) + " dB) fica em " + juce::String (peakHz, 0) + " Hz (mid hump, não nos graves nem nos agudos)"_u);
+        setup (0.0f, 0.5f, 1.0f);
+        const double dMin = smallSignalDb (p, 1000.0, 5.0e-5);
+        setup (1.0f, 0.5f, 1.0f);
+        const double dMax = smallSignalDb (p, 1000.0, 5.0e-5);
+        check (dMax - dMin > 20.0 && dMax - dMin < 45.0, "drive 0 -> 1 em 1 kHz: +"_u + juce::String (dMax - dMin, 1) + " dB");
+        setup (0.5f, 0.5f, 1.0f, true);
+        const double hp1k = smallSignalDb (p, 1000.0, 5.0e-5), hp4k = smallSignalDb (p, 4000.0, 5.0e-5);
+        setup (0.5f, 0.5f, 1.0f, false);
+        const double lp1k = smallSignalDb (p, 1000.0, 5.0e-5), lp4k = smallSignalDb (p, 4000.0, 5.0e-5);
+        check (hp1k - lp1k > 3.0 && (hp4k - lp4k) > (hp1k - lp1k) - 0.1, "HP x LP: HP "_u + juce::String (hp1k - lp1k, 1) + " dB mais alto em 1 kHz e " + juce::String (hp4k - lp4k, 1) + " dB em 4 kHz");
+        setup (0.5f, 0.0f, 1.0f);
+        const double tone0 = smallSignalDb (p, 3000.0, 5.0e-5);
+        setup (0.5f, 1.0f, 1.0f);
+        const double tone1 = smallSignalDb (p, 3000.0, 5.0e-5);
+        check (tone1 - tone0 > 10.0, "tone 0 -> 1: 3 kHz sobe "_u + juce::String (tone1 - tone0, 1) + " dB");
+        setup (0.5f, 0.5f, 0.5f);
+        const double vh = smallSignalDb (p, 1000.0, 5.0e-5);
+        setup (0.5f, 0.5f, 1.0f);
+        const double v1 = smallSignalDb (p, 1000.0, 5.0e-5);
+        setup (0.5f, 0.5f, 0.0f);
+        check (std::abs ((vh - v1) + 20.0) < 0.1 && rms (run (p, sine (300.0, 0.2, 9600)).left, 4800, 4800) < 1.0e-6,
+              "volume 0,5: "_u + juce::String (vh - v1, 2) + " dB (pot A: 10 % no meio do curso); volume 0: mudo");
+
+        // 3. Clipagem por MOSFET: assimétrica (diodo do corpo para cima, canal para baixo), com 2º harmônico
+        setup (1.0f, 0.5f, 1.0f);
+        const auto hot = hotSine (p, 200.0, 0.25);
+        std::cout << "    200 Hz, 0,25 V, drive máx.: pico +" << hot.peakPos << " / -" << hot.peakNeg << " V, 2º " << toDb (hot.h2 / hot.h1) << " dB, 3º " << toDb (hot.h3 / hot.h1) << " dB" << std::endl;
+        check (toDb (hot.h2 / hot.h1) > -50.0 && toDb (hot.h3 / hot.h1) > -35.0, "seno de 0,25 V no drive máximo: 2º harmônico "_u + juce::String (toDb (hot.h2 / hot.h1), 1)
+                                                                        + " dB, 3º "_u + juce::String (toDb (hot.h3 / hot.h1), 1) + " dB (assimétrico; os simétricos ficam abaixo de -140 dB)"_u);
+        check (std::abs (hot.peakPos - hot.peakNeg) > 0.03f * juce::jmax (hot.peakPos, hot.peakNeg) && juce::jmax (hot.peakPos, hot.peakNeg) < 8.0f,
+               "picos +"_u + juce::String (hot.peakPos, 2) + " / -" + juce::String (hot.peakNeg, 2) + " V: diferentes, dentro da alimentação"_u);
+        float last = -1.0f;
+        bool rising = true;
+        for (float drive : { 0.0f, 0.5f, 1.0f })
+        {
+            setup (drive, 0.5f, 1.0f);
+            const float thd = thdRatio (run (p, sine (300.0, 0.05, (int) sr)).left, 300.0);
+            rising = rising && thd > last;
+            last = thd;
+        }
+        check (rising, "THD sobe com o drive (0, 0,5, 1) num seno de 50 mV"_u);
+
+        // 4. Robustez, DC, latência e estalo (inclusive na chave HP/LP)
+        bool ok = true;
+        for (float drive : { 0.0f, 1.0f })
+            for (float tone : { 0.0f, 1.0f })
+            {
+                setup (drive, tone, 1.0f);
+                ok = ok && survives (p, 40.0f);
+            }
+        check (ok, "seno de 10 V, ruído e impulso nos extremos: sem NaN/Inf, preso pela alimentação do op-amp"_u);
+        setup (0.5f, 0.5f, 1.0f);
+        const auto dc = run (p, Signal ((size_t) sr, 0.5f)).left;
+        check (std::abs (dc.back()) < 1.0e-3f, "DC na entrada não passa (acoplamentos): "_u + juce::String (dc.back(), 5));
+        check (p.getLatencySamples() > 0, "oversampling informa latência: "_u + juce::String (p.getLatencySamples()) + " amostras");
+        const auto guitarish = sine (220.0, 0.02, 24000);
+        checkNoClick ("ODC: drive 0 -> 1", p, guitarish, [&] { p.setDrive (0.0f); p.setTone (0.5f); p.setVolume (1.0f); p.setHighPeak (true); }, [&] { p.setDrive (1.0f); });
+        checkNoClick ("ODC: tone 0 -> 1", p, guitarish, [&] { p.setDrive (0.5f); p.setTone (0.0f); p.setVolume (1.0f); p.setHighPeak (true); }, [&] { p.setTone (1.0f); });
+        checkNoClick ("ODC: volume 0,3 -> 1", p, guitarish, [&] { p.setDrive (0.5f); p.setTone (0.5f); p.setVolume (0.3f); p.setHighPeak (true); }, [&] { p.setVolume (1.0f); });
+        checkNoClick ("ODC: chave HP -> LP", p, guitarish, [&] { p.setDrive (0.5f); p.setTone (0.5f); p.setVolume (1.0f); p.setHighPeak (true); }, [&] { p.setHighPeak (false); });
+        checkNoClick ("ODC: chave LP -> HP", p, guitarish, [&] { p.setDrive (0.5f); p.setTone (0.5f); p.setVolume (1.0f); p.setHighPeak (false); }, [&] { p.setHighPeak (true); });
+
+        // 5. Estéreo, alocação, CPU, aliasing
+        checkStereo ("ODC", p, [&] { setup (1.0f, 0.5f, 1.0f); });
+        setup (0.5f, 0.5f, 0.5f);
+        checkNoAllocations ("ODC", p, [&] (int k) { p.setDrive ((float) (k % 11) / 10.0f); p.setTone ((float) (k % 7) / 6.0f); p.setVolume ((float) (k % 5) / 4.0f); p.setHighPeak (k % 13 < 6); });
+        setup (1.0f, 1.0f, 0.5f);
+        reportCpu ("ODC (L = R)", p);
+        setup (1.0f, 1.0f, 0.5f);
+        reportCpuStereo ("ODC", p);
+        setup (0.5f, 0.5f, 0.5f);
+        reportCpuMoving ("ODC", p, [&] (int k) { const float v = k % 2 == 0 ? 0.2f : 0.8f; p.setDrive (v); p.setTone (v); p.setVolume (v); p.setHighPeak (k % 4 < 2); });
+        std::cout << "    memória: " << sizeof (ODC) << " bytes por instância no objeto, fora os buffers do oversampling (~ " << (1 << odcOsOrder) * 4 * 2 * 3 / 2
+                  << " bytes por amostra do bloco máximo)" << std::endl;
+        checkAliasing ("ODC", p, [&] { setup (1.0f, 1.0f, 0.5f); }, 1 << odcOsOrder);
+    }
+
+    // Os três pedais em outras taxas (44,1 / 96 / 192 kHz): pequeno sinal = fórmula, estável com 10 V e latência > 0.
+    // A 192 kHz o oversampling roda a 768 kHz, com polos de ~100 Hz: confere que os filtros de ordem alta em double aguentam.
+    void testPedalSampleRates (double rate)
+    {
+        const double oldSr = sr;
+        sr = rate;
+        std::cout << "BB Drive, Centauro e ODC a " << rate << " Hz" << std::endl;
+        BBDrive bb; Centauro kl; ODC oc;
+        double worstBB = 0.0, worstKL = 0.0, worstOC = 0.0;
+        bool stable = true;
+        for (const double f : { 100.0, 300.0, 1000.0, 3000.0, 6000.0 })
+        {
+            bb.setGain (0.7f); bb.setTone (0.6f); bb.setVolume (1.0f); bb.prepare ({ sr, (juce::uint32) blockSize, 2 });
+            worstBB = juce::jmax (worstBB, std::abs (smallSignalDb (bb, f) - toDb (std::abs (BBDrive::linearResponse (f, 0.7f, 0.6f, 1.0f)))));
+            kl.setGain (0.7f); kl.setTreble (0.6f); kl.setOutput (1.0f); kl.prepare ({ sr, (juce::uint32) blockSize, 2 });
+            worstKL = juce::jmax (worstKL, std::abs (smallSignalDb (kl, f, 3.0e-5) - toDb (std::abs (Centauro::linearResponse (f, 0.7f, 0.6f, 1.0f)))));
+            oc.setDrive (0.7f); oc.setTone (0.6f); oc.setVolume (1.0f); oc.setHighPeak (true); oc.prepare ({ sr, (juce::uint32) blockSize, 2 });
+            worstOC = juce::jmax (worstOC, std::abs (smallSignalDb (oc, f, 5.0e-5) - toDb (std::abs (ODC::linearResponse (f, 0.7f, 0.6f, 1.0f, true)))));
+        }
+        stable = survives (bb, 5.0f) && survives (kl, 13.0f) && survives (oc, 40.0f);
+        std::cout << "    latência: BB " << bb.getLatencySamples() << ", Centauro " << kl.getLatencySamples() << ", ODC " << oc.getLatencySamples() << " amostras" << std::endl;
+        check (worstBB < 0.6 && worstKL < 0.6 && worstOC < 0.6, "pequeno sinal = fórmula (erro máx. BB "_u + juce::String (worstBB, 2) + " dB, Centauro " + juce::String (worstKL, 2) + " dB, ODC " + juce::String (worstOC, 2) + " dB)");
+        check (stable, "10 V, ruído e impulso: finito e preso pela alimentação"_u);
+        sr = oldSr;
+    }
+
     // Limitador de saída: teto -1 dBFS, com antecipação (1 ms) ou sem latência; ligado e desligado.
     void testOutputLimiter (double rate)
     {
@@ -1232,6 +1746,11 @@ int main()
     testDriveLowRates();
     testDriveLargeBlock();
     testGreenDrive();
+    testBBDrive();
+    testCentauro();
+    testODC();
+    for (const double rate : { 44100.0, 96000.0, 192000.0 })
+        testPedalSampleRates (rate);
     testSampleRate (44100.0);
     testSampleRate (96000.0);
     for (const double rate : { 44100.0, 48000.0, 192000.0 })

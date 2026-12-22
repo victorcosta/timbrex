@@ -35,12 +35,16 @@ namespace analog
             void reset() noexcept { count = bad = 0; worstStep = 0.0; }
         };
         Counter opAmp, diodeNode, diodeChain, booster;
-        void reset() noexcept { opAmp.reset(); diodeNode.reset(); diodeChain.reset(); booster.reset(); }
+        std::atomic<int> nodeMaxIterations { 0 };   // maior número de iterações que `solveDiodeNode` usou (`diodeNodeIterations` = esgotou)
+        void noteNodeIterations (int n) noexcept { for (int w = nodeMaxIterations.load(); n > w && ! nodeMaxIterations.compare_exchange_weak (w, n);) {} }
+        void reset() noexcept { opAmp.reset(); diodeNode.reset(); diodeChain.reset(); booster.reset(); nodeMaxIterations = 0; }
     };
     inline Exhausted exhausted;
   #define TBX_EXHAUSTED(counter, step) analog::exhausted.counter.add (std::abs (step))
+  #define TBX_NODE_ITERATIONS(n) analog::exhausted.noteNodeIterations (n)
 #else
   #define TBX_EXHAUSTED(counter, step) ((void) 0)
+  #define TBX_NODE_ITERATIONS(n) ((void) 0)
 #endif
 
     /** Polinômio em s, c[k] multiplica s^k. */
@@ -154,22 +158,25 @@ namespace analog
 
     /** LED vermelho de 5 mm (o do Cruncher, "Red Diffused" no esquema do Turnabout): CALIBRAÇÃO, sem datasheet do componente. Faixa de VF do vermelho: 1,63 a 2,03 V
         a 20 mA (tabela de cores, en.wikipedia.org/wiki/Light-emitting_diode). n = 2 e Is = 5,2 aA dão 1,70 V a 1 mA, 1,77 V a 4 mA e 1,82 V a 10 mA, o que um LED
-        vermelho comum faz. `vMax` = 2,5 V: a 3,8 mA de pico (3 V de op-amp sobre 470 ohm) o LED fica em 1,77 V. */
+        vermelho comum faz. `vMax` = 2,5 V: a ~2,3 mA de pico (2,85 V do trilho do op-amp sobre 470 ohm, menos o LED) o LED fica em ~1,74 V. */
     inline constexpr Diode redLed { 5.2e-18, 2.0 * 0.02585, 2.5 };
 
     /** Germânio (1N34A): calibração. O ElectroSmash dá VF = 0,35 V; Is = 300 nA e n = 1,3 dão 0,27 V a 1 mA e 0,34 V a 10 mA. */
     inline constexpr Diode germanium1N34A { 300.0e-9, 1.3 * 0.02585, 1.5 };
 
+    /** Limite de iterações do Newton do nó de diodos. Era 24; o Cruncher (LED, virada de trilho a trilho) usa até 21, então subiu para 32 (ver o teste de convergência do Cruncher). */
+    inline constexpr int diodeNodeIterations = 32;
+
     /** Nó com diodos antiparalelos ao terra (o clipe do Centauro e do Rato), com o trapézio dos capacitores já em forma de Norton:
           ramo de entrada  i1 = (vin - v - h1) g1   (R em série com C: g1 = 1 / (R + T/2C), h1 = vC + T/2C iC)
           ramo de carga    i2 = (v - h2) g2
           diodos           id (v)
-        Acha v em i1 = i2 + id por Newton, partindo de `v`: no máximo 24 iterações, passo limitado a 0,3 V e v preso em +-vMax.
+        Acha v em i1 = i2 + id por Newton, partindo de `v`: no máximo `diodeNodeIterations` (32) iterações, passo limitado a 0,3 V e v preso em +-vMax.
         Sem alocação; se não convergir, devolve a melhor estimativa (sempre finita para entrada finita). */
     inline double solveDiodeNode (double vin, double h1, double g1, double h2, double g2, const Diode& d, double v) noexcept
     {
         double dv = 0.0;
-        for (int n = 0; n < 24; ++n)
+        for (int n = 0; n < diodeNodeIterations; ++n)
         {
             const double e = std::exp (v / d.nVt), en = 1.0 / e;
             const double f = (vin - v - h1) * g1 - (v - h2) * g2 - d.Is * (e - en);
@@ -177,8 +184,12 @@ namespace analog
             dv = juce::jlimit (-0.3, 0.3, f / df);
             v = juce::jlimit (-d.vMax, d.vMax, v - dv);
             if (std::abs (dv) < 1.0e-12)
+            {
+                TBX_NODE_ITERATIONS (n + 1);
                 return v;
+            }
         }
+        TBX_NODE_ITERATIONS (diodeNodeIterations);
         TBX_EXHAUSTED (diodeNode, dv);
         return v;
     }

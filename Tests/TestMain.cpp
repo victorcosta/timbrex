@@ -9,6 +9,7 @@
 #include "dsp/CutFilter.h"
 #include "dsp/Delay.h"
 #include "dsp/Reverb.h"
+#include "dsp/Rotary.h"
 #include "dsp/NamAmp.h"
 #include "dsp/Tuner.h"
 #include "dsp/Resampler.h"
@@ -1850,6 +1851,82 @@ namespace
     // aqui, a ligação: parâmetros, posição na cadeia, só com arquivo, bloco novo neutro, troca de arquivo, preset e desfazer.
     // (Tudo no padrão = cadeia antiga bit a bit: testChainMatchesFixedChain.)
     // TBX-714: a chave TS9 / TS808 do Green Drive. Parâmetro novo (versionHint 3, padrão TS9): preset antigo carrega como TS9 e o som de antes.
+    // Rotary no bloco: o Speed do parâmetro tem de valer já no prepare e no reset (revisão do TBX-414). O DSP lê o Speed padrão (Slow)
+    // no prepare e o reset põe o rotor no alvo; sem passar o parâmetro antes, Fast na carga do preset começava em Slow (~12 s de rampa).
+    void testRotaryBlockSpeed()
+    {
+        std::cout << "Rotary: Speed do parâmetro vale no prepare e depois de religar o bloco (revisão do TBX-414)" << std::endl;
+        constexpr double sr = 48000.0;
+        constexpr int block = 128, total = 48000;
+        const juce::dsp::ProcessSpec spec { sr, (juce::uint32) block, 2 };
+        auto in = makeSine (total, sr, 3000.0, 0.0, 0.0, 0.0);   // 3 kHz: só a corneta; a fase do rotor muda a saída
+        const auto low = makeSine (total, sr, 200.0);
+        for (int i = 0; i < total; ++i)
+            in[(size_t) i] = 0.5f * in[(size_t) i] + 0.5f * low[(size_t) i];
+
+        const auto reference = [&] (Rotary::Speed speed)
+        {
+            Rotary fx;
+            fx.setSpeed (speed);
+            fx.prepare (spec);
+            std::vector<float> out (in);
+            for (int i = 0; i < total; i += block)
+            {
+                float* ch[2] = { out.data() + i, nullptr };   // L = R de entrada; só o canal 0 é comparado
+                std::vector<float> r (in.begin() + i, in.begin() + i + block);
+                ch[1] = r.data();
+                juce::dsp::AudioBlock<float> ab (ch, 2, (size_t) block);
+                juce::dsp::ProcessContextReplacing<float> ctx (ab);
+                fx.process (ctx);
+            }
+            return out;
+        };
+        const auto fast = reference (Rotary::Speed::fast), slow = reference (Rotary::Speed::slow);
+
+        const auto runBlock = [&] (Block& b)
+        {
+            std::vector<float> out (in);
+            for (int i = 0; i < total; i += block)
+            {
+                float* ch[2] = { out.data() + i, nullptr };
+                std::vector<float> r (in.begin() + i, in.begin() + i + block);
+                ch[1] = r.data();
+                juce::dsp::AudioBlock<float> ab (ch, 2, (size_t) block);
+                juce::dsp::ProcessContextReplacing<float> ctx (ab);
+                b.process (ctx, BlockContext {});
+            }
+            return out;
+        };
+        const auto maxDiff = [] (const std::vector<float>& a, const std::vector<float>& b)
+        {
+            float worst = 0.0f;
+            for (size_t i = 0; i < a.size(); ++i)
+                worst = std::max (worst, std::abs (a[i] - b[i]));
+            return worst;
+        };
+        check (maxDiff (fast, slow) > 0.05f, "o sinal de teste distingue Fast de Slow ("_u + juce::String (maxDiff (fast, slow), 3) + ")");
+
+        const auto& type = *std::find_if (blockTypes().begin(), blockTypes().end(), [] (const auto& t) { return t.id == "rotary"; });
+        TimbrexProcessor proc;
+        setParam (proc, "rotary1.speed", 1.0f);   // preset aberto com Fast: o parâmetro já vale antes do prepare
+        {
+            auto b = type.create (proc.apvts, "rotary1");
+            b->prepare (spec);
+            const float d = maxDiff (runBlock (*b), fast);
+            check (d < 1.0e-5f, "Speed = Fast na carga: o bloco sai igual ao Rotary em Fast desde o primeiro bloco (diferença "_u + juce::String (d, 6) + ")");
+        }
+        setParam (proc, "rotary1.speed", 0.0f);
+        {
+            auto b = type.create (proc.apvts, "rotary1");
+            b->prepare (spec);
+            runBlock (*b);
+            setParam (proc, "rotary1.speed", 1.0f);   // muda com o bloco desligado; o runner chama reset() ao religar, antes do process
+            b->reset();
+            const float d = maxDiff (runBlock (*b), fast);
+            check (d < 1.0e-5f, "Speed mudado com o bloco desligado: ao religar parte da velocidade nova (diferença "_u + juce::String (d, 6) + ")");
+        }
+    }
+
     void testGreenDriveModeParameter()
     {
         std::cout << "Green Drive: chave TS9 / TS808 no bloco, no preset e no estado (TBX-714)" << std::endl;
@@ -3751,6 +3828,7 @@ int main (int argc, char** argv)
     testParameters();
     testOutputGain (wavenet);
     testAmpCabTone (wavenet);
+    testRotaryBlockSpeed();
     testGreenDriveModeParameter();
     testRatoModeParameter();
     testYellowModeParameter();

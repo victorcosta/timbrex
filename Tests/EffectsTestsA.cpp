@@ -1051,19 +1051,37 @@ namespace
     // Aliasing de um seno de 0,25 V com os knobs no máximo (o pior caso), a 3 fundamentais que não dividem a taxa (os harmônicos
     // dobrados não caem em cima dos harmônicos): 1,23 kHz (nota aguda realista), 2,21 e 3,31 kHz (extremo). Janela de 3 s para assentar.
     template <typename Fx>
-    void checkAliasing (const juce::String& name, Fx& fx, const std::function<void()>& setup, int factor, double slackDb = 0.0, double limitHz = 0.0)
+    std::array<double, 3> measureAliasing (Fx& fx, const std::function<void()>& setup, double limitHz)
     {
-        double a[3] {};
+        std::array<double, 3> a {};
         int i = 0;
         for (const double nominal : { 1230.0, 2210.0, 3310.0 })
         {
             const double bin = sr / 4800.0, f0 = std::round (nominal / bin) * bin;   // na grade da janela do aliasingDb (a 48 kHz já é)
             setup();
-            a[i++] = aliasingDb (run (fx, sine (f0, 0.25, (int) (3.0 * sr))).left, f0, limitHz);
+            a[(size_t) i++] = aliasingDb (run (fx, sine (f0, 0.25, (int) (3.0 * sr))).left, f0, limitHz);
         }
+        return a;
+    }
+
+    template <typename Fx>
+    void checkAliasing (const juce::String& name, Fx& fx, const std::function<void()>& setup, int factor, double slackDb = 0.0, double limitHz = 0.0)
+    {
+        const auto a = measureAliasing (fx, setup, limitHz);
         check (a[0] < -50.0 + slackDb && a[1] < -40.0 + slackDb && a[2] < -35.0 + slackDb, name + ": aliasing com o ganho no máximo e 0,25 V: 1,23 kHz "_u + juce::String (a[0], 1) + " dB, 2,21 kHz "
                                                             + juce::String (a[1], 1) + " dB, 3,31 kHz " + juce::String (a[2], 1) + " dB (oversampling " + juce::String (factor) + "x)" + (limitHz > 0.0 ? ", até "_u + juce::String (limitHz / 1000.0, 0) + " kHz" : juce::String())
                                                             + (slackDb > 0.0 ? ", folga de " + juce::String (slackDb, 0) + " dB" : juce::String()));
+    }
+
+    // Limites próprios, em dB, para 1,23 / 2,21 / 3,31 kHz (cada um 2 dB acima do medido, ver o Cruncher): a folga uniforme dos limites padrão deixava passar uma regressão de ~10 dB
+    // nas frequências em que o resultado não é o pior caso.
+    template <typename Fx>
+    void checkAliasingLimits (const juce::String& name, Fx& fx, const std::function<void()>& setup, int factor, const std::array<double, 3>& limits, double limitHz)
+    {
+        const auto a = measureAliasing (fx, setup, limitHz);
+        check (a[0] < limits[0] && a[1] < limits[1] && a[2] < limits[2],
+               name + ": aliasing com o ganho no máximo e 0,25 V: 1,23 kHz "_u + juce::String (a[0], 1) + " dB (limite " + juce::String (limits[0], 1) + "), 2,21 kHz " + juce::String (a[1], 1) + " dB (" + juce::String (limits[1], 1)
+                   + "), 3,31 kHz " + juce::String (a[2], 1) + " dB (" + juce::String (limits[2], 1) + ") (oversampling " + juce::String (factor) + "x), até " + juce::String (limitHz / 1000.0, 0) + " kHz");
     }
 
     // Mexer num knob não pode deixar transitório além do que o próprio ganho em movimento faz. Referência quase estática: um seno
@@ -2352,9 +2370,13 @@ namespace
             }
             std::cout << "    LM833: slew máx. observado " << juce::String (worstSlew / 1.0e6, 3) << " V/us (do componente " << juce::String (o.slewVps / 1.0e6, 1) << "), excursão do estágio 1 +"
                       << juce::String (hi1, 3) << " / " << juce::String (lo1, 3) << " V, do estágio 2 +" << juce::String (hi2, 3) << " / " << juce::String (lo2, 3) << " V (trilhos +" << o.railHi << " / " << o.railLo << ")" << std::endl;
-            // A 4x (192 kHz) uma amostra dura 5,2 us: a 7 V/us o op-amp percorre 36 V por amostra, mais que os 5,7 V entre os trilhos, então o limite de slew do LM833 não chega a agir (a banda
-            // vem do GBW e a borda do clipe é de uma amostra); só se confere que nunca é passado.
-            check (worstSlew <= o.slewVps * 1.000001, "o slew do op-amp nunca passa os "_u + juce::String (o.slewVps / 1.0e6, 1) + " V/us (máx. observado " + juce::String (worstSlew / 1.0e6, 3) + ": a borda do clipe cabe numa amostra sobreamostrada)");
+            // A 4x (192 kHz) uma amostra dura 5,2 us: a 7 V/us o op-amp percorreria 36 V por amostra, mais que os 5,7 V entre os trilhos, então o limite de slew do LM833 não chega a agir (a banda
+            // vem do GBW e a borda do clipe é de uma amostra). Isto é o que se mede: o maior passo observado é a excursão inteira entre os trilhos numa amostra (a borda é de uma amostra) e fica
+            // bem abaixo do slew; subir o oversampling ou baixar o slew do componente até ele passar a limitar (passo de 1,1 V/us contra 7) faria o teste falhar.
+            const double railStep = (o.railHi - o.railLo) * sr * (1 << cruncherOsOrder);
+            check (worstSlew > 0.9 * railStep && worstSlew < 0.25 * o.slewVps,
+                   "o slew do LM833 ("_u + juce::String (o.slewVps / 1.0e6, 1) + " V/us) não limita a "_u + juce::String (1 << cruncherOsOrder) + "x: o maior passo observado, " + juce::String (worstSlew / 1.0e6, 3) + " V/us, é a excursão entre os trilhos numa amostra ("
+                       + juce::String (railStep / 1.0e6, 3) + ") e fica abaixo de um quarto do slew");
             check (hi1 <= o.railHi + 1.0e-9 && lo1 >= o.railLo - 1.0e-9 && hi2 <= o.railHi + 1.0e-9 && lo2 >= o.railLo - 1.0e-9 && hi1 > 0.98 * o.railHi && lo1 < 0.98 * o.railLo && hi2 > 0.98 * o.railHi && lo2 < 0.98 * o.railLo,
                    "a saída dos dois op-amps chega aos trilhos e não passa deles (estágio 1 +"_u + juce::String (hi1, 2) + " / " + juce::String (lo1, 2) + " V, estágio 2 +" + juce::String (hi2, 2) + " / " + juce::String (lo2, 2) + " V)");
             // com o Drive no máximo e uma guitarra de 100 mV o estágio 1 já satura (ganho de 102 x 0,1 V = 10 V): os dois op-amps clipam
@@ -2471,10 +2493,13 @@ namespace
         // 1,23 / 2,21 / 3,31 kHz, até 20 kHz, 4x): 25 W -39 / -40 / -34 dB, 50 W -42 / -46 / -37, 100 W -42 / -47 / -43; a 8x (cruncherOsOrder = 3): 25 W -63 / -54 / -43, 50 W -58 / -54 / -49,
         // 100 W -60 / -54 / -51, por +76 % de CPU (196 / 190 / 128 us por bloco a 48 kHz contra 111 / 103 / 74) e, no pior caso (L e R diferentes, a 192 kHz), 55 % do bloco contra 31 %, que
         // passa do limite de 50 % dos testes; a 2x: -27 / -23 / -20 dB e 3 dB de erro de pequeno sinal em 16 kHz (a bilinear a 96 kHz). Ficou 4x como o Yellow Distortion (mesma
-        // medida, mesma conclusão): as notas reais ficam bem melhores (110 / 220 / 440 Hz: -69 a -76 / -55 a -66 / -51 dB). A folga de 11 dB sobre os limites padrão é do 25 W a 1,23 kHz.
+        // medida, mesma conclusão): as notas reais ficam bem melhores (110 / 220 / 440 Hz: -69 a -76 / -55 a -66 / -51 dB). Os limites são por frequência e por posição da chave, cada um 2 dB
+        // acima do medido (arredondado para cima em 0,5 dB), para uma regressão de poucos dB aparecer em qualquer das 9 células (a folga única de 11 dB, da pior célula, deixava passar ~10 dB nas outras).
+        // Medido a 48 kHz (1,23 / 2,21 / 3,31 kHz): 25 W -39,3 / -39,7 / -34,1; 50 W -41,8 / -45,7 / -37,1; 100 W -41,8 / -46,7 / -43,2. Notas graves, o pior de 110 / 220 / 440 Hz (sempre 440 Hz): -50,9 / -50,8 / -50,8.
+        const std::array<std::array<double, 3>, 3> limits { { { -37.0, -37.5, -32.0 }, { -39.5, -43.5, -35.0 }, { -39.5, -44.5, -41.0 } } };   // [chave][1,23 / 2,21 / 3,31 kHz]
         for (const auto h : heads)
         {
-            checkAliasing (juce::String ("Cruncher ") + name (h), p, [&] { setup (1.0f, 1.0f, 1.0f, 0.5f, h); }, 1 << cruncherOsOrder, 11.0, 20000.0);
+            checkAliasingLimits (juce::String ("Cruncher ") + name (h), p, [&] { setup (1.0f, 1.0f, 1.0f, 0.5f, h); }, 1 << cruncherOsOrder, limits[(size_t) h], 20000.0);
             for (const float eqk : { 0.5f, 1.0f })
             {
                 std::cout << "    aliasing até 20 kHz, " << name (h) << ", EQ " << eqk << ":";
@@ -2495,7 +2520,7 @@ namespace
                 std::cout << "  " << nominal << " Hz " << std::setprecision (1) << std::fixed << a << " dB;";
             }
             std::cout << std::endl;
-            check (lowest < -48.0, juce::String (name (h)) + ": aliasing nas notas graves (110, 220 e 440 Hz) abaixo de -48 dB ("_u + juce::String (lowest, 1) + " dB no pior)");
+            check (lowest < -48.5, juce::String (name (h)) + ": aliasing nas notas graves (110, 220 e 440 Hz) abaixo de -48,5 dB ("_u + juce::String (lowest, 1) + " dB no pior)");
         }
     }
 
@@ -2641,15 +2666,17 @@ namespace
     // Newton dos pedais modelados do circuito (revisão do TBX-717): os resolvedores devolvem uma estimativa finita e limitada se esgotam as iterações, mas
     // isso só é rede de segurança. Aqui se conta quantas vezes cada um esgotou (contadores de PedalBase.h, só neste build de teste) com seno de 10 V, ruído de
     // 1, 10 e 100 V e impulso, nos extremos dos knobs, nos dois modos e com a chave em movimento. O op-amp (Newton com bisseção de segurança) e a cadeia de diodos
-    // do Yellow têm 40 iterações; o nó de diodos do Centauro e do Rato, 24; o Newton 3x3 do booster do Yellow, 40 (com o limite de junção). L = R (o `run` copia
+    // do Yellow têm 40 iterações; o nó de diodos do Centauro, do Rato e do Cruncher, 32 (era 24); o Newton 3x3 do booster do Yellow, 40 (com o limite de junção). L = R (o `run` copia
     // o canal), então cada amostra é resolvida uma vez.
     struct NewtonCounts
     {
         struct Tally { long n = 0, bad = 0; };   // esgotadas, e dessas as com o último passo acima de 1e-6 (a estimativa não chegou na raiz)
         Tally opAmp, node, chain, booster;
         long samples = 0;
+        int maxNodeIterations = 0;   // o maior número de iterações do nó de diodos numa amostra (24 = esgotou)
         void take (long processed)   // soma o que os contadores têm e zera
         {
+            maxNodeIterations = juce::jmax (maxNodeIterations, analog::exhausted.nodeMaxIterations.load());
             const auto add = [] (Tally& t, const analog::Exhausted::Counter& c) { t.n += c.count.load(); t.bad += c.bad.load(); };
             add (opAmp, analog::exhausted.opAmp); add (node, analog::exhausted.diodeNode); add (chain, analog::exhausted.diodeChain); add (booster, analog::exhausted.booster);
             samples += processed;
@@ -2724,12 +2751,27 @@ namespace
         cn.setDrive (1.0f); cn.setEq (0.5f); cn.setAir (0.5f); cn.setHeadroom (Cruncher::Headroom::w25); prepare (cn);   // chave e Drive em movimento
         moving (cn, cruncherOver, [&] (int blk) { cn.setHeadroom (blk % 60 < 20 ? Cruncher::Headroom::w25 : blk % 60 < 40 ? Cruncher::Headroom::w100 : Cruncher::Headroom::w50); cn.setDrive (blk % 30 < 15 ? 0.0f : 1.0f); });
 
+        // Virada de trilho a trilho no clipe (o pior caso do nó de diodos): onda quadrada de 10 V e de 0,25 V, o Drive no máximo, no LED (50 W) e no BAT41 (25 W).
+        for (const auto h : { Cruncher::Headroom::w25, Cruncher::Headroom::w50 })
+            for (const double hz : { 50.0, 220.0, 2000.0 })
+                for (const float amp : { 10.0f, 0.25f })
+                {
+                    cn.setDrive (1.0f); cn.setEq (0.5f); cn.setAir (0.5f); cn.setVolume (1.0f); cn.setHeadroom (h); prepare (cn);
+                    auto in = sine (hz, 1.0, (int) (sr / 4));
+                    for (auto& x : in)
+                        x = x >= 0.0f ? amp : -amp;
+                    analog::exhausted.reset();
+                    run (cn, in);
+                    cruncherOver.take ((long) in.size() * 4);
+                }
+
         std::cout << "    Newton esgotado a " << rate << " Hz, em amostras sobreamostradas (0,25 V / sobrecarga de 10 V):" << std::endl
                   << "      Rato: op-amp " << ratoHot.text (ratoHot.opAmp) << " / " << ratoOver.text (ratoOver.opAmp) << "; nó de diodos " << ratoHot.node.n << " / " << ratoOver.node.n << std::endl
                   << "      Centauro: nó de diodos " << centauroHot.node.n << " / " << centauroOver.node.n << std::endl
                   << "      Yellow: op-amp " << yellowHot.text (yellowHot.opAmp) << " / " << yellowOver.text (yellowOver.opAmp) << "; cadeia de diodos " << yellowHot.chain.n << " / " << yellowOver.chain.n
                   << "; booster 3x3 " << yellowHot.text (yellowHot.booster) << " / " << yellowOver.text (yellowOver.booster) << std::endl
-                  << "      Cruncher: op-amps " << cruncherHot.text (cruncherHot.opAmp) << " / " << cruncherOver.text (cruncherOver.opAmp) << "; nó de diodos " << cruncherHot.node.n << " / " << cruncherOver.node.n << std::endl;
+                  << "      Cruncher: op-amps " << cruncherHot.text (cruncherHot.opAmp) << " / " << cruncherOver.text (cruncherOver.opAmp) << "; nó de diodos " << cruncherHot.node.n << " / " << cruncherOver.node.n
+                  << ", máx. de iterações usadas " << juce::jmax (cruncherHot.maxNodeIterations, cruncherOver.maxNodeIterations) << std::endl;
         // Medido (44,1 a 192 kHz) com 12 iterações no op-amp e o passo de 0,15 V no booster: o op-amp do Rato esgotava em 0,09 a 0,15 % das amostras sobreamostradas (na
         // sobrecarga) e o do Yellow em 0,55 a 0,70 % a 0,25 V (44,1 e 48 kHz) e até 7,3 % na sobrecarga, todas sem chegar na raiz (erro de até 0,19 V de pico no ruído de 10 V do
         // Rato): com a tanh saturada o Newton cicla entre a parte plana e a íngreme sem sair do intervalo, e a bisseção que só age quando o passo sai dele não entrava. O booster do
@@ -2738,6 +2780,12 @@ namespace
         // no booster. Todos os contadores têm de dar zero.
         check (ratoHot.node.n + ratoOver.node.n + centauroHot.node.n + centauroOver.node.n + yellowHot.chain.n + yellowOver.chain.n + cruncherHot.node.n + cruncherOver.node.n == 0,
                "Newton do nó de diodos (Rato, Centauro, Cruncher) e da cadeia de diodos (Yellow): nunca esgota as iterações, com 0,25 V, 10 V, ruído, impulso e a chave em movimento a "_u + juce::String (rate, 0) + " Hz");
+        // Iterações usadas no nó dos diodos do Cruncher (LED e BAT41, virada de trilho a trilho, ruído e impulso): medido 21 (44,1 a 96 kHz; 20 a 192 kHz) de 32 permitidas. Com o limite
+        // antigo de 24 a folga era de 3 iterações; o teste falha se passar de 24, antes de o limite de 32 voltar a ficar apertado.
+        {
+            const int maxIters = juce::jmax (cruncherHot.maxNodeIterations, cruncherOver.maxNodeIterations);
+            check (maxIters <= 24, "Newton do nó de diodos do Cruncher: máximo de "_u + juce::String (maxIters) + " iterações usadas de 32 permitidas (virada de trilho a trilho no LED e no BAT41) a " + juce::String (rate, 0) + " Hz");
+        }
         check (ratoHot.opAmp.n + ratoOver.opAmp.n + yellowHot.opAmp.n + yellowOver.opAmp.n + cruncherHot.opAmp.n + cruncherOver.opAmp.n == 0,
                "Newton do op-amp (Rato, Yellow e os dois do Cruncher): nunca esgota as iterações (0 de "_u + juce::String (ratoHot.samples + ratoOver.samples + yellowHot.samples + yellowOver.samples + cruncherHot.samples + cruncherOver.samples) + " amostras sobreamostradas) a " + juce::String (rate, 0) + " Hz");
         check (yellowHot.booster.n + yellowOver.booster.n == 0,
@@ -2812,9 +2860,11 @@ namespace
             for (const auto m : { YellowDist::Mode::standard, YellowDist::Mode::custom })
                 checkAliasing (m == YellowDist::Mode::standard ? "Yellow Standard" : "Yellow Custom", yd,
                                [&] { yd.setDistortion (1.0f); yd.setTone (1.0f); yd.setLevel (0.5f); yd.setMode (m); yd.prepare ({ sr, (juce::uint32) blockSize, 2 }); }, 1 << yellowOsOrder, 9.0, 20000.0);
+            // Mesma regra do testCruncher (2 dB acima do medido, em 0,5 dB). Medido a 44,1 kHz (1,23 / 2,21 / 3,31 kHz): 25 W -38,5 / -37,0 / -31,6; 50 W -42,1 / -42,6 / -34,9; 100 W -41,5 / -53,9 / -41,8.
+            const std::array<std::array<double, 3>, 3> cruncherLimits { { { -36.5, -35.0, -29.5 }, { -40.0, -40.5, -32.5 }, { -39.5, -51.5, -39.5 } } };   // [chave][1,23 / 2,21 / 3,31 kHz]
             for (const auto h : { Cruncher::Headroom::w25, Cruncher::Headroom::w50, Cruncher::Headroom::w100 })
-                checkAliasing (h == Cruncher::Headroom::w25 ? "Cruncher 25W" : h == Cruncher::Headroom::w50 ? "Cruncher 50W" : "Cruncher 100W", cr,
-                               [&] { cr.setDrive (1.0f); cr.setEq (1.0f); cr.setAir (1.0f); cr.setVolume (0.5f); cr.setHeadroom (h); cr.prepare ({ sr, (juce::uint32) blockSize, 2 }); }, 1 << cruncherOsOrder, 12.0, 20000.0);
+                checkAliasingLimits (h == Cruncher::Headroom::w25 ? "Cruncher 25W" : h == Cruncher::Headroom::w50 ? "Cruncher 50W" : "Cruncher 100W", cr,
+                               [&] { cr.setDrive (1.0f); cr.setEq (1.0f); cr.setAir (1.0f); cr.setVolume (0.5f); cr.setHeadroom (h); cr.prepare ({ sr, (juce::uint32) blockSize, 2 }); }, 1 << cruncherOsOrder, cruncherLimits[(size_t) h], 20000.0);
         }
         if (rate > 190000.0)   // a 192 kHz o bloco de 128 amostras dura 0,67 ms: o pior caso de CPU (L e R diferentes, knobs em rampa), só informativo (< 50 %)
         {

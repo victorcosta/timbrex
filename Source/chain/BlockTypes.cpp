@@ -970,6 +970,8 @@ namespace
 
     // --- Rotary (caixa Leslie) ----------------------------------------------------------------
     // Estéreo: entra a média de L e R, saem os dois microfones (isMono() = false). Sem latência.
+    // Ordem recomendada na cadeia: os blocos mono (Gate, Amp, Cab...) antes do Rotary; depois dele um bloco mono junta L e R
+    // e o efeito estéreo dos dois microfones se perde.
     class RotaryBlock final : public Block
     {
     public:
@@ -990,19 +992,23 @@ namespace
                                                  NormalisableRange<float> (0.0f, 1.0f, 0.01f), 1.0f, Attr().withStringFromValueFunction (formatPct)));
         }
 
-        void prepare (const dsp::ProcessSpec& spec) override { fx.prepare (spec); }
+        // O reset do DSP põe os rotores na velocidade do alvo: o Speed do parâmetro tem de chegar antes dele, no prepare
+        // (preset aberto em Fast) e no reset (Speed mudado com o bloco desligado). No process só vale a transição suave.
+        void prepare (const dsp::ProcessSpec& spec) override { applySpeed(); fx.prepare (spec); }
 
         void process (dsp::ProcessContextReplacing<float>& ctx, const BlockContext&) noexcept override
         {
-            fx.setSpeed ((Rotary::Speed) choiceIndex (speed, 1));
+            applySpeed();
             fx.setBalance (balance->load());
             fx.setMix (mix->load());
             fx.process (ctx);
         }
 
-        void reset() noexcept override { fx.reset(); }
+        void reset() noexcept override { applySpeed(); fx.reset(); }
 
     private:
+        void applySpeed() noexcept { fx.setSpeed ((Rotary::Speed) choiceIndex (speed, 1)); }
+
         std::atomic<float>*speed, *balance, *mix;
         Rotary fx;
     };

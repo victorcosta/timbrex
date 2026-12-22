@@ -45,6 +45,7 @@ namespace
     constexpr double gL = 1.0 / volumePot, G7 = 1.0 / R7;
 
     // Op-amp LM833 (o do Turnabout e do Crunch Box; o AT não diz): GBW 15 MHz e slew 7 V/µs típicos (ON Semiconductor LM833/D e ST: 15 MHz a 100 kHz; TI dá 16 MHz; slew 7 V/µs, 5 mínimo).
+    // GBW e slew são os da folha a ±15 V e valem aqui como APROXIMAÇÃO a 9 V (ambos caem um pouco com menos alimentação; a folha não dá o ponto de 9 V).
     // Excursão: ±13,5 V típico em ±15 V com 10 k (TI), ou seja ~1,5 V dos trilhos. CALIBRAÇÃO: o mesmo 1,5 V a 8,7 V de alimentação (9 V menos o 1N5817), ±2,85 V em torno do meio
     // (4,35 V); a folha não dá o ponto de 9 V.
     constexpr Cruncher::OpAmp lm833 { 15.0e6, 7.0e6, 2.85, -2.85 };

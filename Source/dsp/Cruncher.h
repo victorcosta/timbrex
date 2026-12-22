@@ -64,10 +64,11 @@ public:
     static std::complex<double> toneResponse (double hz, float eq, float air);
 
     /** O diodo (par antiparalelo) da posição da chave; `m` de 0 (25 W) a 2 (100 W), com as posições intermediárias da rampa. Para 100 W devolve um par com
-        Is quase nula (o clipe é só o op-amp). Só para os testes. */
+        Is quase nula (o clipe é só o op-amp). Usado pelo clipe (`setClipper`) e pelos testes. */
     static analog::Diode diode (double m) noexcept;
 
-    /** Dados do LM833 em 9 V (fontes em Cruncher.cpp). Trilhos em volts em torno do meio da alimentação, slew em V/s. */
+    /** Dados do LM833 (fontes em Cruncher.cpp). Só os trilhos foram adaptados à alimentação de 9 V; GBW e slew são os da folha a +-15 V, usados como
+        aproximação a 9 V (a folha não dá esses pontos). Trilhos em volts em torno do meio da alimentação, slew em V/s. */
     struct OpAmp { double gbwHz, slewVps, railHi, railLo; };
     static const OpAmp& opAmp() noexcept;
 

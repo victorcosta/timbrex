@@ -11,15 +11,17 @@ namespace
     // ====================================================================================================================================
     // Componentes. Nomes e numeração do Kit Rae (BigMuffPage.com): Q4 = booster de entrada, Q3 e Q2 = estágios de clipe, Q1 = saída.
     // Cada versão é UMA revisão documentada, lida do esquema traçado pelo Kit Rae (os três esquemas dizem "linear taper potentiometers"):
-    //   Triangle   = "Version 1 Big Muff - Triangle 72#2" (1972-73). Os mesmos valores da BOM "Triangle Version" da General Guitar Gadgets (2014March24),
-    //                que só troca os pots por log e o 0,05 µF por 0,047 µF. O Kit Rae diz que é a base da maioria dos clones de Triangle, embora rara no
-    //                original. O original é PNP (FS37000); aqui fica NPN (o circuito espelhado soa igual, só inverte a polaridade da saída, que o pedal não fixa).
+    //   Triangle   = "Version 1 Big Muff - Triangle 72#2" (1972-73). O Kit Rae diz que é a base da maioria dos clones de Triangle, embora rara no original; a
+    //                BOM "Triangle Version" da General Guitar Gadgets (2014March24) segue este circuito e diverge dele em alguns capacitores e nos pots. O original
+    //                é PNP (FS37000); aqui fica NPN (o circuito espelhado soa igual, só inverte a polaridade da saída, que o pedal não fixa).
+    //                Os dois estágios de clipe NÃO são iguais (o único caso nas três versões): Q3 com R18 = 12 k e R21 = 150 ohm, Q2 com R11 = 22 k e R10 = 82 ohm.
+    //                Reconferido na revisão (2026-12-22) no esquema do Kit Rae (bigmuffpage.com, "Big Muff Pi versions schematics part 1", imagem
+    //                "KITS V1 72-2 SCHEMATIC") e na BOM Triangle da GGG, que traz a mesma assimetria: não é erro de leitura.
     //   Ram's Head = "Version 2 Big Muff - Violet 1st Version - 1973 #4" (traçado de 18 exemplares iguais; "vi mais V2 com este circuito do que qualquer
-    //                outro"). Escolhido entre as revisões V2 por ser a mais comum. A BOM "Violet Ram's Head" da GGG é a 2ª versão violeta (R13/R11 de 15 k,
-    //                emissores de 100 ohm, tone de 39 k) com 470 pF; a "Ram's Head" da GGG é outra variante: nenhuma das duas é esta.
+    //                outro"). Escolhido entre as revisões V2 por ser a mais comum. As BOMs "Violet Ram's Head" e "Ram's Head" da GGG são outras variantes
+    //                (divergem desta em resistores e capacitores): nenhuma das duas é esta.
     //   Russian    = "Version 7C Bubble Font Green Russian, Black Russian / Version 8 Small Box Black Russian" (o mesmo netlist do Big-Bubble-Muff, MIT,
-    //                conferido por ele contra o ngspice). A BOM "Green Russian" da GGG bate em tudo menos o R4 (2 k na GGG, 2,7 k no Kit Rae: ficou o
-    //                do Kit Rae) e os pots (log na GGG).
+    //                conferido por ele contra o ngspice). Diverge da BOM "Green Russian" da GGG no R4 (ficou o do Kit Rae) e nos pots.
     // Iguais nas três: C1, C4, C5, C13, C3 e C2 de 0,1 µF; C8 de 0,01 µF; R3 de 100 k; R4 de 2,7 k; os três pots de 100 k lineares.
     // Escolhas (não vêm das revisões): os mesmos transistores e diodos nas três (BC547C e 1N914, abaixo) e a carga de 1 MΩ na saída.
     // ====================================================================================================================================
@@ -145,28 +147,41 @@ namespace
         return true;
     }
 
-    // Ponto de repouso de um estágio: com os capacitores abertos os estágios se separam. Base: gBg ao terra, gBv ao +9 V, gFb ao coletor; coletor: gCol ao +9 V e
-    // gLoad ao terra (o tone, em CC, no Q2); emissor: gE. Newton 3x3 com o limite de junção, fora da thread de áudio.
-    std::array<double, 3> dcStage (double gBg, double gBv, double gFb, double gCol, double gLoad, double gE)
+    // Um estágio em CC (com os capacitores abertos os estágios se separam). Base: gBg ao terra, gBv ao +9 V, gFb ao coletor; coletor: gCol ao +9 V e gLoad ao terra
+    // (o tone, em CC, no Q2); emissor: gE.
+    struct DcStage { double gBg, gBv, gFb, gCol, gLoad, gE; };
+
+    // Correntes que saem da base, do coletor e do emissor (A): zero no repouso
+    std::array<double, 3> dcResidual (const DcStage& g, double b, double c, double e) noexcept
+    {
+        const auto q = bjt (b, c, e);
+        return { g.gBg * b + g.gBv * (b - Vcc) + g.gFb * (b - c) + q.ib, g.gCol * (c - Vcc) + g.gFb * (c - b) + g.gLoad * c + q.ic, g.gE * e - q.ic - q.ib };
+    }
+
+    // Ponto de repouso de um estágio: Newton 3x3 com o limite de junção, fora da thread de áudio
+    std::array<double, 3> dcStage (const DcStage& g)
     {
         double b = 0.7, c = 4.5, e = 0.1;
-        for (int k = 0; k < 500; ++k)
+        bool converged = false;
+        for (int k = 0; k < 500 && ! converged; ++k)
         {
             const auto q = bjt (b, c, e);
-            Stage st { { { gBg + gBv + gFb + q.bb, -gFb + q.bc, q.be, 0.0 },
-                         { -gFb + q.cb, gCol + gFb + gLoad + q.cc, q.ce, 0.0 },
-                         { -(q.cb + q.bb), -(q.cc + q.bc), gE - (q.ce + q.be), 0.0 } },
-                       { -(gBg * b + gBv * (b - Vcc) + gFb * (b - c) + q.ib), -(gCol * (c - Vcc) + gFb * (c - b) + gLoad * c + q.ic), -(gE * e - q.ic - q.ib), 0.0 }, {} };
+            const auto f = dcResidual (g, b, c, e);
+            Stage st { { { g.gBg + g.gBv + g.gFb + q.bb, -g.gFb + q.bc, q.be, 0.0 },
+                         { -g.gFb + q.cb, g.gCol + g.gFb + g.gLoad + q.cc, q.ce, 0.0 },
+                         { -(q.cb + q.bb), -(q.cc + q.bc), g.gE - (q.ce + q.be), 0.0 } },
+                       { -f[0], -f[1], -f[2], 0.0 }, {} };
             if (! solveStage (st, false))
                 break;
             const auto& r = st.r;
-            const double lam = std::min (limitScale (b - e, r[0] - r[2], vtF, vcritF), limitScale (b - c, r[0] - r[1], vtR, vcritR));
+            // o limite só encurta o passo (vindo de muito acima do vcrit ele pediria mais que o passo inteiro)
+            const double lam = std::min ({ 1.0, limitScale (b - e, r[0] - r[2], vtF, vcritF), limitScale (b - c, r[0] - r[1], vtR, vcritR) });
             b += lam * r[0];
             c += lam * r[1];
             e += lam * r[2];
-            if (std::max ({ std::abs (r[0]), std::abs (r[1]), std::abs (r[2]) }) < 1.0e-13)
-                break;
+            converged = std::max ({ std::abs (r[0]), std::abs (r[1]), std::abs (r[2]) }) < 1.0e-13;
         }
+        jassert (converged);   // o teste confere o resíduo de toda a tabela de repouso (`restResidual`)
         return { b, c, e };
     }
 
@@ -180,18 +195,61 @@ const BigFuzz::Parts& BigFuzz::parts (Version v) { return table[(size_t) v]; }
 
 namespace
 {
-    // Ponto de repouso do circuito com os componentes `p` (os capacitores abertos separam os estágios)
+    // Os quatro estágios em CC (Q4, Q3, Q2, Q1) com os componentes `p`, e onde ficam base, coletor e emissor de cada um em BigFuzzChannel::x
+    std::array<DcStage, 4> dcStagesOf (const Parts& p)
+    {
+        return { { { 1.0 / p.R14, 0.0, 1.0 / p.R9, 1.0 / p.R13, 0.0, 1.0 / p.R22 },
+                   { 1.0 / p.R20, 0.0, 1.0 / p.R17, 1.0 / p.R18, 0.0, 1.0 / p.R21 },
+                   { 1.0 / p.R16, 0.0, 1.0 / p.R15, 1.0 / p.R11, 1.0 / (p.R8 + potP + 2.0 * potEnd + p.R5), 1.0 / p.R10 },   // o tone em CC: R8 + pot + R5
+                   { 1.0 / p.R3, 1.0 / p.R7, 0.0, 1.0 / p.R6, 0.0, 1.0 / p.R4 } } };
+    }
+    constexpr size_t stageBase[4] = { 0, 3, 7, 11 };   // b, c, e seguidos
+
+    // Ponto de repouso do circuito com os componentes `p`
     std::array<double, 14> biasOf (const Parts& p)
     {
-        const auto q4 = dcStage (1.0 / p.R14, 0.0, 1.0 / p.R9, 1.0 / p.R13, 0.0, 1.0 / p.R22);
-        const auto q3 = dcStage (1.0 / p.R20, 0.0, 1.0 / p.R17, 1.0 / p.R18, 0.0, 1.0 / p.R21);
-        const auto q2 = dcStage (1.0 / p.R16, 0.0, 1.0 / p.R15, 1.0 / p.R11, 1.0 / (p.R8 + potP + 2.0 * potEnd + p.R5), 1.0 / p.R10);   // o tone em CC: R8 + pot + R5
-        const auto q1 = dcStage (1.0 / p.R3, 1.0 / p.R7, 0.0, 1.0 / p.R6, 0.0, 1.0 / p.R4);
-        return { q4[0], q4[1], q4[2], q3[0], q3[1], q3[2], q3[1], q2[0], q2[1], q2[2], q2[1], q1[0], q1[1], q1[2] };   // sem corrente nos diodos, d = c
+        std::array<double, 14> x {};
+        const auto st = dcStagesOf (p);
+        for (size_t k = 0; k < 4; ++k)
+        {
+            const auto q = dcStage (st[k]);
+            for (size_t j = 0; j < 3; ++j) x[stageBase[k] + j] = q[j];
+        }
+        x[6] = x[4];    // sem corrente nos diodos, d = c
+        x[10] = x[8];
+        return x;
     }
 }
 
 std::array<double, 14> BigFuzz::bias (Version v) { return biasOf (table[(size_t) v]); }
+
+const BigFuzz::RestTable& BigFuzz::restTable()
+{
+    // Não depende da taxa nem dos knobs: uma vez por processo (estática local, inicialização segura entre threads), no primeiro `prepare`
+    static const RestTable t = []
+    {
+        RestTable r;
+        for (size_t k = 0; k < r.size(); ++k) r[k] = biasOf (mixParts ((double) k / restSteps));
+        return r;
+    }();
+    return t;
+}
+
+#ifdef TIMBREX_TESTING
+double BigFuzz::restResidual()
+{
+    double worst = 0.0;
+    const auto& t = restTable();
+    for (size_t k = 0; k < t.size(); ++k)
+    {
+        const auto st = dcStagesOf (mixParts ((double) k / restSteps));
+        for (size_t s = 0; s < 4; ++s)
+            for (const double f : dcResidual (st[s], t[k][stageBase[s]], t[k][stageBase[s] + 1], t[k][stageBase[s] + 2]))
+                worst = std::max (worst, std::abs (f));
+    }
+    return worst;
+}
+#endif
 
 std::array<std::complex<double>, BigFuzz::numNodes> BigFuzz::smallSignal (double hz, float sustainKnob, float toneKnob, float volumeKnob, Version ver)
 {
@@ -253,8 +311,7 @@ void BigFuzz::prepareFilters()
         v->reset (sampleRate, 0.05);
         v->setCurrentAndTargetValue (v->getTargetValue());
     }
-    for (size_t k = 0; k < restX.size(); ++k)   // o repouso ao longo da chave (a rampa passa pelas posições intermediárias), para o rebalanceamento
-        restX[k] = biasOf (mixParts ((double) k / restSteps));
+    restX = &restTable();   // o repouso ao longo da chave (a rampa passa pelas posições intermediárias), para o rebalanceamento
     lastSustain = lastTone = lastVolume = lastVersion = -1.0f;
 }
 
@@ -263,10 +320,11 @@ void BigFuzz::snap() noexcept
     for (auto* v : { &sustain, &tone, &volume, &version })
         v->setCurrentAndTargetValue (v->getTargetValue());
     setCircuit (sustain.getCurrentValue(), tone.getCurrentValue(), volume.getCurrentValue(), version.getCurrentValue());
-    state.fill (restState());
+    rest = restAt (lastVersion, lastTone);
+    state.fill (rest);
 }
 
-BigFuzz::Channel BigFuzz::restState() const noexcept { return restAt (lastVersion, lastTone); }
+BigFuzz::Channel BigFuzz::restState() const noexcept { return rest; }
 
 BigFuzz::Channel BigFuzz::restAt (double ver, double tn) const noexcept
 {
@@ -275,11 +333,12 @@ BigFuzz::Channel BigFuzz::restAt (double ver, double tn) const noexcept
     // parada, a troca dava 1,1 V de estouro interpolando só entre as versões, 0,25 V a 1/16 e 4 mV a 1/128).
     ver = std::isfinite (ver) ? juce::jlimit (0.0, 2.0, ver) : 2.0;
     tn = std::isfinite (tn) ? juce::jlimit (0.0, 1.0, tn) : 0.5;
-    const size_t k = (size_t) juce::jmin ((int) restX.size() - 2, (int) (ver * restSteps));
+    const auto& t = *restX;
+    const size_t k = (size_t) juce::jmin ((int) t.size() - 2, (int) (ver * restSteps));
     const double f = ver * restSteps - (double) k;
     const auto p = mixParts (ver);
     Channel s;
-    for (size_t j = 0; j < 14; ++j) s.x[j] = restX[k][j] + f * (restX[k + 1][j] - restX[k][j]);
+    for (size_t j = 0; j < 14; ++j) s.x[j] = t[k][j] + f * (t[k + 1][j] - t[k][j]);
     s.xPrev = s.x;
     const auto& x = s.x;
     const double rtb = tn * potP + potEnd, rta = (1.0 - tn) * potP + potEnd, iTone = x[8] / (p.R8 + rta + rtb + p.R5);   // o tone em CC, do coletor do Q2 ao terra
@@ -339,16 +398,17 @@ void BigFuzz::updateFilters (int baseSamples) noexcept
         // e o C3 passa o degrau à base do Q1; a chave de versão muda a polarização dos quatro estágios, e os acoplamentos passam o degrau adiante. No pedal seria um tranco
         // (no Tone, ao girar rápido); aqui a automação ou a chave dariam um estouro de até ~1 V com a guitarra parada. Somar a diferença dos repousos às tensões dos capacitores
         // (e ao chute do Newton) tira só esse degrau: o regime é o mesmo do circuito.
-        const auto from = restAt (lastVersion, lastTone), to = restAt (ve, tn);
+        const auto to = restAt (ve, tn);   // o de partida é o `rest`, o de chegada do passo anterior
         for (auto& s : state)
         {
-            for (size_t k = 0; k < s.v.size(); ++k) s.v[k] += to.v[k] - from.v[k];
+            for (size_t k = 0; k < s.v.size(); ++k) s.v[k] += to.v[k] - rest.v[k];
             for (size_t k = 0; k < s.x.size(); ++k)
             {
-                s.x[k] += to.x[k] - from.x[k];
-                s.xPrev[k] += to.x[k] - from.x[k];
+                s.x[k] += to.x[k] - rest.x[k];
+                s.xPrev[k] += to.x[k] - rest.x[k];
             }
         }
+        rest = to;
     }
     if (! juce::exactlyEqual (su, lastSustain) || ! juce::exactlyEqual (tn, lastTone) || ! juce::exactlyEqual (vo, lastVolume) || ! juce::exactlyEqual (ve, lastVersion))
         setCircuit (su, tn, vo, ve);

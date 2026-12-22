@@ -97,3 +97,4 @@ Para começar, peça ao agente:
   - Plate de Dattorro do [Plateau](https://github.com/ValleyAudio/ValleyRackFree), de Dale Johnson / Valley Audio (GPL-3 ou posterior): bloco Plate
   - Spring Reverb do [BYOD](https://github.com/Chowdhury-DSP/BYOD) e [chowdsp_utils](https://github.com/Chowdhury-DSP/chowdsp_utils), de Jatin Chowdhury / ChowDSP (GPL-3; módulos do chowdsp_utils em GPL-3 e BSD-3): bloco Spring
   - [CloudSeedCore](https://github.com/GhostNoteAudio/CloudSeedCore), de Valdemar Erlingsson / Ghost Note Audio (MIT): bloco Cloud
+- [Big-Bubble-Muff-VST3](https://github.com/rations/Big-Bubble-Muff-VST3), de rations (MIT): netlist e dados de referência do ngspice usados nos testes do Big Fuzz (`Tests/BigBubbleMuffSpice.h`, com a licença); nenhum código copiado

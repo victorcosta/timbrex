@@ -9,7 +9,7 @@ inline constexpr int bigFuzzOsOrder = 2;
 
 /** Big Fuzz: o Electro-Harmonix Big Muff Pi, componente a componente, com a chave de versão Triangle / Ram's Head / Russian.
     As três versões têm a mesma topologia; trocam resistores e capacitores (tabela em BigFuzz.cpp, com a revisão de cada uma e a fonte):
-      - Triangle   = Kit Rae "Version 1 Triangle 72#2" (igual à BOM "Triangle" da General Guitar Gadgets);
+      - Triangle   = Kit Rae "Version 1 Triangle 72#2" (a BOM "Triangle" da General Guitar Gadgets segue este circuito, com divergências);
       - Ram's Head = Kit Rae "Version 2 Violet 1st Version 1973 #4" (a variante V2 mais comum, segundo ele);
       - Russian    = Kit Rae "Version 7C/8 Bubble Font Green/Black Russian" (o netlist do Big-Bubble-Muff, MIT, conferido contra o ngspice).
     Numeração do Kit Rae: Q4 é o booster de entrada e Q1 o estágio de saída.
@@ -26,7 +26,8 @@ inline constexpr int bigFuzzOsOrder = 2;
     vê o vizinho por um ramo linear). O Newton tem limite de iterações, passo limitado nas junções (o `pnjlim` do SPICE, também no chute inicial, que é a
     extrapolação linear das duas amostras anteriores) e, se não convergir, fica com a melhor estimativa; estado não finito volta ao repouso (`restState`).
     Escolhido por medida contra o ngspice (os dados do Big-Bubble-Muff): o nodal acerta a forma de onda do Russian em -66 / -50 / -44 dB (1 kHz, 10 mV / 0,1 V / 1 V)
-    e -100 / -97 / -90 dB (100 Hz, Sustain 0 / 0,5 / 1); estágio a estágio (a base do estágio seguinte da amostra anterior) dava -45 / -45 / -41 e -61 / -70 / -62 dB
+    e -100 / -97 / -90 dB (100 Hz, Sustain 0 / 0,5 / 1), nos arquivos inteiros; o teste confere o último período de cada um (Tests/BigBubbleMuffSpice.h). Estágio a
+    estágio (a base do estágio seguinte da amostra anterior) dava -45 / -45 / -41 e -61 / -70 / -62 dB (medido durante o desenvolvimento, não reproduzido por teste)
     com as mesmas iterações e a mesma CPU: com a eliminação em blocos o acoplamento exato custa só duas substituições por estágio.
     O Tone e a chave rebalanceiam as cargas dos capacitores para o repouso novo a cada passo da rampa (tira o degrau CC que o pot do Tone e a polarização
     passariam adiante; o regime é o do circuito). Ver BigFuzz.cpp.
@@ -70,6 +71,11 @@ public:
     /** Falha forçada: `maxIterations` = limite do Newton (1 força a estimativa sem convergir); `poisonNext` põe NaN no estado na próxima amostra. */
     int testMaxIterations = 0;
     bool poisonNext = false;
+    /** O circuito direto na taxa sobreamostrada (sem os filtros do oversampling), no canal 0, partindo do repouso com os knobs nos alvos: para comparar com o
+        ngspice na mesma grade. Depois do `prepare`. */
+    void runCircuit (const double* in, double* out, int n) noexcept { snap(); for (int i = 0; i < n; ++i) out[i] = tickOs (state[0], in[i]); }
+    /** O maior resíduo das leis de Kirchhoff (A) nos quatro estágios, nas 257 entradas da tabela de repouso ao longo da chave: confere que o Newton offline convergiu. */
+    static double restResidual();
 #endif
 
     static constexpr double voltsPerUnit = 1.0;
@@ -104,7 +110,10 @@ private:
         double gO, rC2, rPar;                                     // C2 + Volume + carga
     } net {};
     static constexpr double restSteps = 128.0;
-    std::array<std::array<double, 14>, 257> restX {};             // ponto de repouso ao longo da chave, a cada 1/128 de versão (0 = Triangle, 128 = Ram's Head, 256 = Russian)
+    using RestTable = std::array<std::array<double, 14>, 257>;     // ponto de repouso ao longo da chave, a cada 1/128 de versão (0 = Triangle, 128 = Ram's Head, 256 = Russian)
+    static const RestTable& restTable();                          // calculada uma vez por processo, compartilhada
+    const RestTable* restX = nullptr;                             // = &restTable(), posto no prepare: a thread de áudio não passa pela guarda da estática
+    Channel rest {};                                              // restAt (lastVersion, lastTone): o repouso atual (rebalanceamento e recuperação de NaN)
     juce::SmoothedValue<float> sustain { 0.5f }, tone { 0.5f }, volume { 0.5f }, version { 2.0f };
     float lastSustain = -1.0f, lastTone = -1.0f, lastVolume = -1.0f, lastVersion = -1.0f;
 #ifdef TIMBREX_TESTING

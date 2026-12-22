@@ -5,6 +5,7 @@
 #include <juce_dsp/juce_dsp.h>
 
 #include "AllocCounter.h"
+#include "BigBubbleMuffSpice.h"
 #include "Text.h"
 #include "dsp/AmpEq.h"
 #include "dsp/BBDrive.h"
@@ -2574,39 +2575,78 @@ namespace
         const auto name = [] (V v) { return v == V::triangle ? "Triangle" : v == V::ramsHead ? "Ram's Head" : "Russian"; };
         constexpr double amp = 1.0e-7;   // pequeno sinal: com até ~70 dB de ganho o nó dos diodos fica abaixo de 1 mV
         const auto db = [] (Cx v) { return toDb (std::abs (v)); };
+        {   // custo do prepare (só registrado): o primeiro do processo e a média de 20 seguidos
+            const auto t0 = juce::Time::getHighResolutionTicks();
+            setup (0.5f, 0.5f, 1.0f);
+            const auto t1 = juce::Time::getHighResolutionTicks();
+            for (int k = 0; k < 20; ++k) setup (0.5f, 0.5f, 1.0f);
+            const auto t2 = juce::Time::getHighResolutionTicks();
+            std::cout << "    prepare: o primeiro " << juce::String (juce::Time::highResolutionTicksToSeconds (t1 - t0) * 1.0e3, 2) << " ms, os seguintes "
+                      << juce::String (juce::Time::highResolutionTicksToSeconds (t2 - t1) * 1.0e3 / 20.0, 2) << " ms" << std::endl;
+        }
 
-        // 0. Componentes de cada versão = a revisão documentada (esquemas do Kit Rae; ver BigFuzz.cpp): os valores que distinguem as três
+        // 0. Regressão da tabela de componentes: trava os valores que distinguem as três versões nos lidos dos esquemas do Kit Rae (a conferência contra os esquemas é a
+        //    leitura registrada em BigFuzz.cpp; este teste só pega uma edição acidental da tabela, não prova a leitura)
         {
             const auto& t = BigFuzz::parts (V::triangle);
             const auto& r = BigFuzz::parts (V::ramsHead);
             const auto& u = BigFuzz::parts (V::russian);
             check (t.R22 == 82.0 && t.R21 == 150.0 && t.R10 == 82.0 && t.R13 == 22.0e3 && t.R11 == 22.0e3 && t.R14 == 82.0e3 && t.R9 == 390.0e3 && t.C10 == 560.0e-12 && t.C6 == 0.05e-6
                        && t.R5 == 39.0e3 && t.R8 == 39.0e3 && t.C9 == 0.004e-6 && t.R23 == 820.0 && t.R19 == 8.2e3 && t.R7 == 390.0e3 && t.R6 == 12.0e3,
-                   "Triangle = Kit Rae \"V1 Triangle 72#2\" (= BOM Triangle da GGG): emissores 82 / 150 / 82 ohm, coletores 22 k / 12 k / 22 k, 390 k e 560 pF, clipe de 0,05 µF, tone 39 k / 39 k"_u);
+                   "regressão: Triangle = Kit Rae \"V1 Triangle 72#2\": emissores 82 / 150 / 82 ohm, coletores 22 k / 12 k / 22 k, 390 k e 560 pF, clipe de 0,05 µF, tone 39 k / 39 k"_u);
             check (r.R22 == 100.0 && r.R21 == 100.0 && r.R10 == 100.0 && r.R13 == 12.0e3 && r.R11 == 12.0e3 && r.C10 == 470.0e-12 && r.C6 == 0.1e-6 && r.R5 == 33.0e3 && r.R8 == 33.0e3
                        && r.R23 == 560.0 && r.R19 == 8.2e3 && r.R7 == 470.0e3 && r.R6 == 12.0e3,
-                   "Ram's Head = Kit Rae \"V2 Violet 1st Version 1973 #4\": emissores de 100 ohm, coletores de 12 k, 470 pF, clipe de 0,1 µF, tone 33 k / 33 k, R23 560 ohm"_u);
+                   "regressão: Ram's Head = Kit Rae \"V2 Violet 1st Version 1973 #4\": emissores de 100 ohm, coletores de 12 k, 470 pF, clipe de 0,1 µF, tone 33 k / 33 k, R23 560 ohm"_u);
             check (u.R22 == 390.0 && u.R21 == 390.0 && u.R10 == 390.0 && u.R13 == 12.0e3 && u.C10 == 470.0e-12 && u.C6 == 0.047e-6 && u.R5 == 22.0e3 && u.R8 == 20.0e3 && u.C9 == 0.0039e-6
                        && u.R23 == 1.0e3 && u.R19 == 10.0e3 && u.R2 == 39.0e3 && u.R6 == 10.0e3 && u.R4 == 2.7e3,
-                   "Russian = Kit Rae \"V7C / V8 Bubble Font\" (= netlist do Big-Bubble-Muff): emissores de 390 ohm, 470 pF, clipe de 0,047 µF, tone 22 k / 3,9 nF e 20 k / 10 nF, R4 2,7 k"_u);
+                   "regressão: Russian = Kit Rae \"V7C / V8 Bubble Font\" (= netlist do Big-Bubble-Muff): emissores de 390 ohm, 470 pF, clipe de 0,047 µF, tone 22 k / 3,9 nF e 20 k / 10 nF, R4 2,7 k"_u);
+        }
+        {   // A tabela de repouso ao longo da chave (257 posições, calculada offline por Newton): o resíduo de Kirchhoff de cada estágio em cada entrada
+            const double r = BigFuzz::restResidual();
+            check (r < 1.0e-12, "tabela de repouso: o Newton offline convergiu nas 257 posições da chave (maior resíduo de Kirchhoff "_u + juce::String (r) + " A, contra correntes de ~1 mA)");
         }
 
-        // 1. Referência de ouro (Russian): o ngspice-47 rodando o mesmo netlist com o mesmo subconjunto de modelos (dados do Big-Bubble-Muff-VST3, MIT, tests/data/spice/op_em.csv
-        //    e ac_s*_t*.csv). Ponto de repouso nó a nó e a resposta AC (entrada -> saída, Volume no máximo).
+        // 1. Referência de ouro (Russian): o ngspice-47 rodando o mesmo netlist com o mesmo subconjunto de modelos (dados do Big-Bubble-Muff-VST3, MIT, com a licença em
+        //    BigBubbleMuffSpice.h). Ponto de repouso nó a nó, a resposta AC (entrada -> saída, Volume no máximo) e a forma de onda com sinal grande.
         {
-            const double spiceOp[14] = { 0.736017, 4.56559, 0.141248, 0.736017, 4.56559, 0.141248, 4.56559, 0.724839, 4.47727, 0.131865, 4.47727, 1.51755, 5.5843, 0.924251 };
             const auto x = BigFuzz::bias (V::russian);
             double worst = 0.0;
-            for (size_t k = 0; k < 14; ++k) worst = juce::jmax (worst, std::abs (x[k] - spiceOp[k]));
+            for (size_t k = 0; k < 14; ++k) worst = juce::jmax (worst, std::abs (x[k] - bigBubbleMuff::op[k]));
             check (worst < 1.0e-3, "Russian: ponto de repouso igual ao do ngspice nos 14 nós (erro máx. "_u + juce::String (worst * 1.0e3, 4) + " mV)");
-            struct Ac { float sus, tone; double hz, db; };
-            const Ac spiceAc[] = { { 0.5f, 0.5f, 50.14394, 41.097185 }, { 0.5f, 0.5f, 199.7127, 47.279796 }, { 0.5f, 0.5f, 1001.438, 38.279316 }, { 0.5f, 0.5f, 5021.607, 15.775884 }, { 0.5f, 0.5f, 10021.58, 0.823422 },
-                                   { 1.0f, 0.0f, 50.14394, 52.509366 }, { 1.0f, 0.0f, 199.7127, 62.628172 }, { 1.0f, 0.0f, 1001.438, 56.541201 }, { 1.0f, 0.0f, 5021.607, 25.057081 }, { 1.0f, 0.0f, 10021.58, 4.688682 },
-                                   { 0.0f, 1.0f, 50.14394, 2.236947 }, { 0.0f, 1.0f, 199.7127, 10.139047 }, { 0.0f, 1.0f, 1001.438, 12.195996 }, { 0.0f, 1.0f, 5021.607, -1.463454 }, { 0.0f, 1.0f, 10021.58, -15.551685 },
-                                   { 0.75f, 0.25f, 1001.438, 46.008546 }, { 0.25f, 0.75f, 1001.438, 32.692142 } };
             double worstAc = 0.0;
-            for (const auto& a : spiceAc) worstAc = juce::jmax (worstAc, std::abs (db (BigFuzz::linearResponse (a.hz, a.sus, a.tone, 1.0f, V::russian)) - a.db));
+            for (const auto& a : bigBubbleMuff::ac) worstAc = juce::jmax (worstAc, std::abs (db (BigFuzz::linearResponse (a.hz, a.sus, a.tone, 1.0f, V::russian)) - a.db));
             check (worstAc < 0.05, "Russian: a fórmula de pequeno sinal = a análise AC do ngspice (17 pontos, 50 Hz a 10 kHz, Sustain e Tone de 0 a 1; erro máx. "_u + juce::String (worstAc, 4) + " dB)");
+
+            // Forma de onda (o que escolheu o modelo nodal): o circuito do DSP direto na taxa sobreamostrada (prepare a 48 kHz = 192 kHz, a grade do ngspice), sem os filtros
+            // do oversampling, desde o repouso, contra o último período de cada transitório. Erro = RMS da diferença / RMS da referência nos 48 pontos.
+            // Limites: o medido + ~3 dB. Medido no trecho: 1 kHz (Sustain 0,75; 10 mV / 0,1 V / 1 V) -64,9 / -59,1 / -44,1 dB; 100 Hz (0,1 V; Sustain 0 / 0,5 / 1)
+            // -100,4 / -99,9 / -101,4 dB. Nos arquivos inteiros (desde t = 0, com a carga dos capacitores; medido na implementação e de novo na revisão, fora do teste):
+            // -66,0 / -49,5 / -43,6 e -100,2 / -96,8 / -89,8 dB.
+            const double tranLimit[6] = { -62.0, -56.0, -41.0, -97.0, -97.0, -98.0 };
+            std::cout << "    Russian contra o ngspice, forma de onda (último período, 48 pontos), erro em dB:";
+            bool tranOk = true;
+            for (size_t r = 0; r < std::size (bigBubbleMuff::tran); ++r)
+            {
+                const auto& t = bigBubbleMuff::tran[r];
+                p.setSustain (t.sus); p.setTone (0.5f); p.setVolume (1.0f); p.setVersion (V::russian);
+                p.prepare ({ bigBubbleMuff::tranRate / 4.0, (juce::uint32) blockSize, 2 });
+                const int n = t.first + 47 * t.step + 1;
+                std::vector<double> in ((size_t) n), out ((size_t) n);
+                for (int k = 0; k < n; ++k) in[(size_t) k] = t.amp * std::sin (2.0 * pi * t.hz * (double) k / bigBubbleMuff::tranRate);
+                p.runCircuit (in.data(), out.data(), n);
+                double e2 = 0.0, r2 = 0.0;
+                for (size_t j = 0; j < 48; ++j)
+                {
+                    const double d = out[(size_t) (t.first + (int) j * t.step)] - t.out[j];
+                    e2 += d * d;
+                    r2 += t.out[j] * t.out[j];
+                }
+                const double err = 10.0 * std::log10 (e2 / r2);
+                tranOk = tranOk && err < tranLimit[r];
+                std::cout << "  " << juce::String (t.hz, 0) << " Hz " << juce::String (t.amp, 2) << " V Sustain " << juce::String (t.sus, 2) << ": " << juce::String (err, 1) << ";";
+            }
+            std::cout << std::endl;
+            check (tranOk, "Russian: forma de onda igual à do ngspice, cada uma até ~3 dB acima do medido (6 transitórios: 1 kHz de 10 mV a 1 V e 100 Hz com o Sustain de 0 a 1)"_u);
         }
 
         // 2. Pequeno sinal do DSP = a fórmula do esquema, nas três versões

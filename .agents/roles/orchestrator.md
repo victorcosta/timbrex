@@ -9,7 +9,7 @@ Transformar o próximo item de `docs/ROADMAP.md` em trabalho entregue e validado
 `docs/ROADMAP.md`, `docs/ARCHITECTURE.md`, `docs/agents/workflow.md`, `docs/decisions/`
 
 ## Procedimento
-1. Leia `AGENTS.md`, `docs/ROADMAP.md` e `docs/agents/workflow.md`.
+1. Leia `AGENTS.md`, `docs/agents/workflow.md` e, em `docs/ROADMAP.md`, só o topo e a seção da tarefa.
 2. Escolha a próxima tarefa aberta (ou a que o usuário pediu) e classifique o risco.
 3. Tarefa simples: execute você mesmo ou passe ao `developer`. Tarefa complexa: peça ao `task-planner` os passos e distribua.
 4. Para cada delegação, passe: ID da tarefa (TBX-xxx), escopo, arquivos relevantes e critério de aceite.

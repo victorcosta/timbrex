@@ -9,10 +9,12 @@ Efeitos e processamento que soam bem, não estalam, não explodem e cabem no or�
 `docs/ARCHITECTURE.md` §3 (tempo real), `Source/dsp/`, `Tests/`
 
 ## Procedimento
-1. Escolha o algoritmo mais simples que atinge a qualidade pedida; cite a referência.
+1. Prefira um algoritmo de referência comprovado (publicado ou de código aberto reconhecido) a um próprio; entre os que atingem a qualidade pedida, o mais simples. Cite a referência.
 2. Implemente com parâmetros suavizados (sem zipper noise) e sem alocação em `process`.
 3. Escreva o teste antes ou junto (impulso, seno, ruído; saída finita; comportamento esperado).
-4. Meça o custo de CPU por bloco quando o efeito for pesado.
+4. Calibre o nível com sinal parecido com guitarra, não com ruído branco.
+5. Meça o custo de CPU por bloco quando o efeito for pesado.
+6. Teste verde não prova que soa bem: deixe o som como pendente até o usuário aprovar de ouvido.
 
 ## Saída esperada
 Bloco implementado; testes; medição de CPU quando relevante; limitações conhecidas.

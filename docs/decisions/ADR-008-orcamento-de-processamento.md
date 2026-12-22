@@ -12,7 +12,7 @@
 | Regra de CPU | avisar e pedir confirmação, **sem impedir**, também acima de 100 % (Revisão §1) | sim | sim | uso real, ao vivo |
 | Trava opcional | preferência do app, desligada por padrão (Revisão §1) | sim | sim | uso real, ao vivo |
 | Blocos desligados | contam na estimativa, que é conservadora | sim | sim | uso com cenas (TBX-503), ainda não existem |
-| Medidor | barra compacta e painel de detalhes (Revisão §2) | sim, a direção da maquete | sim, com os ajustes pedidos | leitor de tela real; leitura no palco |
+| Medidor | barra compacta e painel de detalhes (Revisão §2) | sim: medidor, detalhes e avisos aprovados no uso | sim, com os ajustes pedidos | leitor de tela real; leitura no palco |
 | Medição e estimativa do pico | medir no callback, com tabela para o que não rodou | não, como técnica: depende da validação | sim | outras máquinas, hosts e interfaces de áudio |
 | Troca de cadeia | transição local, em estudo próprio: TBX-727 (Local Block Transition) | sim, o estudo | não: a saída inteira cai por ~20 ms | custo, latência, caudas, estalos e ouvido |
 
@@ -387,7 +387,9 @@ Maquete: `docs/design/cpu-meter.html`. Código: `Source/ui/panels/CpuMeter.*`.
 | AU na validação da Apple (`auval`), com os 665 parâmetros | passou em 2026-12-22, já com as regras e o medidor novos |
 | CoreAudio com os alto-falantes internos, 48 kHz, 32 e 128 amostras | medido |
 | GarageBand (instalado): abrir, automatizar, salvar e reabrir | **não testado** |
-| Logic e Reaper | **não testado**: não estão instalados nesta máquina |
+| Logic, uso geral | **validado pelo usuário** em outra máquina (2026-12-22): funciona bem no uso dele. Versão recente, com o medidor e o Cruncher no seletor; modelo da máquina não informado |
+| Logic: cadeia pesada com o medidor, automação (inclusive instâncias 3 e 4), salvar e reabrir | **não relatado** |
+| Reaper | **não testado**: não está instalado nesta máquina |
 | Automação gravada num host com uma versão anterior | **não testado** |
 | VST3 em qualquer host | **não testado**: só compila |
 | Interface USB; 96 e 192 kHz num dispositivo real | **não testado** |
@@ -405,7 +407,7 @@ Maquete: `docs/design/cpu-meter.html`. Código: `Source/ui/panels/CpuMeter.*`.
 
 ## O que depende do usuário
 
-1. Aceite final do ADR, depois da validação em host.
+1. Aceite final do ADR, depois de testar no Logic cadeia pesada, automação, salvar e reabrir (roteiro no TBX-701).
 2. A solução do TBX-727 (Local Block Transition), depois do estudo.
 
 ## Plano de reversão

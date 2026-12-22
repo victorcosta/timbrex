@@ -29,9 +29,16 @@
 #include <random>
 #include <atomic>
 #include <cstdlib>
+#include <functional>
+#include <map>
 #include <new>
 #include <thread>
 #include <vector>
+
+#if JUCE_MAC
+ #include <malloc/malloc.h>   // allocatedMB (bench do TBX-701)
+ #include <pthread.h>
+#endif
 
 #include "AllocCounter.h"   // TBX-203: substitui new/delete; ligado só durante o process()
 
@@ -583,14 +590,15 @@ namespace
 
     // TBX-202 ----------------------------------------------------------------
     // IR sintética (ruído com decaimento exponencial), gravada num .wav temporário.
-    juce::File makeTestIr()
+    juce::File makeTestIr (int length = 2048)
     {
-        const auto file = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("timbrex_test_ir.wav");
+        const auto file = juce::File::getSpecialLocation (juce::File::tempDirectory)
+                              .getChildFile (length == 2048 ? juce::String ("timbrex_test_ir.wav") : "timbrex_test_ir_" + juce::String (length) + ".wav");
         file.deleteFile();
-        juce::AudioBuffer<float> ir (1, 2048);
+        juce::AudioBuffer<float> ir (1, length);
         juce::Random rng (42);
         for (int i = 0; i < ir.getNumSamples(); ++i)
-            ir.setSample (0, i, (rng.nextFloat() * 2.0f - 1.0f) * std::exp (-i / 300.0f));
+            ir.setSample (0, i, (rng.nextFloat() * 2.0f - 1.0f) * std::exp (-i / (300.0f * (float) length / 2048.0f)));   // decai até ~-60 dB no fim (o Trim não corta)
         juce::WavAudioFormat wav;
         std::unique_ptr<juce::OutputStream> stream = std::make_unique<juce::FileOutputStream> (file);
         if (auto out = wav.createWriterFor (stream, juce::AudioFormatWriterOptions().withSampleRate (48000.0).withNumChannels (1).withBitsPerSample (24)))
@@ -3057,49 +3065,388 @@ namespace
         (void) nam;
     }
 
-    // Bench da cadeia inteira (processBlock): amp wavenet + IR + delay + reverb, blocos de 128 a 48 kHz.
-    bool benchChain (const juce::File& nam)
+    // ---------------------------------------------------------------------------------------------
+    // TBX-701: orçamento de processamento (só com --bench; não roda no ctest). Resultados e análise no ADR-008.
+    // Mede o processBlock inteiro (ganho, cadeia, volume, limitador), com a cadeia montada pela API do processor,
+    // como a interface faz. Saída em linhas "seção;campos" (separador ;) para tabular; "#" é cabeçalho. Tempos em µs.
+    // ---------------------------------------------------------------------------------------------
+    double allocatedMB()   // bytes vivos no malloc (conta também o que foi alocado e ainda não tocado); -1 fora do macOS
     {
-        constexpr double sr = 48000.0;
-        constexpr int block = 128, warmupBlocks = 200, measuredBlocks = 3000;
-        const auto irFile = makeTestIr();
+       #if JUCE_MAC
+        malloc_statistics_t stats {};
+        malloc_zone_statistics (nullptr, &stats);
+        return (double) stats.size_in_use / (1024.0 * 1024.0);
+       #else
+        return -1.0;
+       #endif
+    }
 
-        TimbrexProcessor proc;
-        proc.prepareToPlay (sr, block);
-        setParam (proc, "delay1.mix", 0.3f);
-        setParam (proc, "room1.mix", 0.25f);
-        const auto error = proc.loadBlockFile ("amp1", nam) + proc.loadBlockFile ("cab1", irFile);
-        if (error.isNotEmpty())
+    struct BenchStats { double mean = 0, sd = 0, p99 = 0, worst = 0; int late = 0; };
+
+    BenchStats benchSummary (std::vector<double>& us, double deadlineUs)
+    {
+        BenchStats s;
+        double sum = 0.0, sq = 0.0;
+        for (auto t : us)
         {
-            std::cout << "Cadeia: ERRO " << error << std::endl;
-            return false;
+            sum += t;
+            sq += t * t;
+            s.late += t > deadlineUs ? 1 : 0;
         }
-        juce::Thread::sleep (300);
+        s.mean = sum / (double) us.size();
+        s.sd = std::sqrt (juce::jmax (0.0, sq / (double) us.size() - s.mean * s.mean));
+        std::sort (us.begin(), us.end());
+        s.p99 = us[(size_t) ((double) us.size() * 0.99)];
+        s.worst = us.back();
+        return s;
+    }
 
-        const auto input = makeRichSignal ((warmupBlocks + measuredBlocks) * block, sr, 0.3, 0.0);
-        juce::AudioBuffer<float> buffer (2, block);
+    juce::String benchLine (const juce::String& head, const BenchStats& s, double deadlineUs)
+    {
+        const auto f = [] (double v) { return ";" + juce::String (v, 1); };
+        return head + f (s.mean) + f (s.sd) + f (s.p99) + f (s.worst) + f (deadlineUs) + ";" + juce::String (s.late);
+    }
+
+    // Uma configuração de áudio (taxa, buffer) com um processor preparado uma vez; a cadeia muda pela API.
+    struct BenchRig
+    {
+        double sr;
+        int block;
+        std::map<juce::String, juce::File> files;   // arquivo por "tipo" ou "tipo:variante" (amp, cab)
+        TimbrexProcessor proc;
+        std::vector<float> input;                   // 1 s de sinal, tocado em laço
+        size_t pos = 0;
+        juce::AudioBuffer<float> buffer { 2, block };
         juce::MidiBuffer midi;
-        std::vector<double> times;
-        for (int b = 0; b < warmupBlocks + measuredBlocks; ++b)
+
+        BenchRig (double rate, int size, std::map<juce::String, juce::File> f)
+            : sr (rate), block (size), files (std::move (f)), input (makeRichSignal ((int) rate, rate, 0.3, 0.0))
         {
-            buffer.copyFrom (0, 0, input.data() + (size_t) b * block, block);
+            proc.prepareToPlay (sr, block);
+        }
+
+        double deadlineUs() const { return 1.0e6 * block / sr; }
+        int blocksFor (double seconds, int minBlocks) const { return juce::jmax (minBlocks, (int) (seconds * sr / block)); }
+
+        double step()   // um callback; devolve o tempo do processBlock em µs
+        {
+            for (int i = 0; i < block; ++i, pos = (pos + 1) % input.size())
+                buffer.setSample (0, i, input[pos]);
             buffer.clear (1, 0, block);
             const auto t0 = std::chrono::steady_clock::now();
             proc.processBlock (buffer, midi);
-            const auto t1 = std::chrono::steady_clock::now();
-            if (b >= warmupBlocks)
-                times.push_back (std::chrono::duration<double> (t1 - t0).count());
+            return std::chrono::duration<double, std::micro> (std::chrono::steady_clock::now() - t0).count();
         }
-        irFile.deleteFile();
 
-        const double blockSeconds = block / sr;
-        double sum = 0.0;
-        for (auto t : times) sum += t;
-        std::sort (times.begin(), times.end());
-        std::cout << "Cadeia completa (wavenet + IR + delay + reverb) | media " << juce::String (100.0 * sum / (double) times.size() / blockSeconds, 1)
-                  << "% do tempo real | p99 " << juce::String (100.0 * times[(size_t) ((double) times.size() * 0.99)] / blockSeconds, 1)
-                  << "% | pior " << juce::String (100.0 * times.back() / blockSeconds, 1) << "%" << std::endl;
-        return true;
+        bool channelsDiffer() const
+        {
+            for (int i = 0; i < block; ++i)
+                if (std::abs (buffer.getSample (0, i) - buffer.getSample (1, i)) > 1.0e-6f)
+                    return true;
+            return false;
+        }
+
+        double worstOf (double seconds)
+        {
+            double w = 0.0;
+            for (int i = 0, n = blocksFor (seconds, 50); i < n; ++i)
+                w = juce::jmax (w, step());
+            return w;
+        }
+
+        void settle()   // até a última cadeia publicada ser adotada; o tick limpa arquivos pendentes e pode publicar de novo
+        {
+            for (int round = 0; round < 3; ++round)
+            {
+                for (int i = 0; i < 20000 && ! TimbrexProcessorTestAccess::lastChainAdopted (proc); ++i)
+                    step();
+                TimbrexProcessorTestAccess::tick (proc);
+            }
+        }
+
+        // "tipo" ou "tipo:variante" (o arquivo vem de `files`). false se faltou vaga, arquivo ou a cadeia não foi adotada.
+        // Acrescenta no fim, com os knobs a 60 % (no padrão alguns blocos não processam: o Mix dos reverbs é 0; chaves e modos
+        // ficam no padrão) e o arquivo de `files`. Devolve o id, ou vazio se faltou vaga ou o arquivo não carregou.
+        juce::String add (const juce::String& spec)
+        {
+            const auto id = proc.addBlock (spec.upToFirstOccurrenceOf (":", false, false));
+            if (id.isEmpty())
+                return {};
+            for (auto* p : proc.getParameters())
+                if (auto* f = dynamic_cast<juce::AudioParameterFloat*> (p); f != nullptr && f->paramID.startsWith (id + "."))
+                    f->setValueNotifyingHost (0.6f);
+            if (files.count (spec) > 0 && proc.loadBlockFile (id, files[spec]).isNotEmpty())
+                return {};
+            return id;
+        }
+
+        bool setChain (const juce::StringArray& specs)
+        {
+            for (const auto& id : proc.getChain())
+                proc.removeBlock (id);
+            settle();
+            bool ok = true, loaded = false;
+            for (const auto& spec : specs)
+            {
+                ok = add (spec).isNotEmpty() && ok;
+                loaded = loaded || files.count (spec) > 0;
+            }
+            proc.getUndoManager().clearUndoHistory();
+            settle();
+            if (loaded)
+                juce::Thread::sleep (300);   // a convolução prepara a IR numa thread de fundo
+            worstOf (0.5);                   // rampas, troca de captura e de IR, limpeza em partes do reverb
+            TimbrexProcessorTestAccess::tick (proc);
+            return ok && TimbrexProcessorTestAccess::publishedSize (proc) == specs.size();
+        }
+
+        BenchStats measure (double seconds)   // laço contínuo, sem pausa entre os callbacks
+        {
+            std::vector<double> us;
+            const int n = blocksFor (seconds, 500);
+            us.reserve ((size_t) n);
+            for (int i = 0; i < n; ++i)
+                us.push_back (step());
+            return benchSummary (us, deadlineUs());
+        }
+
+        // Como o callback de áudio: thread de tempo real (no macOS, a política de tempo do CoreAudio), um callback por período.
+        BenchStats measurePaced (double seconds)
+        {
+            std::vector<double> us;
+            const int n = blocksFor (seconds, 500);
+            us.reserve ((size_t) n);
+            struct Runner : juce::Thread
+            {
+                explicit Runner (std::function<void()> f) : juce::Thread ("bench"), fn (std::move (f)) {}
+                void run() override { fn(); }
+                std::function<void()> fn;
+            } runner ([&]
+            {
+                const auto start = std::chrono::steady_clock::now();
+                for (int i = 0; i < n; ++i)
+                {
+                    us.push_back (step());
+                    std::this_thread::sleep_until (start + std::chrono::duration_cast<std::chrono::steady_clock::duration> (
+                                                               std::chrono::duration<double> ((i + 1) * block / sr)));
+                }
+            });
+            if (! runner.startRealtimeThread (juce::Thread::RealtimeOptions{}.withApproximateAudioProcessingTime (block, sr)))
+            {
+                std::cout << "# aviso: sem thread de tempo real; prioridade normal" << std::endl;
+                runner.startThread();
+            }
+            runner.waitForThreadToExit (-1);
+            return benchSummary (us, deadlineUs());
+        }
+
+        // No callback de verdade do dispositivo de saída padrão (thread de E/S do CoreAudio), com a saída zerada (silêncio).
+        // Devolve mean = -1 se o dispositivo não abriu na taxa e no buffer pedidos.
+        BenchStats measureDevice (double seconds)
+        {
+            std::vector<double> us;
+            const int n = blocksFor (seconds, 500);
+            us.reserve ((size_t) n);
+            struct Callback : juce::AudioIODeviceCallback
+            {
+                BenchRig& rig;
+                std::vector<double>& us;
+                size_t wanted;
+                std::atomic<bool> done { false };
+                Callback (BenchRig& r, std::vector<double>& u, size_t w) : rig (r), us (u), wanted (w) {}
+                void audioDeviceIOCallbackWithContext (const float* const*, int, float* const* outs, int numOut, int numSamples,
+                                                       const juce::AudioIODeviceCallbackContext&) override
+                {
+                    if (numSamples == rig.block && us.size() < wanted)
+                        us.push_back (rig.step());
+                    else
+                        done.store (us.size() >= wanted);
+                    for (int ch = 0; ch < numOut; ++ch)
+                        if (outs[ch] != nullptr)
+                            std::fill (outs[ch], outs[ch] + numSamples, 0.0f);
+                }
+                void audioDeviceAboutToStart (juce::AudioIODevice*) override {}
+                void audioDeviceStopped() override {}
+            } callback (*this, us, (size_t) n);
+
+            juce::AudioDeviceManager dm;
+            dm.initialiseWithDefaultDevices (0, 2);
+            auto setup = dm.getAudioDeviceSetup();
+            setup.sampleRate = sr;
+            setup.bufferSize = block;
+            dm.setAudioDeviceSetup (setup, true);
+            auto* device = dm.getCurrentAudioDevice();
+            if (device == nullptr || device->getCurrentSampleRate() != sr || device->getCurrentBufferSizeSamples() != block)
+            {
+                std::cout << "# aviso: dispositivo não abriu em " << sr << " Hz / " << block << std::endl;
+                return { -1.0 };
+            }
+            std::cout << "# dispositivo;" << device->getName() << ";" << device->getTypeName() << std::endl;
+            dm.addAudioCallback (&callback);
+            for (int waited = 0; ! callback.done.load() && waited < (int) (seconds * 4000.0) + 10000; waited += 10)
+                juce::Thread::sleep (10);
+            dm.removeAudioCallback (&callback);
+            dm.closeAudioDevice();
+            if (us.size() < 100)
+                return { -1.0 };
+            return benchSummary (us, deadlineUs());
+        }
+    };
+
+    // sections: "1234" = todas (1 custo por bloco e cadeia, 2 ritmo e CoreAudio, 3 troca de cadeia, 4 memória)
+    bool benchBudget (const juce::File& nam, const juce::File& namA2, const juce::String& sections)
+    {
+       #if JUCE_MAC
+        pthread_set_qos_class_self_np (QOS_CLASS_USER_INTERACTIVE, 0);   // núcleos de desempenho, como a thread de áudio
+       #endif
+        using juce::SystemStats;
+        std::cout << "# maquina;" << SystemStats::getCpuModel() << ";" << SystemStats::getNumPhysicalCpus() << " nucleos;"
+                  << SystemStats::getMemorySizeInMegabytes() << " MB;" << SystemStats::getOperatingSystemName() << ";amp = "
+                  << nam.getFileName() << std::endl;
+
+        const auto ir = makeTestIr(), longIr = makeTestIr (24000);   // 43 ms e 500 ms a 48 kHz
+        const std::map<juce::String, juce::File> files { { "amp", nam }, { "amp:a2", namA2 }, { "cab", ir }, { "cab:long", longIr } };
+
+        juce::StringArray rows;
+        for (const auto& t : blockTypes())
+            rows.add (t.id);
+        rows.addArray ({ "amp:a2", "cab:long" });
+
+        juce::StringArray full;   // o pool inteiro: todas as instâncias de todos os tipos
+        for (const auto& t : blockTypes())
+            for (int i = 0; i < t.maxInstances; ++i)
+                full.add (t.id);
+        const std::vector<std::pair<juce::String, juce::StringArray>> chains {
+            { "padrao",    { "gate", "amp", "cab", "delay", "room" } },
+            { "dois-amps", { "gate", "greendrive", "amp", "cab", "amp", "cab", "delay", "hall" } },
+            { "pesada",    { "gate", "compressor", "octaver", "rato", "amp", "cab", "eq", "harmonizer", "chorus", "delay", "cloud", "rotary" } },
+            { "pool-cheio", full },
+        };
+        bool ok = true;
+
+        // 1) Custo por bloco e por cadeia em cada taxa e buffer (laço contínuo). Linhas "bloco": "-" é a cadeia vazia (o custo
+        //    fixo do processBlock); "st" é só o Rotary, que deixa L != R; "st:<tipo>" é o tipo depois dele (os pedais calculam
+        //    um canal só quando L = R, então custam até o dobro depois de um efeito estéreo).
+        std::cout << "# bloco;linha;taxa;buffer;media;dp;p99;pior;prazo;acima_do_prazo;saida_estereo" << std::endl;
+        std::cout << "# cadeia;nome;taxa;buffer;media;dp;p99;pior;prazo;acima_do_prazo;soma_simples;soma_com_estereo" << std::endl;
+        for (const double sr : { 44100.0, 48000.0, 96000.0, 192000.0 })
+            for (const int n : { 32, 64, 128, 256, 512, 1024 })
+            {
+                if (! sections.contains ("1"))
+                    break;
+                BenchRig rig (sr, n, files);
+                const auto where = ";" + juce::String (sr, 0) + ";" + juce::String (n);
+                std::map<juce::String, double> mean;
+                std::map<juce::String, bool> stereoOut;   // a saída sai com L != R
+                const auto run = [&] (const juce::String& row, const juce::StringArray& specs)
+                {
+                    ok = rig.setChain (specs) && ok;
+                    const auto s = rig.measure (1.0);
+                    mean[row] = s.mean;
+                    stereoOut[row] = rig.channelsDiffer();
+                    std::cout << benchLine ("bloco;" + row + where, s, rig.deadlineUs()) << ";" << (stereoOut[row] ? 1 : 0) << std::endl;
+                };
+                run ("-", {});
+                for (const auto& row : rows)
+                    run (row, { row });
+                run ("st", { "rotary" });
+                for (const auto& t : blockTypes())
+                    run ("st:" + juce::String (t.id), { "rotary", t.id });
+
+                for (const auto& [name, specs] : chains)
+                {
+                    ok = rig.setChain (specs) && ok;
+                    const auto s = rig.measure (1.0);
+                    double simple = mean["-"], withStereo = mean["-"];
+                    bool stereo = false;   // L != R neste ponto da cadeia
+                    for (const auto& spec : specs)
+                    {
+                        const auto type = spec.upToFirstOccurrenceOf (":", false, false);
+                        const bool mono = ! stereoOut["st:" + type];   // bloco mono: soma L e R e sai com L = R
+                        simple += mean[spec] - mean["-"];
+                        withStereo += stereo && ! mono ? mean["st:" + type] - mean["st"] : mean[spec] - mean["-"];
+                        stereo = ! mono && (stereo || stereoOut[spec]);
+                    }
+                    std::cout << benchLine ("cadeia;" + name + where, s, rig.deadlineUs()) << ";" << juce::String (simple, 1) << ";" << juce::String (withStereo, 1) << std::endl;
+                }
+            }
+
+        // 2) Laço contínuo x callback no ritmo do áudio: thread de tempo real com folga entre os callbacks, e o callback do CoreAudio.
+        std::cout << "# ritmo;nome;modo;taxa;buffer;media;dp;p99;pior;prazo;acima_do_prazo" << std::endl;
+        for (const auto& [sr, n] : { std::pair { 48000.0, 32 }, std::pair { 48000.0, 128 } })
+        {
+            if (! sections.contains ("2"))
+                break;
+            BenchRig rig (sr, n, files);
+            const auto where = ";" + juce::String (sr, 0) + ";" + juce::String (n);
+            for (const auto& [name, specs] : chains)
+            {
+                ok = rig.setChain (specs) && ok;
+                std::cout << benchLine ("ritmo;" + name + ";continuo" + where, rig.measure (3.0), rig.deadlineUs()) << std::endl;
+                std::cout << benchLine ("ritmo;" + name + ";ritmado" + where, rig.measurePaced (3.0), rig.deadlineUs()) << std::endl;
+                std::cout << benchLine ("ritmo;" + name + ";coreaudio" + where, rig.measureDevice (3.0), rig.deadlineUs()) << std::endl;
+            }
+        }
+
+        // 3) Troca de cadeia: pior callback em janelas de 0,1 s antes, logo depois de inserir (fade de 10 ms, adoção e reset()
+        //    do bloco que entra, na thread de áudio), 0,2 s depois e logo depois de remover.
+        std::cout << "# troca;tipo;taxa;buffer;pior_antes;pior_insercao;pior_depois;pior_remocao;prazo" << std::endl;
+        if (sections.contains ("3"))
+            for (const auto& [sr, n] : { std::pair { 48000.0, 128 }, std::pair { 192000.0, 32 } })
+            {
+                BenchRig rig (sr, n, files);
+                for (const auto& t : blockTypes())
+                {
+                    ok = rig.setChain ({ "gate", "amp", "cab", "delay", "room" }) && ok;
+                    const double before = rig.worstOf (0.1);
+                    const auto id = rig.add (t.id);
+                    const double inserted = rig.worstOf (0.1);
+                    rig.worstOf (0.2);
+                    const double after = rig.worstOf (0.1);
+                    rig.proc.removeBlock (id);
+                    const double removed = rig.worstOf (0.1);
+                    const auto f = [] (double v) { return ";" + juce::String (v, 1); };
+                    std::cout << "troca;" << t.id << ";" << juce::String (sr, 0) << ";" << n << f (before) << f (inserted) << f (after)
+                              << f (removed) << f (rig.deadlineUs()) << std::endl;
+                }
+            }
+
+        // 4) Memória e tempo de prepare: por instância (cada bloco fica vivo até o fim, para a memória liberada não ser reaproveitada) e do processor inteiro.
+        std::cout << "# memoria;tipo;taxa;buffer;MB;prepare_ms" << std::endl;
+        for (const auto& [sr, n] : { std::pair { 48000.0, 128 }, std::pair { 192000.0, 1024 } })
+        {
+            if (! sections.contains ("4"))
+                break;
+            const auto where = ";" + juce::String (sr, 0) + ";" + juce::String (n);
+            {
+                const double m0 = allocatedMB();
+                TimbrexProcessor proc;
+                const double m1 = allocatedMB();
+                const auto t0 = std::chrono::steady_clock::now();
+                proc.prepareToPlay (sr, n);
+                const double ms = std::chrono::duration<double, std::milli> (std::chrono::steady_clock::now() - t0).count();
+                std::cout << "memoria;processor-construido" << where << ";" << juce::String (m1 - m0, 1) << ";-" << std::endl;
+                std::cout << "memoria;processor-preparado" << where << ";" << juce::String (allocatedMB() - m0, 1) << ";" << juce::String (ms, 1) << std::endl;
+            }
+            TimbrexProcessor proc;
+            std::vector<std::unique_ptr<Block>> alive;
+            for (const auto& t : blockTypes())
+            {
+                const double m0 = allocatedMB();
+                const auto t0 = std::chrono::steady_clock::now();
+                auto b = t.create (proc.apvts, t.id + juce::String (1));
+                b->prepare ({ sr, (juce::uint32) n, 2 });
+                if (files.count (t.id) > 0)
+                    b->loadFile (files.at (t.id));
+                const double ms = std::chrono::duration<double, std::milli> (std::chrono::steady_clock::now() - t0).count();
+                std::cout << "memoria;" << t.id << where << ";" << juce::String (allocatedMB() - m0, 2) << ";" << juce::String (ms, 2) << std::endl;
+                alive.push_back (std::move (b));
+            }
+        }
+
+        ir.deleteFile();
+        longIr.deleteFile();
+        return ok;
     }
 
     // TBX-107: só com --bench (não roda no ctest). Mede o tempo por bloco de 128 amostras a 48 kHz.
@@ -3349,13 +3696,29 @@ int main (int argc, char** argv)
     juce::ScopedJuceInitialiser_GUI juceInit;   // MessageManager para o processor (APVTS, timers)
     const juce::File modelsDir (TIMBREX_EXAMPLE_MODELS);
 
+    // Preferências num arquivo temporário desde o início: o processor lê e grava o limitador nelas (o bench não mexe nas do usuário).
+    const auto testPrefs = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("timbrex-tests.ui.settings");
+    testPrefs.deleteFile();
+    ui::Preferences::useFile (testPrefs);
+
+    // --bench [seções] [captura.nam]: seções do TBX-701 ("1234" = todas, ver benchBudget); a captura (padrão: wavenet_a1_standard,
+    // a arquitetura WaveNet padrão) é a do amp.
     if (argc > 1 && juce::String (argv[1]) == "--bench")
     {
+        juce::String sections = "1234";
+        auto nam = modelsDir.getChildFile ("wavenet_a1_standard.nam");
+        for (int i = 2; i < argc; ++i)
+        {
+            if (const juce::String arg (argv[i]); arg.endsWithIgnoreCase (".nam"))
+                nam = juce::File::getCurrentWorkingDirectory().getChildFile (arg);
+            else
+                sections = arg;
+        }
         std::cout << "Bench NAM: blocos de 128 amostras a 48 kHz (um bloco = 2,667 ms de tempo real)" << std::endl;
         bool ok = true;
         for (const auto& name : { "wavenet.nam", "lstm.nam", "A2.nam", "wavenet_a1_standard.nam" })
             ok = benchNamModel (modelsDir.getChildFile (name)) && ok;
-        ok = benchChain (modelsDir.getChildFile ("wavenet.nam")) && ok;
+        ok = benchBudget (nam, modelsDir.getChildFile ("A2.nam"), sections) && ok;
         return ok ? 0 : 1;
     }
     if (argc > 3 && juce::String (argv[1]) == "--record")
@@ -3363,10 +3726,6 @@ int main (int argc, char** argv)
     if (argc > 3 && juce::String (argv[1]) == "--probe")
         return probeChain (juce::File (argv[2]), juce::File (argv[3]), juce::File (argc > 4 ? argv[4] : "/tmp/timbrex-probe-out.wav"));
 
-    // Preferências num arquivo temporário desde o início: o processor lê e grava o limitador nelas.
-    const auto testPrefs = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("timbrex-tests.ui.settings");
-    testPrefs.deleteFile();
-    ui::Preferences::useFile (testPrefs);
     // Os testes da cadeia comparam amostra a amostra: limitador desligado (testOutputLimiter o liga).
     ui::Preferences::set ("outputLimiter", "00");
 

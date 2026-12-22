@@ -1097,7 +1097,15 @@ Comum aos pedais novos (TBX-716 a TBX-720): pedido do usuário (2026-12-21). Cad
   - [ ] Vintage e Modern: GBW, slew e excursão de cada op-amp com a fonte registrada; resposta, harmônicos e envelope medidos nos dois modos e a diferença registrada como saiu, sem ajuste para aumentá-la; troca de modo sem estalo
   - [ ] oversampling escolhido por medida (aliasing e CPU); sem NaN/Inf; nenhuma alocação na thread de áudio; CPU e latência medidas
   - [ ] presets, automação e desfazer; aprovação de ouvido do usuário, nos dois modos
-- **Evidências:**
+- **Evidências (2026-12-22):**
+  - **Implementado:** `Source/dsp/Rato.*` sobre o `PedalBase`, bloco `rato` (Distortion, Filter, Volume e Mode Vintage/Modern, padrão Vintage, versionHint 3). `kPoolSize` 46 → 48. O resolvedor do nó dos diodos ao terra saiu do Centauro para `PedalBase.h` (`solveDiodeNode`), com o som do Centauro bit a bit igual (hash da saída idêntico antes e depois).
+  - **Fontes:** esquema do RAT 2 (simulação LTSpice de JoshFalejczyk, todos os R e C), datasheets do LM308 (TI SNOSBS5A, tabela do LM108) e do OP07 (TI SLOS099H), documentação do GuitarPedal (Torvalds). A página do ElectroSmash está fora do ar.
+  - **Op-amp modelado:** integrador de polo dominante com entrada em tanh e saída presa nos trilhos, resolvido por amostra. LM308: GBW 1 MHz, slew 0,25 V/µs, trilhos ±3,5 V. OP07: 0,6 MHz, 0,3 V/µs, ±2,5 V.
+  - **Calibração (não vem do esquema):** ganho do seguidor JFET (0,972), taper A do Filter (as fontes divergem), polarização de entrada de 1 M (só muda abaixo de 7 Hz). A assimetria de trilhos medida de um OP07 (rat.md) ficou de fora: a fonte não diz a alimentação e ela sozinha seria a maior diferença entre os modos.
+  - **Vintage x Modern, medido sem ajuste:** a diferença está no agudo com Distortion alto (Modern −4 a −5 dB acima de 1,5 kHz); saturado, quase igual (−0,27 dB, harmônicos iguais a 0,1 dB), porque o diodo manda. Slew medido igual ao do componente.
+  - **Medidas:** pequeno sinal igual à fórmula nos dois modos (erro até 0,06 dB até 6 kHz e 0,41 dB em 10/16 kHz), nas quatro taxas. O Filter tem −3 dB em 542 Hz e 18,5 kHz com os diodos parados (o roteiro de 475 Hz e 32 kHz ignora o R6 e a carga do JFET). Patamar do clipe em ±0,61 V (Vintage) e ±0,59 V (Modern).
+  - **Oversampling 4×** (2× reprova; aliasing a 4× de −52 a −57 dB a 1,23/2,21 kHz). Latência 6 amostras. CPU 2,5% (L = R) e 5,2% (pior caso) a 48 kHz. Troca de modo sem estalo; 0 alocações. `ctest` 7/7.
+  - **Falta:** revisão de código; ouvido do usuário (a diferença entre os modos, o taper do Filter e o nível de saída).
 
 ### TBX-718: Cruncher (MI Audio Crunch Box, JHS Angry Charlie e JHS AT/AT+)
 - **Papel:** dsp-engineer · **Relacionado a:** TBX-712 (Drives clássicos) e TBX-715 (Excluir o Drive). Ver o parágrafo comum acima do TBX-716 (Yellow Distortion).

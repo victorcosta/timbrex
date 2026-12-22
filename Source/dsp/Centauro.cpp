@@ -16,8 +16,7 @@ namespace
     constexpr double R20 = 392.0e3, C13 = 820.0e-12;                              // soma
     constexpr double Ctreble = 3.9e-9, R22 = 100.0e3, R24 = 100.0e3, R21 = 1.8e3, R23 = 4.7e3, treblePot = 10.0e3;   // Treble
     constexpr double C15 = 4.7e-6, R25 = 560.0, outputPot = 10.0e3, outputLoad = 100.0e3;   // Output e a carga
-    // Diodos de germânio (1N34A): calibração. O ElectroSmash dá VF = 0,35 V; Is = 300 nA e n = 1,3 dão 0,27 V a 1 mA e 0,34 V a 10 mA.
-    constexpr double Is = 300.0e-9, nVt = 1.3 * 0.02585;
+    constexpr Diode diode = germanium1N34A;   // o par de diodos do clipe (calibração: ver PedalBase.h)
     constexpr double opampSwing = 3.5, sumSwing = 12.0;   // op-amp a 9 V e o de soma, a +18 / -9 V
 
     double gainPart (double g) { return audioTaper (g) * gainPot; }
@@ -90,7 +89,7 @@ namespace
         const C hamp = 1.0 + (1.0 / (1.0 / R12 + s * C8)) / (r10b + 1.0 / (1.0 / R11 + s * C7));
 
         // nó dos diodos parados: R14 + C10 em paralelo com a condutância de pequeno sinal do par
-        const C y2 = 1.0 / (R14 + 1.0 / (s * C10)), zD = 1.0 / (y2 + 2.0 * Is / nVt);
+        const C y2 = 1.0 / (R14 + 1.0 / (s * C10)), zD = 1.0 / (y2 + 2.0 * diode.Is / diode.nVt);
         const C iClip = hbuf * hpre * hamp * zD * y2 / (1.0 / (s * C9) + R13 + zD);
         const C iFf1 = hbuf * hpre / (R7 + R19 + s * C16 * R7 * R19);
         const double rBot = juce::jmax (gainPot - rg, 1.0);
@@ -186,17 +185,7 @@ double Centauro::tickOs (Channel& s, double x) noexcept
 
     // Nó dos diodos: vo -> C9 -> R13 -> D; D tem o par de diodos ao terra e o ramo C10 + R14 até a soma. Trapézio nos dois capacitores.
     const double h9 = s.vC9 + r9 * s.i1, h10 = s.vC10 + r10 * s.i2;
-    double v = s.vD;
-    for (int n = 0; n < 24; ++n)
-    {
-        const double e = std::exp (v / nVt), en = 1.0 / e;
-        const double f = (vo - v - h9) * g1 - (v - h10) * g2 - Is * (e - en);
-        const double df = -g1 - g2 - Is / nVt * (e + en);
-        const double dv = juce::jlimit (-0.3, 0.3, f / df);
-        v = juce::jlimit (-1.5, 1.5, v - dv);
-        if (std::abs (dv) < 1.0e-12)
-            break;
-    }
+    const double v = solveDiodeNode (vo, h9, g1, h10, g2, diode, s.vD);
     const double i1 = (vo - v - h9) * g1, i2 = (v - h10) * g2;
     s.vC9 += r9 * (i1 + s.i1);
     s.vC10 += r10 * (i2 + s.i2);

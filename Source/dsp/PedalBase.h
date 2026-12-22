@@ -10,7 +10,7 @@
 #include <memory>
 #include <type_traits>
 
-/** Peças comuns dos pedais modelados do circuito (BB Drive, Centauro, ODC; TBX-712).
+/** Peças comuns dos pedais modelados do circuito (BB Drive, Centauro, ODC, Rato; TBX-712 e TBX-717).
     O Green Drive (TBX-712, primeira rodada) tem o laço próprio e não usa isto. */
 namespace analog
 {
@@ -91,10 +91,58 @@ namespace analog
             s.y[0] = y;
             return y;
         }
+
+        /** O que o filtro soma à entrada atual (y = b[0] x + history): para quem precisa da saída antes de saber a entrada (laço com
+            não linearidade). Depois de achar x e y, `push` guarda o par. */
+        double history (const State& s) const noexcept
+        {
+            double y = 0.0;
+            for (size_t i = 0; i < (size_t) N; ++i)
+                y += b[i + 1] * s.x[i] - a[i + 1] * s.y[i];
+            return y;
+        }
+
+        static void push (double x, double y, State& s) noexcept
+        {
+            for (size_t i = (size_t) N - 1; i > 0; --i) { s.x[i] = s.x[i - 1]; s.y[i] = s.y[i - 1]; }
+            s.x[0] = x;
+            s.y[0] = y;
+        }
     };
 
     // Pot A (logarítmico): 10% da resistência no meio do curso (a mesma lei do Green Drive)
     inline double audioTaper (double x) { return (std::pow (81.0, juce::jlimit (0.0, 1.0, x)) - 1.0) / 80.0; }
+
+    /** Diodo (ou par antiparalelo) de Shockley, i = Is (e^(v/nVt) - e^(-v/nVt)), sem a resistência série. `vMax` = o v que o Newton
+        não passa (acima dele o diodo já passa dezenas de mA). Cada pedal escolhe o tipo; LED e BAT41 entram com o Yellow Distortion e o Cruncher. */
+    struct Diode { double Is, nVt, vMax; };
+
+    /** 1N914 / 1N4148: Is = 2,52 nA e n = 1,752 (modelo SPICE usual, o mesmo do Green Drive e do BB Drive). */
+    inline constexpr Diode silicon1N4148 { 2.52e-9, 1.752 * 0.02585, 1.5 };
+
+    /** Germânio (1N34A): calibração. O ElectroSmash dá VF = 0,35 V; Is = 300 nA e n = 1,3 dão 0,27 V a 1 mA e 0,34 V a 10 mA. */
+    inline constexpr Diode germanium1N34A { 300.0e-9, 1.3 * 0.02585, 1.5 };
+
+    /** Nó com diodos antiparalelos ao terra (o clipe do Centauro e do Rato), com o trapézio dos capacitores já em forma de Norton:
+          ramo de entrada  i1 = (vin - v - h1) g1   (R em série com C: g1 = 1 / (R + T/2C), h1 = vC + T/2C iC)
+          ramo de carga    i2 = (v - h2) g2
+          diodos           id (v)
+        Acha v em i1 = i2 + id por Newton, partindo de `v`: no máximo 24 iterações, passo limitado a 0,3 V e v preso em +-vMax.
+        Sem alocação; se não convergir, devolve a melhor estimativa (sempre finita para entrada finita). */
+    inline double solveDiodeNode (double vin, double h1, double g1, double h2, double g2, const Diode& d, double v) noexcept
+    {
+        for (int n = 0; n < 24; ++n)
+        {
+            const double e = std::exp (v / d.nVt), en = 1.0 / e;
+            const double f = (vin - v - h1) * g1 - (v - h2) * g2 - d.Is * (e - en);
+            const double df = -g1 - g2 - d.Is / d.nVt * (e + en);
+            const double dv = juce::jlimit (-0.3, 0.3, f / df);
+            v = juce::jlimit (-d.vMax, d.vMax, v - dv);
+            if (std::abs (dv) < 1.0e-12)
+                break;
+        }
+        return v;
+    }
 
     /** Limite do op-amp na alimentação: linear até perto do teto, canto arredondado de 4ª potência (op-amp real
         satura com um joelho curto). shortcut: curva única para os três pedais; trocar por curva medida se o ouvido pedir. */

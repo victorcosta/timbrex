@@ -13,6 +13,7 @@
 #include "dsp/MixLaw.h"
 #include "dsp/NamAmp.h"
 #include "dsp/ODC.h"
+#include "dsp/Rato.h"
 #include "dsp/ParametricEq.h"
 #include "dsp/Phaser.h"
 #include "dsp/PitchShifter.h"
@@ -657,6 +658,31 @@ namespace
         std::atomic<float>* peak;
     };
 
+    // O Rato (TBX-717): a chave Vintage/Modern troca o op-amp (LM308 ou OP07), então entra como opção do bloco.
+    class RatoBlock final : public PedalBlock<Rato>
+    {
+    public:
+        RatoBlock (AudioProcessorValueTreeState& s, const String& id) : PedalBlock (s, id, "distortion", "filter", "volume"), mode (raw (s, id, "mode")) {}
+
+        static void addParameters (AudioProcessorParameterGroup& g, const String& prefix, const String& name)
+        {
+            addKnobs (g, prefix, name, { { "distortion", "Distortion" }, { "filter", "Filter" }, { "volume", "Volume" } });
+            g.addChild (std::make_unique<AudioParameterChoice> (pid (prefix, "mode", 3), pname (name, "Mode"), StringArray { "Vintage", "Modern" }, 0));
+        }
+
+        void process (dsp::ProcessContextReplacing<float>& ctx, const BlockContext&) noexcept override
+        {
+            pedal.setDistortion (a->load());
+            pedal.setFilter (b->load());
+            pedal.setVolume (c->load());
+            pedal.setMode (choiceIndex (mode, 1) == 1 ? Rato::Mode::modern : Rato::Mode::vintage);
+            pedal.process (ctx);
+        }
+
+    private:
+        std::atomic<float>* mode;
+    };
+
     // --- Compressor ---------------------------------------------------------------------------
     class CompressorBlock final : public Block
     {
@@ -1048,7 +1074,7 @@ namespace
     template <typename T>
     std::unique_ptr<Block> make (AudioProcessorValueTreeState& s, const String& id) { return std::make_unique<T> (s, id); }
 
-    const std::array<BlockTypeInfo, 23> types {{
+    const std::array<BlockTypeInfo, 24> types {{
         { BlockType::gate,   "gate",   "Gate",     2, GateBlock::addParameters,   make<GateBlock> },
         { BlockType::amp,    "amp",    "Amp",      2, AmpBlock::addParameters,    make<AmpBlock> },
         { BlockType::cab,    "cab",    "Cab", 2, CabBlock::addParameters,    make<CabBlock> },
@@ -1072,6 +1098,7 @@ namespace
         { BlockType::bbDrive,    "bbdrive",    "BB Drive",      2, BBDriveBlock::addParameters,    make<BBDriveBlock> },
         { BlockType::centauro,   "centauro",   "Centauro",      2, CentauroBlock::addParameters,   make<CentauroBlock> },
         { BlockType::odc,        "odc",        "ODC",           2, ODCBlock::addParameters,        make<ODCBlock> },
+        { BlockType::rato,       "rato",       "Rato",          2, RatoBlock::addParameters,       make<RatoBlock> },
     }};
 }
 

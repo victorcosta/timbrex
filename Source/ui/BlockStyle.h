@@ -38,6 +38,7 @@ inline BlockStyle blockStyle (const juce::String& instanceOrTypeId)
     if (t == "bbdrive")                                     return { C::drive, "Low-gain overdrive" };
     if (t == "centauro")                                    return { C::drive, "Clean-blend overdrive" };
     if (t == "odc")                                         return { C::drive, "MOSFET overdrive" };
+    if (t == "rato")                                        return { C::drive, "Op-amp distortion" };
     if (t.contains ("drive") || t.contains ("fuzz") || t.contains ("boost")) return { C::drive, "Drive" };
     if (t == "wah")                                         return { C::eq, "Wah filter" };
     if (t.contains ("eq") || t.contains ("filter"))         return { C::eq, "Parametric EQ" };

@@ -224,6 +224,7 @@ target_sources(Timbrex PRIVATE
     Source/dsp/BBDrive.cpp
     Source/dsp/Centauro.cpp
     Source/dsp/ODC.cpp
+    Source/dsp/Rato.cpp
     Source/dsp/Compressor.cpp
     Source/dsp/AmpEq.cpp
     Source/dsp/CutFilter.cpp
@@ -290,6 +291,7 @@ if(TIMBREX_BUILD_TESTS)
         Source/dsp/BBDrive.cpp
         Source/dsp/Centauro.cpp
         Source/dsp/ODC.cpp
+        Source/dsp/Rato.cpp
         Source/dsp/Compressor.cpp
         Source/dsp/AmpEq.cpp
         Source/dsp/CutFilter.cpp
@@ -354,6 +356,7 @@ if(TIMBREX_BUILD_TESTS)
         Source/dsp/BBDrive.cpp
         Source/dsp/Centauro.cpp
         Source/dsp/ODC.cpp
+        Source/dsp/Rato.cpp
         Source/dsp/Compressor.cpp
         Source/dsp/AmpEq.cpp
         Source/dsp/CutFilter.cpp
@@ -391,6 +394,7 @@ if(TIMBREX_BUILD_TESTS)
         Source/dsp/BBDrive.cpp
         Source/dsp/Centauro.cpp
         Source/dsp/ODC.cpp
+        Source/dsp/Rato.cpp
         Source/dsp/Compressor.cpp
         Source/dsp/AmpEq.cpp
         Source/dsp/CutFilter.cpp

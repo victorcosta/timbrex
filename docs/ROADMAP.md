@@ -2,11 +2,11 @@
 
 Plano mestre do projeto. Os agentes pegam daqui a próxima tarefa aberta, na ordem, e ao concluir marcam `[x]` e preenchem as **Evidências**.
 
-**Implementadas, à espera do teste do usuário (ouvido e conferência à mão):** TBX-721 (Block Context Menu), TBX-722 (Block Selector), TBX-723 (UI Language), TBX-724 (Compact Chain), TBX-712 (drives clássicos), TBX-714 (chave 808/TS9), TBX-717 (Rato), TBX-716 (Yellow Distortion), TBX-718 (Cruncher), TBX-414 (Rotary), TBX-719 (Big Fuzz), TBX-720 (Boost), TBX-715 (excluir o Drive genérico) e TBX-702 (medidor de recursos). O TBX-701 (orçamento de CPU) entregou o ADR-008, à espera da aprovação. As decisões pendentes estão anotadas em cada tarefa.
+**Implementadas, à espera do teste do usuário (ouvido e conferência à mão):** TBX-721 (Block Context Menu), TBX-722 (Block Selector), TBX-723 (UI Language), TBX-724 (Compact Chain), TBX-712 (drives clássicos), TBX-714 (chave 808/TS9), TBX-717 (Rato), TBX-716 (Yellow Distortion), TBX-718 (Cruncher), TBX-414 (Rotary), TBX-719 (Big Fuzz), TBX-720 (Boost), TBX-715 (excluir o Drive genérico) e TBX-702 (medidor de recursos). O TBX-701 (orçamento de CPU) entregou o ADR-008: limite, regras e medidor aprovados; falta o aceite final, depois da validação em host. As decisões pendentes estão anotadas em cada tarefa.
 
 **TBX-417 concluído** (EQ e Gain no Amp; cortes e Volume no Gabinete; aprovado no ouvido em 2026-12-21).
 
-**Próximas, nesta ordem** (decisão do usuário, 2026-12-21 e 2026-12-22): TBX-725 (New Preset) → TBX-726 (Delete Presets) → TBX-703 (delay duplo estéreo) → TBX-708 (cadeia com caminhos paralelos) → TBX-709 (acoplamento da UI; atualizar o graphify antes de iniciar) → TBX-713 (amps modelados) → TBX-705 (oitavador polifônico) → TBX-706 (pitch bend). O TBX-704 (Cloud) já foi feito dentro do TBX-415 (reverbs de referência).
+**Próximas, nesta ordem** (decisão do usuário, 2026-12-21 e 2026-12-22): TBX-725 (New Preset) → TBX-726 (Delete Presets) → TBX-727 (Local Block Transition) → TBX-703 (delay duplo estéreo) → TBX-708 (cadeia com caminhos paralelos) → TBX-709 (acoplamento da UI; atualizar o graphify antes de iniciar) → TBX-713 (amps modelados) → TBX-705 (oitavador polifônico) → TBX-706 (pitch bend). O TBX-704 (Cloud) já foi feito dentro do TBX-415 (reverbs de referência).
 
 Legenda de modelos: **Opus** (arquitetura, decisões difíceis) · **Sonnet** (DSP, UI, planejamento, revisão) · **Haiku** (código de tarefa bem definida, testes, CI). Modelo é preferência: se o Haiku travar duas vezes, suba para o Sonnet.
 
@@ -900,7 +900,7 @@ Itens planejados para versões posteriores. A numeração identifica as tarefas.
   - **O teto atual de 2 por tipo não protege a CPU:** o pool inteiro ocupa 89% do prazo a 48 kHz/128, 171% a 96 kHz e 330% a 192 kHz. Memória do pool: 54 MB a 48 kHz e 208 MB a 192 kHz (2/3 são os dois Cloud).
   - **Estimativa:** soma por bloco acompanhando onde a cadeia fica estéreo erra de −10 a +3 pontos do prazo; cadeia medida + diferença da tabela, −6 a +4%. Os estouros começam com o p99 real em ~97% do prazo.
   - **Proposta:** medir cada bloco no callback real (dois relógios por bloco, atômicos) e usar a tabela do bench para os tipos que ainda não rodaram; regras sobre o pico estimado: abaixo de 70% faz, 70 a 85% faz e avisa, 85 a 100% pede confirmação, a partir de 100% recusa e mantém a cadeia em execução; automação, cena, preset, sessão e mudança de taxa/buffer nunca são bloqueados (só avisam). TBX-702: parâmetros de N instâncias por tipo declarados de antemão e cada bloco criado só quando entra na cadeia pela primeira vez.
-  - **Padrões provisórios** (propostas do ADR, adotados para seguir com o TBX-702; o usuário confirma ou troca no teste): limites 70/85/100%, o plugin também recusa; bloco desligado conta no orçamento; **4 instâncias por tipo** (8 daria ~1310 parâmetros no host); medidor com média e pico; preset de fábrica acima de 70% abre e avisa.
+  - **Decidido pelo usuário (2026-12-22):** 4 instâncias por tipo; blocos desligados contam na estimativa; faixas de 70/85/100% só avisam e perguntam, sem recusar, com trava opcional desligada. Detalhes no TBX-702.
   - Limites do estudo: só esta máquina, sem host de plugin; o callback real só a 48 kHz nos alto-falantes internos.
 
 ### TBX-702: Remover o teto fixo por tipo e exibir medidor de recursos
@@ -915,11 +915,17 @@ Itens planejados para versões posteriores. A numeração identifica as tarefas.
 - **Evidências (2026-12-22):**
   - **4 instâncias por tipo** (`kPoolSize` 112). O bloco nasce quando entra na cadeia pela primeira vez, preparado fora da thread de áudio. Memória do processor preparado: 54,2 → 3,3 MB (48k/128).
   - **Medição por bloco no callback real** (`ChainRunner::addLoad`, só atômicos; 13 ns por bloco) e estimativa do pico em `Source/chain/Budget.*`. Tipo novo precisa de uma linha na tabela de lá.
-  - **Regra sobre o pico estimado** ao acrescentar, trocar de modelo e carregar captura ou IR: 70% avisa, 85% pede confirmação, 100% recusa e mantém a cadeia. Presets, sessão do host, automação, reordenar e desfazer só avisam. Quem barra é a interface.
-  - **Tela:** barra de status com `CPU`, `Peak`, `Headroom` e `Dropouts`; seletor com "1 of 4 in use" e os avisos de CPU; confirmação em faixa dentro da janela.
+  - **Regra sobre o pico estimado** ao acrescentar, trocar de modelo e carregar captura ou IR: 70% avisa e 85% pede confirmação (a primeira versão recusava a partir de 100%; ver abaixo). Presets, sessão do host, automação, reordenar e desfazer só avisam.
+  - **Tela:** medidor na barra de status; seletor com "1 of 4 in use" e os avisos de CPU; confirmação em faixa dentro da janela.
   - **Compatibilidade:** 335 → 665 parâmetros; os 335 ficam nos mesmos índices, as instâncias 3 e 4 entram no fim. Formato de preset e ids iguais.
   - **Testes:** `testPoolOnDemand`, `testLoadTelemetry`, `testBudgetRules`, `testBudgetUi`; 90 blocos criados com o áudio rodando, sem alocação no `processBlock`. `ctest` 7/7.
-  - **Falta:** revisão de código; abrir o app e um host de plugin (Logic, Reaper) com os 665 parâmetros; aprovação do ADR-008 e dos padrões provisórios; decidir se reordenar também passa pela regra.
+  - **Aprovado (usuário, 2026-12-22):** 4 instâncias por tipo.
+  - **Revisão de código (2026-12-22), corrigida e com testes novos:** soltar uma captura no cartão fechava a pergunta de confirmação na hora; a pergunta valia mesmo depois de a cadeia mudar; "Load Anyway" não dizia o erro; o pico da tabela era inflado em taxa alta; trocar por uma captura do mesmo peso podia ser recusado; faltava mensagem no limite de 4.
+  - **Regras de CPU aprovadas (usuário, 2026-12-22) e implementadas:** acima de 100 % o app pergunta com mais força, mas não recusa; trava opcional em Settings, desligada por padrão, que nunca barra preset, sessão, automação nem desfazer; blocos desligados contam na estimativa. Depois de um "sim", pergunta de novo se a carga subir mais de 5 pontos ou passar de 100 %.
+  - **Medidor aprovado e implementado** (`Source/ui/panels/CpuMeter.*`, maquete em `docs/design/cpu-meter.html`): barra compacta e painel de detalhes, com Dropouts ou Late blocks, Reset e sugestão de buffer. Conferido em 960×600 a 75, 100, 150 e 200 %.
+  - **Segunda revisão de código (2026-12-22), corrigida e com testes:** Tab não chegava a "Add Anyway", ao Reset nem aos controles do Block Selector (este desde o TBX-722); Espaço no medidor ligava ou desligava o bloco; a oscilação da medida repetia a pergunta; o "sim" valia para o outro lado do A/B.
+  - **Trava sem contorno (pedido do usuário, 2026-12-22):** capturas cada vez um pouco mais pesadas passavam uma a uma, por uma folga de 20% no tempo medido. Agora cada rede NAM tem um custo fixo (por arquitetura, tamanho, taxa declarada, taxa do host e buffer) e a folga acabou. O custo passou a incluir a reamostragem, que faltava (`testCaptureCost`). Testes de regressão para isso e para o A/B, os dois conferidos falhando sem a proteção.
+  - **Falta:** GarageBand, Logic, Reaper e VST3 (o AU passou no `auval` com esta versão); dropouts do dispositivo com hardware; VoiceOver; outras máquinas. Lista completa em ADR-008, "Validação".
   - **Limites conhecidos:** a 192 kHz a tabela superestima os reverbs em cerca de 2 vezes até serem medidos; numa máquina mais lenta, a primeira estimativa pode sair baixa.
 
 ### TBX-703: Delay duplo estéreo com divisões rítmicas independentes
@@ -1372,6 +1378,25 @@ Comum aos pedais novos (TBX-716 a TBX-720): pedido do usuário (2026-12-21). Cad
   - [ ] testes de sessão, preferências e galeria; conferido rodando
 - **Evidências:**
 
+### TBX-727: Local Block Transition
+- **Papel:** software-architect + dsp-engineer · **Relacionado a:** TBX-702 (Medidor de CPU), TBX-722 (Block Selector), ADR-004 §4, ADR-008 (Revisão §3)
+- **Origem:** pedido do usuário (2026-12-22). Posição aprovada: depois do TBX-726 (Delete Presets), sem interromper tarefa prioritária ou em andamento.
+- **Hoje:** acrescentar, remover ou trocar um bloco derruba a saída inteira por ~18 ms (~11 ms abaixo de −6 dB, até 1 ms de silêncio; com buffer de 1024, 29 ms e 11 ms de silêncio), inclusive a cauda de delay e reverb.
+- **Objetivo:** estudar e implementar uma transição só no bloco que muda, sem a queda da cadeia inteira. A solução só se define depois das validações.
+- **Ponto de partida:** a rampa `wet` de 10 ms que já liga e desliga blocos. Na troca, o bloco velho sai enquanto o novo entra.
+- **Validar antes de decidir:**
+  - [ ] **custo temporário:** os dois blocos rodando juntos, com o pior callback medido em 48k/32, 48k/128, 96k/64 e 192k/32, e somado à estimativa do ADR-008
+  - [ ] **latência:** bloco que entra ou sai com latência própria (captura reamostrada, Pitch); alinhamento do seco e aviso ao host
+  - [ ] **caudas:** remover ou trocar Delay e reverbs corta a cauda, deixa terminar ou faz fade; medir o custo de cada opção
+  - [ ] **estalos:** nenhum salto acima do regime, com seno, acorde e sinal quente, inclusive com trocas seguidas mais rápidas que a rampa
+  - [ ] **mono e estéreo:** trocar um bloco mono por um estéreo antes de outros blocos
+- **Aceite:**
+  - [ ] ADR com a solução escolhida e os casos em que a transição local **não** é adequada (candidatos: preset inteiro, reordenar, mudança de latência)
+  - [ ] a saída fora do bloco trocado não cai mais que 1 dB durante a troca, medido em teste
+  - [ ] nenhuma alocação nem trava na thread de áudio; `ctest` verde
+  - [ ] aprovado de ouvido pelo usuário, com nota sustentada e com cauda de reverb
+- **Evidências:**
+
 ### TBX-713: Estudar a viabilidade de amps modelados (Fender, Vox e Dumble)
 - **Papel:** software-architect + dsp-engineer · **Relacionado a:** amp NAM (M1), TBX-712 (Drives clássicos)
 - **Origem:** pedido do usuário (2026-12-18). Ter amps com knobs que se comportam como os do amp real, como os da UAD: **Fender** Deluxe Reverb (referência: Dream '65), **Vox** AC30 Top Boost (Ruby '63) e **Dumble** Overdrive Special (Enigmatic '82). Hoje o amp é uma captura NAM: um único ajuste de knobs congelado.
@@ -1385,7 +1410,7 @@ Comum aos pedais novos (TBX-716 a TBX-720): pedido do usuário (2026-12-21). Cad
     2. **NAM + tone stack em DSP: descartado.** A captura do amp inteiro já tem o tone stack dentro; um EQ por cima seria um segundo EQ, não o circuito. Só funcionaria com captura do pré sem o stack, o que exige o amp físico.
     3. **Rede condicionada nos knobs:** o NAM paramétrico só existe como protótipo de pedal (ParametricOD, 2024). O GuitarML grava cada knob em 5 posições (25 combinações para 2 knobs, cresce rápido). Exige o amp físico e um pipeline de treino.
     4. **Modelagem do circuito:** fiel aos knobs e sem precisar do amp. O custo varia muito: WDF é barato, o método nodal pode ser caro. O `chowdsp_wdf` (BSD-3) não traz triodo pronto.
-  - **Recomendação: modelo "caixa cinza" por amp, calibrado com capturas NAM do amp real.**
+  - **Recomendação de 2026-12-18: modelo "caixa cinza" por amp, calibrado com capturas NAM do amp real.** (O papel das capturas mudou em 2026-12-22: ver "Plano aprovado".)
     - Cada parte do circuito vira um bloco de DSP simples:
       - estágios de válvula como não-linearidade com filtros de acoplamento e de catodo (o `chowdsp_waveshapers`, que já temos, tem antialiasing);
       - tone stack exato pela fórmula do circuito (Yeh e Smith no Fender e no Dumble; Top Boost derivado do esquema);
@@ -1397,26 +1422,47 @@ Comum aos pedais novos (TBX-716 a TBX-720): pedido do usuário (2026-12-21). Cad
     - **Ordem:** Fender primeiro (circuito mais documentado e stack com fórmula pronta; dá para reaproveitar a Spring do TBX-415 e o tremolo), depois o Vox (derivar o Top Boost) e por último o Dumble (sem esquema oficial; escolher uma versão, ex. #124 ou um clone, e calibrar pelas capturas).
     - **Sem dependência nova:** a fórmula do tone stack é matemática e as não-linearidades são código nosso. O `chowdsp_wdf` só entra se o protótipo pedir.
     - **Esforço estimado (incerto até o protótipo):** algumas semanas para o primeiro amp e menos para os seguintes, que reaproveitam válvula, potência e sag.
-- **Decisões do usuário (2026-12-18):**
+- **Decisões do usuário (2026-12-18; a régua e o plano foram revistos em 2026-12-22, abaixo):**
   - Caixa cinza aprovada, com o Fender como protótipo.
   - Nomes: Fender = **Dreamer**, Vox = **Vocare**, Dumble = **Albus**.
   - Cada amp é um **amp completo com gabinete próprio**, mas sem efeitos: sem reverb, tremolo ou vibrato dentro (esses vêm dos blocos que já existem, como a Spring e o Tremolo).
     - A definir: de onde vem o gabinete de cada amp. Opções: IRs gratuitos com licença que permita embutir, ou um modelo de alto-falante feito em DSP. Também a definir se dá para desligar o gabinete interno e usar o bloco de IR.
-  - Não tem os amps físicos. **Gabarito: capturas NAM dos amps reais no Tone3000** (preferência do usuário: sem precisar ligar a pedaleira nem tocar).
+  - Não tem os amps físicos. ~~Gabarito: capturas NAM dos amps reais no Tone3000~~ (substituído em 2026-12-22: a captura é só referência externa; preferência do usuário: sem precisar ligar a pedaleira nem tocar).
     - A calibração é offline: o mesmo sinal de teste passa pela captura (no `NamAmp` que já temos) e pelo nosso modelo, no mesmo ajuste de knobs, e compara resposta, harmônicos e compressão. Os parâmetros do modelo podem ser ajustados automaticamente para chegar perto. Não é treinar uma rede neural: a captura é só a régua.
     - Preferir capturas só do amp (sem gabinete), com o ajuste de knobs na descrição, e vários ajustes por amp (ex.: volume em 3, 5 e 10). O usuário baixa os arquivos; a captura é usada só para medir, não vai junto com o app. Preferir licença CC0 ou CC BY.
     - Plano B: os modelos do Hotone Ampero II Stomp dele, medidos com sinal de teste pela USB (sem tocar). Mas são modelos de outro fabricante, não o amp real.
     - O ouvido do usuário decide no fim.
-- **Plano de execução (combinado em 2026-12-18), amp por amp: Dreamer, depois Vocare, depois Albus:**
-  1. **Capturas (eu escolho, o usuário baixa):** separo os links das melhores capturas do amp no Tone3000, de preferência só do amp (sem gabinete), com o ajuste de knobs na descrição, vários ajustes por amp e licença CC0 ou CC BY. O usuário baixa os 3 ou 4 arquivos (o site pede login, e não uso a conta dele; a API oficial com chave dele é alternativa, se os termos permitirem). Os arquivos ficam fora do repositório: servem só para medir.
-  2. **Modelo (sozinho):** o amp em caixa cinza, com estágios de válvula, tone stack pela fórmula, potência com sag e gabinete próprio.
-  3. **Calibração (sozinho, offline):** o mesmo sinal de teste passa pela captura (no `NamAmp`) e pelo modelo, nos mesmos knobs; comparo resposta, harmônicos e compressão e ajusto os parâmetros automaticamente até bater. Testes provam a margem atingida.
-  4. **Ouvido (usuário):** testa com guitarra e aprova ou pede ajuste. Eu não ouço: medida certa não garante som bom.
+- **Plano aprovado (usuário, 2026-12-22; substitui o de 2026-12-18), amp por amp: Dreamer, depois Vocare, depois Albus:**
+  - **Base:** esquema e simulação (ngspice, como no TBX-719, Big Fuzz). A captura NAM é só referência externa de comparação: não entra no processamento, no app nem no ajuste automático do modelo. Se divergir, investigar o circuito, e não forçar o modelo a imitá-la.
+  - **Etapas:**
+    1. **Circuito de referência:** escolher a revisão do esquema e confirmar os controles do amp original. O usuário aprova antes do código.
+    2. **Estágios:** modelar cada um (pré, equalização, inversor, potência, transformador, fonte) e comparar com a simulação: resposta, ganho, harmônicos e compressão.
+    3. **Primeira versão completa:** medir CPU e latência; primeira comparação com captura, nos mesmos knobs, e primeira audição do usuário.
+    4. **Ajustes:** repetir a comparação e a audição depois de cada mudança importante.
+    5. **Final:** comparação completa e aprovação de ouvido.
+  - **CPU:** nenhuma estimativa vale antes do protótipo do Dreamer. Medir em 48k/32, 48k/128, 96k/64 e 192k/32 e só então projetar os outros.
+  - **Arquitetura:** cada amp é um bloco novo, como os pedais; o bloco Amp (capturas) não muda.
+- **Referências levantadas em 2026-12-22** (confirmar ao começar cada amp):
+
+  | Amp | Esquema | Outras referências | Controles a confirmar |
+  |---|---|---|---|
+  | Dreamer | [Fender AB763, de fábrica, com tensões](https://www.thetubestore.com/lib/thetubestore/schematics/Fender/Fender-Deluxe-Reverb-AB763-Schematic.pdf) | [transformador Fender medido, Paiva 2011](https://link.springer.com/article/10.1155/2011/347645) | Volume, Treble, Bass; o original não tem Master nem Presence |
+  | Vocare | [JMI OS/065](https://www.voxac30.org.uk/images/schematics/closeups/large_os_065.jpg) (1964) e [OS/010, Top Boost](https://www.voxac30.org.uk/images/schematics/thumbs3/top_boost_circuit.jpg) (1965) | [potência do AC30 medida, Zollner](https://www.gitec-forum-eng.de/wp-content/uploads/2019/02/poteg-10-05-12-vox-marshall-fender.pdf) | Volume, Treble, Bass, Cut; sem Master nem Presence |
+  | Albus | [nº 124, engenharia reversa](https://github.com/mathgeek2/dumble_124_simulation), versão de 1988, sem licença declarada | [tensões medidas, Amp Garage](https://ampgarage.com/forum/viewtopic.php?t=5719) | Volume, Overdrive, Bass, Mid, Treble, Presence; confirmar Master e as chaves |
+
+  - **Revisão a decidir:** no Vocare, a tensão da fonte (230 ou 320 V) e o resistor de catodo da potência (80 ou 50 Ω) mudaram por volta de 1963. No Albus não há esquema de 1982, e cada unidade é diferente.
+- **Aproximações a identificar e documentar em cada amp:**
+  - **Transformador de saída:** há medida de peças parecidas, não das originais.
+  - **Fonte e sag:** a resistência dos enrolamentos originais não foi encontrada.
+  - **Alto-falante:** a impedância muda com a frequência e reage com a potência; não foi achada curva publicada.
+  - **Potência saturada:** os modelos de válvula divergem na corrente de grade e nas válvulas de potência.
+  - **Interação entre estágios:** onde a carga de um estágio no outro foi simplificada, e quanto isso muda contra a simulação completa.
+- **Pendências antes de usar material de terceiros:** licença dos modelos SPICE de válvula; confirmar com o Tone3000 ou com o autor o uso de capturas como referência de medida. Achadas poucas capturas sem gabinete e com knobs descritos.
 - **Aceite:**
   - [x] referências, circuitos e caminhos levantados, com licenças (estudo acima)
-  - [ ] Dreamer: tone stack medido contra a fórmula; resposta, harmônicos e compressão comparados com as capturas nos mesmos ajustes; CPU e latência medidas; aprovado de ouvido pelo usuário
-  - [ ] ADR com a escolha e o custo por amp, depois do Dreamer
-  - [ ] Vocare e Albus pelo mesmo plano
+  - [ ] Dreamer: circuito e controles aprovados; cada estágio comparado com a simulação; amp completo comparado com captura desde a primeira versão; CPU e latência medidas; aproximações documentadas; aprovado de ouvido pelo usuário
+  - [ ] ADR com a solução e o custo medido, depois do Dreamer
+  - [ ] Vocare e Albus pelo mesmo plano, cada um com o próprio custo medido
 - **Evidências:**
 
 Nos novos efeitos, manter os critérios de teste do M4, medir CPU e latência e documentar resultados antes de escolher bibliotecas ou aprovar dependências.

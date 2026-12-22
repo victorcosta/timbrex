@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Medidor de CPU do Timbrex</title>
+<style>
+:root{--sunken:#0D0E10;--base:#121316;--raised:#1B1D22;--panel:#23262D;--hover:#2A2E36;--line:#2E323A;--lineS:#3D424C;
+--t1:#ECEDEF;--t2:#A3A8B3;--t3:#878D99;--accent:#F2A93B;--danger:#EA716A;--ok:#3FB950;color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;background:var(--base);color:var(--t1);font:14px/1.5 Inter,system-ui,-apple-system,"Segoe UI",sans-serif;padding:32px 16px 64px}
+main{max-width:1000px;margin:0 auto;display:flex;flex-direction:column;gap:36px}
+h1{font-size:26px;margin:0 0 4px}h2{font-size:18px;margin:0}p{margin:0;color:var(--t2);max-width:75ch}
+section{display:flex;flex-direction:column;gap:8px}
+.lab{color:var(--t2);font-size:13px;margin-top:8px}
+.bar{height:28px;background:var(--raised);border-top:1px solid var(--line);display:flex;align-items:center;gap:18px;padding:0 16px;font-size:11px;color:var(--t3);white-space:nowrap;overflow:hidden}
+.bar .msg{margin-left:auto;color:var(--t2);overflow:hidden;text-overflow:ellipsis}
+.dot{width:6px;height:6px;border-radius:50%;background:var(--ok);display:inline-block;margin-right:6px;vertical-align:1px}
+.cpu{display:flex;align-items:center;gap:8px;color:var(--t2)}
+.m{position:relative;width:56px;height:6px;border-radius:3px;background:var(--sunken);flex:none}
+.m i{position:absolute;inset:0 auto 0 0;border-radius:3px;background:var(--ok)}
+.m b{position:absolute;top:-3px;bottom:-3px;width:2px;background:var(--t1);box-shadow:0 0 0 1px var(--sunken)}
+.a{color:var(--accent)}.d{color:var(--danger)}
+.row{display:flex;gap:24px;flex-wrap:wrap;align-items:flex-start}
+.pop{width:380px;max-width:100%;background:var(--panel);border:1px solid var(--lineS);border-radius:8px;padding:14px 16px;font-size:13px}
+.pop h3{margin:0 0 8px;font-size:14px}
+.pop dl{margin:0;display:grid;grid-template-columns:1fr auto;gap:6px 12px;align-items:center}
+.pop dt{color:var(--t2)}.pop dd{margin:0;text-align:right;font-variant-numeric:tabular-nums}
+.pop small{display:block;color:var(--t2);font-size:13px;margin-top:10px;line-height:1.45}
+.btn{flex:none;background:var(--raised);border:1px solid var(--lineS);border-radius:6px;padding:5px 14px;font-size:13px;white-space:nowrap}
+.btn.go{background:var(--danger);color:#121316;border-color:transparent}
+.btn.s{padding:1px 8px;font-size:11px;margin-left:8px}
+.ask{background:var(--panel);border:1px solid var(--accent);border-radius:6px;min-height:56px;display:flex;align-items:center;gap:10px;padding:8px 12px;flex-wrap:wrap}
+.ask.hot{border-color:var(--danger)}
+.ask div{flex:1 1 320px}.ask em{font-style:normal;color:var(--t2);display:block;font-size:12px}
+.chk{display:inline-block;width:14px;height:14px;border:1px solid var(--lineS);border-radius:3px;background:var(--sunken);vertical-align:-2px;margin-right:8px}
+.tile{position:relative;width:240px;min-height:62px;background:var(--raised);border:1px solid var(--line);border-top:3px solid var(--accent);border-radius:8px;padding:8px 12px;font-weight:600}
+.tile small{display:block;font-weight:400;font-size:11px;color:var(--t3)}
+.tile span{position:absolute;right:12px;bottom:8px;font-weight:400;font-size:11px}
+.off{opacity:.45}
+</style></head><body><main>
+<header><h1>Medidor de CPU (ADR-008)</h1>
+<p>Direção aprovada em 2026-12-22 e já implementada no app. A barra mostra o mínimo. O detalhe abre ao clicar, e os avisos só aparecem quando importam. Os números são de exemplo.</p></header>
+
+<section><h2>Barra de status</h2>
+<div class="lab">Com folga: a média e o traço do pico</div>
+<div class="bar"><span><i class="dot"></i>Audio on</span><span>48 kHz</span><span>128 samples</span><span class="cpu"><span class="m"><i style="width:12%"></i><b style="left:16%"></b></span>CPU 12%</span><span class="msg">Space on/off · T tuner</span></div>
+<div class="lab">Logo depois de abrir ou mudar o áudio: ainda medindo</div>
+<div class="bar"><span><i class="dot"></i>Audio on</span><span>48 kHz</span><span>64 samples</span><span class="cpu"><span class="m"><i style="width:18%;background:var(--t3)"></i></span>CPU 18% · Calibrating…</span></div>
+<div class="lab">A partir de 70%: entra a estimativa</div>
+<div class="bar"><span><i class="dot"></i>Audio on</span><span>48 kHz</span><span>32 samples</span><span class="cpu"><span class="m"><i style="width:52%;background:var(--accent)"></i><b style="left:68%"></b></span><span>CPU 52% · <span class="a">Est. peak ~78%</span></span></span><span class="msg">Close to the CPU limit (estimated peak ~78%).</span></div>
+<div class="lab">Depois de um estouro: o contador aparece por 10 segundos</div>
+<div class="bar"><span><i class="dot"></i>Audio on</span><span>48 kHz</span><span>32 samples</span><span class="cpu"><span class="m"><i style="width:81%;background:var(--danger)"></i><b style="left:96%"></b></span><span>CPU 81% · <span class="d">Est. peak ~104% · Dropouts 3</span></span></span></div>
+</section>
+
+<section><h2>Detalhe, ao clicar no medidor</h2>
+<div class="row">
+<div><div class="lab">App</div>
+<div class="pop"><h3>CPU</h3><dl><dt>Average, last second</dt><dd>52%</dd><dt>Peak, last second</dt><dd>68%</dd><dt>Estimated peak</dt><dd class="a">~78%</dd><dt>Dropouts, since reset</dt><dd>0<span class="btn s">Reset</span></dd></dl>
+<small>The time Timbrex takes to process each audio block, as a share of the time available. It isn't your computer's total CPU use.</small>
+<small>A 64-sample buffer may help (estimated ~61%), with more latency.</small>
+<small>The estimated peak is conservative: it also counts blocks that are off, so it can be higher than the current use. It doesn't guarantee dropout-free audio.</small>
+<small>Dropouts are reported by the audio device and can have other causes.</small></div></div>
+<div><div class="lab">Plugin</div>
+<div class="pop"><h3>Timbrex CPU</h3><dl><dt>Average, last second</dt><dd>52%</dd><dt>Peak, last second</dt><dd>68%</dd><dt>Estimated peak</dt><dd class="a">~78%</dd><dt>Late blocks, since reset</dt><dd>0<span class="btn s">Reset</span></dd></dl>
+<small>The time Timbrex takes to process each audio block, as a share of the time available. It isn't your computer's total CPU use.</small>
+<small>A 64-sample buffer in your host may help (estimated ~61%), with more latency.</small>
+<small>The estimated peak is conservative: it also counts blocks that are off, so it can be higher than the current use. It doesn't guarantee dropout-free audio.</small>
+<small>Your host and other plugins also need processing time. Late blocks are the ones Timbrex finished late, not your host's dropouts.</small></div></div>
+</div></section>
+
+<section><h2>Confirmação: dá para seguir sempre</h2>
+<div class="lab">85 a 100%</div>
+<div class="ask"><div>Yellow Distortion may cause dropouts (estimated peak ~91%).<em>A 128-sample buffer may help (estimated ~58%), with more latency.</em></div><span class="btn go">Add Anyway</span><span class="btn">Cancel</span></div>
+<div class="lab">A partir de 100%</div>
+<div class="ask hot"><div>Yellow Distortion is likely to cause dropouts (estimated peak ~118%).<em>Consider removing a block or trying a lower sample rate (usually lighter, but adds latency).</em></div><span class="btn go">Add Anyway</span><span class="btn">Cancel</span></div>
+<div class="lab">Settings: trava opcional, desligada por padrão</div>
+<div class="pop" style="width:420px"><span class="chk"></span>Block edits above 100% estimated CPU<small>Presets, automation and undo are never blocked.</small></div>
+</section>
+
+<section><h2>Block Selector</h2>
+<div class="row">
+<div class="tile">Boost<small>Clean gain</small><span class="a">Near the CPU limit</span></div>
+<div class="tile">Yellow Distortion<small>Hard clipping</small><span class="d">Likely dropouts</span></div>
+<div class="tile off">Green Drive<small>Overdrive</small><span>4 of 4 in use</span></div>
+</div>
+<p>"Likely dropouts" pode ser escolhido e abre a pergunta. "4 of 4 in use" explica o limite ao clicar.</p></section>
+</main></body></html>

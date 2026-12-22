@@ -1,9 +1,24 @@
 # ADR-008: Orçamento de processamento em tempo real
 
-- Status: proposed
-- Data: 2026-12-22
-- Aprovação: pendente (usuário). Implementado no TBX-702 com os padrões provisórios do roadmap; ver "Implementação"
+- Status: proposed (limite de instâncias, regras de CPU e medidor aprovados; ver "Situação")
+- Data: 2026-12-22; revisada no mesmo dia depois dos comentários do usuário
 - Relaciona: ADR-004 (pool de instâncias, `ChainRunner`, troca sem trava), TBX-701 (este estudo), TBX-702 (implementação)
+
+## Situação
+
+| Assunto | Decisão | Aprovado | Implementado | Falta validar |
+|---|---|---|---|---|
+| Instâncias por tipo | **N = 4** | sim | sim: 665 parâmetros, blocos criados sob demanda, mensagem no limite | lista de automação num host com interface |
+| Regra de CPU | avisar e pedir confirmação, **sem impedir**, também acima de 100 % (Revisão §1) | sim | sim | uso real, ao vivo |
+| Trava opcional | preferência do app, desligada por padrão (Revisão §1) | sim | sim | uso real, ao vivo |
+| Blocos desligados | contam na estimativa, que é conservadora | sim | sim | uso com cenas (TBX-503), ainda não existem |
+| Medidor | barra compacta e painel de detalhes (Revisão §2) | sim, a direção da maquete | sim, com os ajustes pedidos | leitor de tela real; leitura no palco |
+| Medição e estimativa do pico | medir no callback, com tabela para o que não rodou | não, como técnica: depende da validação | sim | outras máquinas, hosts e interfaces de áudio |
+| Troca de cadeia | transição local, em estudo próprio: TBX-727 (Local Block Transition) | sim, o estudo | não: a saída inteira cai por ~20 ms | custo, latência, caudas, estalos e ouvido |
+
+Todas as aprovações são do usuário, em 2026-12-22. O ADR segue `proposed` até a validação em host e o aceite final.
+
+De "Contexto" a "Opções consideradas" está o estudo original (TBX-701). As correções posteriores estão marcadas.
 
 ## Contexto
 
@@ -118,13 +133,13 @@ Pior callback em 0,1 s logo depois de inserir o bloco na cadeia `padrao`, contra
 
 - **48k/128:** no nível do ruído (até 87 µs, 3 % do prazo).
 - **192k/32:** a adoção (o `reset()` do bloco que entra e o primeiro salto) acrescenta até ~130 µs: cloud +58 / +100, plate +80 / +54, octaver +127 / +66, room +49 / +27, delay até +24. É até 75 % do prazo de 167 µs. O Pitch e o Octaver já passam do prazo em regime nessa configuração (§6).
-- **Atenuante:** a adoção acontece com o ganho da troca em 0 (fade-out de 10 ms antes), então um estouro nesse callback cai num trecho já em silêncio. A troca já custa ~20 ms de vazio (ADR-004 §4).
+- ~~**Atenuante:** a adoção acontece com o ganho da troca em 0, então um estouro nesse callback cai num trecho já em silêncio.~~ **Corrigido na revisão:** o silêncio esconde o estalo do Timbrex, mas um callback fora do prazo atrasa o dispositivo ou o host inteiro, inclusive as outras faixas. Medidas novas em "Revisão §3".
 
 ### 8. Memória e prepare (bytes vivos no malloc)
 
 - **Processor:** 2,7 MB construído; 54 MB preparado a 48k/128, 208 MB a 192k/1024. `prepareToPlay` de todo o pool: 5,4 ms a 48 kHz, 26 ms a 192 kHz.
 - **Por instância (48 kHz / 192 kHz):** Cloud 18 / 71 MB; Plate 2,5 / 11; Spring 2,1 / 8,1; amp com a captura padrão 1,4 / 7,7; Delay 0,7 / 2,9; cab 0,9 / 2,5; Octaver 0,6 / 2,3; Pitch 0,3 / 1,2; pedais 0,06 / 0,12; o resto ~0.
-- **As 2 instâncias de Cloud são 2/3 da memória do pool.** Um pool pré-criado com 8 instâncias por tipo passaria de 800 MB a 192 kHz.
+- **As 2 instâncias de Cloud são 2/3 da memória do pool.** Multiplicar um pool pré-criado multiplicaria isso; por isso a decisão cria os blocos sob demanda.
 
 ### 9. O teto atual não protege a CPU
 
@@ -173,16 +188,27 @@ Restrição do ADR-004: VST3 e AU precisam de todos os parâmetros declarados na
 
 | Opção | Como é | Prós | Contras |
 |---|---|---|---|
-| **D1. Pool maior pré-criado** (`maxInstances` 2 → N) | Como hoje, com mais instâncias | Uma linha por tipo | Memória ×N/2 (N = 8: ~216 MB a 48 kHz, ~830 MB a 192 kHz) e `prepareToPlay` ×N/2; teto continua fixo |
-| **D2. Parâmetros para N instâncias, DSP criado sob demanda** | Os grupos de parâmetro de N instâncias por tipo existem desde a abertura; o objeto `Block` só é criado (e preparado) quando a instância entra pela primeira vez, na thread da interface, e vive até o fim da sessão | Memória e `prepare` só do que foi usado; troca sem trava (ADR-004 B2) intacta: a thread de áudio nunca vê um bloco liberado; ids, automação e presets iguais | Teto continua existindo (N), só que largo; ~163 parâmetros a mais por instância de cada tipo (N = 4: ~657 no total; N = 8: ~1310); criação concorre com `prepareToPlay` (resolve com o `chainMutex`) |
+| **D1. Pool maior pré-criado** (`maxInstances` 2 → N) | Como hoje, com mais instâncias | Uma linha por tipo | Memória e `prepareToPlay` ×N/2 (N = 4: ~108 MB a 48 kHz, ~416 MB a 192 kHz); teto continua fixo |
+| **D2. Parâmetros para N instâncias, DSP criado sob demanda** | Os grupos de parâmetro de N instâncias por tipo existem desde a abertura; o objeto `Block` só é criado (e preparado) quando a instância entra pela primeira vez, na thread da interface, e vive até o fim da sessão | Memória e `prepare` só do que foi usado; troca sem trava (ADR-004 B2) intacta: a thread de áudio nunca vê um bloco liberado; ids, automação e presets iguais | Teto continua existindo (N), só que largo; 165 parâmetros a mais para cada instância acrescentada a todos os tipos (N = 4: 665 no total); criação concorre com `prepareToPlay` (resolve com o `chainMutex`) |
 | **D3. Slots genéricos** ("Bloco 7: Parâmetro 3") | ADR-004 A1 | Número de parâmetros pequeno e fixo | Automação muda de efeito ao reordenar ou trocar o tipo; nomes e faixas errados no host; quebra a automação gravada sobre `delay1.time`. Descartada no ADR-004 e continua descartada |
 | **D4. Híbrido** | Instâncias 1..N com parâmetros no host; acima de N, sem parâmetros de host (só interface, preset e cena) | Sem teto nenhum | Segundo armazenamento de parâmetros (anexos da interface, desfazer, cenas, MIDI learn precisam enxergar os dois); muito código para um caso raro |
 
-## Decisão (proposta)
+## Decisão
 
-**A3 + B3 + C2 + D2.**
+- **D2 com N = 4:** aprovada e implementada.
+- **A3 + C2** (estimar e medir): implementadas; falta validar em outras máquinas e hosts.
+- **B** (regras): a B3 original recusava a partir de 100 %. Foi trocada por aviso e confirmação, sem recusa (Revisão §1), aprovada e implementada.
 
-### 1. Estimativa (A3)
+### Limite de instâncias (aprovado)
+
+- **4 instâncias por tipo** (28 tipos, até 112 blocos). O host vê **665 parâmetros**: os 335 que já existiam, nos mesmos índices, e 330 das instâncias 3 e 4, no fim da lista e com versionHint 3.
+- **IDs, presets e automação** das instâncias 1 e 2 não mudam. As novas seguem o mesmo padrão (`delay3.time`, "Delay 3: Time"). Um preset com `delay3` aberto numa versão antiga cai na regra 5 do ADR-005 (instância livre ou aviso).
+- **Ressalva no AU:** o Logic e o GarageBand usam o índice, e o JUCE ordena os parâmetros do AU por versionHint e depois por hash do id. Os parâmetros mais novos das instâncias 1 e 2 (como Rato e Big Fuzz) também têm versionHint 3 e podem mudar de índice nesses hosts. O risco é baixo enquanto não houver versão publicada.
+- **Pool sob demanda:** o bloco é criado e preparado quando entra na cadeia pela primeira vez, com o `chainMutex`, antes de publicar. Nunca é apagado na sessão (garantia do ADR-004).
+- **No limite, a interface diz:** o cartão mostra "4 of 4 in use" com a dica "Delete one to free a slot", e escolhê-lo mostra "Tremolo: all 4 are in use. Delete one to add another." na barra de status.
+- **Ampliação futura (não implementada):** dá para subir N sem quebrar o que foi gravado, com uma condição. As instâncias 5 em diante entram numa **passada nova, depois da 3 e da 4 de todos os tipos**, e com versionHint maior que o da última versão publicada. Só aumentar `maxInstances` mudaria o índice das instâncias 3 e 4. **Baixar N depois de publicado quebra automação e presets.**
+
+### Estimativa (A3), como proposta
 
 - **Medido no callback:** o `ChainRunner` mede cada bloco que processa (dois `juce::Time::getHighResolutionTicks()` por bloco) e guarda, só na thread de áudio, uma média exponencial (~0,5 s) e um pico com decaimento lento (~2 s). Publica os dois em `std::atomic<float>` do `Block` (store relaxado, um escritor). Bloco desligado e parado não é medido: guarda o último valor.
 - **Tabela de fallback** (`Source/chain/BlockCost.*`, gerada deste bench): custo por amostra de cada tipo a 48 kHz, com e sem estéreo, e o excesso de pico em µs. Escalada pela taxa (blocos na taxa do host) e pelo buffer.
@@ -192,23 +218,7 @@ Restrição do ADR-004: VST3 e AU precisam de todos os parâmetros declarados na
 - **Pico estimado** `P = (média + Σ excessos) ÷ prazo`, com o excesso de cada bloco medido (pico − média) ou o da tabela.
 - **Mudança de taxa ou de buffer** (`prepareToPlay`): zera as medidas; até ~0,5 s de áudio, usa a tabela × o último `k`; depois, volta a medir. A cadeia em execução nunca é mexida.
 
-### 2. Regras (B3), sobre o pico estimado P da parte do Timbrex
-
-| P depois da edição | Ação |
-|---|---|
-| < 70 % | Faz, sem aviso |
-| 70 a 85 % | Faz e avisa (medidor âmbar; "Close to the CPU limit") |
-| 85 a 100 % | Pede confirmação ("May cause dropouts. Add anyway?"), sugerindo buffer maior |
-| ≥ 100 % | Recusa, mantém a cadeia em execução e diz por quê ("Not enough CPU at 32 samples; try a larger buffer") |
-
-Justificativa:
-
-- Estouros começam com o p99 real a ~97 % (§5). O modelo erra até −10 pontos em cadeias longas (§4): com P = 85 %, o real pode chegar a ~95 %. Com P ≥ 100 %, o estouro é provável.
-- Os 30 pontos abaixo de 70 % cobrem o erro do modelo (±10), a variação entre rodadas (≤ 3 %), outros processos (+5 % perto do limite, §5), picos de knob dos reverbs (15 a 45 µs) e o que o host e o driver gastam fora do `processBlock`.
-- O pico da troca (até 130 µs a 192k/32, §7) não entra: cai no trecho já em silêncio do fade.
-- **Vale para edições da interface que aumentam a carga:** adicionar, trocar o modelo (TBX-722), religar um bloco desligado, carregar uma captura. **Nunca bloqueia** automação, cena, preset, sessão do host nem mudança de configuração de áudio: carrega e avisa (medidor vermelho, mensagem na barra de status), porque recusar quebraria sessões salvas.
-
-### 3. Telemetria (C2)
+### Telemetria (C2), como proposta
 
 Na thread de áudio, só cargas e stores atômicos relaxados, sem alocação, sem trava bloqueante, sem I/O:
 
@@ -217,18 +227,9 @@ Na thread de áudio, só cargas e stores atômicos relaxados, sem alocação, se
 - **Standalone:** os estouros reais do dispositivo (`AudioIODevice::getXRunCount()`), que contam também o que acontece fora do `processBlock`.
 - **Interface:** o timer de 10 Hz que já existe lê tudo, calcula P e a folga, e atualiza a barra de status. O medidor mostra média e pico (forma exata com o designer-ui; o `cpuLoad` de 1 s sozinho esconde os picos).
 
-### 4. Teto por tipo (D2)
-
-- **N = 8 instâncias por tipo** (proposta; ver decisões pendentes). Os grupos das instâncias 3..N entram **no fim** do layout, depois do limitador, com `ParameterID { id, 3 }`, para não mudar o índice dos parâmetros existentes (o mesmo cuidado do limitador). Ids iguais aos de hoje: `delay3.time`, "Delay 3: Time".
-- **Pool:** `std::array<std::unique_ptr<Block>, Σ N>` fixo (não realoca), com entradas vazias até a primeira vez que a instância entra (`addBlock`, `replaceBlock`, preset, estado do host). A criação e o `prepare` com a configuração atual acontecem com o `chainMutex`, antes de publicar a cadeia; o `prepareToPlay` prepara só as criadas, com a mesma trava. O bloco nunca é apagado durante a sessão: é a garantia do ADR-004 (C3), sem o "cemitério" que derrubou a opção C2 lá.
-- **`kPoolSize`** passa a Σ N (216 com 27 tipos × 8; a `Chain` vira um array de 1,7 KB) e um limite de tamanho de cadeia na interface, se o designer-ui quiser.
-- **Presets e sessões:** formato igual (ADR-005). Presets antigos e sessões abrem iguais (ids 1 e 2 não mudam). Um preset novo com `delay5` aberto numa versão antiga cai na regra 5 do ADR-005 (instância livre ou aviso).
-- **Automação:** a gravada sobre as instâncias 1 e 2 continua valendo; as novas instâncias aparecem como pastas novas no host.
-- **Menu de adicionar:** a regra de §2 substitui o "máximo de 2"; o teto N só aparece como último recurso ("Delay: 8 of 8 in use").
-
 ## Implementação (TBX-702, 2026-12-22)
 
-Segue a proposta (A3 + B3 + C2 + D2), com **N = 4** e os limites 70 / 85 / 100 %. Código: `Source/chain/Budget.*` (tabela, estimativa e regras, funções puras), `ChainRunner::addLoad` (medição), `TimbrexProcessor::getEstimatedPeak/checkAdd/checkReplace/loadBlockFile (…, gate)`, `obtainBlock` (pool), `ui::StatusBar`, `ui::BlockSelector`, `ui::ConfirmBanner`.
+A3 + C2 + D2, com **N = 4** e as faixas de 70 / 85 / 100 %. A primeira versão recusava a partir de 100 %; a regra em vigor é a da Revisão §1. Código: `Source/chain/Budget.*` (tabela, estimativa e regras, funções puras), `ChainRunner::addLoad` (medição), `TimbrexProcessor::getEstimatedPeak/checkAdd/checkReplace/loadBlockFile (…, gate)`, `obtainBlock` (pool), `ui::StatusBar`, `ui::BlockSelector`, `ui::ConfirmBanner`.
 
 ### Onde divergiu da proposta
 
@@ -245,8 +246,9 @@ Amp e cab sem arquivo custam zero (o sinal só passa); a regra vale ao **carrega
 
 ### Onde as regras se aplicam
 
-- **Avisa, confirma ou recusa:** acrescentar, trocar de modelo e carregar captura ou IR (biblioteca, arrastar e soltar, "Outro arquivo…").
+- **Avisa ou pede confirmação:** acrescentar, trocar de modelo e carregar captura ou IR (biblioteca, arrastar e soltar, "Outro arquivo…").
 - **Só avisa:** preset (de fábrica e do usuário), sessão do host, automação, reordenar, desfazer/refazer, "Localizar…" e mudança de taxa ou de buffer.
+- **A trava opcional** só vale para o primeiro grupo: preset, sessão, automação, desfazer e refazer nunca são barrados.
 - Quem aplica é a interface. A API do processor (`addBlock`, `replaceBlock`) não barra nada; `check*` só responde.
 
 ### Medidas (Apple M5, 48 kHz salvo indicação)
@@ -271,30 +273,143 @@ Amp e cab sem arquivo custam zero (o sinal só passa); a regra vale ao **carrega
 
 ### Limites conhecidos
 
+- O pico da tabela cresce com a taxa só nos blocos em saltos (Pitch, Harmonizer, Octaver) e na Spring. A primeira versão multiplicava todos e, a 192k/32, recusaria uma captura comum; corrigido na revisão de código.
 - A tabela supõe custo proporcional à taxa: a 192 kHz superestima os reverbs em ~2× até eles serem medidos (0,5 s).
 - Máquina mais lenta que a do bench: até haver um pedal ou efeito medido, a tabela usa o fator 1,5 desta máquina.
-- Não medido: host de plugin (Logic, Reaper), Windows, Linux, Intel, nem a lista de automação com 665 parâmetros.
+- O que não foi testado está em "Validação".
+
+## Revisão (2026-12-22)
+
+### 1. Regras de CPU: a estimativa avisa, o usuário decide (aprovada e implementada)
+
+| Pico estimado | O que acontece |
+|---|---|
+| até 70 % | nada |
+| 70 a 85 % | faz e avisa: "Close to the CPU limit (estimated peak ~78%)." |
+| 85 a 100 % | pergunta: "… may cause dropouts (estimated peak ~91%)." |
+| a partir de 100 % | pergunta mais forte, com borda vermelha: "… is likely to cause dropouts (estimated peak ~118%)." |
+
+- **Dá sempre para seguir**, também só pelo teclado (a pergunta abre no Cancel, e Tab vai à ação), com "Add Anyway", "Change Anyway" ou "Load Anyway".
+- **Repetição** (`budget::needsConfirm`): depois de um "sim", o app só pergunta de novo se o pico estimado subir **mais de 5 pontos** acima do aceito ou **passar de 100 %**.
+  - Edições pequenas somam: o valor aceito não sobe com elas, só com um novo "sim".
+  - O valor aceito **desce com a cadeia**: tirar um bloco não deixa crédito para outro.
+  - A oscilação da medida não mexe nele: só uma mudança na cadeia ou nos arquivos.
+  - Ele é esquecido se, na hora da edição, a cadeia estiver abaixo de 80 %, e também ao trocar de preset, de lado A/B, de taxa ou de buffer.
+  - Toda edição sem pergunta acima de 70 % ainda mostra o aviso na barra de status.
+- **Pergunta velha não age:** se a cadeia, os arquivos, o preset ou o áudio mudarem, ela fecha.
+- **Trava opcional:** Settings, "Block edits above 100% estimated CPU", desligada por padrão. É preferência do app, fora de presets e sessões.
+  - **Não dá para contornar aos poucos:** o custo de uma captura é cronometrado uma vez por combinação dos itens abaixo e reaproveitado; o de uma IR é calculado pelo comprimento. Assim, com a cadeia acima de 100 %, só entra um arquivo que não pesa mais que o atual, sem folga para o ruído do relógio.
+  - **O que define o custo de uma captura** (`CostKey`, em `Source/dsp/NamAmp.cpp`):
+
+    | Item | Por que conta |
+    |---|---|
+    | Rede: arquitetura e toda a configuração do arquivo, sem os pesos | camadas, canais e tamanho mudam as contas; os pesos, não |
+    | Taxa em que a rede roda | a declarada na captura, ou a do host se ela não declarar. A 96 kHz, a mesma WaveNet custa 8,3 % sem taxa declarada e 4,7 % declarando 48 kHz |
+    | Taxa do host | se for diferente da taxa da rede, há reamostragem na entrada e na saída |
+    | Buffer máximo | buffers pequenos custam mais por amostra |
+
+    O tempo é o do caminho inteiro, **com a reamostragem**. A primeira versão cronometrava só a rede: uma rede pequena a 192k/32 aparecia com 0,15 % e gastava 0,8 %. Agora o estimado fica a cerca de 2 % do medido (`testCaptureCost`). Limite: se o host mandar pedaços bem menores que o buffer máximo, o custo real é um pouco maior.
+  - **Fora da trava, por decisão do usuário:** preset, sessão, automação, desfazer e refazer. **Reordenar só avisa**, mesmo quando aumenta a carga (um efeito estéreo antes dos pedais). "Locate…", que devolve o arquivo de um preset ou sessão, também só avisa.
+- **Sugestão** (`budget::suggestBuffer`): o menor buffer até 1024 em que a estimativa fica abaixo de 70 %. O texto diz "may help" e "with more latency", e no plugin, "in your host". Se nenhum bastar, sugere remover um bloco. A redução da taxa só aparece acima de 48 kHz: costuma aliviar, mas aumenta a latência com o mesmo buffer, e uma captura NAM que já declara 48 kHz quase não fica mais leve.
+- **Reordenar** continua só avisando.
+
+### 2. Medidor (aprovado e implementado)
+
+Maquete: `docs/design/cpu-meter.html`. Código: `Source/ui/panels/CpuMeter.*`.
+
+- **Barra:** média, com um marcador no pico, e "CPU 12%". A estimativa aparece a partir de 70 %; "Calibrating…", enquanto algum bloco ligado não foi medido; a contagem de falhas, por 10 s depois de uma.
+- **Painel** (clique, Enter ou Espaço; Tab chega ao Reset; Escape fecha): média e pico do último segundo, pico estimado e contagem desde o Reset. Explica que o valor é o tempo do Timbrex em relação ao prazo do áudio e não o uso total da CPU, que a estimativa é conservadora porque conta os blocos desligados, e que não garante áudio sem falhas.
+- **Contagem:**
+
+| Onde | Nome | O que conta |
+|---|---|---|
+| Standalone, dispositivo que informa | Dropouts | o contador do dispositivo, que pode ter outras causas |
+| Standalone, dispositivo que não informa | Late blocks | callbacks do Timbrex acima do prazo, com a explicação no painel |
+| Plugin | Late blocks | o mesmo; o texto diz que não são os dropouts do host |
+
+- **Reset zera só essa contagem.** Média, pico e estimativa não mudam. O total sobrevive a mudanças de taxa e de buffer. O bounce offline não conta, porque não tem prazo.
+- **Legibilidade na janela mínima (960×600), verificada em teste:** o medidor e a mensagem cabem inteiros no pior caso; o painel cabe na janela; texto com contraste de pelo menos 4,5:1 e marcador de 14:1. Imagens geradas a 75, 100, 150 e 200 %. O marcador é mais alto que a barra e tem contorno escuro, para não sumir quando encosta na média.
+
+### 3. Troca de cadeia
+
+`--bench 3` (Apple M5, laço contínuo, mediana de 15 trocas, duas rodadas, cadeia de base com a captura padrão).
+
+**Callback mais pesado na troca, contra o regime:**
+
+| Configuração | Trocar um bloco | Trocar um preset inteiro (5 → 13 blocos) |
+|---|---|---|
+| 48k/128 | até +23 µs (1 % do prazo) | sem aumento relevante |
+| 96k/64 | até +34 µs (5 %)* | sem aumento |
+| 48k/32 | até +23 µs (3 %)* | sem aumento relevante |
+| 192k/32 | Octaver +74, Plate +48, Pitch +46, Room +20 µs | de 131–140 para **180–182 µs, com prazo de 167: passa do prazo em 14 e em 15 das 15 trocas** |
+
+\* Só a segunda rodada; a primeira teve interferência do sistema.
+
+- **O risco é real em taxa alta com buffer pequeno.** Nas outras configurações medidas, nesta máquina, a troca quase não pesa.
+- **Separar o `reset()` do processamento não resolve:** um protótipo, descartado, ficou em 174 µs, com 12 estouros em 15 trocas. Isso indica que o custo está na primeira passada dos blocos novos, provavelmente com o cache frio.
+- **A estimativa não soma esse pico.** Nesse teste a 192k/32, a cadeia grande já ocupa ~80 % do prazo em regime.
+
+**A queda de volume que se ouve** (48 kHz):
+
+| Buffer | Abaixo de −1 dB | Abaixo de −6 dB | Silêncio (−40 dB) |
+|---|---:|---:|---:|
+| 32 a 512 | ~18 ms | ~11 ms | até 1 ms |
+| 1024 | 29,5 ms | 21,5 ms | 11,5 ms |
+
+- Não são 20 ms de silêncio, e sim um mergulho rápido do volume. A expectativa é passar despercebido entre notas e aparecer como um soluço numa nota ou acorde sustentado. **É hipótese: falta o ouvido do usuário.**
+- Ele pega a saída inteira, inclusive a cauda de delay e reverb, mesmo quando a troca é de um pedal só.
+
+**Direção para o TBX-727 (Local Block Transition), a validar antes de adotar:**
+
+1. **Acrescentar, remover e trocar um bloco: transição local.** Só o bloco que muda entra ou sai em 10 ms, com a rampa `wet` que já existe para ligar e desligar; o resto do som não cai. Na troca, os dois blocos rodam juntos por 10 ms, e esse custo entra na estimativa. Blocos que mudam a latência continuam com o fade atual.
+2. **Preset e reordenar:** mantêm o fade, adotando a cadeia nova no meio do callback, para a queda não se esticar em buffers grandes.
+3. **192k/32:** documentar o risco. Diluir a entrada dos blocos em vários callbacks só se um caso real pedir.
+
+**Efeito nos blocos seguintes:** já implementado. `checkReplace` recalcula a cadeia inteira com o estado mono ou estéreo de cada posição. No teste, Tremolo → Chorus antes de dois pedais leva o pico de 12,9 para 22,9 %.
+
+### 4. No Block Selector (TBX-722), implementado
+
+- Acima de 100 % o cartão mostra "Likely dropouts" e **pode ser escolhido**: abre a pergunta com a sugestão. Com a trava ligada, mostra "Blocked above 100%" e escolhê-lo diz onde desligar.
+- "Near the CPU limit", "May cause dropouts" e a mensagem do limite de 4 continuam.
+
+## Validação
+
+| Cenário | Situação |
+|---|---|
+| Presets e sessões antigos (formatos 1 e 2, estado XML), instâncias 3 e 4 no estado do host | testado (`TimbrexTests`) |
+| Índices e ids dos parâmetros antigos na lista do JUCE | testado (`TimbrexTests`) |
+| Acrescentar, trocar e religar blocos; carregar captura; mudar taxa e buffer | testado (`TimbrexTests`, `TimbrexUiGallery`) |
+| Confirmação, trava (inclusive capturas cada vez mais pesadas), repetição da pergunta, "sim" por lado do A/B, teclado, contadores e Reset | testado (`TimbrexUiGallery`, `TimbrexTests`) |
+| Medidor e painel em 960×600, a 75, 100, 150 e 200 % | testado em imagem gerada; barra vista no app real a 1280×800 |
+| Contador de dropouts do dispositivo (CoreAudio) e dispositivo que não informa | **não testado** com hardware: só os textos e a soma ao reabrir ou trocar de dispositivo |
+| Host que divide o buffer em pedaços muito pequenos | **não testado**: o prazo é contado por chamada e pode inflar o pico e os Late blocks |
+| Leitor de tela (VoiceOver) | **não testado**: só os textos expostos |
+| AU na validação da Apple (`auval`), com os 665 parâmetros | passou em 2026-12-22, já com as regras e o medidor novos |
+| CoreAudio com os alto-falantes internos, 48 kHz, 32 e 128 amostras | medido |
+| GarageBand (instalado): abrir, automatizar, salvar e reabrir | **não testado** |
+| Logic e Reaper | **não testado**: não estão instalados nesta máquina |
+| Automação gravada num host com uma versão anterior | **não testado** |
+| VST3 em qualquer host | **não testado**: só compila |
+| Interface USB; 96 e 192 kHz num dispositivo real | **não testado** |
+| Mac mais antigo, Intel, Windows, Linux | **não testado** |
+| Uso contínuo de muitos minutos, bateria, modo de pouca energia | **não testado** |
+
+**Tudo foi medido num único Apple M5.** Os percentuais e a tabela de custos não valem para outras máquinas. O app mede na máquina do usuário, mas a primeira estimativa parte desta tabela.
 
 ## Consequências
 
-- Edições que caberiam na máquina deixam de ser barradas pelo teto de 2; as que não caberiam passam a ser barradas, inclusive com 2 por tipo (hoje o pool inteiro já estoura a 96 kHz).
-- Contratos novos ou alterados: `Block` ganha dois atômicos de custo; `ChainRunner::runBlock` cronometra; `TimbrexProcessor` ganha `cpuPeak`, a estimativa (função pura sobre a tabela e as medidas, testável sem áudio) e o pool preguiçoso; `BlockTypeInfo::maxInstances` = N; nova tabela `BlockCost`.
-- Memória cai para o que a sessão usa (hoje 54 a 208 MB fixos; uma cadeia `padrao` usa ~4 a 15 MB).
-- O host passa a mostrar ~1310 parâmetros (N = 8) em vez de 331. Medir no TBX-702 a abertura e a lista de automação em Logic e Reaper.
-- A primeira inserção de um tipo que ainda não rodou depende da tabela × `k` (erro esperado ±20 %); a regra de 70 % absorve isso.
-- `docs/ARCHITECTURE.md` (§1 pool, medidor) e o ADR-004 (§1 instâncias, consequências) recebem nota quando o TBX-702 entrar.
+- O limite por tipo deixa de fazer o papel de proteção de CPU: isso passa à estimativa, com a decisão na mão do usuário.
+- `Block` ganha dois atômicos de custo; `ChainRunner::runBlock` cronometra; `TimbrexProcessor` ganha o pico, a estimativa e o pool sob demanda.
+- A memória cai para o que a sessão usa: 54,2 → 3,3 MB com a cadeia padrão a 48k/128.
+- Tipo novo precisa de uma linha na tabela de `Source/chain/Budget.cpp`.
 
 ## O que depende do usuário
 
-1. **Limites** 70 / 85 / 100 % e se o plugin também recusa (proposta: sim, nos dois; no plugin, outros plugins dividem o prazo e o Timbrex não os vê).
-2. **Bloco desligado conta no orçamento?** Proposta: **conta**, como se estivesse ligado, porque automação, cena e MIDI podem ligá-lo no palco sem passar pela confirmação. A alternativa (não contar) economiza orçamento, mas deixa estalar ao trocar de cena.
-3. **N por tipo:** 8 (~1310 parâmetros) ou 4 (~657). Ou D4 se a exigência for "sem teto nenhum".
-4. **Medidor:** mostrar média e pico, ou só a folga ("CPU 42 % · margin 28 %"). Fica com o designer-ui depois da escolha.
-5. **Presets de fábrica** acima de 70 % numa máquina fraca: abrir e avisar (proposta) ou ter versões "leves".
+1. Aceite final do ADR, depois da validação em host.
+2. A solução do TBX-727 (Local Block Transition), depois do estudo.
 
 ## Plano de reversão
 
-- Antes da primeira versão publicada, tudo é reversível.
-- A estimativa, as regras e a telemetria são internas: desligar a regra volta ao comportamento de hoje (só o medidor), sem mudar formato nem parâmetros.
-- O pool preguiçoso volta a pré-criar tudo trocando a criação sob demanda por um laço no construtor, sem mudar ids.
-- Subir N é compatível (acrescenta parâmetros no fim); **baixar N depois de publicado quebra automação e presets** com as instâncias acima do novo N, então escolher N com folga e não baixar.
+- A estimativa, as regras e o medidor são internos: dá para desligar sem mudar formato nem parâmetros.
+- O pool volta a pré-criar tudo com um laço no construtor, sem mudar ids.
+- N só pode baixar antes da primeira versão publicada.

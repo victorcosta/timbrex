@@ -10,7 +10,7 @@
 #include <memory>
 #include <type_traits>
 
-/** Peças comuns dos pedais modelados do circuito (BB Drive, Centauro, ODC, Rato, Yellow Distortion; TBX-712, TBX-717 e TBX-716).
+/** Peças comuns dos pedais modelados do circuito (BB Drive, Centauro, ODC, Rato, Yellow Distortion e Cruncher; TBX-712, TBX-717, TBX-716 e TBX-718).
     O Green Drive (TBX-712, primeira rodada) tem o laço próprio e não usa isto. */
 namespace analog
 {
@@ -141,11 +141,21 @@ namespace analog
     inline double audioTaper (double x) { return (std::pow (81.0, juce::jlimit (0.0, 1.0, x)) - 1.0) / 80.0; }
 
     /** Diodo (ou par antiparalelo) de Shockley, i = Is (e^(v/nVt) - e^(-v/nVt)), sem a resistência série. `vMax` = o v que o Newton
-        não passa (acima dele o diodo já passa dezenas de mA). Cada pedal escolhe o tipo; LED e BAT41 entram com o Yellow Distortion e o Cruncher. */
+        não passa (acima dele o diodo já passa dezenas de mA). Cada pedal escolhe o tipo (1N4148, LED vermelho e BAT41 abaixo). */
     struct Diode { double Is, nVt, vMax; };
 
     /** 1N914 / 1N4148: Is = 2,52 nA e n = 1,752 (modelo SPICE usual, o mesmo do Green Drive e do BB Drive). */
     inline constexpr Diode silicon1N4148 { 2.52e-9, 1.752 * 0.02585, 1.5 };
+
+    /** BAT41 (Schottky, Vishay): VF = 0,40 V típico (0,45 V máximo) a 1 mA, 1,0 V máximo a 200 mA (datasheet, www.vishay.com/docs/85659/bat41.pdf).
+        Is e n não estão na folha: CALIBRAÇÃO, n = 1,05 (Schottky típico) e Is = 0,4 nA, que dão 0,400 V a 1 mA e 0,44 V a 5 mA (a corrente de pico do Cruncher).
+        Sem a resistência série (alguns ohms; só pesa acima de dezenas de mA). */
+    inline constexpr Diode schottkyBAT41 { 4.0e-10, 1.05 * 0.02585, 1.5 };
+
+    /** LED vermelho de 5 mm (o do Cruncher, "Red Diffused" no esquema do Turnabout): CALIBRAÇÃO, sem datasheet do componente. Faixa de VF do vermelho: 1,63 a 2,03 V
+        a 20 mA (tabela de cores, en.wikipedia.org/wiki/Light-emitting_diode). n = 2 e Is = 5,2 aA dão 1,70 V a 1 mA, 1,77 V a 4 mA e 1,82 V a 10 mA, o que um LED
+        vermelho comum faz. `vMax` = 2,5 V: a 3,8 mA de pico (3 V de op-amp sobre 470 ohm) o LED fica em 1,77 V. */
+    inline constexpr Diode redLed { 5.2e-18, 2.0 * 0.02585, 2.5 };
 
     /** Germânio (1N34A): calibração. O ElectroSmash dá VF = 0,35 V; Is = 300 nA e n = 1,3 dão 0,27 V a 1 mA e 0,34 V a 10 mA. */
     inline constexpr Diode germanium1N34A { 300.0e-9, 1.3 * 0.02585, 1.5 };
@@ -224,10 +234,15 @@ namespace analog
     // encolhe pelo sinal de g, e só vale o passo de Newton se cair dentro dele e reduzir |g| pela metade; senão, bisseção. Com a tanh saturada o Newton
     // puro cicla entre a parte plana e a íngreme sem nunca sair do intervalo (a bisseção por "saiu do intervalo" não age). Para com o passo abaixo de
     // 1e-10 V (a bisseção sozinha leva ~35 iterações de [lo, hi] até aí; 40 de limite). Em regime a raiz sai em 2 a 4.
-    inline double solveOpAmp (double vPrev, double uPrev, double vPlus, double hist, double b0, double halfT, double slew, double invVlin) noexcept
+    // `tLast` (opcional) recebe a tanh da última avaliação (a da raiz, a menos de 1e-10 V): quem precisa da corrente da entrada diferencial depois do passo não recalcula a tanh.
+    inline double solveOpAmp (double vPrev, double uPrev, double vPlus, double hist, double b0, double halfT, double slew, double invVlin, double* tLast = nullptr) noexcept
     {
         double lo = vPrev + halfT * (uPrev - slew), hi = vPrev + halfT * (uPrev + slew);
-        double v = juce::jlimit (lo, hi, vPrev + 2.0 * halfT * uPrev), step = 0.0, gPrev = HUGE_VAL;
+        // Chute inicial: a raiz com a tanh linearizada (v (1 + halfT wT b0) = vPrev + halfT uPrev + halfT wT (V+ - hist)), presa na caixa [lo, hi]. É a raiz quando o op-amp
+        // está na região linear e a borda da caixa quando o slew limita: o Newton só confirma (2 a 3 iterações). Com o chute vPrev + 2 halfT uPrev, o op-amp saturado cruzando o
+        // zero (clipe forte) cicla entre as partes planas da tanh e a bisseção levava 20 a 35 iterações.
+        const double halfTwT = halfT * slew * invVlin;
+        double v = juce::jlimit (lo, hi, (vPrev + halfT * uPrev + halfTwT * (vPlus - hist)) / (1.0 + halfTwT * b0)), step = 0.0, gPrev = HUGE_VAL;
         for (int n = 0; n < 40; ++n)
         {
             const double t = std::tanh ((vPlus - hist - b0 * v) * invVlin);
@@ -235,12 +250,16 @@ namespace analog
             (g > 0.0 ? hi : lo) = v;
             step = g / (1.0 + halfT * slew * invVlin * b0 * (1.0 - t * t));
             if (std::abs (step) < 1.0e-10)
+            {
+                if (tLast != nullptr) *tLast = t;
                 return v - step;
+            }
             const double next = v - step;
             v = (std::abs (g) <= 0.5 * gPrev && next >= lo && next <= hi) ? next : 0.5 * (lo + hi);
             gPrev = std::abs (g);
         }
         TBX_EXHAUSTED (opAmp, step);
+        if (tLast != nullptr) *tLast = std::tanh ((vPlus - hist - b0 * v) * invVlin);
         return v;
     }
 

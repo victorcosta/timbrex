@@ -1045,8 +1045,8 @@ namespace
         for (auto* p : proc.getParameters())
             if (auto* r = dynamic_cast<juce::RangedAudioParameter*> (p))
                 ids.addIfNotAlreadyThere (r->paramID);
-        check (ids.size() == proc.getParameters().size() && ids.size() == 311,   // + 10 do Yellow Distortion (TBX-716: 2 x (bypass + Distortion, Tone, Level + Mode)) + 10 do Rato (TBX-717: 2 x (bypass + Distortion, Filter, Volume + Mode)) + 2 da chave TS9/TS808 do Green Drive (TBX-714: 2 x 1) + 26 de BB Drive, Centauro e ODC (TBX-712: 2 x (4 + 4 + 5)) + 14 do TBX-417 (2 x (5 do Amp + 2 do Gabinete)) + 8 do Green Drive (TBX-712) + 2 globais do limitador de saída + 141 + 14 do delay (TBX-407) + 4 do reverb (TBX-408) + 4 do ganho de Amp e Gabinete - 4 (delay: Sync e ping-pong) - 4 (tremolo: Sync e Division), TBX-412 + 4 do reverb (Low Damp e Mod, TBX-413) + 28 de Pitch, Harmonizer e Octaver (TBX-409) + 52 do reverb virando um bloco por tipo (TBX-415: 2 x (7 + 7 + 7 + 5 + 8) - 16)
-               juce::String (ids.size()) + " parâmetros com id único (5 globais + 2 instâncias de 25 tipos)"_u);
+        check (ids.size() == proc.getParameters().size() && ids.size() == 323,   // + 12 do Cruncher (TBX-718: 2 x (bypass + Volume, Drive, EQ, Air + Headroom)) + 10 do Yellow Distortion (TBX-716: 2 x (bypass + Distortion, Tone, Level + Mode)) + 10 do Rato (TBX-717: 2 x (bypass + Distortion, Filter, Volume + Mode)) + 2 da chave TS9/TS808 do Green Drive (TBX-714: 2 x 1) + 26 de BB Drive, Centauro e ODC (TBX-712: 2 x (4 + 4 + 5)) + 14 do TBX-417 (2 x (5 do Amp + 2 do Gabinete)) + 8 do Green Drive (TBX-712) + 2 globais do limitador de saída + 141 + 14 do delay (TBX-407) + 4 do reverb (TBX-408) + 4 do ganho de Amp e Gabinete - 4 (delay: Sync e ping-pong) - 4 (tremolo: Sync e Division), TBX-412 + 4 do reverb (Low Damp e Mod, TBX-413) + 28 de Pitch, Harmonizer e Octaver (TBX-409) + 52 do reverb virando um bloco por tipo (TBX-415: 2 x (7 + 7 + 7 + 5 + 8) - 16)
+               juce::String (ids.size()) + " parâmetros com id único (5 globais + 2 instâncias de 26 tipos)"_u);
 
         const auto* group = proc.getParameterTree().getGroupsForParameter (findParam (proc, "delay1.time")).getFirst();
         check (group != nullptr && group->getName() == "Delay 1", "pasta \"Delay 1\" no host"_u);
@@ -1628,6 +1628,7 @@ namespace
             { "odc",        "odc1.mode",           "ODC 1: HP/LP",                { { "odc1.drive", 0.7f }, { "odc1.volume", 1.0f } } },
             { "rato",       "rato1.mode",          "Rato 1: Mode",                { { "rato1.distortion", 0.7f }, { "rato1.volume", 1.0f } } },
             { "yellowdist", "yellowdist1.mode",    "Yellow Distortion 1: Mode",   { { "yellowdist1.distortion", 0.7f }, { "yellowdist1.level", 1.0f } } },
+            { "cruncher",   "cruncher1.headroom",  "Cruncher 1: Headroom",        { { "cruncher1.drive", 0.7f }, { "cruncher1.volume", 1.0f } } },
         };
 
         const auto input = makeRichSignal ((int) sr, sr, 0.3, 0.0);
@@ -1664,7 +1665,7 @@ namespace
 
             juce::MessageManager::getInstance()->runDispatchLoopUntil (300);   // timer repassa a latência
             const int latency = proc.getLatencySamples();
-            check ((latency > 0) == juce::StringArray { "drive", "greendrive", "bbdrive", "centauro", "odc", "rato", "yellowdist" }.contains (c.type), id + ": latência informada "_u + juce::String (latency));   // os drives têm o oversampling
+            check ((latency > 0) == juce::StringArray { "drive", "greendrive", "bbdrive", "centauro", "odc", "rato", "yellowdist", "cruncher" }.contains (c.type), id + ": latência informada "_u + juce::String (latency));   // os drives têm o oversampling
 
             proc.setBlockEnabled (id, false);
             renderProcessor (proc, input, block);   // rampa de 10 ms
@@ -2090,6 +2091,123 @@ namespace
         TimbrexProcessor c;
         c.setStateInformation (saved.getData(), (int) saved.getSize());
         check (near (param (c, "yellowdist1.mode"), 1.0f), "estado do host: ida e volta guarda o modo"_u);
+    }
+
+    // TBX-718: a chave Headroom (25W / 50W / 100W) do Cruncher. Parâmetros novos (versionHint 3, padrão 50W): preset antigo ou sem a chave carrega como 50W.
+    void testCruncherHeadroomParameter()
+    {
+        std::cout << "Cruncher: chave Headroom no bloco, no preset e no estado (TBX-718)" << std::endl;
+        constexpr double sr = 48000.0;
+        constexpr int block = 128;
+        TempDir tmp;
+
+        TimbrexProcessor p;
+        auto* mode = dynamic_cast<juce::AudioParameterChoice*> (findParam (p, "cruncher1.headroom"));
+        check (mode != nullptr && mode->choices == juce::StringArray { "25W", "50W", "100W" } && mode->getIndex() == 1 && mode->getVersionHint() == 3
+                   && mode->getName (100) == "Cruncher 1: Headroom",
+               "cruncher1.headroom: escolha {25W, 50W, 100W}, padrão 50W, versionHint 3, nome \"Cruncher 1: Headroom\""_u);
+        bool allNew = true;
+        for (const char* id : { "cruncher1.volume", "cruncher1.drive", "cruncher1.eq", "cruncher1.air", "cruncher2.drive", "cruncher2.headroom" })
+            if (auto* q = dynamic_cast<juce::RangedAudioParameter*> (findParam (p, id)); q == nullptr || q->getVersionHint() != 3)
+                allNew = false;
+        check (allNew, "os parâmetros do Cruncher têm versionHint 3"_u);
+        check (findParam (p, "cruncher1.volume")->getName (100) == "Cruncher 1: Volume" && findParam (p, "cruncher1.eq")->getName (100) == "Cruncher 1: EQ"
+                   && findParam (p, "cruncher1.air")->getName (100) == "Cruncher 1: Air",
+               "nomes dos knobs no host: Volume, Drive, EQ e Air"_u);
+
+        auto makeCruncher = [&] (float modeIndex)
+        {
+            auto q = std::make_unique<TimbrexProcessor>();
+            q->prepareToPlay (sr, block);
+            for (const auto& b : q->getChain())
+                q->removeBlock (b);
+            setParam (*q, ParamIDs::outputGain, 0.0f);
+            q->addBlock ("cruncher");
+            setParam (*q, "cruncher1.drive", 1.0f);
+            setParam (*q, "cruncher1.eq", 0.5f);
+            setParam (*q, "cruncher1.air", 1.0f);
+            setParam (*q, "cruncher1.volume", 0.7f);
+            setParam (*q, "cruncher1.headroom", modeIndex);
+            return q;
+        };
+        const auto input = makeRichSignal ((int) sr, sr, 0.3, 0.0);
+        auto settled = [&] (TimbrexProcessor& q) { renderProcessor (q, input, block); return renderProcessor (q, input, block)[0]; };
+        auto maxDiff = [] (const std::vector<float>& x, const std::vector<float>& y)
+        {
+            float d = 0.0f;
+            for (size_t i = 0; i < x.size(); ++i) d = juce::jmax (d, std::abs (x[i] - y[i]));
+            return d;
+        };
+        std::vector<float> fixedOut[3];
+        float peaks[3] {};
+        for (int m = 0; m < 3; ++m)
+        {
+            auto q = makeCruncher ((float) m);
+            fixedOut[m] = settled (*q);
+            for (const float v : fixedOut[m]) peaks[m] = juce::jmax (peaks[m], std::abs (v));
+        }
+        std::cout << "    bloco: pico 25W " << peaks[0] << ", 50W " << peaks[1] << ", 100W " << peaks[2] << std::endl;
+        check (allFinite (fixedOut[0]) && allFinite (fixedOut[1]) && allFinite (fixedOut[2]) && peaks[0] > 0.01f && peaks[0] < peaks[1] && peaks[1] < peaks[2],
+               "bloco: as três posições soam, finitas, e o pico sobe de 25W para 50W e 100W"_u);
+
+        TimbrexProcessor a;
+        useTempSettings (a, tmp);
+        a.addBlock ("cruncher");
+        setParam (a, "cruncher1.headroom", 2.0f);
+        const auto text = a.getPresetJson();
+        TimbrexProcessor b;
+        useTempSettings (b, tmp);
+        check (b.loadPresetJson (text).ok && near (param (b, "cruncher1.headroom"), 2.0f), "preset restaura o Headroom 100W"_u);
+
+        auto root = juce::JSON::parse (text);
+        for (const auto& blk : *root["chain"].getArray())
+            if (auto* params = blk["params"].getDynamicObject())
+                params->removeProperty ("headroom");
+        setParam (b, "cruncher1.headroom", 2.0f);
+        check (b.loadPresetJson (juce::JSON::toString (root)).ok && near (param (b, "cruncher1.headroom"), 1.0f), "preset sem o Headroom: carrega como 50W"_u);
+
+        juce::MemoryBlock saved;
+        a.getStateInformation (saved);
+        TimbrexProcessor c;
+        c.setStateInformation (saved.getData(), (int) saved.getSize());
+        check (near (param (c, "cruncher1.headroom"), 2.0f), "estado do host: ida e volta guarda o Headroom"_u);
+
+        // desfazer: o arraste da chave (gesto) é um desfazer; automação do host (sem gesto) não entra no histórico
+        {
+            TimbrexProcessor u;
+            useTempSettings (u, tmp);
+            u.addBlock ("cruncher");
+            u.getUndoManager().clearUndoHistory();
+            auto* prm = u.apvts.getParameter ("cruncher1.headroom");
+            prm->beginChangeGesture();
+            prm->setValueNotifyingHost (prm->convertTo0to1 (2.0f));
+            prm->endChangeGesture();
+            check (u.canUndo() && near (param (u, "cruncher1.headroom"), 2.0f), "chave 100W por gesto: pode desfazer"_u);
+            u.undo();
+            check (near (param (u, "cruncher1.headroom"), 1.0f) && ! u.canUndo() && u.canRedo(), "desfazer volta ao 50W"_u);
+            u.redo();
+            check (near (param (u, "cruncher1.headroom"), 2.0f) && ! u.canRedo(), "refazer volta ao 100W"_u);
+            u.undo();
+            u.getUndoManager().clearUndoHistory();
+            setParam (u, "cruncher1.headroom", 0.0f);   // automação do host
+            check (near (param (u, "cruncher1.headroom"), 0.0f) && ! u.canUndo(), "automação da chave não entra no histórico"_u);
+        }
+
+        // automação: o host troca a chave com o áudio rodando; depois da rampa de 50 ms e de 2 s o som é o do modo fixo (dentro de 2 % do pico), nos dois sentidos
+        {
+            auto moving = makeCruncher (1.0f);
+            settled (*moving);
+            float worstErr = 0.0f, apart = 1.0e9f;
+            for (const auto& [from, to] : { std::pair { 1, 0 }, { 0, 2 }, { 2, 1 } })
+            {
+                setParam (*moving, "cruncher1.headroom", (float) to);
+                const auto y = settled (*moving);
+                worstErr = juce::jmax (worstErr, maxDiff (y, fixedOut[to]) / peaks[to]);
+                apart = juce::jmin (apart, maxDiff (fixedOut[from], fixedOut[to]) / peaks[to]);
+            }
+            std::cout << "    automação da chave: erro máx. " << worstErr << " do pico; posições vizinhas diferem em pelo menos " << apart << std::endl;
+            check (worstErr < 0.02f && apart > 5.0f * worstErr, "automação da chave com o áudio rodando: termina igual ao modo fixo (50W -> 25W -> 100W -> 50W)"_u);
+        }
     }
 
     void testAmpCabTone (const juce::File& nam)
@@ -3276,6 +3394,7 @@ int main (int argc, char** argv)
     testGreenDriveModeParameter();
     testRatoModeParameter();
     testYellowModeParameter();
+    testCruncherHeadroomParameter();
     testReplaceBlock (wavenet);
     testChainApi (wavenet);
     testBypassLatency (wavenet);

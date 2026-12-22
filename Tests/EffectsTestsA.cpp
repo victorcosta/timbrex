@@ -17,6 +17,7 @@
 #include "dsp/OutputLimiter.h"
 #include "dsp/ParametricEq.h"
 #include "dsp/Rato.h"
+#include "dsp/Cruncher.h"
 #include "dsp/YellowDist.h"
 
 #include <cmath>
@@ -2172,6 +2173,332 @@ namespace
         }
     }
 
+    // Cruncher (Crunch Box / JHS AT modelados do circuito, TBX-718) -------------------------------------------------------------------
+    void testCruncher()
+    {
+        std::cout << "Cruncher (Crunch Box / JHS AT, chave Headroom)" << std::endl;
+        using H = Cruncher::Headroom;
+        Cruncher p;
+        auto setup = [&] (float drive, float eq, float air, float volume = 1.0f, H h = H::w50)
+        {
+            p.setDrive (drive); p.setEq (eq); p.setAir (air); p.setVolume (volume); p.setHeadroom (h);
+            p.prepare ({ sr, (juce::uint32) blockSize, 2 });
+        };
+        const H heads[] = { H::w25, H::w50, H::w100 };
+        const auto name = [] (H h) { return h == H::w25 ? "25W" : h == H::w50 ? "50W" : "100W"; };
+        constexpr double amp = 1.0e-6;   // pequeno sinal: com 80 dB de ganho o nó do clipe fica em ~10 mV
+
+        // 0. Os diodos novos do código comum (PedalBase.h): BAT41 pela folha (0,40 V a 1 mA, máximo 0,45), LED vermelho na faixa do vermelho (1,63 a 2,03 V a 20 mA)
+        {
+            const auto vAt = [] (const analog::Diode& d, double i) { return d.nVt * std::log (i / d.Is); };
+            const double b1 = vAt (analog::schottkyBAT41, 1.0e-3), b5 = vAt (analog::schottkyBAT41, 5.0e-3), l1 = vAt (analog::redLed, 1.0e-3), l4 = vAt (analog::redLed, 4.0e-3), l20 = vAt (analog::redLed, 20.0e-3);
+            std::cout << "    BAT41: " << juce::String (b1, 3) << " V a 1 mA, " << juce::String (b5, 3) << " V a 5 mA; LED vermelho: " << juce::String (l1, 3) << " V a 1 mA, " << juce::String (l4, 3)
+                      << " V a 4 mA, " << juce::String (l20, 3) << " V a 20 mA" << std::endl;
+            check (std::abs (b1 - 0.40) < 0.01 && b1 < 0.45 && l1 > 1.63 && l1 < 1.75 && l20 > 1.63 && l20 < 2.03, "diodos: BAT41 0,40 V a 1 mA (máx. 0,45 da folha); LED vermelho 1,7 V a 1 mA e dentro de 1,63 a 2,03 V a 20 mA"_u);
+            bool rising = true;
+            double last = -1.0;
+            for (const double m : { 0.0, 0.5, 1.0, 1.5, 2.0 })
+            {
+                const double knee = vAt (Cruncher::diode (m), 1.0e-3);
+                rising = rising && knee > last;
+                last = knee;
+            }
+            check (rising && last > 3.5, "a posição da chave anda o joelho do diodo de forma contínua e crescente (BAT41 < LED < sem diodos; sem diodos passa de 3,5 V a 1 mA)"_u);
+        }
+
+        // 1. Pequeno sinal = a fórmula do circuito (entrada, os dois op-amps com o GBW, diodo parado, EQ + Air com a carga do Volume)
+        {
+            SmallSignalError worst;
+            for (const float drive : { 0.0f, 0.5f, 1.0f })
+                for (const float eq : { 0.0f, 0.5f, 1.0f })
+                    for (const float air : { 0.0f, 0.5f, 1.0f })
+                        for (double f : { 40.0, 100.0, 300.0, 720.0, 1500.0, 3000.0, 6000.0, 10000.0, 16000.0 })
+                        {
+                            setup (drive, eq, air);
+                            const double got = smallSignalDb (p, f, amp), want = toDb (std::abs (Cruncher::linearResponse (f, drive, eq, air, 1.0f, H::w50)));
+                            worst.add (f, std::abs (got - want));
+                            if (std::abs (got - want) > 0.3) std::cout << "    drive " << drive << " eq " << eq << " air " << air << " " << f << " Hz: " << got << " dB, fórmula " << want << std::endl;
+                        }
+            check (worst.ok(), "pequeno sinal igual à fórmula do esquema (Drive, EQ e Air em 0, 0,5 e 1 x 9 frequências até 16 kHz, erro máx. "_u + worst.text() + ")");
+        }
+        {   // as três posições da chave (a condutância do par parado entra na fórmula) e o Volume (curva A)
+            SmallSignalError worst;
+            for (const auto h : heads)
+                for (const float volume : { 0.3f, 1.0f })
+                    for (double f : { 50.0, 200.0, 800.0, 2500.0, 8000.0 })
+                    {
+                        setup (0.7f, 0.4f, 0.6f, volume, h);
+                        worst.add (f, std::abs (smallSignalDb (p, f, amp) - toDb (std::abs (Cruncher::linearResponse (f, 0.7f, 0.4f, 0.6f, volume, h)))));
+                    }
+            check (worst.ok(), "pequeno sinal igual à fórmula nas três posições da chave e com Volume 0,3 e 1 (erro máx. "_u + worst.text() + ")");
+        }
+
+        // 2. Os estágios, pela fórmula e no DSP (sondas internas)
+        {
+            const auto db = [] (const Cx& v) { return toDb (std::abs (v)); };
+            const double hf0 = db (Cruncher::stage1Gain (3000.0, 0.0f, 0.0)), hfMid = db (Cruncher::stage1Gain (3000.0, 0.5f, 0.0)), hf1 = db (Cruncher::stage1Gain (3000.0, 1.0f, 0.0));
+            const double plateau = toDb (1.0 + 101.0e3 / 1.0e3), at723 = db (Cruncher::stage1Gain (723.0, 1.0f, 0.0));
+            std::cout << "    estágio 1 (ideal) a 3 kHz: Drive 0 " << juce::String (hf0, 2) << " dB, 0,5 " << juce::String (hfMid, 2) << " dB, 1 " << juce::String (hf1, 2) << " dB; a 723 Hz no máximo "
+                      << juce::String (at723 - plateau, 2) << " dB do patamar de " << juce::String (plateau, 1) << " dB" << std::endl;
+            check (std::abs (hf0 - toDb (2.0)) < 0.2 && std::abs (hfMid - toDb (52.0)) < 0.5 && std::abs (hf1 - plateau) < 0.5,
+                   "estágio 1: ganho de 2 (6,0 dB) a 102 (40,2 dB) acima de 723 Hz: 1 + (1 k + Drive) / 1 k ("_u + juce::String (hf0, 1) + " / " + juce::String (hfMid, 1) + " / " + juce::String (hf1, 1) + " dB a 3 kHz)");
+            check (std::abs (at723 - plateau + 3.1) < 0.6, "estágio 1: o canto do ganho (1 k + 220 nF) está em 723 Hz: "_u + juce::String (at723 - plateau, 2) + " dB do patamar (~-3 dB)");
+            double peak = 0.0, fPeak = 0.0;
+            for (double f = 20.0; f < 20000.0; f *= 1.01)
+                if (const double g = std::abs (Cruncher::stage2Gain (f, 0.0)); g > peak) { peak = g; fPeak = f; }
+            const double g500 = std::abs (Cruncher::stage2Gain (500.0, 0.0)), want500 = 100.0 / std::sqrt (1.0 + std::pow (159.155 / 500.0, 2.0)) / std::sqrt (1.0 + std::pow (500.0 / 1591.55, 2.0));
+            std::cout << "    estágio 2 (ideal): pico " << juce::String (toDb (peak), 2) << " dB em " << juce::String (fPeak, 0) << " Hz; a 500 Hz " << juce::String (toDb (g500), 2) << " dB" << std::endl;
+            check (peak > 70.0 && peak < 100.0 && std::abs (toDb (g500) - toDb (want500)) < 0.05,
+                   "estágio 2: ganho 100 (1 M / 10 k) com o passa-altas de 159 Hz (100 nF) e o passa-baixas de 1,59 kHz (100 pF): pico "_u + juce::String (toDb (peak), 1) + " dB em " + juce::String (fPeak, 0) + " Hz");
+
+            // no DSP: a amplitude da saída de cada op-amp (sondas) contra a fórmula, com 10 uV na entrada
+            double worstS1 = 0.0, worstS2 = 0.0;
+            for (const float drive : { 0.0f, 0.5f, 1.0f })
+                for (const double f : { 400.0, 1000.0, 3000.0 })
+                {
+                    setup (drive, 0.5f, 0.5f);
+                    run (p, sine (f, 1.0e-5, (int) (sr / 2)));
+                    p.resetProbe();
+                    run (p, sine (f, 1.0e-5, (int) (sr / 10)));
+                    const auto pr = p.getProbe();
+                    const double gbw = Cruncher::opAmp().gbwHz;
+                    const double want1 = 1.0e-5 * std::abs (Cruncher::inputResponse (f) * Cruncher::stage1Gain (f, drive, gbw));
+                    const double want2 = want1 * std::abs (Cruncher::stage2Gain (f, gbw));
+                    worstS1 = juce::jmax (worstS1, std::abs (toDb (0.5 * (pr.s1Max - pr.s1Min) / want1)));
+                    worstS2 = juce::jmax (worstS2, std::abs (toDb (0.5 * (pr.s2Max - pr.s2Min) / want2)));
+                }
+            check (worstS1 < 0.2 && worstS2 < 0.2, "as saídas dos dois op-amps no DSP (sondas) batem com os ganhos dos estágios pela fórmula (erro máx. "_u + juce::String (worstS1, 3) + " e " + juce::String (worstS2, 3) + " dB)");
+        }
+        {   // EQ e Air (do nó do clipe ao cursor do Air, com a carga do Volume). A análise dá 723 Hz (10 k + 22 nF) e 289 Hz (25 k + 22 nF) sem carga; no circuito completo o Volume (100 k) e o
+            // 22 nF do Air (ligado por 25 k mesmo com o Air no máximo) puxam os cantos para baixo: 25 k || 100 k com 22 nF dá 362 Hz no Air mínimo.
+            const auto db = [] (double f, float eq, float air) { return toDb (std::abs (Cruncher::toneResponse (f, eq, air))); };
+            const auto corner = [&] (float eq, float air)   // -3 dB contra o nível a 20 Hz
+            {
+                const double ref = db (20.0, eq, air);
+                double lo = 20.0, hi = 400000.0;
+                for (int i = 0; i < 50; ++i) { const double mid = std::sqrt (lo * hi); (db (mid, eq, air) > ref - 3.0103 ? lo : hi) = mid; }
+                return lo;
+            };
+            const double fcEq0 = corner (0.0f, 1.0f), fcEq5 = corner (0.5f, 1.0f), fcEq1 = corner (1.0f, 1.0f), fcAir0 = corner (1.0f, 0.0f), fcBoth = corner (0.0f, 0.0f);
+            std::cout << "    do nó do clipe ao Volume, -3 dB: EQ 0 / 0,5 / 1 (Air 1): " << juce::String (fcEq0, 0) << " / " << juce::String (fcEq5, 0) << " / " << juce::String (fcEq1, 0) << " Hz; Air 0 (EQ 1): "
+                      << juce::String (fcAir0, 0) << " Hz; EQ 0 e Air 0: " << juce::String (fcBoth, 0) << " Hz" << std::endl;
+            check (fcEq0 > 300.0 && fcEq0 < 723.0 && fcEq5 > fcEq0 * 3.0 && fcEq1 > 20000.0 && std::abs (fcAir0 - 362.0) < 15.0 && fcBoth < fcAir0 && fcBoth < fcEq0,
+                   "EQ e Air: cantos de -3 dB "_u + juce::String (fcEq0, 0) + " Hz (EQ mínimo; 723 Hz sem a carga do Air) a " + juce::String (fcEq1, 0) + " Hz (máximo); Air mínimo " + juce::String (fcAir0, 0) + " Hz (362 Hz com a carga do Volume; 289 Hz sem ela)");
+        }
+
+        // 3. Clipe: patamar na posição da chave. Pico do nó (sonda) com Drive no máximo; os três têm de sair distintos e na ordem BAT41 < LED < sem diodos
+        double nodePeak[3] {}, outPeak[3] {};
+        {
+            std::cout << "    seno de 220 Hz, 0,25 V, Drive máx., EQ 0,5, Air 1, Volume 1: pico no nó do clipe e na saída (V), nível da fundamental (dBV) e 2º / 3º harmônicos (dB re a fundamental)" << std::endl;
+            int k = 0;
+            for (const auto h : heads)
+            {
+                setup (1.0f, 0.5f, 1.0f, 1.0f, h);
+                p.resetProbe();
+                const auto hot = hotSine (p, 220.0, 0.25);
+                const auto pr = p.getProbe();
+                nodePeak[k] = juce::jmax (pr.nodeMax, -pr.nodeMin);
+                outPeak[k] = juce::jmax (hot.peakPos, hot.peakNeg);
+                std::cout << std::fixed << std::setprecision (3) << "      " << name (h) << ": nó +" << pr.nodeMax << " / " << pr.nodeMin << ", saída +" << hot.peakPos << " / -" << hot.peakNeg << ", fundamental "
+                          << std::setprecision (2) << toDb (hot.h1) << " dBV, 2º " << toDb (hot.h2 / hot.h1) << ", 3º " << toDb (hot.h3 / hot.h1) << std::endl;
+                ++k;
+            }
+            check (nodePeak[0] > 0.35 && nodePeak[0] < 0.6 && nodePeak[1] > 1.5 && nodePeak[1] < 2.0 && nodePeak[2] > 2.3 && nodePeak[2] <= 2.85 + 1.0e-9,
+                   "pico no nó do clipe: BAT41 "_u + juce::String (nodePeak[0], 2) + " V (~0,45), LED " + juce::String (nodePeak[1], 2) + " V (~1,75), sem diodos " + juce::String (nodePeak[2], 2) + " V (o trilho do op-amp, 2,85)");
+            check (nodePeak[0] < nodePeak[1] && nodePeak[1] < nodePeak[2] && outPeak[0] < outPeak[1] && outPeak[1] < outPeak[2],
+                   "Headroom: picos distintos e na ordem esperada, no nó e na saída (25 W < 50 W < 100 W: "_u + juce::String (outPeak[0], 2) + " < " + juce::String (outPeak[1], 2) + " < " + juce::String (outPeak[2], 2) + " V)");
+
+            // o mesmo com sinais mais fracos (nível de entrada de guitarra): com 80 dB de ganho só o Drive no mínimo ou perto dele deixa o 5 mV sem saturar os op-amps (o estágio 2 sempre tem 100)
+            for (const float drive : { 0.0f, 0.2f })
+            {
+                std::cout << "    Drive " << drive << ", EQ 0,5, Air 1: fundamental (dBV) e 3º harmônico (dB re a fundamental) por entrada, 25W / 50W / 100W:" << std::endl;
+                for (const double a : { 0.001, 0.005, 0.02 })
+                {
+                    std::cout << "      " << a * 1000.0 << " mV:";
+                    for (const auto h : heads)
+                    {
+                        setup (drive, 0.5f, 1.0f, 1.0f, h);
+                        const auto hot = hotSine (p, 220.0, a);
+                        std::cout << std::fixed << std::setprecision (1) << "  " << name (h) << " " << toDb (hot.h1) << " / " << toDb (hot.h3 / hot.h1);
+                    }
+                    std::cout << std::endl;
+                }
+            }
+            // pelas três posições o clipe é ímpar (diodo antiparalelo): quase simétrico
+            double worstAsym = 0.0;
+            for (const auto h : { H::w25, H::w50 })
+            {
+                setup (1.0f, 0.5f, 1.0f, 1.0f, h);
+                p.resetProbe();
+                run (p, sine (1000.0, 0.25, (int) sr));
+                const auto pr = p.getProbe();
+                worstAsym = juce::jmax (worstAsym, std::abs (pr.nodeMax + pr.nodeMin) / (pr.nodeMax - pr.nodeMin));
+            }
+            check (worstAsym < 0.05, "clipe simétrico no nó (BAT41 e LED, 1 kHz: assimetria "_u + juce::String (100.0 * worstAsym, 2) + " %)");
+        }
+
+        // 4. Op-amps: o slew nunca passa o do componente e a excursão fica nos trilhos
+        {
+            const auto& o = Cruncher::opAmp();
+            double worstSlew = 0.0, hi1 = 0.0, lo1 = 0.0, hi2 = 0.0, lo2 = 0.0;
+            const Signal hots[] = { sine (1000.0, 1.0, (int) sr), sine (5000.0, 0.5, (int) sr), sine (10000.0, 10.0, (int) sr), noise ((int) sr, 1.0f), impulse (4800) };
+            for (const auto& in : hots)
+            {
+                setup (1.0f, 1.0f, 1.0f, 1.0f, H::w100);
+                p.resetProbe();
+                run (p, in);
+                const auto pr = p.getProbe();
+                worstSlew = juce::jmax (worstSlew, pr.maxSlewVps); hi1 = juce::jmax (hi1, pr.s1Max); lo1 = juce::jmin (lo1, pr.s1Min); hi2 = juce::jmax (hi2, pr.s2Max); lo2 = juce::jmin (lo2, pr.s2Min);
+            }
+            std::cout << "    LM833: slew máx. observado " << juce::String (worstSlew / 1.0e6, 3) << " V/us (do componente " << juce::String (o.slewVps / 1.0e6, 1) << "), excursão do estágio 1 +"
+                      << juce::String (hi1, 3) << " / " << juce::String (lo1, 3) << " V, do estágio 2 +" << juce::String (hi2, 3) << " / " << juce::String (lo2, 3) << " V (trilhos +" << o.railHi << " / " << o.railLo << ")" << std::endl;
+            // A 4x (192 kHz) uma amostra dura 5,2 us: a 7 V/us o op-amp percorre 36 V por amostra, mais que os 5,7 V entre os trilhos, então o limite de slew do LM833 não chega a agir (a banda
+            // vem do GBW e a borda do clipe é de uma amostra); só se confere que nunca é passado.
+            check (worstSlew <= o.slewVps * 1.000001, "o slew do op-amp nunca passa os "_u + juce::String (o.slewVps / 1.0e6, 1) + " V/us (máx. observado " + juce::String (worstSlew / 1.0e6, 3) + ": a borda do clipe cabe numa amostra sobreamostrada)");
+            check (hi1 <= o.railHi + 1.0e-9 && lo1 >= o.railLo - 1.0e-9 && hi2 <= o.railHi + 1.0e-9 && lo2 >= o.railLo - 1.0e-9 && hi1 > 0.98 * o.railHi && lo1 < 0.98 * o.railLo && hi2 > 0.98 * o.railHi && lo2 < 0.98 * o.railLo,
+                   "a saída dos dois op-amps chega aos trilhos e não passa deles (estágio 1 +"_u + juce::String (hi1, 2) + " / " + juce::String (lo1, 2) + " V, estágio 2 +" + juce::String (hi2, 2) + " / " + juce::String (lo2, 2) + " V)");
+            // com o Drive no máximo e uma guitarra de 100 mV o estágio 1 já satura (ganho de 102 x 0,1 V = 10 V): os dois op-amps clipam
+            setup (1.0f, 0.5f, 0.5f);
+            p.resetProbe();
+            run (p, sine (220.0, 0.1, (int) (sr / 2)));
+            const auto pr = p.getProbe();
+            check (pr.s1Max > 0.98 * o.railHi && pr.s2Max > 0.98 * o.railHi, "Drive no máximo e 100 mV: os dois op-amps saturam (estágio 1 +"_u + juce::String (pr.s1Max, 2) + " V, estágio 2 +" + juce::String (pr.s2Max, 2) + " V)");
+        }
+
+        // 5. Robustez, DC, latência e estalo (inclusive na chave Headroom)
+        bool ok = true;
+        for (const auto h : heads)
+            for (float drive : { 0.0f, 1.0f })
+                for (float eq : { 0.0f, 1.0f })
+                    for (float air : { 0.0f, 1.0f })
+                    {
+                        setup (drive, eq, air, 1.0f, h);
+                        ok = ok && survives (p, 6.0f);   // 6 V: a excursão dos op-amps (5,7 V pico a pico) com o C7 carregado pelo duty cycle (sem diodos nada o descarrega além da carga)
+                    }
+        check (ok, "seno de 10 V, ruído e impulso nos extremos, nas três posições: sem NaN/Inf, preso pelos op-amps e pelo diodo"_u);
+        {
+            bool finite = true;
+            for (const auto h : heads)
+            {
+                setup (1.0f, 1.0f, 1.0f, 1.0f, h);
+                finite = finite && finiteAndBounded (run (p, sine (997.0, 2.0, 9600)).left, 6.0f) && finiteAndBounded (run (p, sine (30.0, 2.0, 9600)).left, 6.0f)
+                         && finiteAndBounded (run (p, noise (9600, 2.0f)).left, 6.0f) && finiteAndBounded (run (p, sine (9000.0, 2.0, 9600)).left, 6.0f);
+            }
+            check (finite, "Drive no máximo e 2 V na entrada (seno de 30 Hz, 997 Hz e 9 kHz, e ruído), nas três posições: sem NaN/Inf"_u);
+        }
+        setup (0.5f, 0.5f, 0.5f);
+        const auto dc = run (p, Signal ((size_t) sr * 3, 0.5f)).left;   // o degrau de 0,5 V satura os dois op-amps e carrega o C7 (2,2 µF, tau ~0,2 s): 3 s para assentar
+        check (std::abs (dc.back()) < 1.0e-3f, "DC na entrada não passa (acoplamentos): "_u + juce::String (dc.back(), 5));
+        check (p.getLatencySamples() > 0, "oversampling informa latência: "_u + juce::String (p.getLatencySamples()) + " amostras");
+        {
+            setup (1.0f, 0.5f, 1.0f);
+            const auto quiet = run (p, Signal ((size_t) sr / 10, 0.0f)).left;
+            float peak = 0.0f;
+            for (const float v : quiet) peak = juce::jmax (peak, std::abs (v));
+            check (peak == 0.0f, "silêncio na entrada logo depois do prepare: saída "_u + juce::String (peak, 8) + " (todos os capacitores começam descarregados, que é o repouso do circuito)");
+        }
+        const auto guitarish = sine (220.0, 0.02, 24000), hotSignal = sine (220.0, 0.25, 24000);
+        checkNoClick ("Cruncher: drive 0 -> 1", p, guitarish, [&] { setup (0.0f, 0.5f, 0.5f); }, [&] { p.setDrive (1.0f); });
+        checkNoClick ("Cruncher: drive 1 -> 0", p, guitarish, [&] { setup (1.0f, 0.5f, 0.5f); }, [&] { p.setDrive (0.0f); });
+        checkNoClick ("Cruncher: eq 0 -> 1", p, hotSignal, [&] { setup (0.5f, 0.0f, 0.5f); }, [&] { p.setEq (1.0f); });
+        checkNoClick ("Cruncher: air 0 -> 1", p, hotSignal, [&] { setup (0.5f, 0.5f, 0.0f); }, [&] { p.setAir (1.0f); });
+        checkNoClick ("Cruncher: volume 0,3 -> 1", p, hotSignal, [&] { setup (0.5f, 0.5f, 0.5f, 0.3f); }, [&] { p.setVolume (1.0f); });
+        for (const auto from : heads)
+            for (const auto to : heads)
+            {
+                if (from == to) continue;
+                const juce::String label = juce::String ("Cruncher: ") + name (from) + " -> " + name (to);
+                checkNoClick (label + " (sinal fraco)", p, guitarish, [&] { setup (1.0f, 0.5f, 1.0f, 1.0f, from); }, [&] { p.setHeadroom (to); });
+                checkNoClick (label + " (sinal quente)", p, hotSignal, [&] { setup (1.0f, 0.5f, 1.0f, 1.0f, from); }, [&] { p.setHeadroom (to); });
+
+                // depois da rampa a saída é a do modo fixo no modo novo (nada do modo de partida fica nos estados). O estado lento é o C7 (2,2 µF contra o clipe e o EQ), então a rodada
+                // é de 2 s e a comparação só na cauda.
+                const auto longSignal = sine (220.0, 0.25, 96000);
+                auto render = [&] (H start, bool switchAtBlock60)
+                {
+                    setup (1.0f, 0.5f, 1.0f, 1.0f, start);
+                    return run (p, longSignal, [&] (int blk) { if (switchAtBlock60 && blk == 60) p.setHeadroom (to); }).left;
+                };
+                const auto fixedTo = render (to, false), moving = render (from, true);
+                float tailErr = 0.0f, tailPeak = 0.0f;
+                for (size_t i = moving.size() - 4000; i < moving.size(); ++i) { tailErr = juce::jmax (tailErr, std::abs (moving[i] - fixedTo[i])); tailPeak = juce::jmax (tailPeak, std::abs (fixedTo[i])); }
+                check (tailErr < 0.01f * tailPeak, label + ": termina igual ao modo fixo (erro "_u + juce::String (tailErr, 7) + ", " + juce::String (100.0f * tailErr / tailPeak, 3) + " % do pico)");
+            }
+        // Drive, EQ e Air: o transitório do knob contra a referência quase estática (a realimentação do estágio 1 guarda a tensão dos capacitores: só as resistências mudam)
+        for (const auto& [from, to] : { std::pair { 0.0, 1.0 }, { 1.0, 0.0 } })
+        {
+            const auto what = juce::String (from, 0) + " -> " + juce::String (to, 0);
+            checkQuasiStatic ("Cruncher drive "_u + what, p, [&] (double d) { p.setDrive ((float) d); p.setEq (0.5f); p.setAir (0.5f); p.setVolume (1.0f); p.setHeadroom (H::w50); }, from, to,
+                              [] (double d) { return Cruncher::linearResponse (220.0, (float) d, 0.5f, 0.5f, 1.0f, H::w50); }, amp, 0.3);
+            checkQuasiStatic ("Cruncher eq "_u + what, p, [&] (double e) { p.setDrive (0.5f); p.setEq ((float) e); p.setAir (0.5f); p.setVolume (1.0f); p.setHeadroom (H::w50); }, from, to,
+                              [] (double e) { return Cruncher::linearResponse (220.0, 0.5f, (float) e, 0.5f, 1.0f, H::w50); }, amp, 0.05);
+            checkQuasiStatic ("Cruncher air "_u + what, p, [&] (double a) { p.setDrive (0.5f); p.setEq (0.5f); p.setAir ((float) a); p.setVolume (1.0f); p.setHeadroom (H::w50); }, from, to,
+                              [] (double a) { return Cruncher::linearResponse (220.0, 0.5f, 0.5f, (float) a, 1.0f, H::w50); }, amp, 0.05);
+        }
+        {   // latência real pela fase em baixa frequência contra a fórmula do circuito
+            double worst = 0.0;
+            for (const auto h : heads)
+                for (const double f : { 150.0, 300.0, 600.0 })
+                {
+                    setup (0.0f, 1.0f, 1.0f, 1.0f, h);
+                    worst = juce::jmax (worst, std::abs (measuredLatency (p, f, amp, Cruncher::linearResponse (f, 0.0f, 1.0f, 1.0f, 1.0f, h)) - (double) p.getLatencySamples()));
+                }
+            check (p.getLatencySamples() > 0 && worst < 0.1, "Cruncher: latência medida pela fase (150 a 600 Hz, nas três posições) = a informada, "_u + juce::String (p.getLatencySamples()) + " amostras (diferença máx. " + juce::String (worst, 3) + ")");
+        }
+        checkNonFinite ("Cruncher", p, [&] { setup (0.5f, 0.5f, 0.5f); }, [&] (float k) { p.setDrive (k); }, 0.5f);
+        checkNonFinite ("Cruncher (EQ, Drive no máximo)"_u, p, [&] { setup (1.0f, 0.5f, 0.5f); }, [&] (float k) { p.setEq (k); }, 0.5f);
+        checkNonFinite ("Cruncher (Air)", p, [&] { setup (0.5f, 0.5f, 0.5f); }, [&] (float k) { p.setAir (k); }, 0.5f);
+        checkNonFinite ("Cruncher (Volume)", p, [&] { setup (0.5f, 0.5f, 0.5f); }, [&] (float k) { p.setVolume (k); }, 1.0f);
+
+        // 6. Estéreo, alocação, CPU, aliasing
+        checkStereo ("Cruncher", p, [&] { setup (1.0f, 0.5f, 1.0f); });
+        setup (0.5f, 0.5f, 0.5f);
+        checkNoAllocations ("Cruncher", p, [&] (int k) { p.setDrive ((float) (k % 11) / 10.0f); p.setEq ((float) (k % 7) / 6.0f); p.setAir ((float) (k % 5) / 4.0f); p.setVolume ((float) (k % 3) / 2.0f);
+                                                           p.setHeadroom (heads[(size_t) (k / 5) % 3]); });
+        for (const auto h : heads)
+        {
+            setup (1.0f, 1.0f, 1.0f, 0.5f, h);
+            reportCpu ((juce::String ("Cruncher ") + name (h) + " (L = R)").toRawUTF8(), p);
+        }
+        setup (1.0f, 1.0f, 1.0f, 0.5f);
+        reportCpuStereo ("Cruncher", p);
+        setup (0.5f, 0.5f, 0.5f);
+        reportCpuMoving ("Cruncher", p, [&] (int k) { const float v = k % 2 == 0 ? 0.2f : 0.8f; p.setDrive (v); p.setEq (v); p.setAir (v); p.setVolume (v); p.setHeadroom (heads[(size_t) (k / 2) % 3]); });
+        std::cout << "    memória: " << sizeof (Cruncher) << " bytes por instância no objeto, fora os buffers do oversampling (~ " << (1 << cruncherOsOrder) * 4 * 2 * 3 / 2
+                  << " bytes por amostra do bloco máximo)" << std::endl;
+        // Aliasing, Drive, EQ e Air no máximo (o pior caso: nada filtra o que dobra), nas três posições. A 4x o clipe dos op-amps é quase quadrado (a borda cabe numa amostra do domínio
+        // sobreamostrado, ver o slew acima) e o espectro cai só 6 dB/oitava: o que passa de 96 kHz (o Nyquist do 4x) dobra para a banda. Medido (EQ e Air no máximo, 0,25 V, seno puro,
+        // 1,23 / 2,21 / 3,31 kHz, até 20 kHz, 4x): 25 W -39 / -40 / -34 dB, 50 W -42 / -46 / -37, 100 W -42 / -47 / -43; a 8x (cruncherOsOrder = 3): 25 W -63 / -54 / -43, 50 W -58 / -54 / -49,
+        // 100 W -60 / -54 / -51, por +76 % de CPU (196 / 190 / 128 us por bloco a 48 kHz contra 111 / 103 / 74) e, no pior caso (L e R diferentes, a 192 kHz), 55 % do bloco contra 31 %, que
+        // passa do limite de 50 % dos testes; a 2x: -27 / -23 / -20 dB e 3 dB de erro de pequeno sinal em 16 kHz (a bilinear a 96 kHz). Ficou 4x como o Yellow Distortion (mesma
+        // medida, mesma conclusão): as notas reais ficam bem melhores (110 / 220 / 440 Hz: -69 a -76 / -55 a -66 / -51 dB). A folga de 11 dB sobre os limites padrão é do 25 W a 1,23 kHz.
+        for (const auto h : heads)
+        {
+            checkAliasing (juce::String ("Cruncher ") + name (h), p, [&] { setup (1.0f, 1.0f, 1.0f, 0.5f, h); }, 1 << cruncherOsOrder, 11.0, 20000.0);
+            for (const float eqk : { 0.5f, 1.0f })
+            {
+                std::cout << "    aliasing até 20 kHz, " << name (h) << ", EQ " << eqk << ":";
+                for (const double nominal : { 1230.0, 2210.0, 3310.0 })
+                {
+                    setup (1.0f, eqk, 1.0f, 0.5f, h);
+                    std::cout << "  " << nominal << " Hz " << std::setprecision (1) << std::fixed << aliasingDb (run (p, sine (nominal, 0.25, (int) (3.0 * sr))).left, nominal, 20000.0) << " dB;";
+                }
+                std::cout << std::endl;
+            }
+            std::cout << "    aliasing até 20 kHz, " << name (h) << ", EQ 1, notas graves:";
+            double lowest = -200.0;
+            for (const double nominal : { 110.0, 220.0, 440.0 })
+            {
+                setup (1.0f, 1.0f, 1.0f, 0.5f, h);
+                const double a = aliasingDb (run (p, sine (nominal, 0.25, (int) (3.0 * sr))).left, nominal, 20000.0);
+                lowest = juce::jmax (lowest, a);
+                std::cout << "  " << nominal << " Hz " << std::setprecision (1) << std::fixed << a << " dB;";
+            }
+            std::cout << std::endl;
+            check (lowest < -48.0, juce::String (name (h)) + ": aliasing nas notas graves (110, 220 e 440 Hz) abaixo de -48 dB ("_u + juce::String (lowest, 1) + " dB no pior)");
+        }
+    }
+
     // ---------------------------------------------------------------- Green Drive: chave TS9 / TS808 (TBX-714)
     // A diferença entre os modos vem do buffer de saída (Keen): no modelo, só o divisor 100 Ω / 10k (808) contra 470 Ω / 100k (TS9).
     void testGreenDriveMode()
@@ -2358,7 +2685,7 @@ namespace
             into.take ((long) (sr / 2) * 4);
         };
         const std::pair<float, float> knobs[] = { { 0.0f, 1.0f }, { 0.5f, 0.0f }, { 0.5f, 1.0f }, { 1.0f, 0.0f }, { 1.0f, 1.0f } };   // (Distortion ou Gain, Filter/Tone/Treble)
-        NewtonCounts ratoHot, ratoOver, centauroHot, centauroOver, yellowHot, yellowOver;
+        NewtonCounts ratoHot, ratoOver, centauroHot, centauroOver, yellowHot, yellowOver, cruncherHot, cruncherOver;
 
         Rato rt;
         for (const auto m : { Rato::Mode::vintage, Rato::Mode::modern })
@@ -2387,21 +2714,32 @@ namespace
         yd.setDistortion (1.0f); yd.setTone (0.5f); yd.setMode (YellowDist::Mode::standard); prepare (yd);
         moving (yd, yellowOver, [&] (int blk) { yd.setMode (blk % 40 < 20 ? YellowDist::Mode::custom : YellowDist::Mode::standard); yd.setDistortion (blk % 30 < 15 ? 0.0f : 1.0f); });
 
+        Cruncher cn;
+        for (const auto h : { Cruncher::Headroom::w25, Cruncher::Headroom::w50, Cruncher::Headroom::w100 })
+            for (const auto& [drive, eq] : knobs)
+            {
+                cn.setDrive (drive); cn.setEq (eq); cn.setAir (1.0f - eq); cn.setVolume (1.0f); cn.setHeadroom (h); prepare (cn);
+                stressSignals (cn, cruncherHot, cruncherOver);
+            }
+        cn.setDrive (1.0f); cn.setEq (0.5f); cn.setAir (0.5f); cn.setHeadroom (Cruncher::Headroom::w25); prepare (cn);   // chave e Drive em movimento
+        moving (cn, cruncherOver, [&] (int blk) { cn.setHeadroom (blk % 60 < 20 ? Cruncher::Headroom::w25 : blk % 60 < 40 ? Cruncher::Headroom::w100 : Cruncher::Headroom::w50); cn.setDrive (blk % 30 < 15 ? 0.0f : 1.0f); });
+
         std::cout << "    Newton esgotado a " << rate << " Hz, em amostras sobreamostradas (0,25 V / sobrecarga de 10 V):" << std::endl
                   << "      Rato: op-amp " << ratoHot.text (ratoHot.opAmp) << " / " << ratoOver.text (ratoOver.opAmp) << "; nó de diodos " << ratoHot.node.n << " / " << ratoOver.node.n << std::endl
                   << "      Centauro: nó de diodos " << centauroHot.node.n << " / " << centauroOver.node.n << std::endl
                   << "      Yellow: op-amp " << yellowHot.text (yellowHot.opAmp) << " / " << yellowOver.text (yellowOver.opAmp) << "; cadeia de diodos " << yellowHot.chain.n << " / " << yellowOver.chain.n
-                  << "; booster 3x3 " << yellowHot.text (yellowHot.booster) << " / " << yellowOver.text (yellowOver.booster) << std::endl;
+                  << "; booster 3x3 " << yellowHot.text (yellowHot.booster) << " / " << yellowOver.text (yellowOver.booster) << std::endl
+                  << "      Cruncher: op-amps " << cruncherHot.text (cruncherHot.opAmp) << " / " << cruncherOver.text (cruncherOver.opAmp) << "; nó de diodos " << cruncherHot.node.n << " / " << cruncherOver.node.n << std::endl;
         // Medido (44,1 a 192 kHz) com 12 iterações no op-amp e o passo de 0,15 V no booster: o op-amp do Rato esgotava em 0,09 a 0,15 % das amostras sobreamostradas (na
         // sobrecarga) e o do Yellow em 0,55 a 0,70 % a 0,25 V (44,1 e 48 kHz) e até 7,3 % na sobrecarga, todas sem chegar na raiz (erro de até 0,19 V de pico no ruído de 10 V do
         // Rato): com a tanh saturada o Newton cicla entre a parte plana e a íngreme sem sair do intervalo, e a bisseção que só age quando o passo sai dele não entrava. O booster do
         // Yellow esgotava em 29 a 33 % das amostras na sobrecarga: a caixa de busca (base >= -2 V) ficava menor que a raiz (a base do pedal vai a -2 vezes a amplitude de entrada),
         // e o passo fixo de 0,15 V em b e e não deixava o Newton sair dali nem voltar da exponencial. Hoje: Newton com bisseção de segurança no op-amp e limite de junção (pnjlim)
         // no booster. Todos os contadores têm de dar zero.
-        check (ratoHot.node.n + ratoOver.node.n + centauroHot.node.n + centauroOver.node.n + yellowHot.chain.n + yellowOver.chain.n == 0,
-               "Newton do nó de diodos (Rato, Centauro) e da cadeia de diodos (Yellow): nunca esgota as iterações, com 0,25 V, 10 V, ruído, impulso e a chave em movimento a "_u + juce::String (rate, 0) + " Hz");
-        check (ratoHot.opAmp.n + ratoOver.opAmp.n + yellowHot.opAmp.n + yellowOver.opAmp.n == 0,
-               "Newton do op-amp (Rato e Yellow): nunca esgota as iterações (0 de "_u + juce::String (ratoHot.samples + ratoOver.samples + yellowHot.samples + yellowOver.samples) + " amostras sobreamostradas) a " + juce::String (rate, 0) + " Hz");
+        check (ratoHot.node.n + ratoOver.node.n + centauroHot.node.n + centauroOver.node.n + yellowHot.chain.n + yellowOver.chain.n + cruncherHot.node.n + cruncherOver.node.n == 0,
+               "Newton do nó de diodos (Rato, Centauro, Cruncher) e da cadeia de diodos (Yellow): nunca esgota as iterações, com 0,25 V, 10 V, ruído, impulso e a chave em movimento a "_u + juce::String (rate, 0) + " Hz");
+        check (ratoHot.opAmp.n + ratoOver.opAmp.n + yellowHot.opAmp.n + yellowOver.opAmp.n + cruncherHot.opAmp.n + cruncherOver.opAmp.n == 0,
+               "Newton do op-amp (Rato, Yellow e os dois do Cruncher): nunca esgota as iterações (0 de "_u + juce::String (ratoHot.samples + ratoOver.samples + yellowHot.samples + yellowOver.samples + cruncherHot.samples + cruncherOver.samples) + " amostras sobreamostradas) a " + juce::String (rate, 0) + " Hz");
         check (yellowHot.booster.n + yellowOver.booster.n == 0,
                "Newton 3x3 do booster do Yellow: nunca esgota as iterações, com 0,25 V, 10 V, ruído de até 100 V, impulso e a chave em movimento a "_u + juce::String (rate, 0) + " Hz");
         sr = oldSr;
@@ -2411,9 +2749,9 @@ namespace
     {
         const double oldSr = sr;
         sr = rate;
-        std::cout << "BB Drive, Centauro, ODC, Rato e Yellow Distortion a " << rate << " Hz" << std::endl;
-        BBDrive bb; Centauro kl; ODC oc; Rato rt; YellowDist yd;
-        SmallSignalError worstBB, worstKL, worstOC, worstRT[2][2], worstYD[2];   // Rato: [Distortion 0,7 ou 1][Vintage ou Modern]
+        std::cout << "BB Drive, Centauro, ODC, Rato, Yellow Distortion e Cruncher a " << rate << " Hz" << std::endl;
+        BBDrive bb; Centauro kl; ODC oc; Rato rt; YellowDist yd; Cruncher cr;
+        SmallSignalError worstBB, worstKL, worstOC, worstRT[2][2], worstYD[2], worstCR[2];   // Rato: [Distortion 0,7 ou 1][Vintage ou Modern]; Cruncher: [Drive 0,7 ou 1]
         // 5, 10 e 20 Hz conferem os filtros de ordem alta em double: a 192 kHz o oversampling roda a 768 kHz, com polos de ~1 a 100 Hz.
         // A revisão viu ~1 dB de erro abaixo de 5 Hz no FF2 do Centauro a 192 kHz (fora da faixa audível). Pela cadeia completa isso não
         // aparece: de 1 a 4 Hz o erro ficou abaixo de 0,005 dB (Gain 0, 0,2, 0,5 e 1), na forma direta I e na II transposta.
@@ -2436,6 +2774,11 @@ namespace
                 yd.setDistortion (0.7f); yd.setTone (0.6f); yd.setLevel (1.0f); yd.setMode (m); yd.prepare ({ sr, (juce::uint32) blockSize, 2 });
                 worstYD[m == YellowDist::Mode::custom].add (f, std::abs (smallSignalDb (yd, f, 1.0e-6) - toDb (std::abs (YellowDist::linearResponse (f, 0.7f, 0.6f, 1.0f, m)))));
             }
+            for (const float d : { 0.7f, 1.0f })   // 1,0 = o ganho máximo (80 dB)
+            {
+                cr.setDrive (d); cr.setEq (0.6f); cr.setAir (0.6f); cr.setVolume (1.0f); cr.setHeadroom (Cruncher::Headroom::w50); cr.prepare ({ sr, (juce::uint32) blockSize, 2 });
+                worstCR[d == 1.0f].add (f, std::abs (smallSignalDb (cr, f, 1.0e-6) - toDb (std::abs (Cruncher::linearResponse (f, d, 0.6f, 0.6f, 1.0f, Cruncher::Headroom::w50)))));
+            }
         }
         rt.setMode (Rato::Mode::modern); rt.setDistortion (1.0f); rt.setFilter (0.0f); rt.prepare ({ sr, (juce::uint32) blockSize, 2 });
         bool ydStable = true;
@@ -2444,10 +2787,18 @@ namespace
             yd.setMode (m); yd.setDistortion (1.0f); yd.setTone (1.0f); yd.prepare ({ sr, (juce::uint32) blockSize, 2 });
             ydStable = ydStable && survives (yd, 5.0f);
         }
-        const bool stable = survives (bb, 5.0f) && survives (kl, 13.0f) && survives (oc, 6.0f) && survives (rt, 3.0f) && ydStable;
-        std::cout << "    latência: BB " << bb.getLatencySamples() << ", Centauro " << kl.getLatencySamples() << ", ODC " << oc.getLatencySamples() << ", Rato " << rt.getLatencySamples() << ", Yellow " << yd.getLatencySamples() << " amostras" << std::endl;
-        check (worstBB.ok (1.2) && worstKL.ok (1.2) && worstOC.ok (1.2) && worstRT[0][0].ok (1.2) && worstRT[0][1].ok (1.2) && worstRT[1][0].ok (1.2) && worstRT[1][1].ok (1.2) && worstYD[0].ok (1.2) && worstYD[1].ok (1.2),
-               "pequeno sinal = fórmula (erro máx. BB "_u + worstBB.text() + "; Centauro " + worstKL.text() + "; ODC " + worstOC.text() + "; Rato Distortion 0,7 Vintage " + worstRT[0][0].text() + ", Modern " + worstRT[0][1].text() + "; Rato Distortion 1 Vintage " + worstRT[1][0].text() + ", Modern " + worstRT[1][1].text() + "; Yellow Standard " + worstYD[0].text() + ", Custom " + worstYD[1].text() + ")");
+        bool crStable = true;
+        for (const auto h : { Cruncher::Headroom::w25, Cruncher::Headroom::w50, Cruncher::Headroom::w100 })
+        {
+            cr.setHeadroom (h); cr.setDrive (1.0f); cr.setEq (1.0f); cr.setAir (1.0f); cr.setVolume (1.0f); cr.prepare ({ sr, (juce::uint32) blockSize, 2 });
+            crStable = crStable && survives (cr, 6.0f);
+        }
+        const bool stable = survives (bb, 5.0f) && survives (kl, 13.0f) && survives (oc, 6.0f) && survives (rt, 3.0f) && ydStable && crStable;
+        std::cout << "    latência: BB " << bb.getLatencySamples() << ", Centauro " << kl.getLatencySamples() << ", ODC " << oc.getLatencySamples() << ", Rato " << rt.getLatencySamples() << ", Yellow " << yd.getLatencySamples()
+                  << ", Cruncher " << cr.getLatencySamples() << " amostras" << std::endl;
+        check (worstBB.ok (1.2) && worstKL.ok (1.2) && worstOC.ok (1.2) && worstRT[0][0].ok (1.2) && worstRT[0][1].ok (1.2) && worstRT[1][0].ok (1.2) && worstRT[1][1].ok (1.2) && worstYD[0].ok (1.2) && worstYD[1].ok (1.2)
+                   && worstCR[0].ok (1.2) && worstCR[1].ok (1.2),
+               "pequeno sinal = fórmula (erro máx. BB "_u + worstBB.text() + "; Centauro " + worstKL.text() + "; ODC " + worstOC.text() + "; Rato Distortion 0,7 Vintage " + worstRT[0][0].text() + ", Modern " + worstRT[0][1].text() + "; Rato Distortion 1 Vintage " + worstRT[1][0].text() + ", Modern " + worstRT[1][1].text() + "; Yellow Standard " + worstYD[0].text() + ", Custom " + worstYD[1].text() + "; Cruncher Drive 0,7 " + worstCR[0].text() + ", Drive 1 " + worstCR[1].text() + ")");
         check (stable, "10 V, ruído e impulso: finito e preso pela alimentação"_u);
 
         if (rate < 46000.0)   // o aliasing só era medido a 48 kHz (a 44,1 kHz os harmônicos dobram em outros lugares: folga de 1 dB nos limites; o Centauro dá -49,6 dB a 1,23 kHz)
@@ -2461,6 +2812,9 @@ namespace
             for (const auto m : { YellowDist::Mode::standard, YellowDist::Mode::custom })
                 checkAliasing (m == YellowDist::Mode::standard ? "Yellow Standard" : "Yellow Custom", yd,
                                [&] { yd.setDistortion (1.0f); yd.setTone (1.0f); yd.setLevel (0.5f); yd.setMode (m); yd.prepare ({ sr, (juce::uint32) blockSize, 2 }); }, 1 << yellowOsOrder, 9.0, 20000.0);
+            for (const auto h : { Cruncher::Headroom::w25, Cruncher::Headroom::w50, Cruncher::Headroom::w100 })
+                checkAliasing (h == Cruncher::Headroom::w25 ? "Cruncher 25W" : h == Cruncher::Headroom::w50 ? "Cruncher 50W" : "Cruncher 100W", cr,
+                               [&] { cr.setDrive (1.0f); cr.setEq (1.0f); cr.setAir (1.0f); cr.setVolume (0.5f); cr.setHeadroom (h); cr.prepare ({ sr, (juce::uint32) blockSize, 2 }); }, 1 << cruncherOsOrder, 12.0, 20000.0);
         }
         if (rate > 190000.0)   // a 192 kHz o bloco de 128 amostras dura 0,67 ms: o pior caso de CPU (L e R diferentes, knobs em rampa), só informativo (< 50 %)
         {
@@ -2489,6 +2843,12 @@ namespace
             reportCpuStereo ("Yellow Distortion", yd, 0.5);
             yd.setDistortion (0.5f); yd.setTone (0.5f);
             reportCpuMoving ("Yellow Distortion", yd, [&] (int k) { const float v = k % 2 == 0 ? 0.2f : 0.8f; yd.setDistortion (v); yd.setTone (v); yd.setLevel (v); yd.setMode (k % 4 < 2 ? YellowDist::Mode::custom : YellowDist::Mode::standard); }, 0.5);
+            cr.setDrive (1.0f); cr.setEq (1.0f); cr.setAir (1.0f); cr.setVolume (0.5f); cr.setHeadroom (Cruncher::Headroom::w25); cr.prepare ({ sr, (juce::uint32) blockSize, 2 });
+            reportCpu ("Cruncher 25W (L = R)", cr, 0.5);
+            reportCpuStereo ("Cruncher", cr, 0.5);
+            cr.setDrive (0.5f); cr.setEq (0.5f); cr.setAir (0.5f);
+            reportCpuMoving ("Cruncher", cr, [&] (int k) { const float v = k % 2 == 0 ? 0.2f : 0.8f; cr.setDrive (v); cr.setEq (v); cr.setAir (v); cr.setVolume (v);
+                                                           cr.setHeadroom (k % 6 < 2 ? Cruncher::Headroom::w25 : k % 6 < 4 ? Cruncher::Headroom::w50 : Cruncher::Headroom::w100); }, 0.5);
         }
         sr = oldSr;
     }
@@ -2859,6 +3219,7 @@ int main()
     testODC();
     testRato();
     testYellow();
+    testCruncher();
     testGreenDriveMode();
     for (const double rate : { 44100.0, 96000.0, 192000.0 })
         testPedalSampleRates (rate);

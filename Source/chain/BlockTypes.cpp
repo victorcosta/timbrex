@@ -5,6 +5,7 @@
 #include "dsp/Centauro.h"
 #include "dsp/Chorus.h"
 #include "dsp/Compressor.h"
+#include "dsp/Cruncher.h"
 #include "dsp/CutFilter.h"
 #include "dsp/Delay.h"
 #include "dsp/Drive.h"
@@ -709,6 +710,33 @@ namespace
         std::atomic<float>* mode;
     };
 
+    // O Cruncher (TBX-718): quatro knobs (Volume, Drive, EQ, Air) e a chave Headroom (25W / 50W / 100W: BAT41, LED ou sem diodos no clipe).
+    class CruncherBlock final : public PedalBlock<Cruncher>
+    {
+    public:
+        CruncherBlock (AudioProcessorValueTreeState& s, const String& id)
+            : PedalBlock (s, id, "volume", "drive", "eq"), air (raw (s, id, "air")), headroom (raw (s, id, "headroom")) {}
+
+        static void addParameters (AudioProcessorParameterGroup& g, const String& prefix, const String& name)
+        {
+            addKnobs (g, prefix, name, { { "volume", "Volume" }, { "drive", "Drive" }, { "eq", "EQ" }, { "air", "Air" } });
+            g.addChild (std::make_unique<AudioParameterChoice> (pid (prefix, "headroom", 3), pname (name, "Headroom"), StringArray { "25W", "50W", "100W" }, 1));
+        }
+
+        void process (dsp::ProcessContextReplacing<float>& ctx, const BlockContext&) noexcept override
+        {
+            pedal.setVolume (a->load());
+            pedal.setDrive (b->load());
+            pedal.setEq (c->load());
+            pedal.setAir (air->load());
+            pedal.setHeadroom ((Cruncher::Headroom) choiceIndex (headroom, 2));
+            pedal.process (ctx);
+        }
+
+    private:
+        std::atomic<float>*air, *headroom;
+    };
+
     // --- Compressor ---------------------------------------------------------------------------
     class CompressorBlock final : public Block
     {
@@ -1100,7 +1128,7 @@ namespace
     template <typename T>
     std::unique_ptr<Block> make (AudioProcessorValueTreeState& s, const String& id) { return std::make_unique<T> (s, id); }
 
-    const std::array<BlockTypeInfo, 25> types {{
+    const std::array<BlockTypeInfo, 26> types {{
         { BlockType::gate,   "gate",   "Gate",     2, GateBlock::addParameters,   make<GateBlock> },
         { BlockType::amp,    "amp",    "Amp",      2, AmpBlock::addParameters,    make<AmpBlock> },
         { BlockType::cab,    "cab",    "Cab", 2, CabBlock::addParameters,    make<CabBlock> },
@@ -1126,6 +1154,7 @@ namespace
         { BlockType::odc,        "odc",        "ODC",           2, ODCBlock::addParameters,        make<ODCBlock> },
         { BlockType::rato,       "rato",       "Rato",          2, RatoBlock::addParameters,       make<RatoBlock> },
         { BlockType::yellowDist, "yellowdist", "Yellow Distortion", 2, YellowDistBlock::addParameters, make<YellowDistBlock> },
+        { BlockType::cruncher,   "cruncher",   "Cruncher",      2, CruncherBlock::addParameters,   make<CruncherBlock> },
     }};
 }
 

@@ -14,6 +14,7 @@
 #include "dsp/NamAmp.h"
 #include "dsp/ODC.h"
 #include "dsp/Rato.h"
+#include "dsp/YellowDist.h"
 #include "dsp/ParametricEq.h"
 #include "dsp/Phaser.h"
 #include "dsp/PitchShifter.h"
@@ -683,6 +684,31 @@ namespace
         std::atomic<float>* mode;
     };
 
+    // O Yellow Distortion (TBX-716): a chave Standard/Custom (DS-1 / DS-1W) muda diodos, tone, Level e a realimentação do op-amp, então entra como opção do bloco.
+    class YellowDistBlock final : public PedalBlock<YellowDist>
+    {
+    public:
+        YellowDistBlock (AudioProcessorValueTreeState& s, const String& id) : PedalBlock (s, id, "distortion", "tone", "level"), mode (raw (s, id, "mode")) {}
+
+        static void addParameters (AudioProcessorParameterGroup& g, const String& prefix, const String& name)
+        {
+            addKnobs (g, prefix, name, { { "distortion", "Distortion" }, { "tone", "Tone" }, { "level", "Level" } });
+            g.addChild (std::make_unique<AudioParameterChoice> (pid (prefix, "mode", 3), pname (name, "Mode"), StringArray { "Standard", "Custom" }, 0));
+        }
+
+        void process (dsp::ProcessContextReplacing<float>& ctx, const BlockContext&) noexcept override
+        {
+            pedal.setDistortion (a->load());
+            pedal.setTone (b->load());
+            pedal.setLevel (c->load());
+            pedal.setMode (choiceIndex (mode, 1) == 1 ? YellowDist::Mode::custom : YellowDist::Mode::standard);
+            pedal.process (ctx);
+        }
+
+    private:
+        std::atomic<float>* mode;
+    };
+
     // --- Compressor ---------------------------------------------------------------------------
     class CompressorBlock final : public Block
     {
@@ -1074,7 +1100,7 @@ namespace
     template <typename T>
     std::unique_ptr<Block> make (AudioProcessorValueTreeState& s, const String& id) { return std::make_unique<T> (s, id); }
 
-    const std::array<BlockTypeInfo, 24> types {{
+    const std::array<BlockTypeInfo, 25> types {{
         { BlockType::gate,   "gate",   "Gate",     2, GateBlock::addParameters,   make<GateBlock> },
         { BlockType::amp,    "amp",    "Amp",      2, AmpBlock::addParameters,    make<AmpBlock> },
         { BlockType::cab,    "cab",    "Cab", 2, CabBlock::addParameters,    make<CabBlock> },
@@ -1099,6 +1125,7 @@ namespace
         { BlockType::centauro,   "centauro",   "Centauro",      2, CentauroBlock::addParameters,   make<CentauroBlock> },
         { BlockType::odc,        "odc",        "ODC",           2, ODCBlock::addParameters,        make<ODCBlock> },
         { BlockType::rato,       "rato",       "Rato",          2, RatoBlock::addParameters,       make<RatoBlock> },
+        { BlockType::yellowDist, "yellowdist", "Yellow Distortion", 2, YellowDistBlock::addParameters, make<YellowDistBlock> },
     }};
 }
 

@@ -49,28 +49,6 @@ namespace
     }
     Tf gateTf (double rt) { return { Poly (0.0, tau8), filterDen (rt) }; }
 
-    // Integrador do op-amp (polo dominante) com a entrada diferencial em tanh: dv/dt = slew tanh (e / Vlin), com e = V+ - F{v}.
-    // Em pequeno sinal é v' = wT e (wT = 2 pi GBW, Vlin = slew / wT); com |e| grande o v anda na taxa máxima do op-amp (o slew).
-    // Trapézio: g(v) = v - vPrev - halfT (u (v) + uPrev) = 0, com F{v} = hist + b0 v (b0 > 0: a parte instantânea da realimentação).
-    // g é crescente e |u| <= slew, então a raiz fica em [lo, hi]: Newton, e bisseção se o passo sair do intervalo. No máximo 12 iterações.
-    inline double solveOpAmp (double vPrev, double uPrev, double vPlus, double hist, double b0, double halfT, double slew, double invVlin) noexcept
-    {
-        double lo = vPrev + halfT * (uPrev - slew), hi = vPrev + halfT * (uPrev + slew);
-        double v = juce::jlimit (lo, hi, vPrev + 2.0 * halfT * uPrev);
-        for (int n = 0; n < 12; ++n)
-        {
-            const double t = std::tanh ((vPlus - hist - b0 * v) * invVlin);
-            const double g = v - vPrev - halfT * (slew * t + uPrev);
-            (g > 0.0 ? hi : lo) = v;
-            const double step = g / (1.0 + halfT * slew * invVlin * b0 * (1.0 - t * t));
-            if (std::abs (step) < 1.0e-12)
-                return v - step;
-            const double next = v - step;
-            v = (next >= lo && next <= hi) ? next : 0.5 * (lo + hi);
-        }
-        return v;
-    }
-
     using C = std::complex<double>;
 }
 
@@ -182,7 +160,7 @@ double Rato::tickOs (Channel& s, double x) noexcept
     // Op-amp: a saída é o estado do integrador (como no op-amp com compensação Miller), presa nos trilhos. Preso, a derivada é zero.
     const double vPlus = in.process (x, s.in);
     const double hist = fb.history (s.fb), b0 = fb.b[0];
-    const double vFree = solveOpAmp (s.vo, s.u, vPlus, hist, b0, halfT, slew, invVlin);
+    const double vFree = analog::solveOpAmp (s.vo, s.u, vPlus, hist, b0, halfT, slew, invVlin);
     const double vo = juce::jlimit (railLo, railHi, vFree);
     double u = slew * std::tanh ((vPlus - hist - b0 * vo) * invVlin);
     if ((vo >= railHi && u > 0.0) || (vo <= railLo && u < 0.0))

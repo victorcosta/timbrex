@@ -10,7 +10,7 @@
 #include <memory>
 #include <type_traits>
 
-/** Peças comuns dos pedais modelados do circuito (BB Drive, Centauro, ODC, Rato; TBX-712 e TBX-717).
+/** Peças comuns dos pedais modelados do circuito (BB Drive, Centauro, ODC, Rato, Yellow Distortion; TBX-712, TBX-717 e TBX-716).
     O Green Drive (TBX-712, primeira rodada) tem o laço próprio e não usa isto. */
 namespace analog
 {
@@ -140,6 +140,66 @@ namespace analog
             v = juce::jlimit (-d.vMax, d.vMax, v - dv);
             if (std::abs (dv) < 1.0e-12)
                 break;
+        }
+        return v;
+    }
+
+    /** Nó de diodos em série (n pares antiparalelos de Shockley mais um resistor, do nó ao terra), com o mesmo Norton dos ramos de
+        `solveDiodeNode`: o Yellow Distortion (1 par no Standard; 2 pares e 470 ohm no Custom, `n` e `rSeries` andam juntos na rampa do modo).
+        A cadeia não tem i(v) explícito (o resistor fica no meio), então a incógnita é u = asinh (i / 2 Is), a tensão de um par em unidades de
+        nVt: i = 2 Is sinh u e v(u) = n nVt u + rSeries i são explícitas e crescentes. Com n = 1 e rSeries = 0 resolve a mesma equação de
+        `solveDiodeNode` (o teste do Yellow compara os dois).
+        f(u) = iOc - (g1 + g2) v(u) - i(u), com iOc = (vin - h1) g1 + h2 g2, é decrescente e a raiz tem |i| <= |iOc|, então fica em [-U, U],
+        U = asinh (|iOc| / 2 Is): Newton protegido por bisseção. O chute inicial é a tensão do nó sem diodos presa em +-0,6 V por par
+        (perto da raiz quando conduz, exato quando não): 2 a 4 iterações. Devolve a tensão do nó e a corrente da cadeia em `i`.
+        Sem alocação; sempre finita para entrada finita. */
+    inline double solveDiodeChain (double vin, double h1, double g1, double h2, double g2, const Diode& d, double n, double rSeries, double& i) noexcept
+    {
+        const double a = n * d.nVt, twoIs = 2.0 * d.Is, gSum = g1 + g2;
+        const double iOc = (vin - h1) * g1 + h2 * g2;
+        const double uMax = std::asinh (std::abs (iOc) / twoIs) + 1.0e-9;
+        double lo = -uMax, hi = uMax;
+        double u = juce::jlimit (lo, hi, juce::jlimit (-0.6 / d.nVt, 0.6 / d.nVt, iOc / (gSum * a)));
+        double v = 0.0, ch = 1.0, sh = 0.0, step = 0.0;
+        for (int k = 0; k < 40; ++k)
+        {
+            const double e = std::exp (u), ei = 1.0 / e;
+            sh = 0.5 * (e - ei);
+            ch = 0.5 * (e + ei);
+            v = a * u + rSeries * twoIs * sh;
+            const double f = iOc - gSum * v - twoIs * sh;
+            (f > 0.0 ? lo : hi) = u;
+            step = f / (-gSum * (a + rSeries * twoIs * ch) - twoIs * ch);
+            const double next = u - step;
+            if (std::abs (step) < 1.0e-6)   // Newton é quadrático: o erro depois deste passo é ~step^2 / 2
+            {
+                u = next;
+                break;
+            }
+            u = (next > lo && next < hi) ? next : 0.5 * (lo + hi);
+        }
+        i = twoIs * (sh - ch * step);   // linearizado no último passo
+        return v - (a + rSeries * twoIs * ch) * step;
+    }
+
+    // Integrador do op-amp (polo dominante) com a entrada diferencial em tanh: dv/dt = slew tanh (e / Vlin), com e = V+ - F{v}.
+    // Em pequeno sinal é v' = wT e (wT = 2 pi GBW, Vlin = slew / wT); com |e| grande o v anda na taxa máxima do op-amp (o slew).
+    // Trapézio: g(v) = v - vPrev - halfT (u (v) + uPrev) = 0, com F{v} = hist + b0 v (b0 > 0: a parte instantânea da realimentação).
+    // g é crescente e |u| <= slew, então a raiz fica em [lo, hi]: Newton, e bisseção se o passo sair do intervalo. No máximo 12 iterações.
+    inline double solveOpAmp (double vPrev, double uPrev, double vPlus, double hist, double b0, double halfT, double slew, double invVlin) noexcept
+    {
+        double lo = vPrev + halfT * (uPrev - slew), hi = vPrev + halfT * (uPrev + slew);
+        double v = juce::jlimit (lo, hi, vPrev + 2.0 * halfT * uPrev);
+        for (int n = 0; n < 12; ++n)
+        {
+            const double t = std::tanh ((vPlus - hist - b0 * v) * invVlin);
+            const double g = v - vPrev - halfT * (slew * t + uPrev);
+            (g > 0.0 ? hi : lo) = v;
+            const double step = g / (1.0 + halfT * slew * invVlin * b0 * (1.0 - t * t));
+            if (std::abs (step) < 1.0e-12)
+                return v - step;
+            const double next = v - step;
+            v = (next >= lo && next <= hi) ? next : 0.5 * (lo + hi);
         }
         return v;
     }

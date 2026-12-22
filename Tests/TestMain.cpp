@@ -1045,8 +1045,8 @@ namespace
         for (auto* p : proc.getParameters())
             if (auto* r = dynamic_cast<juce::RangedAudioParameter*> (p))
                 ids.addIfNotAlreadyThere (r->paramID);
-        check (ids.size() == proc.getParameters().size() && ids.size() == 301,   // + 10 do Rato (TBX-717: 2 x (bypass + Distortion, Filter, Volume + Mode)) + 2 da chave TS9/TS808 do Green Drive (TBX-714: 2 x 1) + 26 de BB Drive, Centauro e ODC (TBX-712: 2 x (4 + 4 + 5)) + 14 do TBX-417 (2 x (5 do Amp + 2 do Gabinete)) + 8 do Green Drive (TBX-712) + 2 globais do limitador de saída + 141 + 14 do delay (TBX-407) + 4 do reverb (TBX-408) + 4 do ganho de Amp e Gabinete - 4 (delay: Sync e ping-pong) - 4 (tremolo: Sync e Division), TBX-412 + 4 do reverb (Low Damp e Mod, TBX-413) + 28 de Pitch, Harmonizer e Octaver (TBX-409) + 52 do reverb virando um bloco por tipo (TBX-415: 2 x (7 + 7 + 7 + 5 + 8) - 16)
-               juce::String (ids.size()) + " parâmetros com id único (5 globais + 2 instâncias de 24 tipos)"_u);
+        check (ids.size() == proc.getParameters().size() && ids.size() == 311,   // + 10 do Yellow Distortion (TBX-716: 2 x (bypass + Distortion, Tone, Level + Mode)) + 10 do Rato (TBX-717: 2 x (bypass + Distortion, Filter, Volume + Mode)) + 2 da chave TS9/TS808 do Green Drive (TBX-714: 2 x 1) + 26 de BB Drive, Centauro e ODC (TBX-712: 2 x (4 + 4 + 5)) + 14 do TBX-417 (2 x (5 do Amp + 2 do Gabinete)) + 8 do Green Drive (TBX-712) + 2 globais do limitador de saída + 141 + 14 do delay (TBX-407) + 4 do reverb (TBX-408) + 4 do ganho de Amp e Gabinete - 4 (delay: Sync e ping-pong) - 4 (tremolo: Sync e Division), TBX-412 + 4 do reverb (Low Damp e Mod, TBX-413) + 28 de Pitch, Harmonizer e Octaver (TBX-409) + 52 do reverb virando um bloco por tipo (TBX-415: 2 x (7 + 7 + 7 + 5 + 8) - 16)
+               juce::String (ids.size()) + " parâmetros com id único (5 globais + 2 instâncias de 25 tipos)"_u);
 
         const auto* group = proc.getParameterTree().getGroupsForParameter (findParam (proc, "delay1.time")).getFirst();
         check (group != nullptr && group->getName() == "Delay 1", "pasta \"Delay 1\" no host"_u);
@@ -1627,6 +1627,7 @@ namespace
             { "centauro",   "centauro1.treble",    "Centauro 1: Treble",          { { "centauro1.gain", 0.7f }, { "centauro1.output", 1.0f } } },
             { "odc",        "odc1.mode",           "ODC 1: HP/LP",                { { "odc1.drive", 0.7f }, { "odc1.volume", 1.0f } } },
             { "rato",       "rato1.mode",          "Rato 1: Mode",                { { "rato1.distortion", 0.7f }, { "rato1.volume", 1.0f } } },
+            { "yellowdist", "yellowdist1.mode",    "Yellow Distortion 1: Mode",   { { "yellowdist1.distortion", 0.7f }, { "yellowdist1.level", 1.0f } } },
         };
 
         const auto input = makeRichSignal ((int) sr, sr, 0.3, 0.0);
@@ -1663,7 +1664,7 @@ namespace
 
             juce::MessageManager::getInstance()->runDispatchLoopUntil (300);   // timer repassa a latência
             const int latency = proc.getLatencySamples();
-            check ((latency > 0) == juce::StringArray { "drive", "greendrive", "bbdrive", "centauro", "odc", "rato" }.contains (c.type), id + ": latência informada "_u + juce::String (latency));   // os drives têm o oversampling
+            check ((latency > 0) == juce::StringArray { "drive", "greendrive", "bbdrive", "centauro", "odc", "rato", "yellowdist" }.contains (c.type), id + ": latência informada "_u + juce::String (latency));   // os drives têm o oversampling
 
             proc.setBlockEnabled (id, false);
             renderProcessor (proc, input, block);   // rampa de 10 ms
@@ -1962,6 +1963,70 @@ namespace
         TimbrexProcessor c;
         c.setStateInformation (saved.getData(), (int) saved.getSize());
         check (near (param (c, "rato1.mode"), 1.0f), "estado do host: ida e volta guarda o modo"_u);
+    }
+
+    // TBX-716: a chave Standard / Custom do Yellow Distortion. Parâmetros novos (versionHint 3, padrão Standard): preset antigo ou sem o modo carrega como Standard.
+    void testYellowModeParameter()
+    {
+        std::cout << "Yellow Distortion: chave Standard / Custom no bloco, no preset e no estado (TBX-716)" << std::endl;
+        constexpr double sr = 48000.0;
+        constexpr int block = 128;
+        TempDir tmp;
+
+        TimbrexProcessor p;
+        auto* mode = dynamic_cast<juce::AudioParameterChoice*> (findParam (p, "yellowdist1.mode"));
+        check (mode != nullptr && mode->choices == juce::StringArray { "Standard", "Custom" } && mode->getIndex() == 0 && mode->getVersionHint() == 3
+                   && mode->getName (100) == "Yellow Distortion 1: Mode",
+               "yellowdist1.mode: escolha {Standard, Custom}, padrão Standard, versionHint 3, nome \"Yellow Distortion 1: Mode\""_u);
+        bool allNew = true;
+        for (const char* id : { "yellowdist1.distortion", "yellowdist1.tone", "yellowdist1.level", "yellowdist2.distortion", "yellowdist2.mode" })
+            if (auto* q = dynamic_cast<juce::RangedAudioParameter*> (findParam (p, id)); q == nullptr || q->getVersionHint() != 3)
+                allNew = false;
+        check (allNew, "os parâmetros do Yellow Distortion têm versionHint 3"_u);
+
+        auto renderWith = [&] (float modeIndex)
+        {
+            TimbrexProcessor q;
+            q.prepareToPlay (sr, block);
+            for (const auto& b : q.getChain())
+                q.removeBlock (b);
+            setParam (q, ParamIDs::outputGain, 0.0f);
+            q.addBlock ("yellowdist");
+            setParam (q, "yellowdist1.distortion", 1.0f);
+            setParam (q, "yellowdist1.tone", 0.5f);
+            setParam (q, "yellowdist1.level", 1.0f);
+            setParam (q, "yellowdist1.mode", modeIndex);
+            const auto input = makeRichSignal ((int) sr, sr, 0.3, 0.0);
+            renderProcessor (q, input, block);
+            return renderProcessor (q, input, block)[0];
+        };
+        const auto ys = renderWith (0.0f), yc = renderWith (1.0f);
+        float diff = 0.0f;
+        for (size_t i = 0; i < ys.size(); ++i) diff = juce::jmax (diff, std::abs (ys[i] - yc[i]));
+        std::cout << "    bloco: RMS Standard " << rms (ys) << ", Custom " << rms (yc) << ", maior diferença entre as saídas " << diff << std::endl;
+        check (allFinite (ys) && allFinite (yc) && rms (ys) > 0.01f && diff > 0.0f, "bloco: os dois modos soam, finitos, e diferem"_u);
+
+        TimbrexProcessor a;
+        useTempSettings (a, tmp);
+        a.addBlock ("yellowdist");
+        setParam (a, "yellowdist1.mode", 1.0f);
+        const auto text = a.getPresetJson();
+        TimbrexProcessor b;
+        useTempSettings (b, tmp);
+        check (b.loadPresetJson (text).ok && near (param (b, "yellowdist1.mode"), 1.0f), "preset restaura o modo Custom"_u);
+
+        auto root = juce::JSON::parse (text);
+        for (const auto& blk : *root["chain"].getArray())
+            if (auto* params = blk["params"].getDynamicObject())
+                params->removeProperty ("mode");
+        setParam (b, "yellowdist1.mode", 1.0f);
+        check (b.loadPresetJson (juce::JSON::toString (root)).ok && near (param (b, "yellowdist1.mode"), 0.0f), "preset sem o modo: carrega como Standard"_u);
+
+        juce::MemoryBlock saved;
+        a.getStateInformation (saved);
+        TimbrexProcessor c;
+        c.setStateInformation (saved.getData(), (int) saved.getSize());
+        check (near (param (c, "yellowdist1.mode"), 1.0f), "estado do host: ida e volta guarda o modo"_u);
     }
 
     void testAmpCabTone (const juce::File& nam)
@@ -3147,6 +3212,7 @@ int main (int argc, char** argv)
     testAmpCabTone (wavenet);
     testGreenDriveModeParameter();
     testRatoModeParameter();
+    testYellowModeParameter();
     testReplaceBlock (wavenet);
     testChainApi (wavenet);
     testBypassLatency (wavenet);

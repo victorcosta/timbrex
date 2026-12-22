@@ -2023,7 +2023,7 @@ namespace
 
         // categorias: navega sem fechar
         sel->selectCategory (Theme::Category::drive);
-        check (sel->isVisible() && sel->getVisibleModels() == juce::StringArray { "drive", "greendrive", "bbdrive", "centauro", "odc", "rato" }, "categoria Drive: Drive, Green Drive, BB Drive, Centauro, ODC e Rato ("_u + sel->getVisibleModels().joinIntoString (",") + ")");
+        check (sel->isVisible() && sel->getVisibleModels() == juce::StringArray { "drive", "greendrive", "bbdrive", "centauro", "odc", "rato", "yellowdist" }, "categoria Drive: Drive, Green Drive, BB Drive, Centauro, ODC, Rato e Yellow Distortion ("_u + sel->getVisibleModels().joinIntoString (",") + ")");
         sel->selectCategory (Theme::Category::reverb);
         check (sel->getVisibleModels() == juce::StringArray { "room", "hall", "plate", "spring", "cloud" }, "categoria Reverb: os cinco reverbs"_u);
 

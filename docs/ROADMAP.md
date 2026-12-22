@@ -1077,7 +1077,16 @@ Comum aos pedais novos (TBX-716 a TBX-720): pedido do usuário (2026-12-21). Cad
   - [ ] Custom: cada estágio marcado como "conferido no esquema" ou "aproximação sonora", com a fonte; as aproximações registradas nas Evidências
   - [ ] oversampling escolhido por medida (aliasing abaixo de −60 dB com ganho alto, CPU); sem NaN/Inf; nenhuma alocação na thread de áudio; CPU e latência medidas
   - [ ] presets, automação e desfazer; aprovação de ouvido do usuário
-- **Evidências:**
+- **Evidências (2026-12-22):**
+  - **Implementado:** `Source/dsp/YellowDist.*`, bloco `yellowdist` (Distortion, Tone, Level e Mode Standard/Custom, padrão Standard, versionHint 3). `kPoolSize` 48 → 50. Código comum: `solveDiodeChain` (diodos em série com resistor) e `solveOpAmp` (saiu do Rato) em `PedalBase.h`.
+  - **Fontes:** ElectroSmash, análise do DS-1 (revisão DS1-A; espelho electrosmash.mas-effects.com); esquema do DS-1W traçado por dylan159 no freestompboxes (lido pelo Wayback, mais a simulação de tone e o "DS-R" do mesmo autor); folha do NJM2904.
+  - **DS-1 (Standard):** booster por Ebers-Moll completo, calibrado (βF 70, Is 1e-14) para reproduzir as duas medidas do ElectroSmash (coletor em 5,73 V, ganho de 34,9 dB). Op-amp NJM2904 (GBW 0,6 MHz, slew 0,5 V/µs), ganho de 0 a 26,9 dB, um par de 1N4148 ao Vref, tone e Level do esquema. A realimentação do op-amp entra como rede física com os estados dos capacitores (como filtro de coeficientes, mexer no Distortion estalava).
+  - **Divergências resolvidas pela fórmula do esquema:** o vale do tone fica em 680 Hz e −14,8 dB (bate com a simulação do dylan159 e com os −14,5 dB, não com −20 dB nem com os 500 Hz do texto do ElectroSmash); o corte de 72 Hz é com o Distortion no **máximo** (no mínimo, ~3 Hz).
+  - **Custom, estágio por estágio:** conferidos no esquema o booster e os buffers, a realimentação (R39, R40, R43), o clipe (2 pares em série com 470 Ω, a chave pondo em curto no Standard), o tone (33 nF/68 nF) e o Level (carga de 47k). **Aproximações sonoras:** capacitores SMD sem valor no traçado (C2, C8, C11, C33 com os do DS-1; C30 = 2,7 nF, do "DS-R" do mesmo autor), o op-amp discreto do DS-1W modelado como o NJM2904, diodos genéricos como 1N4148. **Não modelado:** R36/C26 (o próprio autor desconfia do valor e os omite), R4 de 1 M e C28 de 1 µF (só abaixo de ~5 Hz ou iguais nos dois modos).
+  - **Custom x Standard, medido:** pico no nó dos diodos 2,81× (saída 2,25×); com Distortion no máximo o Custom concentra o ganho abaixo de ~400 Hz (−9 a −12 dB de 1 a 5 kHz) e o vale do tone fica raso. Mais grave, menos "fizzy" e mais alto.
+  - **Testes:** pequeno sinal igual à fórmula nos dois modos (erro até 0,04 dB até 6 kHz e 0,48 dB em 10/16 kHz), nas quatro taxas; clipe simétrico no Standard; troca de modo sem estalo; NaN, estéreo, 0 alocações; preset sem `mode` carrega Standard. `ctest` 7/7.
+  - **Oversampling 4×**, com o aliasing abaixo do alvo: −43,6 / −35,5 / −30,5 dB a 1,23 / 2,21 / 3,31 kHz no Standard (nas notas graves, −53 a −75 dB). A borda do clipe (limitada pelo slew) passa dos 96 kHz do 4×. O 8× dá −57,7 dB, mas custaria 55% do bloco no pior caso a 192 kHz. CPU a 4×: 4,5% (L = R) e 8,6% (L ≠ R) a 48 kHz.
+  - **Falta:** revisão de código; ouvido do usuário (Custom x Standard, o fizz do Standard no máximo, e se o aliasing a 4× incomoda nas notas agudas; o 8× é uma constante só).
 
 ### TBX-717: Rato (Pro Co RAT e RAT 2)
 - **Papel:** dsp-engineer · **Relacionado a:** TBX-712 (Drives clássicos). Ver o parágrafo comum acima do TBX-716 (Yellow Distortion).

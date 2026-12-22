@@ -7,7 +7,7 @@
 #include <memory>
 #include <span>
 
-enum class BlockType { gate, amp, cab, delay, room, hall, plate, spring, cloud, drive, compressor, eq, chorus, phaser, tremolo, wah, pitch, harmonizer, octaver, greenDrive, bbDrive, centauro, odc, rato /* acrescentar no fim */ };
+enum class BlockType { gate, amp, cab, delay, room, hall, plate, spring, cloud, drive, compressor, eq, chorus, phaser, tremolo, wah, pitch, harmonizer, octaver, greenDrive, bbDrive, centauro, odc, rato, yellowDist /* acrescentar no fim */ };
 
 /**
     Um tipo de bloco (ADR-004 §1). Cada tipo tem `maxInstances` instâncias fixas no pool e no host:

@@ -882,6 +882,7 @@ Para cada um, o aceite mínimo é: teste com impulso e seno; sem NaN/Inf; sem es
 Itens planejados para versões posteriores. A numeração identifica as tarefas. A ordem de implementação segue as dependências de cada item.
 
 ### TBX-701: Estudar o orçamento de processamento em tempo real
+- **Aprovado pelo usuário (2026-12-21)** para começar antes do TBX-719 (Big Fuzz).
 - **Papel:** software-architect + dsp-engineer
 - **Base:** reutilizar o medidor de TBX-106, o benchmark de TBX-107 e os testes de estresse de TBX-203.
 - **Estudo:** avaliar o tempo de processamento em relação ao prazo de cada callback (`amostras do bloco ÷ taxa de amostragem`). Comparar carga observada, picos, atrasos e estabilidade das medições com diferentes buffers, taxas, hosts e máquinas. Considerar custo de captura NAM, IR, parâmetros, canais, processos concorrentes do host e transições entre cadeias. Tratar memória e latência como métricas próprias quando forem relevantes.
@@ -892,6 +893,7 @@ Itens planejados para versões posteriores. A numeração identifica as tarefas.
 - **Evidências:**
 
 ### TBX-702: Remover o teto fixo por tipo e exibir medidor de recursos
+- **Aprovado pelo usuário (2026-12-21)**, inclusive a mudança de arquitetura (tirar o teto fixo de instâncias por tipo); o ADR é escrito junto com a implementação.
 - **Papel:** software-architect + developer + designer-ui · **Depende de:** TBX-701 (Orçamento de CPU) e revisão do ADR-004
 - **Objetivo:** permitir repetir blocos conforme o orçamento medido na máquina do usuário. Reutilizar a barra de status e tornar visível a folga disponível para a cadeia.
 - **Aceite:**
@@ -983,7 +985,7 @@ Itens planejados para versões posteriores. A numeração identifica as tarefas.
   - O que distingue cada um: TS9 com corte de graves antes da clipagem (o "mid hump" em ~720 Hz) e clipagem suave no laço; Bluesbreaker com clipagem simétrica mais aberta e pouca compressão; Klon com a soma do sinal limpo com o clipado (o Gain mexe nos dois ao mesmo tempo) e diodos de germânio; OCD com clipagem para o terra (mais dura) e chave HP/LP.
   - Procurar implementações abertas antes de escrever do zero (ex.: o ChowCentaur e os drives do BYOD, que já usamos na Spring) e conferir licença. Comparar com modelagem por equações do circuito (WDF/nodal) e com waveshaper + filtros calibrados; escolher ouvindo, como no TBX-415.
 - **Decisões do usuário (2026-12-18):**
-  - Nomes próprios, sem as marcas: TS9 = **Green Drive**, Klon = **Centaurus**, OCD = **ODC**, Bluesbreaker = **BB Drive**.
+  - Nomes próprios, sem as marcas: TS9 = **Green Drive**, Klon = **Centauro**, OCD = **ODC**, Bluesbreaker = **BB Drive**.
   - O Drive genérico (boost, overdrive, fuzz) continua e ganha nome próprio: **Ember** (sugestão; brasa, do morno ao fuzz). Só muda o nome exibido; o id `drive` fica, para presets e automação não quebrarem.
     - **Substituído (usuário, 2026-12-21):** o Drive genérico vai ser excluído (TBX-715); o "Ember" não acontece.
   - Um bloco por pedal, como os reverbs (variantes em blocos separados, e não um seletor de tipo).
@@ -1017,7 +1019,8 @@ Itens planejados para versões posteriores. A numeração identifica as tarefas.
 - **Evidências:**
 
 ### TBX-715: Excluir o Drive genérico
-- **Papel:** developer + dsp-engineer · **Depende de:** substitutos para todos os modos relevantes do Drive (overdrive: Green Drive, que já existe; fuzz: Big Fuzz, TBX-719 (Big Fuzz); boost: Boost, TBX-720 (Boost)). Só começa com os três prontos (decisão do usuário, 2026-12-21).
+- **Papel:** developer + dsp-engineer · **Depende de:** nada além do Green Drive, que já existe
+- **Decisão do usuário (2026-12-21):** o substituto do Drive genérico é o **Green Drive**. Presets e sessões com o bloco `drive` migram para o `greendrive` (em todos os modos do Drive), em vez de manter o Drive como legado oculto; a tarefa não espera mais o Big Fuzz nem o Boost.
 - **Origem:** pedido do usuário (2026-12-21): o Drive genérico (TBX-401; boost, overdrive e fuzz por waveshaper) sai do Timbrex quando os pedais modelados o cobrirem. Substitui a decisão do TBX-712 de renomeá-lo para "Ember".
 - **O que pesa:**
   - Três presets de fábrica usam o bloco `drive`: `crunch`, `highgain` (2 vezes) e `solo`.

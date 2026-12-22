@@ -114,11 +114,42 @@ inline bool acceptsFile (const BlockStyle& style, const juce::File& file)
     return false;
 }
 
-/** Carrega o arquivo no bloco (botão Carregar e arrastar e soltar). Devolve a mensagem do status; `isError` diz se falhou. */
-inline juce::String loadFileIntoBlock (TimbrexProcessor& processor, const juce::String& instanceId, const juce::File& file, bool& isError)
+inline juce::String percent (float proportion) { return juce::String (juce::roundToInt (proportion * 100.0f)) + "%"; }
+
+/** O que dizer de uma edição acima do orçamento (ADR-008 §2); vazio se couber. `what`: "Yellow Distortion", "this capture". */
+inline juce::String budgetText (const budget::Check& check, const juce::String& what, int bufferSize)
 {
-    const auto error = processor.loadBlockFile (instanceId, file);
+    switch (check.level)
+    {
+        case budget::Level::ok:      return {};
+        case budget::Level::warn:    return "Close to the CPU limit (estimated peak " + percent (check.peak) + ").";
+        case budget::Level::confirm: return capitalised (what) + " may cause dropouts (estimated peak " + percent (check.peak) + "). A larger audio buffer helps.";
+        case budget::Level::refuse:  return "Not enough CPU for " + what + " at " + juce::String (bufferSize) + " samples (estimated peak "
+                                            + percent (check.peak) + "). Try a larger buffer.";
+    }
+    return {};
+}
+
+/** Pede confirmação antes de uma edição que pode estalar: pergunta, nome da ação e o que fazer se a resposta for sim. */
+using AskConfirm = std::function<void (const juce::String& question, const juce::String& action, std::function<void()> onYes)>;
+
+/** Carrega o arquivo no bloco (botão Carregar e arrastar e soltar), pela regra do orçamento. Devolve a mensagem do status (vazia se
+    ficou esperando a confirmação); `isError` diz se falhou. */
+inline juce::String loadFileIntoBlock (TimbrexProcessor& processor, const juce::String& instanceId, const juce::File& file, bool& isError,
+                                       const AskConfirm& askConfirm)
+{
+    budget::Check check;
+    const auto error = processor.loadBlockFile (instanceId, file, &check);
     isError = error.isNotEmpty();
+    if (isError && check.level >= budget::Level::confirm)
+    {
+        const auto text = budgetText (check, "this " + blockStyle (instanceId).fileNoun, processor.getBlockSize());
+        if (check.level == budget::Level::refuse || ! askConfirm)
+            return text;
+        isError = false;
+        askConfirm (text, "Load Anyway", [&processor, instanceId, file] { processor.loadBlockFile (instanceId, file); });
+        return {};
+    }
     return isError ? error : capitalised (blockStyle (instanceId).fileNoun) + " loaded: " + file.getFileNameWithoutExtension();
 }
 

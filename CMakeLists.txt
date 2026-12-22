@@ -212,6 +212,7 @@ target_sources(Timbrex PRIVATE
     Source/PluginProcessor.cpp
     Source/PluginEditor.cpp
     Source/chain/Chain.cpp
+    Source/chain/Budget.cpp
     Source/presets/PresetFormat.cpp
     Source/presets/PresetManager.cpp
     Source/chain/BlockTypes.cpp
@@ -286,6 +287,7 @@ if(TIMBREX_BUILD_TESTS)
         Source/PluginProcessor.cpp
         Source/PluginEditor.cpp
         Source/chain/Chain.cpp
+        Source/chain/Budget.cpp
         Source/presets/PresetFormat.cpp
         Source/presets/PresetManager.cpp
         Source/chain/BlockTypes.cpp
@@ -355,6 +357,7 @@ if(TIMBREX_BUILD_TESTS)
         Source/PluginProcessor.cpp
         Source/PluginEditor.cpp
         Source/chain/Chain.cpp
+        Source/chain/Budget.cpp
         Source/presets/PresetFormat.cpp
         Source/presets/PresetManager.cpp
         Source/chain/BlockTypes.cpp

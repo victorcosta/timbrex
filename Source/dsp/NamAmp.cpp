@@ -6,6 +6,7 @@
 #include <NAM/get_dsp.h>
 
 #include <algorithm>
+#include <array>
 #include <cstring>
 
 namespace
@@ -27,6 +28,7 @@ struct NamAmp::Model
     Resampler down, up;
     std::vector<float> dspIn, dspOut, upOut, fifo;
     int dspBlock = 0, fifoCount = 0;
+    float load = 0.0f;              // carga da rede: tempo ÷ prazo
 
     void configure (double newHostRate, int newMaxBlock)
     {
@@ -58,7 +60,29 @@ struct NamAmp::Model
         dspOut.assign ((size_t) dspBlock, 0.0f);
 
         // Reset() também faz o "prewarm" da rede, fora da thread de áudio.
-        dsp->Reset (resample ? modelRate : hostRate, dspBlock);
+        const double rate = resample ? modelRate : hostRate;
+        dsp->Reset (rate, dspBlock);
+        load = measureLoad (rate);
+        dsp->Reset (rate, dspBlock);   // a medição mexeu no estado (LSTM): a captura entra sempre do mesmo ponto
+    }
+
+    /** Mediana de algumas passadas de silêncio (o custo da rede não depende do sinal). */
+    float measureLoad (double rate)
+    {
+        std::vector<float> silence ((size_t) dspBlock, 0.0f);
+        float* in[]  = { silence.data() };
+        float* out[] = { dspOut.data() };
+        std::array<juce::int64, 9> ticks {};
+        const int passes = std::max (1, 256 / dspBlock);
+        for (auto& t : ticks)
+        {
+            const auto start = juce::Time::getHighResolutionTicks();
+            for (int i = 0; i < passes; ++i)
+                dsp->process (in, out, dspBlock);
+            t = juce::Time::getHighResolutionTicks() - start;
+        }
+        std::nth_element (ticks.begin(), ticks.begin() + ticks.size() / 2, ticks.end());
+        return (float) (juce::Time::highResolutionTicksToSeconds (ticks[ticks.size() / 2]) * rate / (passes * dspBlock));
     }
 
     void resetStreams() noexcept
@@ -126,7 +150,10 @@ void NamAmp::prepare (double newSampleRate, int maxBlockSize)
     delete retired.exchange (nullptr);
 
     if (active != nullptr)
+    {
         active->configure (sampleRate, maxBlock);
+        modelLoad.store (active->load);
+    }
     latency.store (active != nullptr ? active->latency : 0);
 
     loudnessGain.reset (sampleRate, 0.05);
@@ -156,7 +183,7 @@ namespace
     }
 }
 
-juce::String NamAmp::loadModel (const juce::File& file)
+juce::String NamAmp::loadModel (const juce::File& file, const std::function<bool (float)>& accept)
 {
     if (! file.existsAsFile())
         return "File not found: " + file.getFullPathName();
@@ -194,6 +221,8 @@ juce::String NamAmp::loadModel (const juce::File& file)
         m->normGain = (float) juce::Decibels::decibelsToGain (gainDb);
     }
     m->configure (sr, block);   // aloca e faz o prewarm aqui, fora da trava e da thread de áudio
+    if (accept && ! accept (m->load))
+        return "Not loaded.";
     modelSampleRate.store (m->dsp->GetExpectedSampleRate());
 
     const std::lock_guard<std::mutex> lock (configLock);
@@ -203,6 +232,7 @@ juce::String NamAmp::loadModel (const juce::File& file)
         m->configure (sampleRate, maxBlock);
 
     clearRequested.store (false);
+    modelLoad.store (m->load);
     delete pending.exchange (m.release());   // um pendente anterior nunca chegou à thread de áudio
     modelLoaded.store (true);
     return {};

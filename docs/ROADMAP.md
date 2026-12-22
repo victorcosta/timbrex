@@ -2,11 +2,11 @@
 
 Plano mestre do projeto. Os agentes pegam daqui a próxima tarefa aberta, na ordem, e ao concluir marcam `[x]` e preenchem as **Evidências**.
 
-**Implementadas, à espera do teste do usuário (ouvido e conferência à mão):** TBX-721 (Block Context Menu), TBX-722 (Block Selector), TBX-723 (UI Language), TBX-724 (Compact Chain), TBX-712 (drives clássicos), TBX-714 (chave 808/TS9), TBX-717 (Rato), TBX-716 (Yellow Distortion), TBX-718 (Cruncher), TBX-414 (Rotary), TBX-719 (Big Fuzz), TBX-720 (Boost) e TBX-715 (excluir o Drive genérico). O TBX-701 (orçamento de CPU) entregou o ADR-008, à espera da aprovação. As decisões pendentes estão anotadas em cada tarefa.
+**Implementadas, à espera do teste do usuário (ouvido e conferência à mão):** TBX-721 (Block Context Menu), TBX-722 (Block Selector), TBX-723 (UI Language), TBX-724 (Compact Chain), TBX-712 (drives clássicos), TBX-714 (chave 808/TS9), TBX-717 (Rato), TBX-716 (Yellow Distortion), TBX-718 (Cruncher), TBX-414 (Rotary), TBX-719 (Big Fuzz), TBX-720 (Boost), TBX-715 (excluir o Drive genérico) e TBX-702 (medidor de recursos). O TBX-701 (orçamento de CPU) entregou o ADR-008, à espera da aprovação. As decisões pendentes estão anotadas em cada tarefa.
 
 **TBX-417 concluído** (EQ e Gain no Amp; cortes e Volume no Gabinete; aprovado no ouvido em 2026-12-21).
 
-**Próximas, nesta ordem** (decisão do usuário, 2026-12-21 e 2026-12-22): TBX-702 (medidor de recursos) → TBX-725 (New Preset) → TBX-726 (Delete Presets) → TBX-703 (delay duplo estéreo) → TBX-708 (cadeia com caminhos paralelos) → TBX-709 (acoplamento da UI; atualizar o graphify antes de iniciar) → TBX-713 (amps modelados) → TBX-705 (oitavador polifônico) → TBX-706 (pitch bend). O TBX-704 (Cloud) já foi feito dentro do TBX-415 (reverbs de referência).
+**Próximas, nesta ordem** (decisão do usuário, 2026-12-21 e 2026-12-22): TBX-725 (New Preset) → TBX-726 (Delete Presets) → TBX-703 (delay duplo estéreo) → TBX-708 (cadeia com caminhos paralelos) → TBX-709 (acoplamento da UI; atualizar o graphify antes de iniciar) → TBX-713 (amps modelados) → TBX-705 (oitavador polifônico) → TBX-706 (pitch bend). O TBX-704 (Cloud) já foi feito dentro do TBX-415 (reverbs de referência).
 
 Legenda de modelos: **Opus** (arquitetura, decisões difíceis) · **Sonnet** (DSP, UI, planejamento, revisão) · **Haiku** (código de tarefa bem definida, testes, CI). Modelo é preferência: se o Haiku travar duas vezes, suba para o Sonnet.
 
@@ -908,11 +908,19 @@ Itens planejados para versões posteriores. A numeração identifica as tarefas.
 - **Papel:** software-architect + developer + designer-ui · **Depende de:** TBX-701 (Orçamento de CPU) e revisão do ADR-004
 - **Objetivo:** permitir repetir blocos conforme o orçamento medido na máquina do usuário. Reutilizar a barra de status e tornar visível a folga disponível para a cadeia.
 - **Aceite:**
-  - [ ] adicionar mais de duas instâncias de um mesmo tipo quando houver folga, incluindo amps e efeitos. Atualizar o medidor ao adicionar, remover, desligar ou alterar um bloco que afete a carga
-  - [ ] sinalizar quando a cadeia se aproxima do orçamento seguro. Aplicar a regra aprovada para operações que o ultrapassem e preservar a cadeia em execução se uma alteração for recusada
-  - [ ] revisar como o limite vigente sustenta os slots de automação do VST3/AU, a identidade dos blocos e os presets. Validar compatibilidade de sessões, automações e presets existentes, com migração quando necessária
+  - [x] adicionar mais de duas instâncias de um mesmo tipo quando houver folga, incluindo amps e efeitos. Atualizar o medidor ao adicionar, remover, desligar ou alterar um bloco que afete a carga
+  - [x] sinalizar quando a cadeia se aproxima do orçamento seguro. Aplicar a regra aprovada para operações que o ultrapassem e preservar a cadeia em execução se uma alteração for recusada
+  - [x] revisar como o limite vigente sustenta os slots de automação do VST3/AU, a identidade dos blocos e os presets. Validar compatibilidade de sessões, automações e presets existentes, com migração quando necessária
   - [ ] validar adição, remoção, presets e estabilidade em tempo real no standalone e nos formatos de plugin suportados
-- **Evidências:**
+- **Evidências (2026-12-22):**
+  - **4 instâncias por tipo** (`kPoolSize` 112). O bloco nasce quando entra na cadeia pela primeira vez, preparado fora da thread de áudio. Memória do processor preparado: 54,2 → 3,3 MB (48k/128).
+  - **Medição por bloco no callback real** (`ChainRunner::addLoad`, só atômicos; 13 ns por bloco) e estimativa do pico em `Source/chain/Budget.*`. Tipo novo precisa de uma linha na tabela de lá.
+  - **Regra sobre o pico estimado** ao acrescentar, trocar de modelo e carregar captura ou IR: 70% avisa, 85% pede confirmação, 100% recusa e mantém a cadeia. Presets, sessão do host, automação, reordenar e desfazer só avisam. Quem barra é a interface.
+  - **Tela:** barra de status com `CPU`, `Peak`, `Headroom` e `Dropouts`; seletor com "1 of 4 in use" e os avisos de CPU; confirmação em faixa dentro da janela.
+  - **Compatibilidade:** 335 → 665 parâmetros; os 335 ficam nos mesmos índices, as instâncias 3 e 4 entram no fim. Formato de preset e ids iguais.
+  - **Testes:** `testPoolOnDemand`, `testLoadTelemetry`, `testBudgetRules`, `testBudgetUi`; 90 blocos criados com o áudio rodando, sem alocação no `processBlock`. `ctest` 7/7.
+  - **Falta:** revisão de código; abrir o app e um host de plugin (Logic, Reaper) com os 665 parâmetros; aprovação do ADR-008 e dos padrões provisórios; decidir se reordenar também passa pela regra.
+  - **Limites conhecidos:** a 192 kHz a tabela superestima os reverbs em cerca de 2 vezes até serem medidos; numa máquina mais lenta, a primeira estimativa pode sair baixa.
 
 ### TBX-703: Delay duplo estéreo com divisões rítmicas independentes
 - **Papel:** dsp-engineer + designer-ui · **Relacionado a:** TBX-407 (Delay completo)
@@ -1077,7 +1085,7 @@ Comum aos pedais novos (TBX-716 a TBX-720): pedido do usuário (2026-12-21). Cad
   - Até o TBX-715: cada tarefa que cria um tipo sobe o `kPoolSize` em 2 e atualiza a contagem de parâmetros do `testParameters`. O teste confere que a soma das instâncias cabe no `kPoolSize`.
   - Conta (2026-12-22): hoje 27 tipos e 54 instâncias (o Rotary, TBX-414, entrou fora da conta original). Com o Big Fuzz e o Boost, 29 tipos e 58 instâncias; com o TBX-715 tirando o Drive genérico, 28 tipos e 56. O TBX-702 tira o teto fixo por tipo.
   - Custo real de cada tipo: ~2 × (3 a 6) parâmetros a mais no host, a memória de 2 instâncias e o tempo do `prepare`. Cada tarefa mede a memória por instância.
-  - O teto fixo por tipo sai no TBX-702.
+  - TBX-702 (feito): 4 instâncias por tipo, criadas sob demanda; `kPoolSize` = tipos × 4.
 - **Licenças:** ChowDSP BYOD é GPL-3 (compatível com AGPL-3) e serve de comparação; o Big-Bubble-Muff (MIT) serve de referência para o Big Fuzz. Do ElectroSmash usam-se só valores de componentes (dados), não o texto.
 
 ### TBX-716: Yellow Distortion (Boss DS-1 e DS-1W)

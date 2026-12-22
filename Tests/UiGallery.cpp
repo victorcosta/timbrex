@@ -31,6 +31,16 @@
 
 using namespace Theme;
 
+// Acesso de teste ao custo medido dos blocos (friend em PluginProcessor.h e Block.h).
+struct TimbrexProcessorTestAccess
+{
+    static void setLoad (TimbrexProcessor& p, const juce::String& id, float mean, float excess)
+    {
+        p.findBlock (id)->meanLoad.store (mean);
+        p.findBlock (id)->excessLoad.store (excess);
+    }
+};
+
 namespace
 {
     int failures = 0;
@@ -2039,13 +2049,15 @@ namespace
 
         // limite de instâncias
         sel->selectCategory (Theme::Category::delay);
-        check (sel->isModelEnabled ("delay") && sel->getUsageText ("delay") == "1 of 2 in use", "Delay: '1 of 2 in use' e habilitado"_u);
-        proc.addBlock ("delay");
+        check (sel->isModelEnabled ("delay") && sel->getUsageText ("delay") == "1 of 4 in use", "Delay: '1 of 4 in use' e habilitado"_u);
+        for (int i = 0; i < 3; ++i)
+            proc.addBlock ("delay");
         sel->refresh();
-        check (! sel->isModelEnabled ("delay") && sel->getUsageText ("delay") == "2 of 2 in use", "2 delays: 'Delay' desabilitado ('2 of 2 in use')"_u);
-        proc.removeBlock ("delay2");
+        check (! sel->isModelEnabled ("delay") && sel->getUsageText ("delay") == "4 of 4 in use", "4 delays: 'Delay' desabilitado ('4 of 4 in use')"_u);
+        for (const auto* id : { "delay4", "delay3", "delay2" })
+            proc.removeBlock (id);
         sel->refresh();
-        check (sel->isModelEnabled ("delay"), "tirou um delay: volta a ficar habilitado"_u);
+        check (sel->isModelEnabled ("delay"), "tirou os delays: volta a ficar habilitado"_u);
 
         // escolher adiciona no fim, fecha, seleciona e mostra os controles do bloco novo
         sel->selectCategory (Theme::Category::drive);
@@ -2159,6 +2171,86 @@ namespace
         savePng (*editor, dir.getChildFile ("seletor-change-960.png"), 1.0f);
         if (auto* s3 = editor->getBlockSelector()) s3->getCloseButton().triggerClick();
         settle();
+    }
+
+    // TBX-702: medidor na barra de status, aviso no seletor, confirmação e recusa, com custos postos à mão
+    void testBudgetUi (const juce::File& dir)
+    {
+        std::cout << "Orcamento de CPU na interface (TBX-702)\n";
+        using Access = TimbrexProcessorTestAccess;
+        const auto settle = [] { juce::MessageManager::getInstance()->runDispatchLoopUntil (250); };
+        Rig rig;
+        auto& proc = rig.proc;
+        proc.prepareToPlay (48000.0, 128);
+        for (const auto& id : proc.getChain())
+            proc.removeBlock (id);
+        proc.addBlock ("greendrive");
+        proc.addBlock ("delay");
+        const auto setExcess = [&] (float excess) { Access::setLoad (proc, "greendrive1", 0.0288f, excess); };
+        setExcess (0.0f);
+
+        auto editor = makeEditor (proc);
+        editor->setSize (1280, 800);
+        editor->addToDesktop (0);
+        editor->setVisible (true);
+        settle();
+        auto* bar = findAll<ui::StatusBar> (*editor)[0];
+        check (bar->getDescription().contains ("CPU 0%") && bar->getDescription().contains ("peak 0%") && bar->getDescription().contains ("headroom 9"),
+               "status: média, pico e folga ('"_u + bar->getDescription() + "')");
+        savePng (*bar, dir.getChildFile ("status-folga.png"), 2.0f);
+
+        setExcess (0.75f);
+        settle();
+        check (bar->getDescription().contains ("headroom 2") && bar->getMessage().contains ("Close to the CPU limit"), "a cadeia passou de 70 %: avisa ('"_u + bar->getMessage() + "')");
+        savePng (*bar, dir.getChildFile ("status-perto-do-limite.png"), 2.0f);
+
+        // 85 a 100 %: pergunta antes, e o seletor continua aberto
+        setExcess (0.82f);
+        editor->openBlockSelector();
+        auto* sel = editor->getBlockSelector();
+        sel->selectCategory (Theme::Category::drive);
+        check (sel->isModelEnabled ("yellowdist") && sel->getBudgetText ("yellowdist") == "May cause dropouts", "seletor: o Yellow aparece com 'May cause dropouts'"_u);
+        savePng (*editor, dir.getChildFile ("seletor-orcamento-1280.png"), 1.0f);
+        const auto before = proc.getChain();
+        sel->choose ("yellowdist");
+        settle();
+        auto& banner = editor->getConfirmBanner();
+        check (banner.isVisible() && proc.getChain() == before && editor->getBlockSelector() != nullptr, "pede confirmação sem mexer na cadeia ('"_u + banner.getText() + "')");
+        savePng (*editor, dir.getChildFile ("orcamento-confirmar-1280.png"), 1.0f);
+        editor->keyPressed (juce::KeyPress (juce::KeyPress::escapeKey));
+        check (! banner.isVisible() && editor->getBlockSelector() != nullptr && proc.getChain() == before, "Escape cancela só a pergunta"_u);
+        sel->choose ("yellowdist");
+        banner.getYesButton().triggerClick();
+        settle();
+        check (proc.getChain().contains ("yellowdist1") && editor->getSelectedBlock() == "yellowdist1" && editor->getBlockSelector() == nullptr, "'Add Anyway' adiciona e fecha o seletor"_u);
+        proc.removeBlock ("yellowdist1");
+
+        // >= 100 %: recusa e diz por quê
+        setExcess (0.96f);
+        editor->openBlockSelector();
+        sel = editor->getBlockSelector();
+        sel->selectCategory (Theme::Category::drive);
+        check (! sel->isModelEnabled ("yellowdist") && sel->getBudgetText ("yellowdist") == "Not enough CPU" && sel->isModelEnabled ("boost") == (proc.checkAdd ("boost").level != budget::Level::refuse),
+               "seletor: o Yellow aparece com 'Not enough CPU' e não pode ser escolhido"_u);
+        savePng (*editor, dir.getChildFile ("seletor-recusa-1280.png"), 1.0f);
+        editor->chooseModel ({}, "yellowdist");   // o orçamento piorou com o seletor aberto: a escolha confere de novo
+        check (proc.getChain() == before && bar->hasError() && bar->getMessage().contains ("Not enough CPU for Yellow Distortion at 128 samples"), "recusa: a cadeia fica igual ('"_u + bar->getMessage() + "')");
+        editor->setSize (960, 600);
+        settle();
+        savePng (*editor, dir.getChildFile ("orcamento-recusa-960.png"), 1.0f);
+        editor->closeBlockSelector();
+
+        // Change Model: trocar por um mais leve é sempre possível
+        editor->openBlockSelector ("greendrive1");
+        check (editor->getBlockSelector()->isModelEnabled ("boost") && editor->getBlockSelector()->getBudgetText ("boost").isEmpty(), "Change Model: trocar por um mais leve cabe"_u);
+        editor->closeBlockSelector();
+
+        // preset de fábrica acima do limite: abre e avisa (a 192 kHz/32, onde os modelos custam 4x mais)
+        proc.prepareToPlay (192000.0, 32);
+        for (int n = 1; n <= 4; ++n)
+            proc.addBlock ("yellowdist");
+        settle();
+        check (bar->getMessage().contains ("This chain needs more CPU"), "cadeia acima de 100 %: aviso que fica ('"_u + bar->getMessage() + "')");
     }
 
     // TBX-724: com a janela baixa (< 700 px de altura lógica) a cadeia fica compacta e o painel de baixo ganha altura
@@ -2662,6 +2754,7 @@ int main (int argc, char** argv)
     testStatusMessages();
     testCompactChain (dir);
     testBlockSelector (dir);
+    testBudgetUi (dir);
     testDensePanels (dir);
     prefsFile.deleteFile();
     libraryDir.deleteRecursively();

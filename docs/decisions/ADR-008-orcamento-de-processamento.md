@@ -2,7 +2,7 @@
 
 - Status: proposed
 - Data: 2026-12-22
-- Aprovação: pendente (usuário)
+- Aprovação: pendente (usuário). Implementado no TBX-702 com os padrões provisórios do roadmap; ver "Implementação"
 - Relaciona: ADR-004 (pool de instâncias, `ChainRunner`, troca sem trava), TBX-701 (este estudo), TBX-702 (implementação)
 
 ## Contexto
@@ -225,6 +225,55 @@ Na thread de áudio, só cargas e stores atômicos relaxados, sem alocação, se
 - **Presets e sessões:** formato igual (ADR-005). Presets antigos e sessões abrem iguais (ids 1 e 2 não mudam). Um preset novo com `delay5` aberto numa versão antiga cai na regra 5 do ADR-005 (instância livre ou aviso).
 - **Automação:** a gravada sobre as instâncias 1 e 2 continua valendo; as novas instâncias aparecem como pastas novas no host.
 - **Menu de adicionar:** a regra de §2 substitui o "máximo de 2"; o teto N só aparece como último recurso ("Delay: 8 of 8 in use").
+
+## Implementação (TBX-702, 2026-12-22)
+
+Segue a proposta (A3 + B3 + C2 + D2), com **N = 4** e os limites 70 / 85 / 100 %. Código: `Source/chain/Budget.*` (tabela, estimativa e regras, funções puras), `ChainRunner::addLoad` (medição), `TimbrexProcessor::getEstimatedPeak/checkAdd/checkReplace/loadBlockFile (…, gate)`, `obtainBlock` (pool), `ui::StatusBar`, `ui::BlockSelector`, `ui::ConfirmBanner`.
+
+### Onde divergiu da proposta
+
+| Proposta | Implementado | Por quê |
+|---|---|---|
+| Média exponencial de 0,5 s e pico com decaimento de 2 s, atualizados a cada callback | Janelas de 0,5 s de áudio por bloco; a média publicada é a média com a anterior; o pico é o **segundo** callback mais longo da janela e cai à metade por janela | Menos conta por callback. O segundo mais longo pega os saltos (Pitch, Octaver), que se repetem, e ignora uma preempção isolada, que recusaria edições por engano |
+| Captura cronometrada × `k` | Captura × 1,5 fixo (o fator do callback), e o amp e o cab fora do cálculo de `k` | A captura já é medida na máquina do usuário; `k` contaria a velocidade da máquina duas vezes |
+| `k` = medido ÷ tabela (1,5 com a cadeia vazia) | O mesmo, puxado para o valor anterior com o peso de 1 % do prazo | Uma cadeia só de blocos de 1 µs daria um `k` sem sentido |
+| Medida de qualquer instância do tipo | Só das instâncias que estão na cadeia | A medida de um bloco que saiu envelhece, e não se sabe se foi feita em estéreo |
+| (não previsto) | Bloco ligado que mede menos de 1/4 da tabela (Mix em 0) conta pela tabela | Mesmo motivo do bloco desligado: um knob o põe para trabalhar sem passar pela regra |
+| "Religar um bloco" passa pela regra | Não passa | O desligado já conta no pico estimado; ligar não o muda |
+
+Amp e cab sem arquivo custam zero (o sinal só passa); a regra vale ao **carregar** o arquivo, antes de ele entrar. Uma edição que não aumenta o pico nunca é barrada, mesmo com a cadeia acima de 100 %.
+
+### Onde as regras se aplicam
+
+- **Avisa, confirma ou recusa:** acrescentar, trocar de modelo e carregar captura ou IR (biblioteca, arrastar e soltar, "Outro arquivo…").
+- **Só avisa:** preset (de fábrica e do usuário), sessão do host, automação, reordenar, desfazer/refazer, "Localizar…" e mudança de taxa ou de buffer.
+- Quem aplica é a interface. A API do processor (`addBlock`, `replaceBlock`) não barra nada; `check*` só responde.
+
+### Medidas (Apple M5, 48 kHz salvo indicação)
+
+- **Custo da medição:** 13 ns por bloco; 0,73 µs por callback com 56 blocos vazios (laço do `ChainRunner` inteiro), contra ~1 µs estimado. `--bench 1` antes × depois, 1536 linhas: mediana −0,03 % nos custos acima de 20 µs (p10 −11 %, p90 +12 %: ruído de outros processos na máquina).
+- **Pico estimado × p99 do CoreAudio** (`--bench 2`, linhas `estimativa`), em % do prazo:
+
+| Cadeia | média real | p99 real | estimado, blocos medidos | estimado, pela tabela |
+|---|---:|---:|---:|---:|
+| padrao /128 | 6,6 | 7,2 | 8,0 | 9,3 |
+| dois-amps /128 | 15,3 | 16,1 | 17,7 | 18,6 |
+| pesada /128 | 11,5 | 14,3 | 16,2 | 16,4 |
+| pool-cheio (56 blocos) /128 | 112,5 | 122,8 | 141,4 | 138,9 |
+| padrao /32 | 7,6 | 8,7 | 8,9 | 14,1 |
+| dois-amps /32 | 16,7 | 17,8 | 19,3 | 27,2 |
+| pesada /32 | 12,5 | 23,2 | 28,6 | 30,9 |
+| pool-cheio /32 | 115,9 | 148,2 | 186,6 | 198,6 |
+
+  Nenhum caso subestimou o p99. O erro é para mais: até 6 pontos com os blocos medidos e até 10 pela tabela, nas cadeias que cabem.
+- **Memória do processor preparado:** 54,2 → 3,3 MB (48k/128) e 208,5 → 8,7 MB (192k/1024), com a cadeia padrão. `prepareToPlay`: 6,3 → 0,7 ms e 18,8 → 1,9 ms.
+- **Parâmetros no host:** 335 → 665. Os 335 ficam nos mesmos índices; os novos têm versionHint 3. Ler o preset inteiro (o editor faz a 10 Hz) leva 0,2 ms com 12 blocos.
+
+### Limites conhecidos
+
+- A tabela supõe custo proporcional à taxa: a 192 kHz superestima os reverbs em ~2× até eles serem medidos (0,5 s).
+- Máquina mais lenta que a do bench: até haver um pedal ou efeito medido, a tabela usa o fator 1,5 desta máquina.
+- Não medido: host de plugin (Logic, Reaper), Windows, Linux, Intel, nem a lista de automação com 665 parâmetros.
 
 ## Consequências
 

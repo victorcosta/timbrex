@@ -22,10 +22,11 @@ public:
         juce::String typeId, name, subtitle;
         Theme::Category category;
         int used = 0, max = 0;
+        budget::Check budget {};      // o que a escolha faria com a carga (ADR-008 §2)
     };
 
-    /** Modelos na ordem de blockTypes(), com as instâncias em uso na cadeia atual. */
-    static std::vector<Model> catalog (TimbrexProcessor&);
+    /** Modelos na ordem de blockTypes(), com as instâncias em uso na cadeia atual e o orçamento de acrescentar (ou de trocar `currentInstance`). */
+    static std::vector<Model> catalog (TimbrexProcessor&, const juce::String& currentInstance = {});
     /** Busca: o texto aparece (sem diferenciar maiúsculas) no nome, na categoria ou no subtítulo. */
     static bool matches (const Model&, const juce::String& query);
 
@@ -46,7 +47,8 @@ public:
     juce::StringArray getVisibleModels() const;       // typeIds na ordem mostrada
     bool isModelEnabled (const juce::String& typeId) const;
     bool isCurrent (const juce::String& typeId) const;
-    juce::String getUsageText (const juce::String& typeId) const;   // "1 of 2 in use"; vazio se nenhuma em uso
+    juce::String getUsageText (const juce::String& typeId) const;   // "1 of 4 in use"; vazio se nenhuma em uso
+    juce::String getBudgetText (const juce::String& typeId) const;  // "May cause dropouts", "Not enough CPU"...; vazio se couber
     juce::String getEmptyText() const { return "No matching effects"; }
     void choose (const juce::String& typeId);         // como clicar no cartão
 
@@ -76,6 +78,7 @@ private:
     TimbrexProcessor& processor;
     const juce::String current;                       // instância trocada (Change Model); vazio no Add Block
     std::vector<Model> models;
+    std::pair<double, int> config;                    // taxa e buffer com que o orçamento dos modelos foi calculado
     Theme::Category category;
     juce::String query;
 

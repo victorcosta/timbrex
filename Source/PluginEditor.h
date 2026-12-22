@@ -6,6 +6,7 @@
 #include "ui/LibraryIndex.h"
 #include "ui/LookAndFeel.h"
 #include "ui/PresetSession.h"
+#include "ui/components/ConfirmBanner.h"
 #include "ui/panels/BlockPanel.h"
 #include "ui/panels/BlockSelector.h"
 #include "ui/panels/ChainView.h"
@@ -38,6 +39,9 @@ public:
     /** `restoreFocus`: devolve o foco a quem abriu (fechar sem escolher); depois de uma escolha o foco vai para o bloco. */
     void closeBlockSelector (bool restoreFocus = true);
     ui::BlockSelector* getBlockSelector() const { return selector.get(); }
+    /** A escolha do seletor, pela regra do orçamento (ADR-008 §2): faz, pede confirmação ou recusa. `changeId` vazio = acrescentar. */
+    void chooseModel (const juce::String& changeId, const juce::String& typeId);
+    ui::ConfirmBanner& getConfirmBanner() { return confirm; }
     void setTunerOpen (bool open);
 
     // --- Escala e tamanho (DESIGN.md §2): 75% a 200%, salva nas preferências; o tamanho mínimo é de 960×600 na escala ---
@@ -79,6 +83,13 @@ private:
     void syncChain();
     void stepScale (int direction);
     void closeOnboarding();
+    void addModel (const juce::String& typeId);
+    void changeModel (const juce::String& changeId, const juce::String& typeId);
+    /** Acrescenta a uma mensagem o aviso de que a cadeia está perto do limite, se estiver. */
+    juce::String withBudgetNote (const juce::String& text);
+    /** O pico estimado subiu de nível por fora (preset, sessão, automação, buffer): avisa uma vez. */
+    void announceBudget();
+    ui::StatusBar::Cpu readCpu() const;
     void showMessage (const juce::String& text, bool isError) { status.showMessage (text, isError); }
 
     TimbrexLookAndFeel lookAndFeel;   // antes dos filhos: é destruído depois deles
@@ -94,6 +105,8 @@ private:
     juce::Component::SafePointer<juce::Component> selectorOpener;      // quem tinha o foco ao abrir (o ＋ ou o nome do bloco)
     std::optional<Theme::Category> lastAddCategory;                    // a última categoria do Add Block, nesta janela
     ui::StatusBar status;
+    ui::ConfirmBanner confirm;
+    budget::Level announced = budget::Level::ok;   // o último nível avisado
     ui::PresetBrowser browser;
     ui::TunerOverlay tuner;
     ui::OnboardingOverlay onboarding;

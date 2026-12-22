@@ -3,6 +3,7 @@
 #include <juce_dsp/juce_dsp.h>
 
 #include <atomic>
+#include <functional>
 
 /** Dados da sessão que um bloco pode usar no process(). Cresce só quando um bloco precisar (ADR-004 §2). */
 struct BlockContext
@@ -11,8 +12,8 @@ struct BlockContext
 };
 
 /**
-    Um bloco da cadeia (ADR-004 §2). Todas as instâncias vivem num pool criado pelo processor e
-    nunca são apagadas durante a sessão; a cadeia só aponta para elas.
+    Um bloco da cadeia (ADR-004 §2). O processor cria a instância quando ela entra na cadeia pela primeira vez, guarda
+    no pool e nunca a apaga durante a sessão; a cadeia só aponta para ela.
 
     - Parâmetros: o bloco lê os seus por `std::atomic<float>*` pegos do APVTS na criação
       (ids "<instância>.<parâmetro>", ex.: "delay1.time").
@@ -44,16 +45,43 @@ public:
 
     // Arquivo do bloco (amp: .nam; gabinete e reverb IR: .wav/.aiff). Thread da interface.
     virtual bool acceptsFile() const { return false; }
-    virtual juce::String loadFile (const juce::File&) { return {}; }   // vazio = ok, senão mensagem de erro
+    /** Recebe a carga estimada do arquivo (como getFileLoad) antes de ele entrar; false = não carregar. */
+    using AcceptLoad = std::function<bool (float fileLoad)>;
+    virtual juce::String loadFile (const juce::File&, const AcceptLoad& = {}) { return {}; }   // vazio = ok, senão mensagem de erro
     virtual void clearFile() {}
+    /** Carga estimada do arquivo carregado, em fração do prazo do callback (ADR-008 §1); 0 sem arquivo. */
+    virtual float getFileLoad() const { return 0.0f; }
     virtual void releaseRetired() {}                                    // chamado pelo timer (NamAmp)
+
+    // Custo medido no callback pelo ChainRunner (ADR-008 §1), em fração do prazo. Qualquer thread.
+    float getMeanLoad() const noexcept   { return meanLoad.load (std::memory_order_relaxed); }    // < 0 = ainda não medido
+    float getExcessLoad() const noexcept { return excessLoad.load (std::memory_order_relaxed); }  // pico - média
+    /** Esquece o medido (arquivo ou configuração de áudio novos). Só atomics: pode ser chamado da thread de áudio. */
+    void restartLoad() noexcept
+    {
+        meanLoad.store (-1.0f);
+        excessLoad.store (0.0f);
+        loadRestart.store (true);
+    }
 
     const juce::String id;   // "delay1"; não usar na thread de áudio
 
 private:
     friend class ChainRunner;
+    friend struct TimbrexProcessorTestAccess;   // Tests/: custos controlados
+
+    /** Janela de medição; só a thread de áudio mexe. */
+    struct LoadWindow
+    {
+        juce::int64 busy = 0, longest = 0, second = 0;   // ticks do relógio
+        int samples = 0, callback = 0;                   // amostras da janela e do maior callback
+    };
+
     std::atomic<float>* bypass;
     juce::SmoothedValue<float> wet;   // 0 = desligado, 1 = ligado; rampa de 10 ms
+    LoadWindow window;
+    std::atomic<float> meanLoad { -1.0f }, excessLoad { 0.0f };
+    std::atomic<bool> loadRestart { false };
 
     JUCE_DECLARE_NON_COPYABLE (Block)
 };

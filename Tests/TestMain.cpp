@@ -51,6 +51,13 @@ struct TimbrexProcessorTestAccess
     static size_t heldChains (TimbrexProcessor& p) { return p.runner.getNumHeldChains(); }
     static int publishedSize (TimbrexProcessor& p) { return p.runner.getLastPublishedSize(); }
     static bool lastChainAdopted (TimbrexProcessor& p) { return p.runner.getActiveGeneration() == p.runner.getLastPublishedGeneration(); }
+    static Block* block (TimbrexProcessor& p, const juce::String& id) { return p.findBlock (id); }   // nullptr = ainda não foi criado
+    static int createdBlocks (TimbrexProcessor& p) { return (int) std::count_if (p.pool.begin(), p.pool.end(), [] (const auto& b) { return b != nullptr; }); }
+    static void setLoad (TimbrexProcessor& p, const juce::String& id, float mean, float excess)   // como se o callback tivesse medido
+    {
+        block (p, id)->meanLoad.store (mean);
+        block (p, id)->excessLoad.store (excess);
+    }
 };
 
 namespace
@@ -1055,8 +1062,20 @@ namespace
         for (auto* p : proc.getParameters())
             if (auto* r = dynamic_cast<juce::RangedAudioParameter*> (p))
                 ids.addIfNotAlreadyThere (r->paramID);
-        check (ids.size() == proc.getParameters().size() && ids.size() == 335,   // - 10 do Drive genérico (TBX-715: 2 x (bypass + Mode, Gain, Tone, Level)) + 4 do Boost (TBX-720: 2 x (bypass + Gain)) + 10 do Big Fuzz (TBX-719: 2 x (bypass + Sustain, Tone, Volume + Version)) + 8 do Rotary (TBX-414: 2 x (bypass + Speed, Balance, Mix)) + 12 do Cruncher (TBX-718: 2 x (bypass + Volume, Drive, EQ, Air + Headroom)) + 10 do Yellow Distortion (TBX-716: 2 x (bypass + Distortion, Tone, Level + Mode)) + 10 do Rato (TBX-717: 2 x (bypass + Distortion, Filter, Volume + Mode)) + 2 da chave TS9/TS808 do Green Drive (TBX-714: 2 x 1) + 26 de BB Drive, Centauro e ODC (TBX-712: 2 x (4 + 4 + 5)) + 14 do TBX-417 (2 x (5 do Amp + 2 do Gabinete)) + 8 do Green Drive (TBX-712) + 2 globais do limitador de saída + 141 + 14 do delay (TBX-407) + 4 do reverb (TBX-408) + 4 do ganho de Amp e Gabinete - 4 (delay: Sync e ping-pong) - 4 (tremolo: Sync e Division), TBX-412 + 4 do reverb (Low Damp e Mod, TBX-413) + 28 de Pitch, Harmonizer e Octaver (TBX-409) + 52 do reverb virando um bloco por tipo (TBX-415: 2 x (7 + 7 + 7 + 5 + 8) - 16)
-               juce::String (ids.size()) + " parâmetros com id único (5 globais + 2 instâncias de 28 tipos)"_u);
+        check (ids.size() == proc.getParameters().size() && ids.size() == 665,   // 335 com 2 instâncias por tipo + 330 das instâncias 3 e 4 (TBX-702). As 335: - 10 do Drive genérico (TBX-715: 2 x (bypass + Mode, Gain, Tone, Level)) + 4 do Boost (TBX-720: 2 x (bypass + Gain)) + 10 do Big Fuzz (TBX-719: 2 x (bypass + Sustain, Tone, Volume + Version)) + 8 do Rotary (TBX-414: 2 x (bypass + Speed, Balance, Mix)) + 12 do Cruncher (TBX-718: 2 x (bypass + Volume, Drive, EQ, Air + Headroom)) + 10 do Yellow Distortion (TBX-716: 2 x (bypass + Distortion, Tone, Level + Mode)) + 10 do Rato (TBX-717: 2 x (bypass + Distortion, Filter, Volume + Mode)) + 2 da chave TS9/TS808 do Green Drive (TBX-714: 2 x 1) + 26 de BB Drive, Centauro e ODC (TBX-712: 2 x (4 + 4 + 5)) + 14 do TBX-417 (2 x (5 do Amp + 2 do Gabinete)) + 8 do Green Drive (TBX-712) + 2 globais do limitador de saída + 141 + 14 do delay (TBX-407) + 4 do reverb (TBX-408) + 4 do ganho de Amp e Gabinete - 4 (delay: Sync e ping-pong) - 4 (tremolo: Sync e Division), TBX-412 + 4 do reverb (Low Damp e Mod, TBX-413) + 28 de Pitch, Harmonizer e Octaver (TBX-409) + 52 do reverb virando um bloco por tipo (TBX-415: 2 x (7 + 7 + 7 + 5 + 8) - 16)
+               juce::String (ids.size()) + " parâmetros com id único (5 globais + 4 instâncias de 28 tipos)"_u);
+
+        // TBX-702: as instâncias 3 e 4 entram depois de tudo o que já existia (o índice dos antigos não muda) e com versionHint 3 (ordem do AU)
+        bool order = true;
+        for (int i = 0; i < proc.getParameters().size(); ++i)
+        {
+            auto* p = proc.getParameters()[i];
+            const bool added = preset::typeOf (ids[i].upToFirstOccurrenceOf (".", false, false)) != ids[i] && ids[i].contains (".")
+                               && ids[i].upToFirstOccurrenceOf (".", false, false).getTrailingIntValue() > 2;
+            order = order && added == (i >= 335) && (! added || p->getVersionHint() == 3);
+        }
+        check (order && ids[333] == ParamIDs::limiter && ids[334] == ParamIDs::limiterMode && ids[335] == "gate3.bypass",
+               "instâncias 3 e 4 no fim da lista, versionHint 3; os 335 de antes no mesmo índice"_u);
 
         const auto* group = proc.getParameterTree().getGroupsForParameter (findParam (proc, "delay1.time")).getFirst();
         check (group != nullptr && group->getName() == "Delay 1", "pasta \"Delay 1\" no host"_u);
@@ -1285,10 +1304,10 @@ namespace
         // mesmo modelo: nada muda e nada entra no histórico; limite de instâncias: recusa limpa
         p.getUndoManager().clearUndoHistory();
         check (p.replaceBlock ("delay1", "delay") == "delay1" && ! p.canUndo(), "trocar pelo mesmo modelo não faz nada"_u);
-        check (p.addBlock ("hall") == "hall2", "segundo Hall"_u);
+        check (p.addBlock ("hall") == "hall2" && p.addBlock ("hall") == "hall3" && p.addBlock ("hall") == "hall4", "quatro Halls"_u);
         const auto before = p.getChain();
         p.getUndoManager().clearUndoHistory();
-        check (p.replaceBlock ("delay1", "hall").isEmpty() && p.getChain() == before && ! p.canUndo(), "Hall no limite (2 de 2): a troca é recusada e nada muda"_u);
+        check (p.replaceBlock ("delay1", "hall").isEmpty() && p.getChain() == before && ! p.canUndo(), "Hall no limite (4 de 4): a troca é recusada e nada muda"_u);
         check (p.replaceBlock ("naoexiste1", "hall").isEmpty() && p.replaceBlock ("delay1", "naoexiste").isEmpty(), "bloco ou modelo desconhecido: recusa"_u);
 
         {   // sem estalo: trocar o Room pelo Hall com o som passando; o maior passo não passa do de cada um sozinho (fade da cadeia)
@@ -1320,7 +1339,10 @@ namespace
         check (proc.getChain() == juce::StringArray { "gate1", "amp1", "cab1", "delay1", "room1" }, "cadeia padrão = ordem da cadeia fixa");
 
         check (proc.addBlock ("delay") == "delay2" && proc.getChain()[5] == "delay2", "adicionar delay: delay2 no fim");
-        check (proc.addBlock ("delay").isEmpty(), "terceiro delay recusado (máximo 2)"_u);
+        check (proc.addBlock ("delay") == "delay3" && proc.addBlock ("delay") == "delay4", "terceiro e quarto delays"_u);
+        check (proc.addBlock ("delay").isEmpty(), "quinto delay recusado (máximo 4)"_u);
+        proc.removeBlock ("delay4");
+        proc.removeBlock ("delay3");
         check (proc.addBlock ("fuzz").isEmpty(), "tipo desconhecido recusado");
 
         setParam (proc, "delay1.mix", 0.7f);
@@ -1549,6 +1571,9 @@ namespace
             }
         });
 
+        const int createdBefore = TimbrexProcessorTestAccess::createdBlocks (proc);
+        check (createdBefore == 5, "antes: só os 5 blocos da cadeia padrão existem"_u);
+
         juce::Random rng (11);
         const auto types = blockTypes();
         int done = 0, adds = 0, removes = 0, moves = 0, replaces = 0;
@@ -1596,10 +1621,218 @@ namespace
                                                                         + juce::String (blocksRun.load()) + " blocos de áudio)");
         check (finite.load(), "saída sempre finita"_u);
         check (AllocCounter::allocs.load() == 0 && AllocCounter::frees.load() == 0,
-               "nenhuma alocação/liberação no processBlock ("_u + juce::String (AllocCounter::allocs.load()) + " new, "
+               "nenhuma alocação/liberação no processBlock, com "_u + juce::String (TimbrexProcessorTestAccess::createdBlocks (proc) - createdBefore) + " blocos criados e medidos com o áudio rodando (" + juce::String (AllocCounter::allocs.load()) + " new, "
                    + juce::String (AllocCounter::frees.load()) + " delete)");
         check (TimbrexProcessorTestAccess::heldChains (proc) == 1, "sem vazamento: só a cadeia ativa continua guardada ("_u
                                                                        + juce::String ((int) TimbrexProcessorTestAccess::heldChains (proc)) + ")");
+    }
+
+    // TBX-702: blocos criados quando entram na cadeia, até 4 por tipo; presets e estado com as instâncias novas
+    void testPoolOnDemand (const juce::File& nam)
+    {
+        std::cout << "Pool sob demanda e 4 instancias por tipo (TBX-702)" << std::endl;
+        using Access = TimbrexProcessorTestAccess;
+        constexpr double sr = 48000.0;
+        TimbrexProcessor p;
+        check (Access::createdBlocks (p) == 5, "abrir cria só os 5 blocos da cadeia padrão"_u);
+        p.prepareToPlay (sr, 128);
+
+        check (p.addBlock ("amp") == "amp2" && p.addBlock ("amp") == "amp3" && p.addBlock ("amp") == "amp4", "quatro amps na cadeia"_u);
+        check (p.addBlock ("greendrive", 0) == "greendrive1" && p.addBlock ("greendrive", 0) == "greendrive2" && p.addBlock ("greendrive", 0) == "greendrive3",
+               "três Green Drives"_u);
+        for (const auto* id : { "amp1", "amp2", "amp3", "amp4" })
+            check (p.loadBlockFile (id, nam).isEmpty(), juce::String (id) + ": captura carregada");
+        const auto y = renderProcessor (p, makeRichSignal ((int) sr, sr, 0.3, 0.0), 128)[0];
+        check (allFinite (y) && rms (y) > 0.0f, "a cadeia com 4 amps e 3 drives toca (criados já preparados)"_u);
+
+        const int created = Access::createdBlocks (p);
+        auto* drive = Access::block (p, "greendrive3");
+        p.removeBlock ("greendrive3");
+        p.undo();
+        check (created == 11 && Access::createdBlocks (p) == created && Access::block (p, "greendrive3") == drive, "remover e desfazer reaproveita o mesmo bloco"_u);
+
+        setParam (p, "greendrive3.drive", 0.8f);
+        juce::MemoryBlock state;
+        p.getStateInformation (state);
+        TimbrexProcessor q;
+        q.prepareToPlay (sr, 128);
+        q.setStateInformation (state.getData(), (int) state.getSize());
+        check (q.getChain() == p.getChain() && near (param (q, "greendrive3.drive"), 0.8f) && q.getBlockFile ("amp4") == nam, "estado do host com instâncias 3 e 4: ida e volta"_u);
+
+        // o host pode carregar o estado noutra thread enquanto a interface edita e o áudio é reconfigurado
+        for (int i = 0; i < 20; ++i)
+        {
+            TimbrexProcessor r;
+            std::thread host ([&] { r.setStateInformation (state.getData(), (int) state.getSize()); });
+            std::thread device ([&] { r.prepareToPlay (i % 2 == 0 ? 96000.0 : sr, 64); });
+            r.addBlock ("cloud");
+            r.addBlock ("plate");
+            host.join();
+            device.join();
+            juce::MessageManager::getInstance()->runDispatchLoopUntil (5);
+            if (! allFinite (renderProcessor (r, makeSine (4096, sr, 220.0), 64)[0]))
+                check (false, "criar blocos junto com o prepareToPlay e o estado do host"_u);
+        }
+        check (true, "20 rodadas de criação de blocos com prepareToPlay e estado do host em outras threads"_u);
+    }
+
+    // TBX-702: custo por bloco medido no ChainRunner, com um bloco que gasta um tempo conhecido
+    void testLoadTelemetry()
+    {
+        std::cout << "Custo por bloco no callback (TBX-702)" << std::endl;
+        struct Spin final : Block
+        {
+            using Block::Block;
+            double us = 200.0, burstUs = 0.0;   // o segundo, a cada 4 callbacks
+            int calls = 0;
+            void prepare (const juce::dsp::ProcessSpec&) override {}
+            void process (juce::dsp::ProcessContextReplacing<float>&, const BlockContext&) noexcept override
+            {
+                const double wait = us + (++calls % 4 == 0 ? burstUs : 0.0);
+                const auto start = juce::Time::getHighResolutionTicks();
+                while (juce::Time::highResolutionTicksToSeconds (juce::Time::getHighResolutionTicks() - start) < wait * 1.0e-6) {}
+            }
+            void reset() noexcept override {}
+        };
+        std::atomic<float> bypass { 0.0f };
+        Spin steady ("a", &bypass), burst ("b", &bypass);
+        burst.burstUs = 400.0;
+        const auto chainOf = [] (std::initializer_list<Block*> blocks)
+        {
+            auto c = std::make_unique<Chain>();
+            for (auto* b : blocks)
+                c->blocks[(size_t) c->size++] = b;
+            return c;
+        };
+        ChainRunner runner;
+        runner.publish (chainOf ({ &steady, &burst }));
+        runner.prepare ({ 48000.0, 128, 2 });
+        juce::AudioBuffer<float> buffer (2, 128), scratch (2, 128);
+        buffer.clear();
+        const auto run = [&] (int callbacks) { for (int i = 0; i < callbacks; ++i) runner.process (buffer, scratch, {}); };
+
+        run (100);
+        check (steady.getMeanLoad() < 0.0f, "menos de 0,5 s de áudio: ainda sem medida"_u);
+        run (500);   // 1,6 s
+        // prazo de 2667 µs: 200 µs = 7,5 %; o de saltos tem média 300 µs = 11,25 % e pico de 600 µs = 22,5 %
+        check (steady.getMeanLoad() >= 0.075f && steady.getMeanLoad() < 0.12f, "média do bloco constante: "_u + juce::String (100.0f * steady.getMeanLoad(), 2) + " % (gasta 7,5 %)");
+        check (burst.getMeanLoad() >= 0.11f && burst.getMeanLoad() < 0.17f, "média do bloco em saltos: "_u + juce::String (100.0f * burst.getMeanLoad(), 2) + " % (gasta 11,25 %)");
+        check (burst.getExcessLoad() >= 0.08f, "o pico dos saltos aparece no excesso: "_u + juce::String (100.0f * burst.getExcessLoad(), 2) + " % (11,25 % acima da média)");
+
+        const float before = steady.getMeanLoad();
+        bypass.store (1.0f);
+        run (400);
+        check (near (steady.getMeanLoad(), before) || steady.getMeanLoad() > 0.07f, "desligado, guarda a última medida"_u);
+        bypass.store (0.0f);
+        steady.restartLoad();
+        check (steady.getMeanLoad() < 0.0f, "restartLoad: volta a não medido"_u);
+        run (100);
+        check (steady.getMeanLoad() < 0.0f, "e só publica depois de uma janela inteira"_u);
+
+        TimbrexProcessor p;
+        p.prepareToPlay (48000.0, 128);
+        p.addBlock ("greendrive");
+        TimbrexProcessorTestAccess::tick (p);   // o primeiro depois do prepareToPlay zera o histórico
+        renderProcessor (p, makeRichSignal (96000, 48000.0, 0.3, 0.0), 128);
+        TimbrexProcessorTestAccess::tick (p);
+        check (TimbrexProcessorTestAccess::block (p, "greendrive1")->getMeanLoad() > 0.0f && p.getCpuPeak() > 0.0f && p.getCpuPeak() >= p.getCpuLoad(),
+               "no processor: Green Drive medido em "_u + juce::String (100.0f * TimbrexProcessorTestAccess::block (p, "greendrive1")->getMeanLoad(), 2) + " %, pico do callback "
+                   + juce::String (100.0f * p.getCpuPeak(), 1) + " %");
+        for (int i = 0; i < 10; ++i) TimbrexProcessorTestAccess::tick (p);
+        check (p.getCpuPeak() <= 0.0f, "sem áudio, o pico volta a zero em 1 s"_u);
+        p.prepareToPlay (48000.0, 256);
+        check (TimbrexProcessorTestAccess::block (p, "greendrive1")->getMeanLoad() < 0.0f, "mudar o buffer zera as medidas"_u);
+    }
+
+    // TBX-702: regras do orçamento, com custos postos à mão
+    void testBudgetRules (const juce::File& nam)
+    {
+        std::cout << "Regras do orcamento (TBX-702)" << std::endl;
+        using Access = TimbrexProcessorTestAccess;
+        using budget::Level;
+        constexpr double sr = 48000.0;
+        constexpr int block = 128;
+        const auto item = [] (const char* type) { budget::Item i; i.type = type; return i; };
+        const auto pct = [] (float v) { return juce::String (100.0f * v, 1) + " %"; };
+
+        check (budget::levelFor (0.699f) == Level::ok && budget::levelFor (0.70f) == Level::warn && budget::levelFor (0.849f) == Level::warn
+                   && budget::levelFor (0.85f) == Level::confirm && budget::levelFor (0.999f) == Level::confirm && budget::levelFor (1.0f) == Level::refuse,
+               "limites de 70, 85 e 100 %"_u);
+        check (budget::check (1.2f, 1.1f).level == Level::warn && budget::check (0.5f, 1.1f).level == Level::refuse, "edição que alivia a carga nunca é barrada"_u);
+
+        bool all = true;
+        for (const auto& t : blockTypes())
+        {
+            auto i = item (t.id);
+            i.fileLoad = 0.01f;   // amp e cab: custam o arquivo
+            const float one = budget::peak ({ i }, sr, block, 1.0f);
+            all = all && one > 0.0f && one < 0.2f && budget::peak ({ i }, 4.0 * sr, block, 1.0f) >= one;
+        }
+        check (all, "todo tipo tem custo na tabela, e ele não cai com a taxa"_u);
+        check (budget::peak ({ item ("amp"), item ("cab") }, sr, block, 1.5f) <= 0.0f, "amp e cab sem arquivo não custam nada"_u);
+
+        const float before = budget::peak ({ item ("yellowdist"), item ("chorus") }, sr, block, 1.5f), after = budget::peak ({ item ("chorus"), item ("yellowdist") }, sr, block, 1.5f);
+        check (after > 1.5f * before, "o pedal custa mais depois de um efeito estéreo ("_u + pct (before) + " -> " + pct (after) + ")");
+
+        TimbrexProcessor p;
+        check (p.getEstimatedPeak() <= 0.0f && p.checkAdd ("cloud").level == Level::ok, "sem áudio não há orçamento a aplicar"_u);
+        p.prepareToPlay (sr, block);
+        for (const auto& id : p.getChain())
+            p.removeBlock (id);
+        p.addBlock ("greendrive");
+        constexpr float mean = 0.0288f;   // a tabela x 1,5: o fator da máquina fica no padrão
+        const auto setPeak = [&] (float excess) { Access::setLoad (p, "greendrive1", mean, excess); };
+
+        const auto chain = p.getChain();
+        for (const auto& [excess, level] : { std::pair { 0.30f, Level::ok }, { 0.66f, Level::warn }, { 0.80f, Level::confirm }, { 0.95f, Level::refuse } })
+        {
+            setPeak (excess);
+            const auto c = p.checkAdd ("yellowdist");
+            check (c.level == level && std::abs (c.peak - (mean + excess + 0.068f)) < 0.003f, "Yellow com a cadeia em "_u + pct (mean + excess) + ": pico estimado " + pct (c.peak));
+        }
+        check (p.getChain() == chain, "a consulta não mexe na cadeia"_u);
+        check (p.checkReplace ("greendrive1", "tremolo").level == Level::ok, "trocar por um modelo mais leve cabe"_u);
+        setPeak (0.60f);
+        check (p.checkAdd ("greendrive").level == Level::refuse, "mais um do mesmo tipo usa o custo medido, não a tabela"_u);
+
+        const float on = p.getEstimatedPeak();
+        p.setBlockEnabled ("greendrive1", false);
+        check (near (p.getEstimatedPeak(), on), "bloco desligado conta como ligado ("_u + pct (on) + ")");
+        p.setBlockEnabled ("greendrive1", true);
+
+        p.addBlock ("room");
+        Access::setLoad (p, "room1", 0.0002f, 0.0f);   // Mix em 0: ligado, mas não processa
+        check (p.getEstimatedPeak() > on + 0.01f, "bloco com o Mix em 0 conta pela tabela"_u);
+        p.removeBlock ("room1");
+
+        // captura: a regra vale antes de ela entrar
+        p.addBlock ("amp");
+        setPeak (0.98f);
+        budget::Check gate;
+        check (p.loadBlockFile ("amp1", nam, &gate).isNotEmpty() && gate.level >= Level::confirm && p.getBlockFile ("amp1") == juce::File()
+                   && Access::block (p, "amp1")->getFileLoad() <= 0.0f, "captura acima do orçamento: nada muda ("_u + pct (gate.peak) + ")");
+        setPeak (0.0f);
+        check (p.loadBlockFile ("amp1", nam, &gate).isEmpty() && gate.level == Level::ok && p.getBlockFile ("amp1") == nam, "com folga, carrega"_u);
+        const float capture = Access::block (p, "amp1")->getFileLoad();
+        check (capture > 0.0f && capture < 0.5f, "a captura foi cronometrada ao carregar: "_u + pct (capture));
+
+        // mudar a configuração: volta à tabela, guardando o fator medido na máquina; a cadeia não muda
+        p.removeBlock ("amp1");
+        Access::setLoad (p, "greendrive1", 2.0f * mean, 0.0f);   // máquina 2x mais lenta
+        p.prepareToPlay (sr, block);
+        const float slow = p.getEstimatedPeak();
+        check (slow > 1.4f * mean && slow < 2.2f * mean && p.getChain() == chain, "nova configuração: tabela x o fator medido ("_u + pct (slow) + ")");
+
+        // presets e estado nunca são barrados
+        TimbrexProcessor heavy;
+        heavy.prepareToPlay (192000.0, 32);
+        juce::StringArray blocks;
+        for (const auto* type : { "bigfuzz", "yellowdist" })
+            for (int n = 1; n <= 4; ++n)
+                blocks.add (juce::String ("{ \"id\": \"") + type + juce::String (n) + "\", \"type\": \"" + type + "\" }");
+        const auto r = heavy.loadPresetJson (R"({ "format": "timbrex", "version": 3, "chain": [ )" + blocks.joinIntoString (", ") + " ] }");
+        check (r.ok && r.warnings.isEmpty() && heavy.getChain().size() == 8 && heavy.getEstimatedPeak() > 1.0f, "preset acima do orçamento abre inteiro ("_u + pct (heavy.getEstimatedPeak()) + ")");
+        check (heavy.checkAdd ("odc").level == Level::refuse && heavy.checkReplace ("bigfuzz1", "boost").level < Level::confirm, "nele, acrescentar é recusado e aliviar não"_u);
     }
 
     // TBX-401 a 406 e 410: efeitos do M4 ligados na cadeia -----------------------------------
@@ -2891,10 +3124,11 @@ namespace
                      { "id": "delay1", "type": "delay", "params": { "time": 99999, "feedback": -5, "inexistente": 3 } },
                      { "id": "flanger9000", "type": "flanger9000" },
                      { "id": "delay1", "type": "delay", "params": { "mix": 0.5 } },
+                     { "id": "delay3", "type": "delay" }, { "id": "delay4", "type": "delay" },
                      { "id": "delay1", "type": "delay" },
                      { "id": "room7", "type": "room", "params": { "mix": 0.3 } } ] })");
             check (result.ok, "preset de versão mais nova com blocos estranhos carrega"_u);
-            check (p.getChain() == juce::StringArray { "delay1", "delay2", "room1" }, "tipo desconhecido pulado; id repetido/inválido usa a instância livre, sem vaga é pulado: "_u + p.getChain().joinIntoString (","));
+            check (p.getChain() == juce::StringArray { "delay1", "delay2", "delay3", "delay4", "room1" }, "tipo desconhecido pulado; id repetido/inválido usa a instância livre, sem vaga é pulado: "_u + p.getChain().joinIntoString (","));
             check (param (p, "delay1.time") == delayTime.end && param (p, "delay1.feedback") == delayFb.start, "valor fora da faixa é limitado"_u);
             check (near (param (p, "delay2.mix"), 0.5f) && near (param (p, "room1.mix"), 0.3f), "os outros blocos valem"_u);
             check (result.warnings.size() >= 3, "avisos: versão nova, tipo desconhecido e sem instância livre ("_u + juce::String (result.warnings.size()) + ")");
@@ -3020,17 +3254,17 @@ namespace
         {   // sem instância livre: pula com aviso (ADR-005, regra 5)
             TimbrexProcessor p;
             useTempSettings (p, tmp);
-            const auto r = p.loadPresetJson (v2 (R"({ "id": "greendrive1", "type": "greendrive" }, { "id": "greendrive2", "type": "greendrive" }, )"
+            const auto r = p.loadPresetJson (v2 (R"({ "id": "greendrive1", "type": "greendrive" }, { "id": "greendrive2", "type": "greendrive" }, { "id": "greendrive3", "type": "greendrive" }, { "id": "greendrive4", "type": "greendrive" }, )"
                                                  + drive ("drive1", R"({ "gain": 0 })", false)));
-            check (r.ok && r.warnings.size() == 1 && p.getChain() == juce::StringArray { "greendrive1", "greendrive2" }, "sem vaga: pulado com um aviso"_u);
+            check (r.ok && r.warnings.size() == 1 && p.getChain() == juce::StringArray { "greendrive1", "greendrive2", "greendrive3", "greendrive4" }, "sem vaga: pulado com um aviso"_u);
         }
         {   // Boost de compensação sem instância livre: o Green Drive entra, o Boost é pulado com aviso
             TimbrexProcessor p;
             useTempSettings (p, tmp);
-            const auto r = p.loadPresetJson (v2 (R"({ "id": "boost1", "type": "boost" }, { "id": "boost2", "type": "boost" }, )"
+            const auto r = p.loadPresetJson (v2 (R"({ "id": "boost1", "type": "boost" }, { "id": "boost2", "type": "boost" }, { "id": "boost3", "type": "boost" }, { "id": "boost4", "type": "boost" }, )"
                                                  + drive ("drive1", R"({ "mode": 1, "gain": 22 })", false)));
             check (r.ok && r.warnings.size() == 1 && r.warnings[0].contains ("boost")
-                       && p.getChain() == juce::StringArray { "boost1", "boost2", "greendrive1" }, "sem Boost livre: pulado com um aviso"_u);
+                       && p.getChain() == juce::StringArray { "boost1", "boost2", "boost3", "boost4", "greendrive1" }, "sem Boost livre: pulado com um aviso"_u);
         }
         {   // estado de sessão do host: o JSON v2 e o XML antigo
             TimbrexProcessor a, b;
@@ -3680,9 +3914,9 @@ namespace
             rows.add (t.id);
         rows.addArray ({ "amp:a2", "cab:long" });
 
-        juce::StringArray full;   // o pool inteiro: todas as instâncias de todos os tipos
+        juce::StringArray full;   // duas instâncias de cada tipo (o pool inteiro antes do TBX-702): comparável com o ADR-008
         for (const auto& t : blockTypes())
-            for (int i = 0; i < t.maxInstances; ++i)
+            for (int i = 0; i < 2; ++i)
                 full.add (t.id);
         const std::vector<std::pair<juce::String, juce::StringArray>> chains {
             { "padrao",    { "gate", "amp", "cab", "delay", "room" } },
@@ -3691,6 +3925,34 @@ namespace
             { "pool-cheio", full },
         };
         bool ok = true;
+
+        // 0) Custo da medição por bloco (TBX-702): blocos que não fazem nada, então o que sobra é o ChainRunner com os dois relógios.
+        if (sections.contains ("1"))
+        {
+            struct Nothing final : Block
+            {
+                using Block::Block;
+                void prepare (const juce::dsp::ProcessSpec&) override {}
+                void process (juce::dsp::ProcessContextReplacing<float>&, const BlockContext&) noexcept override {}
+                void reset() noexcept override {}
+            };
+            std::atomic<float> on { 0.0f };
+            std::vector<std::unique_ptr<Nothing>> blocks;
+            auto chain = std::make_unique<Chain>();
+            for (int i = 0; i < 56; ++i)
+                chain->blocks[(size_t) chain->size++] = blocks.emplace_back (std::make_unique<Nothing> ("x" + juce::String (i), &on)).get();
+            ChainRunner runner;
+            runner.publish (std::move (chain));
+            runner.prepare ({ 48000.0, 128, 2 });
+            juce::AudioBuffer<float> buffer (2, 128), scratch (2, 128);
+            buffer.clear();
+            constexpr int callbacks = 20000;
+            const auto t0 = std::chrono::steady_clock::now();
+            for (int i = 0; i < callbacks; ++i)
+                runner.process (buffer, scratch, {});
+            const double us = std::chrono::duration<double, std::micro> (std::chrono::steady_clock::now() - t0).count() / callbacks;
+            std::cout << "telemetria;56 blocos vazios;" << juce::String (us, 3) << " us por callback;" << juce::String (1000.0 * us / 56.0, 1) << " ns por bloco" << std::endl;
+        }
 
         // 1) Custo por bloco e por cadeia em cada taxa e buffer (laço contínuo). Linhas "bloco": "-" é a cadeia vazia (o custo
         //    fixo do processBlock); "st" é só o Rotary, que deixa L != R; "st:<tipo>" é o tipo depois dele (os pedais calculam
@@ -3741,6 +4003,7 @@ namespace
 
         // 2) Laço contínuo x callback no ritmo do áudio: thread de tempo real com folga entre os callbacks, e o callback do CoreAudio.
         std::cout << "# ritmo;nome;modo;taxa;buffer;media;dp;p99;pior;prazo;acima_do_prazo" << std::endl;
+        std::cout << "# estimativa;nome;taxa;buffer;media_real_%;p99_real_%;pico_estimado_medido_%;pico_estimado_pela_tabela_%" << std::endl;
         for (const auto& [sr, n] : { std::pair { 48000.0, 32 }, std::pair { 48000.0, 128 } })
         {
             if (! sections.contains ("2"))
@@ -3752,7 +4015,14 @@ namespace
                 ok = rig.setChain (specs) && ok;
                 std::cout << benchLine ("ritmo;" + name + ";continuo" + where, rig.measure (3.0), rig.deadlineUs()) << std::endl;
                 std::cout << benchLine ("ritmo;" + name + ";ritmado" + where, rig.measurePaced (3.0), rig.deadlineUs()) << std::endl;
-                std::cout << benchLine ("ritmo;" + name + ";coreaudio" + where, rig.measureDevice (3.0), rig.deadlineUs()) << std::endl;
+                const auto device = rig.measureDevice (3.0);
+                std::cout << benchLine ("ritmo;" + name + ";coreaudio" + where, device, rig.deadlineUs()) << std::endl;
+                // TBX-702: o pico estimado com os blocos medidos no callback, e logo depois de zerar as medidas (tabela x fator)
+                const auto pct = [] (double v) { return ";" + juce::String (100.0 * v, 1); };
+                const float measured = rig.proc.getEstimatedPeak();
+                rig.proc.prepareToPlay (sr, n);
+                std::cout << "estimativa;" << name << where << pct (device.mean / rig.deadlineUs()) << pct (device.p99 / rig.deadlineUs())
+                          << pct (measured) << pct (rig.proc.getEstimatedPeak()) << std::endl;
             }
         }
 
@@ -3795,6 +4065,13 @@ namespace
                 const double ms = std::chrono::duration<double, std::milli> (std::chrono::steady_clock::now() - t0).count();
                 std::cout << "memoria;processor-construido" << where << ";" << juce::String (m1 - m0, 1) << ";-" << std::endl;
                 std::cout << "memoria;processor-preparado" << where << ";" << juce::String (allocatedMB() - m0, 1) << ";" << juce::String (ms, 1) << std::endl;
+                for (const auto* type : { "greendrive", "bbdrive", "eq", "chorus", "wah", "phaser", "hall" })
+                    proc.addBlock (type);
+                const auto t1 = std::chrono::steady_clock::now();
+                for (int i = 0; i < 20; ++i)
+                    proc.getPresetJson();   // o editor compara o preset a 10 Hz
+                std::cout << "estado;12 blocos;" << proc.getParameters().size() << " parametros;"
+                          << juce::String (std::chrono::duration<double, std::milli> (std::chrono::steady_clock::now() - t1).count() / 20.0, 2) << " ms" << std::endl;
             }
             TimbrexProcessor proc;
             std::vector<std::unique_ptr<Block>> alive;
@@ -4131,6 +4408,9 @@ int main (int argc, char** argv)
     testRemoveWithFile (wavenet);
     testAdoptWhileBypassed (wavenet);
     testProcessorStress (wavenet);
+    testPoolOnDemand (wavenet);
+    testLoadTelemetry();
+    testBudgetRules (wavenet);
     testEffectBlocks();
     testBoostInChain();
     testState (wavenet);

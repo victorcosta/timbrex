@@ -59,13 +59,15 @@ struct BlockSelector::CategoryRow final : juce::Button
 // ---------------------------------------------------------------------------
 struct BlockSelector::Tile final : juce::Button
 {
-    Tile (const Model& m, bool isCurrentModel, bool isAvailable, bool showCategory, const juce::String& usage)
-        : juce::Button (m.name), model (m), current (isCurrentModel), available (isAvailable), withCategory (showCategory), usageText (usage)
+    Tile (const Model& m, bool isCurrentModel, bool isAvailable, bool showCategory, const juce::String& usage, const juce::String& budgetText)
+        : juce::Button (m.name), model (m), current (isCurrentModel), available (isAvailable), withCategory (showCategory), usageText (usage), warning (budgetText)
     {
         setTitle (m.name + ", " + m.subtitle + ", " + categoryName (m.category));
         // no limite continua alcançável pelo Tab e pelo leitor de tela, que diz por que não dá para escolher
-        setDescription (current ? juce::String ("Current") : available ? usageText : usageText + ". Delete one to free a slot.");
-        setTooltip (available ? juce::String() : "All instances are in use. Delete one to free a slot.");
+        const bool full = m.used >= m.max;
+        const auto note = full ? usageText + ". Delete one to free a slot."
+                               : juce::StringArray { usageText, warning.isEmpty() ? warning : warning + " (estimated peak " + percent (m.budget.peak) + ")" }.joinIntoString (". ").trimCharactersAtStart (". ");
+        setDescription (current ? juce::String ("Current") : note);
         setWantsKeyboardFocus (true);
         setAlpha (available ? 1.0f : 0.45f);
     }
@@ -93,7 +95,10 @@ struct BlockSelector::Tile final : juce::Button
         g.drawText (model.name, text.removeFromTop (19), juce::Justification::centredLeft, true);
         g.setFont (font (Type::small));
         g.setColour (Colours::textMuted);
-        g.drawText (model.subtitle, text.removeFromTop (16), juce::Justification::centredLeft, true);
+        auto subtitle = text.removeFromTop (16);
+        if (warning.isNotEmpty())   // o aviso divide a altura com o subtítulo, que cede o espaço
+            subtitle.removeFromRight (juce::GlyphArrangement::getStringWidthInt (font (Type::small), warning) + Space::s);
+        g.drawText (model.subtitle, subtitle, juce::Justification::centredLeft, true);
 
         const auto corner = getLocalBounds().reduced (12, 8).removeFromBottom (16);
         if (current)
@@ -101,6 +106,12 @@ struct BlockSelector::Tile final : juce::Button
             g.setColour (Colours::accent);
             g.setFont (font (Type::small).boldened());
             g.drawText (juce::String::fromUTF8 ("\xe2\x9c\x93 Current"), corner, juce::Justification::centredRight, false);
+        }
+        else if (warning.isNotEmpty() && model.used < model.max)
+        {
+            g.setColour (model.budget.level == budget::Level::warn ? Colours::accent : Colours::danger);
+            g.setFont (font (Type::small));
+            g.drawText (warning, corner, juce::Justification::centredRight, false);
         }
         else if (withCategory && available)
         {
@@ -124,11 +135,11 @@ struct BlockSelector::Tile final : juce::Button
 
     const Model model;
     const bool current, available, withCategory;
-    const juce::String usageText;
+    const juce::String usageText, warning;
 };
 
 // ---------------------------------------------------------------------------
-std::vector<BlockSelector::Model> BlockSelector::catalog (TimbrexProcessor& processor)
+std::vector<BlockSelector::Model> BlockSelector::catalog (TimbrexProcessor& processor, const juce::String& currentInstance)
 {
     const auto chain = processor.getChain();
     std::vector<Model> out;
@@ -138,7 +149,8 @@ std::vector<BlockSelector::Model> BlockSelector::catalog (TimbrexProcessor& proc
         int used = 0;
         for (const auto& id : chain)
             used += typeIdOf (id) == type.id ? 1 : 0;
-        out.push_back ({ type.id, juce::String::fromUTF8 (type.displayName), style.subtitle, style.category, used, type.maxInstances });
+        out.push_back ({ type.id, juce::String::fromUTF8 (type.displayName), style.subtitle, style.category, used, type.maxInstances,
+                        currentInstance.isEmpty() ? processor.checkAdd (type.id) : processor.checkReplace (currentInstance, type.id) });
     }
     return out;
 }
@@ -150,7 +162,7 @@ bool BlockSelector::matches (const Model& m, const juce::String& q)
 }
 
 BlockSelector::BlockSelector (TimbrexProcessor& p, const juce::String& currentInstance, std::optional<Category> initialCategory)
-    : processor (p), current (currentInstance), models (catalog (p))
+    : processor (p), current (currentInstance), models (catalog (p, currentInstance)), config (p.getCurrentSampleRate(), p.getBlockSize())
 {
     setTitle (isChangeMode() ? "Change Model" : "Add Block");
     setWantsKeyboardFocus (true);
@@ -213,13 +225,16 @@ const BlockSelector::Model* BlockSelector::find (const juce::String& typeId) con
 
 void BlockSelector::refresh()
 {
-    auto now = catalog (processor);
-    bool changed = now.size() != models.size();
+    // O orçamento oscila com a medição: só é refeito quando a cadeia ou o áudio mudam, para os cartões não piscarem nem perderem o foco.
+    auto now = catalog (processor, current);
+    const std::pair nowConfig { processor.getCurrentSampleRate(), processor.getBlockSize() };
+    bool changed = now.size() != models.size() || nowConfig != config;
     for (size_t i = 0; ! changed && i < now.size(); ++i)
         changed = now[i].used != models[i].used;
     if (changed)
     {
         models = std::move (now);
+        config = nowConfig;
         rebuild();
     }
 }
@@ -255,13 +270,28 @@ bool BlockSelector::isCurrent (const juce::String& typeId) const { return isChan
 bool BlockSelector::isModelEnabled (const juce::String& typeId) const
 {
     const auto* m = find (typeId);
-    return m != nullptr && (isCurrent (typeId) || m->used < m->max);
+    return m != nullptr && (isCurrent (typeId) || (m->used < m->max && m->budget.level != budget::Level::refuse));
 }
 
 juce::String BlockSelector::getUsageText (const juce::String& typeId) const
 {
     const auto* m = find (typeId);
     return m == nullptr || m->used == 0 ? juce::String() : juce::String (m->used) + " of " + juce::String (m->max) + " in use";
+}
+
+juce::String BlockSelector::getBudgetText (const juce::String& typeId) const
+{
+    const auto* m = find (typeId);
+    if (m == nullptr || isCurrent (typeId))
+        return {};
+    switch (m->budget.level)
+    {
+        case budget::Level::ok:      return {};
+        case budget::Level::warn:    return "Near the CPU limit";
+        case budget::Level::confirm: return "May cause dropouts";
+        case budget::Level::refuse:  return "Not enough CPU";
+    }
+    return {};
 }
 
 void BlockSelector::choose (const juce::String& typeId)
@@ -293,7 +323,7 @@ void BlockSelector::rebuild()
     for (const auto& id : getVisibleModels())
     {
         const auto* m = find (id);
-        auto* tile = tiles.add (new Tile (*m, isCurrent (id), isModelEnabled (id), searching, getUsageText (id)));
+        auto* tile = tiles.add (new Tile (*m, isCurrent (id), isModelEnabled (id), searching, getUsageText (id), getBudgetText (id)));
         tile->onClick = [this, id] { choose (id); };
         tile->onArrow = [this, tile] (const juce::KeyPress& k) { return moveFocus (*tile, k); };
         tileHolder.addAndMakeVisible (tile);

@@ -2,6 +2,11 @@
 #include "Text.h"
 #include "ui/Preferences.h"
 
+#if JucePlugin_Build_Standalone
+ #include <juce_audio_utils/juce_audio_utils.h>
+ #include <juce_audio_plugin_client/Standalone/juce_StandaloneFilterWindow.h>
+#endif
+
 namespace
 {
     constexpr int topHeight = 56, chainHeight = 240, statusHeight = 28;   // DESIGN.md §2
@@ -28,6 +33,7 @@ TimbrexEditor::TimbrexEditor (TimbrexProcessor& p)
     chain.onSelect = [this] (const juce::String& id) { selectBlock (id); };
     chain.onAddRequested = [this] { openBlockSelector(); };
     chain.onMessage = message;
+    chain.onConfirm = [this] (const juce::String& q, const juce::String& action, std::function<void()> yes) { confirm.ask (q, action, std::move (yes)); };
     tuner.onClose = [this] { setTunerOpen (false); };
     topBar.onSettings = [this]
     {
@@ -60,6 +66,7 @@ TimbrexEditor::TimbrexEditor (TimbrexProcessor& p)
     addAndMakeVisible (topBar);
     addAndMakeVisible (chain);
     addAndMakeVisible (status);
+    addChildComponent (confirm);
     addChildComponent (browser);
     addChildComponent (tuner);
     addChildComponent (onboarding);
@@ -108,28 +115,7 @@ void TimbrexEditor::openBlockSelector (const juce::String& changeId)
     selectorOpener = juce::Component::getCurrentlyFocusedComponent();
     selector = std::make_unique<ui::BlockSelector> (processor, changeId, changeId.isEmpty() ? lastAddCategory : std::nullopt);
     selector->onClose = [this] { closeBlockSelector(); };
-    selector->onChoose = [this, changeId] (const juce::String& typeId)
-    {
-        if (changeId.isEmpty())
-        {
-            lastAddCategory = ui::blockStyle (typeId).category;
-            closeBlockSelector (false);
-            chain.addBlock (typeId);   // rola até o bloco novo, seleciona e avisa
-            return;
-        }
-        const auto oldName = ui::blockDisplayName (changeId);
-        const auto newId = processor.replaceBlock (changeId, typeId);
-        closeBlockSelector (false);
-        if (newId.isEmpty())
-        {
-            showMessage (processor.getChain().contains (changeId) ? "Couldn't change the model: all instances of it are in use."
-                                                                  : "Couldn't change the model: the block is no longer in the chain.", true);
-            return;
-        }
-        chain.refresh();
-        selectBlock (newId);
-        showMessage ("Model changed: " + oldName + " → "_u + ui::blockDisplayName (newId), false);
-    };
+    selector->onChoose = [this, changeId] (const juce::String& typeId) { chooseModel (changeId, typeId); };
     if (panel != nullptr)
         panel->setVisible (false);
     addAndMakeVisible (*selector);
@@ -140,8 +126,81 @@ void TimbrexEditor::openBlockSelector (const juce::String& changeId)
     selector->getSearchField().grabKeyboardFocus();
 }
 
+void TimbrexEditor::chooseModel (const juce::String& changeId, const juce::String& typeId)
+{
+    const auto check = changeId.isEmpty() ? processor.checkAdd (typeId) : processor.checkReplace (changeId, typeId);
+    const auto doIt = [this, changeId, typeId] { changeId.isEmpty() ? addModel (typeId) : changeModel (changeId, typeId); };
+    if (check.level < budget::Level::confirm)
+        return doIt();
+
+    const auto text = ui::budgetText (check, juce::String::fromUTF8 (findBlockType (typeId)->displayName), processor.getBlockSize());
+    if (check.level == budget::Level::refuse)   // a cadeia fica como está, e o seletor aberto para escolher outro
+        return showMessage (text, true);
+    confirm.ask (text, changeId.isEmpty() ? "Add Anyway" : "Change Anyway", doIt);
+}
+
+void TimbrexEditor::addModel (const juce::String& typeId)
+{
+    lastAddCategory = ui::blockStyle (typeId).category;
+    closeBlockSelector (false);
+    if (const auto id = chain.addBlock (typeId); id.isNotEmpty())   // rola até o bloco novo, seleciona e avisa
+        showMessage (withBudgetNote ("Block added: " + ui::blockDisplayName (id)), false);
+}
+
+void TimbrexEditor::changeModel (const juce::String& changeId, const juce::String& typeId)
+{
+    const auto oldName = ui::blockDisplayName (changeId);
+    const auto newId = processor.replaceBlock (changeId, typeId);
+    closeBlockSelector (false);
+    if (newId.isEmpty())
+    {
+        showMessage (processor.getChain().contains (changeId) ? "Couldn't change the model: all instances of it are in use."
+                                                              : "Couldn't change the model: the block is no longer in the chain.", true);
+        return;
+    }
+    chain.refresh();
+    selectBlock (newId);
+    showMessage (withBudgetNote ("Model changed: " + oldName + " → "_u + ui::blockDisplayName (newId)), false);
+}
+
+juce::String TimbrexEditor::withBudgetNote (const juce::String& text)
+{
+    const float peak = processor.getEstimatedPeak();
+    announced = budget::levelFor (peak);
+    return announced == budget::Level::ok ? text : text + ". " + ui::budgetText ({ budget::Level::warn, peak }, {}, 0);
+}
+
+void TimbrexEditor::announceBudget()
+{
+    const float peak = processor.getEstimatedPeak();
+    const auto level = budget::levelFor (peak);
+    if (level > announced)
+    {
+        announced = level;
+        if (level == budget::Level::refuse)
+            showMessage ("This chain needs more CPU than there is at " + juce::String (processor.getBlockSize()) + " samples (estimated peak "
+                             + ui::percent (peak) + "). Try a larger buffer.", true);
+        else
+            showMessage (ui::budgetText ({ budget::Level::warn, peak }, {}, 0), false);
+    }
+    else if (peak < 0.65f)   // com folga abaixo do limite, para a oscilação da medida não repetir o aviso
+        announced = budget::Level::ok;
+}
+
+ui::StatusBar::Cpu TimbrexEditor::readCpu() const
+{
+    int dropouts = processor.getOverruns();
+   #if JucePlugin_Build_Standalone
+    if (auto* holder = juce::StandalonePluginHolder::getInstance())   // os do dispositivo contam também o que acontece fora do processBlock
+        if (auto* device = holder->deviceManager.getCurrentAudioDevice(); device != nullptr && device->getXRunCount() >= 0)
+            dropouts = device->getXRunCount();
+   #endif
+    return { processor.getCpuLoad(), processor.getCpuPeak(), processor.getEstimatedPeak(), dropouts };
+}
+
 void TimbrexEditor::closeBlockSelector (bool restoreFocus)
 {
+    confirm.dismiss();   // a pergunta era sobre a tela que está saindo
     if (selector == nullptr)
         return;
     selector->setVisible (false);
@@ -167,6 +226,7 @@ void TimbrexEditor::selectBlock (const juce::String& id)
     {
         panel = std::make_unique<ui::BlockPanel> (processor, id, library);
         panel->onMessage = [this] (const juce::String& text, bool isError) { showMessage (text, isError); };
+        panel->onConfirm = chain.onConfirm;
         panel->onLibraryFolder = [this] (const juce::File& folder) { setLibraryFolder (folder); };
         panel->onChangeModel = [this, id] { openBlockSelector (id); };
         if (panel->getLibraryBrowser() != nullptr)
@@ -235,7 +295,7 @@ void TimbrexEditor::loadPresetNow (const ui::PresetSession::Entry& entry)
         showMessage (result.error, true);
     else
     {
-        showMessage ("Preset loaded: " + entry.name + (result.warnings.isEmpty() ? juce::String() : ". " + result.warnings.joinIntoString ("; ")), false);
+        showMessage (withBudgetNote ("Preset loaded: " + entry.name + (result.warnings.isEmpty() ? juce::String() : ". " + result.warnings.joinIntoString ("; "))), false);
         browser.close();
     }
     syncChain();
@@ -377,7 +437,8 @@ void TimbrexEditor::timerCallback()
         syncPresetBar();   // "modificado" também muda por fora (automação do host)
         // Latência de processamento: um buffer + o atraso informado ao host (reamostragem). Não inclui o conversor/driver.
         const int buffer = processor.getBlockSize();
-        status.update (processor.getCurrentSampleRate(), buffer, buffer + processor.getLatencySamples(), processor.getCpuLoad());
+        status.update (processor.getCurrentSampleRate(), buffer, buffer + processor.getLatencySamples(), readCpu());
+        announceBudget();
     }
 }
 
@@ -385,6 +446,8 @@ bool TimbrexEditor::keyPressed (const juce::KeyPress& k)
 {
     if (onboarding.isVisible())
         return false;   // o overlay cuida das próprias teclas; os atalhos do editor ficam parados por baixo
+    if (k == juce::KeyPress::escapeKey && confirm.isVisible())
+        return confirm.dismiss(), true;
     if (selector != nullptr)   // TBX-722: o seletor fecha com Escape; os outros atalhos sem Cmd/Ctrl não agem por baixo dele
     {
         if (k == juce::KeyPress::escapeKey)
@@ -477,6 +540,7 @@ void TimbrexEditor::resized()
         panel->setBounds (r);
     if (selector != nullptr)
         selector->setBounds (r.reduced (Theme::Space::l));   // a área do painel (o painel deixa a mesma margem)
+    confirm.setBounds (r.reduced (Theme::Space::xxl, Theme::Space::xl).removeFromBottom (ui::ConfirmBanner::height));
     browser.setBounds (getLocalBounds());
     tuner.setBounds (getLocalBounds());
     onboarding.setBounds (getLocalBounds());

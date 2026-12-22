@@ -26,7 +26,7 @@ Janela padrão de 1280×800 na tela (escala 100%), redimensionável, com escala 
 │ PAINEL DO BLOCO SELECIONADO (resto da altura)                            │
 │  título + liga/desliga  │  controles grandes  │  navegador (amp/gabinete)  │
 ├──────────────────────────────────────────────────────────────────────────┤
-│ STATUS (28)  48 kHz · 128 amostras · 5,3 ms · CPU 12% · mensagens         │
+│ STATUS (28)  48 kHz · 128 amostras · 5.3 ms · CPU 12% · Peak · Headroom · mensagens │
 └──────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -34,7 +34,7 @@ Janela padrão de 1280×800 na tela (escala 100%), redimensionável, com escala 
 - **Cadeia:** cartões de bloco ligados por um "cabo". O medidor de entrada fica na ponta esquerda. Na ponta direita, o **volume de saída** (`outputGain`, knob S com rótulo "Volume" numa coluna estreita, categoria Dynamics; no host o parâmetro se chama "Output Volume") fica imediatamente antes do medidor OUT — último controle pelo qual o sinal passa, sempre visível, sem precisar selecionar um bloco. O botão ＋ no fim da faixa (e entre blocos, ao passar o mouse) adiciona um bloco.
 - **Cadeia compacta (TBX-724):** com a janela abaixo de 700 px de altura lógica (ex.: 960×600, ou 1280×800 com escala de 125%), a cadeia passa de 240 para 104 px. Os cartões ficam com 64 px de altura: ícone de 16 px e nome na 1ª linha, valor-chave na 2ª (com reticências), footswitch à direita, faixa da categoria no topo; os medidores encolhem para 56 px. Seleção, footswitch, arraste, clique direito, teclado e leitor de tela continuam iguais. A altura que sobra vai para o painel do bloco.
 - **Painel do bloco:** controles do bloco selecionado, em tamanho confortável. No amp e no gabinete, o lado direito vira o navegador de arquivos (capturas `.nam`, IRs `.wav`).
-- **Status:** informação técnica discreta e mensagens não bloqueantes.
+- **Status:** informação técnica discreta e mensagens não bloqueantes. CPU (TBX-702, ADR-008): barra de 56×6 px em `bg.sunken` com a média cheia e um traço no pico, depois "CPU" (média), "Peak" (maior callback do último segundo) e "Headroom" (100 % menos o pico estimado da cadeia; bloco desligado conta). A barra e a folga ficam em `accent` a partir de 70 % estimados e em `danger` a partir de 85 %. "Dropouts N" aparece em `danger` por 10 s depois de um estouro. Com mensagem na tela e menos de 1200 px, taxa, buffer e latência dão lugar a ela.
 
 ## 3. Tokens
 
@@ -129,6 +129,9 @@ Fonte **Inter** (licença OFL), embutida no binário via `juce_add_binary_data`.
 ### Medidor
 - Vertical, 10 px de largura, em `bg.sunken`. Pico e RMS (RMS mais opaco). Verde-âmbar até -6 dBFS, âmbar até -1 e `danger` a partir daí, com retenção de clip de 2 s (clique zera).
 - Marcas em 0, -6, -12, -24 e -48 dB.
+
+### Confirmação dentro da janela
+- Faixa de 56 px sobre o rodapé do painel (`ConfirmBanner`), em `bg.panel` com borda `accent`: pergunta, a ação em `danger` e Cancel, que abre com o foco. Escape cancela. Usada quando uma edição pode causar estouros (85 a 100 % do orçamento). No seletor de blocos, o cartão mostra antes "Near the CPU limit", "May cause dropouts" ou "Not enough CPU" (este não pode ser escolhido).
 
 ### Seletor de preset
 - `◀  Nome do preset  ▶` com ponto âmbar quando há mudança não salva. Clique no nome abre o navegador (busca, pastas, favoritos, presets de fábrica).

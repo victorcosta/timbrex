@@ -42,8 +42,12 @@ namespace
     String formatRatio (float v, int) { return String (v, 1) + ":1"; }
     String formatPct (float v, int) { return String (roundToInt (v * 100.0f)) + "%"; }
 
-    // versionHint: 2 nos parâmetros que já existiam; os que entram depois sobem (TBX-417: 3). Os antigos nunca mudam.
-    ParameterID pid (const String& prefix, const char* param, int version = 2) { return { prefix + "." + param, version }; }
+    // versionHint: 2 nos parâmetros que já existiam; os que entram depois sobem (TBX-417: 3; as instâncias 3 e 4 inteiras, TBX-702: 3).
+    // Os antigos nunca mudam.
+    ParameterID pid (const String& prefix, const char* param, int version = 2)
+    {
+        return { prefix + "." + param, prefix.getTrailingIntValue() > 2 ? 3 : version };
+    }
     String pname (const String& prefix, const String& param)  { return prefix + ": " + param; }
     int choiceIndex (const std::atomic<float>* p, int last) noexcept { return jlimit (0, last, roundToInt (p->load())); }
     std::atomic<float>* raw (AudioProcessorValueTreeState& s, const String& prefix, const char* param)
@@ -229,7 +233,8 @@ namespace
         int getLatencySamples() const noexcept override { return nam.getLatencySamples(); }
 
         bool acceptsFile() const override { return true; }
-        String loadFile (const File& f) override { return nam.loadModel (f); }
+        String loadFile (const File& f, const AcceptLoad& accept) override { return nam.loadModel (f, accept); }
+        float getFileLoad() const override { return nam.getModelLoad(); }
         void clearFile() override { nam.clearModel(); }
         void releaseRetired() override { nam.releaseRetiredModels(); }
 
@@ -270,6 +275,8 @@ namespace
         void prepare (const dsp::ProcessSpec& spec) override
         {
             conv.prepare ({ spec.sampleRate, spec.maximumBlockSize, 1 });
+            sampleRate.store (spec.sampleRate);
+            maxBlock.store ((int) spec.maximumBlockSize);
             lowCut.setCutoffHz (lowCutHz->load());
             highCut.setCutoffHz (highCutHz->load());
             lowCut.prepare (spec.sampleRate, irLoaded.load());
@@ -299,25 +306,41 @@ namespace
 
         bool acceptsFile() const override { return true; }
 
-        String loadFile (const File& file) override
+        String loadFile (const File& file, const AcceptLoad& accept) override
         {
             if (! file.existsAsFile())
                 return "File not found: " + file.getFullPathName();
 
             AudioFormatManager fm;
             fm.registerBasicFormats();
-            if (std::unique_ptr<AudioFormatReader> reader { fm.createReaderFor (file) }; reader == nullptr)
+            const std::unique_ptr<AudioFormatReader> reader { fm.createReaderFor (file) };
+            if (reader == nullptr)
                 return "Unrecognized IR format. Use a .wav or .aiff file.";
+            const auto seconds = (double) reader->lengthInSamples / jmax (1.0, reader->sampleRate);
+            if (accept && ! accept (loadFor (seconds)))
+                return "Not loaded.";
 
             conv.loadImpulseResponse (file, dsp::Convolution::Stereo::no, dsp::Convolution::Trim::yes, 0,
                                       dsp::Convolution::Normalise::yes);
+            irSeconds.store (seconds);
             irLoaded.store (true);
             return {};
         }
 
         void clearFile() override { irLoaded.store (false); }
+        float getFileLoad() const override { return irLoaded.load() ? loadFor (irSeconds.load()) : 0.0f; }
 
     private:
+        // Ajuste sobre as medidas do ADR-008 §1 (IR de 43 e de 500 ms, 48k/128 a 192k/32): a convolução tem uma parte por amostra
+        // e outra por callback, que cresce com o tamanho da IR.
+        float loadFor (double seconds) const
+        {
+            const double sr = sampleRate.load(), n = maxBlock.load();
+            return (float) ((0.08 * n + 0.0006 * seconds * sr) * 1.0e-6 * sr / n);
+        }
+
+        std::atomic<double> sampleRate { 48000.0 }, irSeconds { 0.0 };
+        std::atomic<int> maxBlock { 512 };
         std::atomic<float>* lowCutHz;
         std::atomic<float>* highCutHz;
         CutFilter lowCut { CutFilter::Type::lowCut }, highCut { CutFilter::Type::highCut };
@@ -1176,34 +1199,34 @@ namespace
     std::unique_ptr<Block> make (AudioProcessorValueTreeState& s, const String& id) { return std::make_unique<T> (s, id); }
 
     const std::array<BlockTypeInfo, 28> types {{
-        { BlockType::gate,   "gate",   "Gate",     2, GateBlock::addParameters,   make<GateBlock> },
-        { BlockType::amp,    "amp",    "Amp",      2, AmpBlock::addParameters,    make<AmpBlock> },
-        { BlockType::cab,    "cab",    "Cab", 2, CabBlock::addParameters,    make<CabBlock> },
-        { BlockType::delay,  "delay",  "Delay",    2, DelayBlock::addParameters,  make<DelayBlock> },
-        { BlockType::room,   "room",   "Room",     2, ReverbBlock<::Reverb::Type::room>::addParameters,   make<ReverbBlock<::Reverb::Type::room>> },
-        { BlockType::hall,   "hall",   "Hall",     2, ReverbBlock<::Reverb::Type::hall>::addParameters,   make<ReverbBlock<::Reverb::Type::hall>> },
-        { BlockType::plate,  "plate",  "Plate",    2, ReverbBlock<::Reverb::Type::plate>::addParameters,  make<ReverbBlock<::Reverb::Type::plate>> },
-        { BlockType::spring, "spring", "Spring",   2, ReverbBlock<::Reverb::Type::spring>::addParameters, make<ReverbBlock<::Reverb::Type::spring>> },
-        { BlockType::cloud,  "cloud",  "Cloud",    2, ReverbBlock<::Reverb::Type::cloud>::addParameters,  make<ReverbBlock<::Reverb::Type::cloud>> },
-        { BlockType::compressor, "compressor", "Compressor",    2, CompressorBlock::addParameters, make<CompressorBlock> },
-        { BlockType::eq,         "eq",         "EQ",            2, EqBlock::addParameters,         make<EqBlock> },
-        { BlockType::chorus,     "chorus",     "Chorus",         2, ChorusBlock::addParameters,    make<ChorusBlock> },
-        { BlockType::phaser,     "phaser",     "Phaser",        2, PhaserBlock::addParameters,     make<PhaserBlock> },
-        { BlockType::tremolo,    "tremolo",    "Tremolo",       2, TremoloBlock::addParameters,    make<TremoloBlock> },
-        { BlockType::wah,        "wah",        "Wah",           2, WahBlock::addParameters,        make<WahBlock> },
-        { BlockType::pitch,      "pitch",      "Pitch",         2, PitchBlock::addParameters,      make<PitchBlock> },
-        { BlockType::harmonizer, "harmonizer", "Harmonizer",    2, HarmonizerBlock::addParameters, make<HarmonizerBlock> },
-        { BlockType::octaver,    "octaver",    "Octaver",       2, OctaverBlock::addParameters,    make<OctaverBlock> },
-        { BlockType::greenDrive, "greendrive", "Green Drive",   2, GreenDriveBlock::addParameters, make<GreenDriveBlock> },   // no fim: não muda a ordem dos parâmetros
-        { BlockType::bbDrive,    "bbdrive",    "BB Drive",      2, BBDriveBlock::addParameters,    make<BBDriveBlock> },
-        { BlockType::centauro,   "centauro",   "Centauro",      2, CentauroBlock::addParameters,   make<CentauroBlock> },
-        { BlockType::odc,        "odc",        "ODC",           2, ODCBlock::addParameters,        make<ODCBlock> },
-        { BlockType::rato,       "rato",       "Rato",          2, RatoBlock::addParameters,       make<RatoBlock> },
-        { BlockType::yellowDist, "yellowdist", "Yellow Distortion", 2, YellowDistBlock::addParameters, make<YellowDistBlock> },
-        { BlockType::cruncher,   "cruncher",   "Cruncher",      2, CruncherBlock::addParameters,   make<CruncherBlock> },
-        { BlockType::rotary,     "rotary",     "Rotary",        2, RotaryBlock::addParameters,     make<RotaryBlock> },
-        { BlockType::bigFuzz,    "bigfuzz",    "Big Fuzz",      2, BigFuzzBlock::addParameters,    make<BigFuzzBlock> },
-        { BlockType::boost,      "boost",      "Boost",         2, BoostBlock::addParameters,      make<BoostBlock> },
+        { BlockType::gate,   "gate",   "Gate",     4, GateBlock::addParameters,   make<GateBlock> },
+        { BlockType::amp,    "amp",    "Amp",      4, AmpBlock::addParameters,    make<AmpBlock> },
+        { BlockType::cab,    "cab",    "Cab", 4, CabBlock::addParameters,    make<CabBlock> },
+        { BlockType::delay,  "delay",  "Delay",    4, DelayBlock::addParameters,  make<DelayBlock> },
+        { BlockType::room,   "room",   "Room",     4, ReverbBlock<::Reverb::Type::room>::addParameters,   make<ReverbBlock<::Reverb::Type::room>> },
+        { BlockType::hall,   "hall",   "Hall",     4, ReverbBlock<::Reverb::Type::hall>::addParameters,   make<ReverbBlock<::Reverb::Type::hall>> },
+        { BlockType::plate,  "plate",  "Plate",    4, ReverbBlock<::Reverb::Type::plate>::addParameters,  make<ReverbBlock<::Reverb::Type::plate>> },
+        { BlockType::spring, "spring", "Spring",   4, ReverbBlock<::Reverb::Type::spring>::addParameters, make<ReverbBlock<::Reverb::Type::spring>> },
+        { BlockType::cloud,  "cloud",  "Cloud",    4, ReverbBlock<::Reverb::Type::cloud>::addParameters,  make<ReverbBlock<::Reverb::Type::cloud>> },
+        { BlockType::compressor, "compressor", "Compressor",    4, CompressorBlock::addParameters, make<CompressorBlock> },
+        { BlockType::eq,         "eq",         "EQ",            4, EqBlock::addParameters,         make<EqBlock> },
+        { BlockType::chorus,     "chorus",     "Chorus",         4, ChorusBlock::addParameters,    make<ChorusBlock> },
+        { BlockType::phaser,     "phaser",     "Phaser",        4, PhaserBlock::addParameters,     make<PhaserBlock> },
+        { BlockType::tremolo,    "tremolo",    "Tremolo",       4, TremoloBlock::addParameters,    make<TremoloBlock> },
+        { BlockType::wah,        "wah",        "Wah",           4, WahBlock::addParameters,        make<WahBlock> },
+        { BlockType::pitch,      "pitch",      "Pitch",         4, PitchBlock::addParameters,      make<PitchBlock> },
+        { BlockType::harmonizer, "harmonizer", "Harmonizer",    4, HarmonizerBlock::addParameters, make<HarmonizerBlock> },
+        { BlockType::octaver,    "octaver",    "Octaver",       4, OctaverBlock::addParameters,    make<OctaverBlock> },
+        { BlockType::greenDrive, "greendrive", "Green Drive",   4, GreenDriveBlock::addParameters, make<GreenDriveBlock> },   // no fim: não muda a ordem dos parâmetros
+        { BlockType::bbDrive,    "bbdrive",    "BB Drive",      4, BBDriveBlock::addParameters,    make<BBDriveBlock> },
+        { BlockType::centauro,   "centauro",   "Centauro",      4, CentauroBlock::addParameters,   make<CentauroBlock> },
+        { BlockType::odc,        "odc",        "ODC",           4, ODCBlock::addParameters,        make<ODCBlock> },
+        { BlockType::rato,       "rato",       "Rato",          4, RatoBlock::addParameters,       make<RatoBlock> },
+        { BlockType::yellowDist, "yellowdist", "Yellow Distortion", 4, YellowDistBlock::addParameters, make<YellowDistBlock> },
+        { BlockType::cruncher,   "cruncher",   "Cruncher",      4, CruncherBlock::addParameters,   make<CruncherBlock> },
+        { BlockType::rotary,     "rotary",     "Rotary",        4, RotaryBlock::addParameters,     make<RotaryBlock> },
+        { BlockType::bigFuzz,    "bigfuzz",    "Big Fuzz",      4, BigFuzzBlock::addParameters,    make<BigFuzzBlock> },
+        { BlockType::boost,      "boost",      "Boost",         4, BoostBlock::addParameters,      make<BoostBlock> },
     }};
 }
 

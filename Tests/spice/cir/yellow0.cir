@@ -1,0 +1,76 @@
+* yellow, modo 0, knobs (0.5, 0.5, 0.5, 0.5). Gerado por drives.py
+* Boss DS-1 (pós-1994, "DS1-A"). ElectroSmash (boss-ds1-analysis). Q2 com BF = 200 (2SC2240: 200 a 700), que reproduz o booster medido por
+* Yeh, Abel e Smith (DAFx-07: 36 dB, polo em 600 Hz) e o gráfico do ElectroSmash. Só o Standard: o DS-1W não tem referência independente.
+.options reltol=1e-4 abstol=1e-13 vntol=1e-7 method=gear maxord=2
+.subckt op p n o
+B1 0 x I=0.00013262911924324613*tanh(1m*(v(p)-v(n))/0.00013262911924324613)
+R1 x 0 1e8
+C1 x 0 2.6525823848649227e-10
+Vh h 0 3.0
+Vl l 0 -4.4
+D1 x h dm
+D2 l x dm
+.model dm D(is=1e-12 n=0.02 rs=0.1)
+Eo o 0 x 0 1
+.ends
+.model dsi D(is=2.52n n=1.752)
+.model qn NPN(is=1e-14 bf=200 br=3)
+Vcc vcc 0 4.5
+Vee vee 0 -4.5
+Vin in 0 dc 0 ac 1 sin(0 0.25 220.0)
+R1 in a0 1k
+C1 a0 a 47n
+R2 a 0 470k
+Q1 vcc a e1 qn
+R3 e1 vee 10k
+C2 e1 b1 0.47u
+R4 b1 0 100k
+C3 b1 b 47n
+R5 b vee 100k
+R7 b c 470k
+C4 b c 250p
+R8 vcc c 10k
+Q2 c b e qn
+R9 e vee 22
+C5 c g 68n
+R10 g 0 100k
+R39 g g2 47k
+D8 vee g2 dsi
+Xb g2 h h op
+X1 h m o op
+R11 m w 100k
+C7 w o 100p
+RD1 w o 50000.0
+RD2 w k 50000.0
+R13 k k2 4.7k
+C8 k2 0 0.47u
+R14 o n1 2.2k
+C9 n1 n 0.47u
+D4 n 0 dsi
+D5 0 n dsi
+C10 n 0 10n
+C11 n x1 22n
+R15 x1 pp 2.2k
+R17 pp 0 6.8k
+R16 n tt 6.8k
+C12 tt 0 0.1u
+RT1 tt tw 10000.0
+RT2 tw pp 10000.0
+RL1 tw lw 50000.0
+RL2 lw 0 50000.0
+R18 lw r 10k
+R19 r 0 1meg
+C13 r r2 47n
+R20 r2 0 1meg
+Q3 vcc r2 e3 qn
+R21 e3 vee 10k
+R22 e3 e4 1k
+C14 e4 out 1u
+R23 out 0 100k
+.control
+ac dec 60 20 20k
+plot vdb(out)
+tran 5u 0.15
+plot v(in) v(out) xlimit 0.13 0.15
+.endc
+.end

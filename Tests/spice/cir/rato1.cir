@@ -1,0 +1,51 @@
+* rato, modo 1, knobs (0.5, 0.5, 0.5, 0.5). Gerado por drives.py
+* Pro Co RAT. ElectroSmash (proco-rat). mode 0 = LM308 (GBW 1 MHz, 0,25 V/us), 1 = OP07 (0,6 MHz, 0,3 V/us): as folhas de dados, trilhos estimados.
+.options reltol=1e-4 abstol=1e-13 vntol=1e-7 method=gear maxord=2
+.subckt op p n o
+B1 0 x I=7.957747154594768e-05*tanh(1m*(v(p)-v(n))/7.957747154594768e-05)
+R1 x 0 1e8
+C1 x 0 2.6525823848649227e-10
+Vh h 0 2.5
+Vl l 0 -2.5
+D1 x h dm
+D2 l x dm
+.model dm D(is=1e-12 n=0.02 rs=0.1)
+Eo o 0 x 0 1
+.ends
+.model dsi D(is=2.52n n=1.752)
+Vin in 0 dc 0 ac 1 sin(0 0.25 220.0)
+C1 in a 22n
+R2 a 0 1meg
+R3 a p 1k
+C2 p 0 1n
+X1 p m o op
+R4 m z1 47
+C5 z1 0 2.2u
+R5 m z2 560
+C6 z2 0 4.7u
+RD m o 10000.0
+C4 m o 100p
+C7 o n1 4.7u
+R6 n1 n 1k
+D1 n 0 dsi
+D2 0 n dsi
+RF n f1 10000.0
+R7 f1 y 1.5k
+C8 y 0 3.3n
+C9 y gt 22n
+R8 gt 0 1meg
+Vdd vd 0 4.5
+Vss vs 0 -4.5
+J1 vd gt s jn
+.model jn NJF(vto=-3.5 beta=0.75m lambda=10m)
+R9 s vs 10k
+C10 s vv 1u
+RV1 vv out 90000.0
+RV2 out 0 10000.0
+.control
+ac dec 60 20 20k
+plot vdb(out)
+tran 5u 0.15
+plot v(in) v(out) xlimit 0.13 0.15
+.endc
+.end

@@ -1075,7 +1075,7 @@ namespace
                                && ids[i].upToFirstOccurrenceOf (".", false, false).getTrailingIntValue() > 2;
             order = order && added == (i >= 335) && (! added || p->getVersionHint() == 3);
         }
-        check (order && ids[333] == ParamIDs::limiter && ids[334] == ParamIDs::limiterMode && ids[335] == "gate3.bypass",
+        check (order && ids[333] == ParamIDs::limiter && ids[334] == ParamIDs::limiterMode && ids[335] == "gate3.bypass" && ids[664] == "boost4.gain",
                "instâncias 3 e 4 no fim da lista, versionHint 3; os 335 de antes no mesmo índice"_u);
 
         const auto* group = proc.getParameterTree().getGroupsForParameter (findParam (proc, "delay1.time")).getFirst();
@@ -2722,6 +2722,45 @@ namespace
             std::cout << "    automação da chave: erro máx. " << worstErr << " do pico; posições vizinhas diferem em pelo menos " << apart << std::endl;
             check (worstErr < 0.02f && apart > 5.0f * worstErr, "automação da chave com o áudio rodando: termina igual ao modo fixo (50W -> 25W -> 100W -> 50W)"_u);
         }
+    }
+
+    // TBX-728: o Cruncher Revised (bloco `cruncherrev`, só nas compilações de teste de 2026-12-22) virou o Cruncher. Presets e sessões salvos com ele abrem como Cruncher.
+    void testCruncherRevisedPresets()
+    {
+        std::cout << "Presets com o Cruncher Revised abrem como Cruncher (TBX-728)" << std::endl;
+        TempDir tmp;
+        check (findBlockType ("cruncherrev") == nullptr && juce::String (findBlockType ("cruncher")->displayName) == "Cruncher", "só existe o Cruncher no catálogo"_u);
+
+        const auto blockJson = [] (const char* type, int n, double drive, bool bypass = false)
+        {
+            return juce::String ("{ \"id\": \"") + type + juce::String (n) + "\", \"type\": \"" + type + "\", \"bypass\": " + (bypass ? "true" : "false") + ", \"params\": { \"volume\": 0.3, \"drive\": "
+                   + juce::String (drive) + ", \"eq\": 0.7, \"air\": 0.6, \"headroom\": 2 } }";
+        };
+        const auto presetJson = [] (const juce::StringArray& blocks) { return "{ \"format\": \"timbrex\", \"version\": 3, \"chain\": [ " + blocks.joinIntoString (", ") + " ] }"; };
+        TimbrexProcessor p;
+        useTempSettings (p, tmp);
+
+        auto r = p.loadPresetJson (presetJson ({ blockJson ("cruncherrev", 2, 0.4, true) }));
+        check (r.ok && r.warnings.isEmpty() && p.getChain() == juce::StringArray { "cruncher2" } && near (param (p, "cruncher2.volume"), 0.3f) && near (param (p, "cruncher2.drive"), 0.4f)
+                   && near (param (p, "cruncher2.eq"), 0.7f) && near (param (p, "cruncher2.air"), 0.6f) && near (param (p, "cruncher2.headroom"), 2.0f) && param (p, "cruncher2.bypass") > 0.5f,
+               "cruncherrev2 vira cruncher2, com os knobs, o Headroom e o bypass, sem aviso"_u);
+        check (! p.getPresetJson().contains ("cruncherrev"), "ao salvar, grava como cruncher"_u);
+
+        r = p.loadPresetJson (presetJson ({ blockJson ("cruncher", 1, 0.1), blockJson ("cruncherrev", 1, 0.8) }));
+        const auto chain = p.getChain();
+        check (r.ok && chain.size() == 2 && chain[0] == "cruncher1" && chain[1].startsWith ("cruncher") && chain[1] != "cruncher1" && near (param (p, "cruncher1.drive"), 0.1f) && near (param (p, chain[1] + ".drive"), 0.8f),
+               "preset com os dois (a comparação A/B): o cruncher1 fica com o seu id e o Revised usa uma instância livre ("_u + chain.joinIntoString (",") + ")");
+
+        juce::StringArray many;
+        for (int n = 1; n <= 3; ++n) { many.add (blockJson ("cruncher", n, 0.1 * n)); many.add (blockJson ("cruncherrev", n, 0.5 + 0.1 * n)); }
+        r = p.loadPresetJson (presetJson (many));
+        check (r.ok && p.getChain().size() == 4 && r.warnings.size() == 2, "mais de 4 somados: os 4 primeiros que cabem abrem e os outros 2 são pulados com aviso ("_u + p.getChain().joinIntoString (",") + "; " + juce::String (r.warnings.size()) + " avisos)");
+
+        const auto state = presetJson ({ blockJson ("cruncherrev", 1, 0.25) });
+        TimbrexProcessor q;
+        useTempSettings (q, tmp);
+        q.setStateInformation (state.toRawUTF8(), (int) state.getNumBytesAsUTF8());
+        check (q.getChain() == juce::StringArray { "cruncher1" } && near (param (q, "cruncher1.drive"), 0.25f), "sessão do host com o Revised: abre como Cruncher"_u);
     }
 
     // TBX-719: a chave de versão do Big Fuzz (Triangle / Ram's Head / Russian). Parâmetros novos (versionHint 3, padrão Russian): preset antigo ou sem a chave carrega como Russian.
@@ -4710,6 +4749,7 @@ int main (int argc, char** argv)
     testRatoModeParameter();
     testYellowModeParameter();
     testCruncherHeadroomParameter();
+    testCruncherRevisedPresets();
     testBigFuzzVersionParameter();
     testReplaceBlock (wavenet);
     testChainApi (wavenet);

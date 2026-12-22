@@ -1,0 +1,63 @@
+* bigfuzz, modo 2, knobs (0.5, 0.5, 0.5, 0.5). Gerado por drives.py
+* Electro-Harmonix Big Muff Pi. Kit Rae (bigmuffpage.com). mode 0 = Triangle, 1 = Ram's Head, 2 = Russian. Pots lineares.
+.options reltol=1e-4 abstol=1e-13 vntol=1e-7 method=gear maxord=2
+.model dsi D(is=2.52n n=1.752)
+.model qn NPN(is=4.679e-14 nf=1.01 nr=1.019 bf=458.7 br=11.57)
+Vcc vcc 0 9
+Vin in 0 dc 0 ac 1 sin(0 0.25 220.0)
+R2 in n1 39000.0
+C1 n1 b4 0.1u
+R4b b4 0 100000.0
+R4f c4 b4 470000.0
+C4f c4 b4 4.7e-10
+R4c vcc c4 12000.0
+R4e e4 0 390
+Q4 c4 b4 e4 qn
+C4 c4 s3 0.1u
+RSa s3 s2 50001.0
+RSb s2 0 51001.0
+C5 s2 n5 0.1u
+R19 n5 b3 10000.0
+R3b b3 0 100000.0
+R3f c3 b3 470000.0
+C3f c3 b3 4.7e-10
+R3c vcc c3 12000.0
+R3e e3 0 390
+Q3 c3 b3 e3 qn
+C3d b3 d3 4.7e-08
+D3a d3 c3 dsi
+D3b c3 d3 dsi
+C13 c3 n13 0.1u
+R12 n13 b2 10000.0
+R2b b2 0 100000.0
+R2f c2 b2 470000.0
+C2f c2 b2 4.7e-10
+R2c vcc c2 12000.0
+R2e e2 0 390
+Q2 c2 b2 e2 qn
+C2d b2 d2 4.7e-08
+D2a d2 c2 dsi
+D2b c2 d2 dsi
+C9 c2 t3 3.9e-09
+R5 t3 0 22000.0
+R8 c2 t1 20000.0
+C8 t1 0 0.01u
+RTa t3 t2 50001.0
+RTb t2 t1 50001.0
+C3 t2 b1 0.1u
+R7 vcc b1 470000.0
+R3 b1 0 100k
+R6 vcc c1 10000.0
+R4 e1 0 2.7k
+Q1 c1 b1 e1 qn
+C2 c1 v3 0.1u
+RVa v3 out 50001.0
+RVb out 0 50001.0
+RL out 0 1meg
+.control
+ac dec 60 20 20k
+plot vdb(out)
+tran 5u 0.15
+plot v(in) v(out) xlimit 0.13 0.15
+.endc
+.end

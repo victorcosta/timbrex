@@ -1,0 +1,54 @@
+* green, modo 0, knobs (0.5, 0.5, 0.5, 0.5). Gerado por drives.py
+* Ibanez TS9 / TS808. ElectroSmash (tube-screamer-analysis); buffer de saída: R.G. Keen (808: 100 / 10 k; TS9: 470 / 100 k).
+.options reltol=1e-4 abstol=1e-13 vntol=1e-7 method=gear maxord=2
+.subckt op p n o
+B1 0 x I=9.018780108540736e-05*tanh(1m*(v(p)-v(n))/9.018780108540736e-05)
+R1 x 0 1e8
+C1 x 0 5.3051647697298446e-11
+Vh h 0 3.5
+Vl l 0 -3.5
+D1 x h dm
+D2 l x dm
+.model dm D(is=1e-12 n=0.02 rs=0.1)
+Eo o 0 x 0 1
+.ends
+.model dsi D(is=2.52n n=1.752)
+Vin in 0 dc 0 ac 1 sin(0 0.25 220.0)
+R1 in a0 1k
+C1 a0 a 0.02u
+R2 a 0 510k
+Eb b 0 a 0 1
+C2 b p 1u
+R5 p 0 10k
+X1 p m o op
+R4 m z 4.7k
+C3 z 0 0.047u
+R6 m w 51k
+RD w o 50000.0
+C4 m o 51p
+D1 m o dsi
+D2 o m dsi
+R7 o tp 1k
+C5 tp 0 0.22u
+R9 tp 0 10k
+RTa tp tw 10000.0
+RTb tw tn 10000.0
+R8 tw tc 220
+C6 tc 0 0.22u
+X2 tp tn to op
+Rf tn to 1k
+C7 to l0 1u
+R11 l0 l1 1k
+RL1 l1 l2 50000.0
+RL2 l2 0 50000.0
+Eo e 0 l2 0 1
+RB e e2 470
+C9 e2 out 10u
+RC out 0 100000.0
+.control
+ac dec 60 20 20k
+plot vdb(out)
+tran 5u 0.15
+plot v(in) v(out) xlimit 0.13 0.15
+.endc
+.end

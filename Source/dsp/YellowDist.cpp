@@ -48,10 +48,11 @@ namespace
     constexpr double C2 = 0.47e-6, R4 = 100.0e3, C3 = 47.0e-9, R5 = 100.0e3, R7 = 470.0e3, C4 = 250.0e-12, R8 = 10.0e3, R9 = 22.0, C5 = 68.0e-9, R10 = 100.0e3;
     constexpr double gR4 = 1.0 / R4, gR5 = 1.0 / R5, gR7 = 1.0 / R7, gR8 = 1.0 / R8, gR9 = 1.0 / R9;
 
-    // Transistor (Ebers-Moll de transporte, sem capacitâncias nem efeito Early). CALIBRAÇÃO: Is = 1e-14 A (Vbe ~ 0,64 V a 0,4 mA); betaR = 3 (típico,
-    // só aparece na saturação). betaF = 70, e não o hFE de folha de dados (200 a 700 a 2 mA, que cai a 0,3 mA): com 70 o ponto de repouso sai com o
-    // coletor em 5,8 V e o ganho de alta frequência em 35 dB, os dois números do ElectroSmash (betaF = 200 daria 4,7 V e 36,2 dB).
-    constexpr double Is = 1.0e-14, Vt = 0.02585, betaF = 70.0, betaR = 3.0;
+    // Transistor (Ebers-Moll de transporte, sem capacitâncias nem efeito Early). CALIBRAÇÃO: Is = 1e-14 A (Vbe ~ 0,64 V a 0,4 mA); betaR = 3 (típico, só aparece na saturação).
+    // betaF = 200, o mínimo da folha do 2SC2240 (200 a 700): o booster fica a até 1,3 dB do modelo publicado por Yeh, Abel e Smith (DAFx-07: 36 dB, polo em 600 Hz) e do gráfico do
+    // ElectroSmash (18,6 dB em 100 Hz). Já foi 70, para o coletor repousar nos 5,8 V que o texto do ElectroSmash cita, mas isso tirava ~3 dB dos graves e o próprio gráfico dele não
+    // confirma; com 200 o coletor repousa em 4,6 V. Os 5,8 V ficam como divergência da fonte.
+    constexpr double Is = 1.0e-14, Vt = 0.02585, betaF = 200.0, betaR = 3.0;
 
     // Op-amp de ganho variável: Distortion 100 k linear (a lei do esquema), R13 4,7 k + C8 0,47 µF no terra (o traçado do DS-1W tem C28 1 µF: ver o item 3), C7 100 pF sobre
     // a parte da realimentação.

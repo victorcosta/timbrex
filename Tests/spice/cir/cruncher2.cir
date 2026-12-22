@@ -1,0 +1,50 @@
+* cruncher, modo 2, knobs (0.5, 0.5, 0.5, 0.5). Gerado por drives.py
+* Madbean Turnabout (Crunch Box / JHS Angry Charlie), conferido no Aion Crescent: o pot de Drive vai do "-" do 1º op-amp (pino 1, com 1 k) ao C5 (pino 3) e o
+* cursor é a saída do 1º op-amp, então ele muda os DOIS estágios. NÃO é o JHS AT, que não tem esquema público. Atribuído ao AT: C7 = 2,2 uF (o Turnabout tem
+* 1 uF) e mode 0/1/2 = 25 W BAT41, 50 W LED, 100 W sem diodos. Escolha: Volume A (o esquema marca B).
+.options reltol=1e-4 abstol=1e-13 vntol=1e-7 method=gear maxord=2
+.subckt op p n o
+B1 0 x I=7.427230677621783e-05*tanh(1m*(v(p)-v(n))/7.427230677621783e-05)
+R1 x 0 1e8
+C1 x 0 1.061032953945969e-11
+Vh h 0 2.85
+Vl l 0 -2.85
+D1 x h dm
+D2 l x dm
+.model dm D(is=1e-12 n=0.02 rs=0.1)
+Eo o 0 x 0 1
+.ends
+Vin in 0 dc 0 ac 1 sin(0 0.25 220.0)
+C1 in i1 22n
+R2 i1 p 1k
+R3 p 0 1meg
+C2 p 0 1n
+X1 p m o op
+R5 m z 1k
+C4 z 0 220n
+R4 m w 1k
+RG1 w o 50000.0
+RG2 o c 50000.0
+C3 m o 100p
+C5 c c2 100n
+R6 c2 n 10k
+X2 0 n q op
+R7 n q 1meg
+C6 n q 100p
+C7 q q2 2.2u
+R8 q2 d 470
+* sem diodos
+RE d t 1000.0
+C8 t 0 22n
+RA1 t h 12500.0
+RA2 h h2 12500.0
+C9 h2 0 22n
+RV1 h out 90000.0
+RV2 out 0 10000.0
+.control
+ac dec 60 20 20k
+plot vdb(out)
+tran 5u 0.15
+plot v(in) v(out) xlimit 0.13 0.15
+.endc
+.end

@@ -8,17 +8,16 @@
 inline constexpr int bbDriveOsOrder = 2;
 
 /** BB Drive: modelo do circuito do overdrive de baixo ganho (Marshall Bluesbreaker), componente a componente.
-    Fontes: parte de componentes e explicação dos estágios dos kits General Guitar Gadgets, PedalPCB e Aion FX (Cerulean).
-    Não existe esquema oficial público; o que é inferência está marcado em BBDrive.cpp.
+    Referência: o Bluesbreaker da caixa preta, pelo esquema da General Guitar Gadgets (generalguitargadgets.com/pdf/ggg_mbb_sc.pdf), igual ao do Aion Cerulean no modo V2.
+    Não existe esquema oficial público. Conferido contra o ngspice (Tests/spice/drives.py); sem comparação com um pedal físico.
 
     entrada (10 nF / 1 M: graves abaixo de ~16 Hz)
       -> estágio 1, não-inversor: 1 + Rfb / Zg. Rfb = parte do pot Gain (100 k linear) em paralelo com 47 pF;
-         Zg = (4,7 k + 10 nF) || (3,3 k + 10 nF): o ganho sobe com a frequência (com o Gain no máximo: 1,6 em 100 Hz, ~6 em 500 Hz,
-         ~18 em 1,5 kHz, ~33 em 3,4 kHz e ~46 em 10 kHz); no mínimo é 1.
+         Zg = 4,7 k || (3,3 k + 10 nF), em série com outros 10 nF ao terra: o ganho sobe com a frequência; no mínimo é 1.
       -> estágio 2, inversor, com os diodos na realimentação: entrada = (10 k + 100 nF + a outra parte do pot Gain),
          realimentação = 220 k || (6,8 k + 2 x 1N914 em antiparalelo com 2 x 1N914). Os dois estágios dividem o pot:
          ganho do estágio 2 de 2 (mínimo) a 22 (máximo). Resolvido por amostra (Newton), sem estado.
-      -> filtro de 6,8 k + 10 nF e o Tone (25 k linear em série com um segundo 10 nF), acoplamento de saída e Volume (100 k log).
+      -> 1 k e o Tone (pot de 25 k linear da saída a 10 nF ao terra), do cursor 6,8 k + 10 nF, Volume (100 k log) e o acoplamento de saída.
 
     Unidade: 1,0 da amostra = 1 V no circuito. A polaridade (o estágio 2 inverte) não é modelada. Processa até 2 canais. */
 struct BBDriveChannel

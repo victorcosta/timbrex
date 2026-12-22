@@ -18,7 +18,10 @@ namespace
     //      1 + 1 k / 1 k = 2 a 1 + 101 k / 1 k = 102 (o Prentiss escreve 101: ignora o R4) acima de 1 / (2 pi R5 C4) = 723 Hz, e é 1 abaixo (o C4 abre a perna em CC). O texto do Prentiss chama o 723 Hz de "passa-baixas
     //      na realimentação"; pelo esquema é o canto do ganho (passa-altas na perna de terra). O C4 é 220 nF nas três fontes (a divergência 47 nF x 220 nF do estudo: o esquema legível e o layout
     //      do Angry Charlie dão 220 nF).
-    //   3. Estágio 2 (inversor): 10 k de entrada (com 100 nF de acoplamento: 159 Hz) e 1 M || 100 pF de realimentação: ganho 100 até 1,59 kHz e queda de 6 dB/oitava acima.
+    //   2b. O pot de Drive age nos DOIS estágios (Turnabout, Aion Crescent e o Guv'nor, de onde vem a linhagem): o cursor é a saída do estágio 1, um lado do pot realimenta esse estágio e o
+    //      outro (o pino 3) vai ao C5, em série com os 10 k do estágio 2. Até 2026-12-22 o Timbrex usava 10 k fixos, com até 21 dB a mais no Drive baixo (TBX-728).
+    //   3. Estágio 2 (inversor): 10 k de entrada mais o resto do pot de Drive (110 k no Drive 0: ganho 9; 10 k no máximo: ganho 100), com 100 nF de acoplamento (159 Hz no Drive máximo) e
+    //      1 M || 100 pF de realimentação: queda de 6 dB/oitava acima de 1,59 kHz.
     //   4. Clipe: C7 + 470 ohm até o nó, com o par antiparalelo ao terra. A chave do AT (Headroom) é a do Turnabout: 25 W = BAT41, 50 W = LED, 100 W = sem diodos
     //      (Prentiss: "o JHS Andy Timmons usa LEDs no 50W, BAT41 no 25W e nenhum diodo no 100W"). Os diodos são CALIBRAÇÃO (PedalBase.h).
     //   5. EQ: reostato de 10 k em série e 22 nF ao terra (passa-baixas de 723 Hz com o pot todo a 15 kHz com ele zerado, contando os 470 ohm). O esquema marca "10 kC" e os layouts do Angry
@@ -115,10 +118,10 @@ std::complex<double> Cruncher::stage1Gain (double hz, float driveKnob, double gb
     return 1.0 / (f + (gbwHz > 0.0 ? s / (juce::MathConstants<double>::twoPi * gbwHz) : C (0.0)));
 }
 
-std::complex<double> Cruncher::stage2Gain (double hz, double gbwHz)
+std::complex<double> Cruncher::stage2Gain (double hz, float driveKnob, double gbwHz)
 {
     const C s (0.0, juce::MathConstants<double>::twoPi * hz);
-    const C yin = 1.0 / (R6 + 1.0 / (s * C5)), yf = G7 + s * C6;
+    const C yin = 1.0 / (R6 + potDrive * (1.0 - juce::jlimit (0.0f, 1.0f, driveKnob)) + 1.0 / (s * C5)), yf = G7 + s * C6;
     return -yin / (yf + (yin + yf) * (gbwHz > 0.0 ? s / (juce::MathConstants<double>::twoPi * gbwHz) : C (0.0)));
 }
 
@@ -138,7 +141,7 @@ std::complex<double> Cruncher::linearResponse (double hz, float driveKnob, float
     const auto d = diode (h == Headroom::w25 ? 0.0 : h == Headroom::w50 ? 1.0 : 2.0);
     const double gd = h == Headroom::w100 ? 0.0 : 2.0 * d.Is / d.nVt;
     const C zl = 1.0 / (gd + tone.y), zs = R8 + 1.0 / (s * C7);
-    return hin * stage1Gain (hz, driveKnob, gbw) * stage2Gain (hz, gbw) * (zl / (zl + zs)) * tone.w * analog::audioTaper (volumeKnob);
+    return hin * stage1Gain (hz, driveKnob, gbw) * stage2Gain (hz, driveKnob, gbw) * (zl / (zl + zs)) * tone.w * analog::audioTaper (volumeKnob);
 }
 
 // ================================================================================================================================ DSP
@@ -161,10 +164,7 @@ void Cruncher::prepareFilters()
     r4 = T / (2.0 * C4);
     gg = 1.0 / (R5 + r4);
     r5 = T / (2.0 * C5);
-    gin = 1.0 / (R6 + r5);
     g6 = 2.0 * C6 / T;
-    invS2 = 1.0 / (gin + G7 + g6);
-    b02 = (G7 + g6) * invS2;
     r7 = T / (2.0 * C7);
     g1 = 1.0 / (R8 + r7);
     lastDrive = lastEq = lastAir = lastHeadroom = -1.0f;
@@ -180,12 +180,15 @@ void Cruncher::snap() noexcept
     volumeGain = volume.getCurrentValue();
 }
 
-// Só as resistências do estágio 1 mudam com o Drive; os capacitores (C3 e C4) seguem carregados.
+// Só as resistências mudam com o Drive (a realimentação do estágio 1 e a entrada do estágio 2); os capacitores (C3, C4 e C5) seguem carregados.
 void Cruncher::setDriveNetwork (double d) noexcept
 {
     gf = 1.0 / (R4 + potDrive * d);
     invS1 = 1.0 / (gf + g3 + gg);
     b01 = (gf + g3) * invS1;
+    gin = 1.0 / (R6 + potDrive * (1.0 - d) + r5);
+    invS2 = 1.0 / (gin + G7 + g6);
+    b02 = (G7 + g6) * invS2;
     lastDrive = (float) d;
 }
 

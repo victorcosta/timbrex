@@ -4,6 +4,8 @@ Plano mestre do projeto. Os agentes pegam daqui a próxima tarefa aberta, na ord
 
 **Implementadas, à espera do teste do usuário (ouvido e conferência à mão):** TBX-721 (Block Context Menu), TBX-722 (Block Selector), TBX-723 (UI Language), TBX-724 (Compact Chain), TBX-712 (drives clássicos), TBX-714 (chave 808/TS9), TBX-717 (Rato), TBX-716 (Yellow Distortion), TBX-718 (Cruncher), TBX-414 (Rotary), TBX-719 (Big Fuzz), TBX-720 (Boost), TBX-715 (excluir o Drive genérico) e TBX-702 (medidor de recursos). O TBX-701 (orçamento de CPU) entregou o ADR-008: limite, regras e medidor aprovados; falta o aceite final, depois da validação em host. As decisões pendentes estão anotadas em cada tarefa.
 
+**TBX-728 concluído** (Drive Review: drives conferidos contra os esquemas e aprovados tocando em 2026-12-22).
+
 **TBX-417 concluído** (EQ e Gain no Amp; cortes e Volume no Gabinete; aprovado no ouvido em 2026-12-21).
 
 **Próximas, nesta ordem** (decisão do usuário, 2026-12-21 e 2026-12-22): TBX-725 (New Preset) → TBX-726 (Delete Presets) → TBX-727 (Local Block Transition) → TBX-703 (delay duplo estéreo) → TBX-708 (cadeia com caminhos paralelos) → TBX-709 (acoplamento da UI; atualizar o graphify antes de iniciar) → TBX-713 (amps modelados) → TBX-705 (oitavador polifônico) → TBX-706 (pitch bend). O TBX-704 (Cloud) já foi feito dentro do TBX-415 (reverbs de referência).
@@ -1003,6 +1005,7 @@ Itens planejados para versões posteriores. A numeração identifica as tarefas.
 - **Evidências:**
 
 ### TBX-712: Estudar drives clássicos (TS9, Bluesbreaker, Klon e OCD)
+> **Corrigido no TBX-728 (Drive Review):** o Centauro e o BB Drive tinham erros de circuito, e o ODC misturava versões do OCD. As evidências abaixo descrevem o som antigo.
 - **Papel:** dsp-engineer · **Relacionado a:** TBX-401 (Drive) e TBX-415 (motores de referência, ADR-007)
 - **Origem:** pedido do usuário (2026-12-18). Ter "clones" de quatro overdrives conhecidos, cada um com o comportamento do circuito original, e não só um modo do Drive genérico.
 - **Estudo (antes de implementar):**
@@ -1097,6 +1100,7 @@ Comum aos pedais novos (TBX-716 a TBX-720): pedido do usuário (2026-12-21). Cad
 - **Licenças:** ChowDSP BYOD é GPL-3 (compatível com AGPL-3) e serve de comparação; o Big-Bubble-Muff (MIT) serve de referência para o Big Fuzz. Do ElectroSmash usam-se só valores de componentes (dados), não o texto.
 
 ### TBX-716: Yellow Distortion (Boss DS-1 e DS-1W)
+> **Corrigido no TBX-728 (Drive Review):** o booster estava 3 a 4 dB baixo nos graves (βF 70 → 200; o coletor repousa em 4,6 V, não 5,8 V). O resto das evidências vale.
 - **Papel:** dsp-engineer · **Relacionado a:** TBX-712 (Drives clássicos). Ver o parágrafo comum acima do TBX-716 (Yellow Distortion).
 - **Referências:** ElectroSmash, análise do DS-1 (revisão pós-1994); esquema do DS-1W traçado no freestompboxes (dylan159, fonte única, amador); Yeh, Abel e Smith, DAFx-07 (modelo do DS-1).
 - **Circuito (DS-1):** buffer → booster a transistor (~35 dB, satura de forma assimétrica) → op-amp com o Distortion (0 a 27 dB) → 2 × 1N4148 ao Vref com 2,2k e 10 nF → tone (passa-baixas 6,8k/0,1 µF e passa-altas 22 nF/6,8k, pot de 20k; vale de médios perto de 500 Hz) → Level.
@@ -1155,6 +1159,7 @@ Comum aos pedais novos (TBX-716 a TBX-720): pedido do usuário (2026-12-21). Cad
   - **Falta:** revisão de código; ouvido do usuário (a diferença entre os modos, o taper do Filter e o nível de saída).
 
 ### TBX-718: Cruncher (MI Audio Crunch Box, JHS Angry Charlie e JHS AT/AT+)
+> **Corrigido no TBX-728 (Drive Review):** o Drive agora age nos dois estágios, como no esquema (o estágio 2 não é fixo em 100). As evidências abaixo descrevem o som antigo.
 - **Papel:** dsp-engineer · **Relacionado a:** TBX-712 (Drives clássicos) e TBX-715 (Excluir o Drive). Ver o parágrafo comum acima do TBX-716 (Yellow Distortion).
 - **Referências:** Madbean Turnabout (BOM; descrito como variação do JHS AT, "praticamente um clone do Crunch Box"); análise do Turnabout (prentisseffects); comparação Crunch Box x Angry Charlie (effectslayouts, madbean); páginas do fabricante e de lojas para o AT/AT+. Os esquemas traçados (freestompboxes, PedalPCB) não puderam ser lidos (acesso bloqueado). Não há esquema público do AT nem do AT+.
 - **Circuito (Crunch Box, linhagem do Guv'nor):** op-amp não inversor (ganho ~2 a ~101 com o Drive) → inversor com ganho 100 → 470 Ω e clipper → tone e presence (dois passa-baixas). O Angry Charlie V1/V2 é o mesmo circuito com +100 nF no presence (mais grave); o V3 troca o tone por um Baxandall de 3 bandas.
@@ -1396,6 +1401,36 @@ Comum aos pedais novos (TBX-716 a TBX-720): pedido do usuário (2026-12-21). Cad
   - [ ] nenhuma alocação nem trava na thread de áudio; `ctest` verde
   - [ ] aprovado de ouvido pelo usuário, com nota sustentada e com cauda de reverb
 - **Evidências:**
+
+### TBX-728: Drive Review
+- **Papel:** dsp-engineer · **Relacionado a:** TBX-712 (Drives clássicos), TBX-716 (Yellow Distortion), TBX-718 (Cruncher), TBX-725 (New Preset; esta tarefa veio antes)
+- **Origem:** pedido do usuário (2026-12-22): conferir todos os drives contra os pedais de referência. Percebia pouca distorção no Yellow e no ODC e perda de agudos no Centauro.
+- **Decisões do usuário (2026-12-22):** corrigir Centauro, ODC (referência: OCD **v1.4**), BB Drive e o booster do Yellow. O Cruncher foi comparado tocando, num bloco separado: o usuário escolheu o **Revised** como o Cruncher definitivo.
+- **Causa comum:** os testes comparavam o DSP com uma fórmula escrita da mesma leitura do esquema. Agora a referência é o ngspice, com netlists escritos dos esquemas (`Tests/spice/`, 123 pontos).
+- **Aceite:**
+  - [x] teste contra o ngspice escrito antes das correções, falhando no Centauro, ODC, BB Drive e Yellow e passando nos demais
+  - [x] Centauro, ODC, BB Drive e Yellow iguais à simulação, com os desvios conhecidos registrados
+  - [x] Cruncher Revised comparado tocando com o antigo e escolhido (usuário, 2026-12-22)
+  - [x] Cruncher Revised no lugar do Cruncher, com o mesmo id, os mesmos parâmetros e o nome "Cruncher"; bloco duplicado removido depois da migração testada
+  - [x] aprovação de ouvido dos drives corrigidos (usuário, 2026-12-22)
+  - [x] presets antigos com o Centauro, o ODC, o BB Drive e o Yellow: sem conversão (decisão do usuário, 2026-12-22)
+- **Evidências (2026-12-22):**
+  - **Centauro:** R17 e C12 + R18 levam o sinal limpo à soma (o código os punha no terra) e o op-amp recebe o sinal depois do divisor do Gain. Os dois erros vieram do DSP do ChowCentaur; o SPICE dele está certo. Gain e Output passam a lineares. A rede dos diodos e do FF2 é resolvida junta. Erro contra o ngspice: de 28 dB para 0,7 dB.
+  - **ODC (v1.4):** Drive 1 M A (era 500 k), 68 nF no ganho (era 100 nF), 1 nF no clipe (era 10 nF), 1 k em série com o Tone, 1 µF na saída e o clipe pelos diodos do corpo dos 2N7000, um deles em série com o 1N34A. Corte seco no op-amp, para o 2º harmônico bater. HP e LP conferidos contra o ngspice: nível a 0,06 dB, resposta a 0,6 dB, THD a 2,3 pontos.
+  - **ODC, Volume:** 500 k A. PCB Guitar Mania, Tone Start e Alberto Dessì dizem logarítmico; a Aion diz linear. Sem medida publicada de uma unidade.
+  - **BB Drive:** capacitores do 1º estágio em escada e o Tone como pot entre o sinal e o capacitor. Erro de 20 dB para 0,2 dB.
+  - **Yellow:** booster com βF 200: até 1,0 dB do modelo de Yeh et al. (era 3,8). Muda os dois modos. O Custom segue sem referência independente.
+  - **Cruncher:** o Drive também muda a entrada do estágio 2 (ganho 9 a 100). Igual ao ngspice (0,05 dB) nas três posições e bit a bit igual ao Revised testado pelo usuário (30 ajustes). C7 de 2,2 µF, os diodos por posição e o Volume A continuam atribuições ao AT, sem esquema público.
+  - **Cruncher, compatibilidade:** id `cruncher`, 665 parâmetros nos mesmos índices, 4 instâncias. Preset ou sessão com `cruncherrev` abre como `cruncher`. Preset do Cruncher antigo abre com o circuito novo nas mesmas posições: igual no Drive 100 % e mais limpo e baixo quanto menor o Drive (50W, pico 0,25 V: −0,7 dB em 50 %, −4,2 dB em 10 %, −12,7 dB em 0 %). Não é convertido: nenhum foi encontrado. O som antigo está no commit a4a8de2.
+  - **Sem mudança:** Green Drive (0,7 dB em 5 kHz só no Drive máximo: op-amp ideal), Rato, Big Fuzz e Boost.
+  - **Desvio conhecido:** Centauro com Gain no máximo e 0,8 V na entrada: 1,8 dB e 5 pontos de THD (o op-amp satura fora do laço).
+  - **Nível na mesma posição, novo − antigo** (guitarra sintética, pico 0,25 V, ganho de 0 a 1): Centauro com Output 0,5, +11 a +19 dB (0,25: +17 a +25; 1: −3 a +5); ODC, +0,5 a +2,7 dB; BB Drive, −2,6 a −7,6 dB; Yellow, +0,1 a +1,4 dB.
+  - **Aliasing a 4×:** ODC −60 / −48 / −43 dB a 1,23 / 2,21 / 3,31 kHz (abaixo de −75 dB até 440 Hz); Yellow 0 a 3 dB pior que antes.
+  - **Presets:** nenhum de fábrica usa os quatro. Nenhum arquivo `.timbrex` encontrado no Mac do usuário e na biblioteca dele também. O AU instalado é de 2026-12-15, sem esses blocos, e não há VST3 instalado: nenhum projeto de DAW tem automação deles. Nada é convertido ao abrir.
+- **Estratégia de presets (escolhida a 1 pelo usuário, 2026-12-22):**
+  1. **Não converter:** nada a manter. Converter agora também erraria nos presets salvos nas compilações de teste, que já têm o som novo e a mesma versão 3. Um preset antigo com o Centauro abriria 11 a 25 dB mais alto.
+  2. **Converter o knob de nível ao abrir (formato v4, ADR-005):** nível parecido, timbre novo. Custa uma migração e a tabela dela para sempre; no fim do curso o nível não fecha.
+  3. **Blocos legados ocultos com o DSP antigo:** som idêntico. Quatro DSPs a mais para manter, com os erros de circuito.
 
 ### TBX-713: Estudar a viabilidade de amps modelados (Fender, Vox e Dumble)
 - **Papel:** software-architect + dsp-engineer · **Relacionado a:** amp NAM (M1), TBX-712 (Drives clássicos)

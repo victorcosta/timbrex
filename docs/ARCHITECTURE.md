@@ -144,3 +144,4 @@ Bloco: `id` (`delay1`), `type` (`delay`), `bypass` (bool, padrão `false`), `par
 - `Tests/TestMain.cpp` roda sem interface e sem dispositivo de áudio (`ctest`).
 - Todo bloco novo: sinal entra, sai finito, faz o esperado (ex.: delay ecoa no tempo certo).
 - O NAM é testado com as capturas de exemplo do próprio NAM Core (`example_models/`).
+- Drives: comparados com o ngspice a partir dos esquemas (`Tests/spice/`, dados em `Tests/DriveSpice.h`). A fórmula do próprio pedal não basta como referência.

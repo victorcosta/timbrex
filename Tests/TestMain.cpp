@@ -1045,8 +1045,8 @@ namespace
         for (auto* p : proc.getParameters())
             if (auto* r = dynamic_cast<juce::RangedAudioParameter*> (p))
                 ids.addIfNotAlreadyThere (r->paramID);
-        check (ids.size() == proc.getParameters().size() && ids.size() == 323,   // + 12 do Cruncher (TBX-718: 2 x (bypass + Volume, Drive, EQ, Air + Headroom)) + 10 do Yellow Distortion (TBX-716: 2 x (bypass + Distortion, Tone, Level + Mode)) + 10 do Rato (TBX-717: 2 x (bypass + Distortion, Filter, Volume + Mode)) + 2 da chave TS9/TS808 do Green Drive (TBX-714: 2 x 1) + 26 de BB Drive, Centauro e ODC (TBX-712: 2 x (4 + 4 + 5)) + 14 do TBX-417 (2 x (5 do Amp + 2 do Gabinete)) + 8 do Green Drive (TBX-712) + 2 globais do limitador de saída + 141 + 14 do delay (TBX-407) + 4 do reverb (TBX-408) + 4 do ganho de Amp e Gabinete - 4 (delay: Sync e ping-pong) - 4 (tremolo: Sync e Division), TBX-412 + 4 do reverb (Low Damp e Mod, TBX-413) + 28 de Pitch, Harmonizer e Octaver (TBX-409) + 52 do reverb virando um bloco por tipo (TBX-415: 2 x (7 + 7 + 7 + 5 + 8) - 16)
-               juce::String (ids.size()) + " parâmetros com id único (5 globais + 2 instâncias de 26 tipos)"_u);
+        check (ids.size() == proc.getParameters().size() && ids.size() == 331,   // + 8 do Rotary (TBX-414: 2 x (bypass + Speed, Balance, Mix)) + 12 do Cruncher (TBX-718: 2 x (bypass + Volume, Drive, EQ, Air + Headroom)) + 10 do Yellow Distortion (TBX-716: 2 x (bypass + Distortion, Tone, Level + Mode)) + 10 do Rato (TBX-717: 2 x (bypass + Distortion, Filter, Volume + Mode)) + 2 da chave TS9/TS808 do Green Drive (TBX-714: 2 x 1) + 26 de BB Drive, Centauro e ODC (TBX-712: 2 x (4 + 4 + 5)) + 14 do TBX-417 (2 x (5 do Amp + 2 do Gabinete)) + 8 do Green Drive (TBX-712) + 2 globais do limitador de saída + 141 + 14 do delay (TBX-407) + 4 do reverb (TBX-408) + 4 do ganho de Amp e Gabinete - 4 (delay: Sync e ping-pong) - 4 (tremolo: Sync e Division), TBX-412 + 4 do reverb (Low Damp e Mod, TBX-413) + 28 de Pitch, Harmonizer e Octaver (TBX-409) + 52 do reverb virando um bloco por tipo (TBX-415: 2 x (7 + 7 + 7 + 5 + 8) - 16)
+               juce::String (ids.size()) + " parâmetros com id único (5 globais + 2 instâncias de 27 tipos)"_u);
 
         const auto* group = proc.getParameterTree().getGroupsForParameter (findParam (proc, "delay1.time")).getFirst();
         check (group != nullptr && group->getName() == "Delay 1", "pasta \"Delay 1\" no host"_u);
@@ -1629,6 +1629,7 @@ namespace
             { "rato",       "rato1.mode",          "Rato 1: Mode",                { { "rato1.distortion", 0.7f }, { "rato1.volume", 1.0f } } },
             { "yellowdist", "yellowdist1.mode",    "Yellow Distortion 1: Mode",   { { "yellowdist1.distortion", 0.7f }, { "yellowdist1.level", 1.0f } } },
             { "cruncher",   "cruncher1.headroom",  "Cruncher 1: Headroom",        { { "cruncher1.drive", 0.7f }, { "cruncher1.volume", 1.0f } } },
+            { "rotary",     "rotary1.speed",       "Rotary 1: Speed",             { { "rotary1.speed", 1.0f } } },
         };
 
         const auto input = makeRichSignal ((int) sr, sr, 0.3, 0.0);

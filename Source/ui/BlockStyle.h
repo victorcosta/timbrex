@@ -47,6 +47,7 @@ inline BlockStyle blockStyle (const juce::String& instanceOrTypeId)
     if (t == "chorus")                                      return { C::modulation, "Chorus and flanger" };
     if (t == "phaser")                                      return { C::modulation, "Phaser" };
     if (t == "tremolo")                                     return { C::modulation, "Tremolo" };
+    if (t == "rotary")                                      return { C::modulation, "Rotating speaker" };
     if (t == "flanger" || t == "vibrato")                   return { C::modulation, "Modulation" };
     if (t.contains ("delay"))                               return { C::delay, "Digital delay" };
     if (t == "room")                                        return { C::reverb, "Room reverb" };

@@ -234,6 +234,7 @@ target_sources(Timbrex PRIVATE
     Source/dsp/Chorus.cpp
     Source/dsp/Phaser.cpp
     Source/dsp/Tremolo.cpp
+    Source/dsp/Rotary.cpp
     Source/dsp/Wah.cpp
     ${TIMBREX_REVERB_SOURCES}
     Source/dsp/PitchShifter.cpp
@@ -305,6 +306,7 @@ if(TIMBREX_BUILD_TESTS)
         Source/dsp/Chorus.cpp
         Source/dsp/Phaser.cpp
         Source/dsp/Tremolo.cpp
+        Source/dsp/Rotary.cpp
         Source/dsp/Wah.cpp
         ${TIMBREX_REVERB_SOURCES}
         Source/dsp/PitchShifter.cpp
@@ -372,6 +374,7 @@ if(TIMBREX_BUILD_TESTS)
         Source/dsp/Chorus.cpp
         Source/dsp/Phaser.cpp
         Source/dsp/Tremolo.cpp
+        Source/dsp/Rotary.cpp
         Source/dsp/Wah.cpp
         ${TIMBREX_REVERB_SOURCES}
         Source/dsp/PitchShifter.cpp
@@ -428,6 +431,7 @@ if(TIMBREX_BUILD_TESTS)
         Source/dsp/Delay.cpp
         Source/dsp/Phaser.cpp
         Source/dsp/Tremolo.cpp
+        Source/dsp/Rotary.cpp
         Source/dsp/Wah.cpp
     )
     target_include_directories(TimbrexEffectsTestsB PRIVATE Source)

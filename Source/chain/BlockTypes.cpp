@@ -15,6 +15,7 @@
 #include "dsp/NamAmp.h"
 #include "dsp/ODC.h"
 #include "dsp/Rato.h"
+#include "dsp/Rotary.h"
 #include "dsp/YellowDist.h"
 #include "dsp/ParametricEq.h"
 #include "dsp/Phaser.h"
@@ -967,6 +968,45 @@ namespace
         Tremolo fx;
     };
 
+    // --- Rotary (caixa Leslie) ----------------------------------------------------------------
+    // Estéreo: entra a média de L e R, saem os dois microfones (isMono() = false). Sem latência.
+    class RotaryBlock final : public Block
+    {
+    public:
+        RotaryBlock (AudioProcessorValueTreeState& s, const String& instanceId)
+            : Block (instanceId, raw (s, instanceId, "bypass")), speed (raw (s, instanceId, "speed")), balance (raw (s, instanceId, "balance")), mix (raw (s, instanceId, "mix")) {}
+
+        static void addParameters (AudioProcessorParameterGroup& g, const String& prefix, const String& name)
+        {
+            g.addChild (std::make_unique<AudioParameterChoice> (pid (prefix, "speed", 3), pname (name, "Speed"), StringArray { "Slow", "Fast" }, 0),
+                        std::make_unique<Float> (pid (prefix, "balance", 3), pname (name, "Balance"),
+                                                 NormalisableRange<float> (0.0f, 1.0f, 0.01f), 0.5f,
+                                                 Attr().withStringFromValueFunction ([] (float v, int)
+                                                                                     {
+                                                                                         const int pct = roundToInt (std::abs (v - 0.5f) * 200.0f);
+                                                                                         return pct == 0 ? String ("Even") : String (v < 0.5f ? "Bass " : "Treble ") + String (pct) + "%";
+                                                                                     })),
+                        std::make_unique<Float> (pid (prefix, "mix", 3), pname (name, "Mix"),
+                                                 NormalisableRange<float> (0.0f, 1.0f, 0.01f), 1.0f, Attr().withStringFromValueFunction (formatPct)));
+        }
+
+        void prepare (const dsp::ProcessSpec& spec) override { fx.prepare (spec); }
+
+        void process (dsp::ProcessContextReplacing<float>& ctx, const BlockContext&) noexcept override
+        {
+            fx.setSpeed ((Rotary::Speed) choiceIndex (speed, 1));
+            fx.setBalance (balance->load());
+            fx.setMix (mix->load());
+            fx.process (ctx);
+        }
+
+        void reset() noexcept override { fx.reset(); }
+
+    private:
+        std::atomic<float>*speed, *balance, *mix;
+        Rotary fx;
+    };
+
     // --- Wah (pedal e automático) -------------------------------------------------------------
     class WahBlock final : public Block
     {
@@ -1128,7 +1168,7 @@ namespace
     template <typename T>
     std::unique_ptr<Block> make (AudioProcessorValueTreeState& s, const String& id) { return std::make_unique<T> (s, id); }
 
-    const std::array<BlockTypeInfo, 26> types {{
+    const std::array<BlockTypeInfo, 27> types {{
         { BlockType::gate,   "gate",   "Gate",     2, GateBlock::addParameters,   make<GateBlock> },
         { BlockType::amp,    "amp",    "Amp",      2, AmpBlock::addParameters,    make<AmpBlock> },
         { BlockType::cab,    "cab",    "Cab", 2, CabBlock::addParameters,    make<CabBlock> },
@@ -1155,6 +1195,7 @@ namespace
         { BlockType::rato,       "rato",       "Rato",          2, RatoBlock::addParameters,       make<RatoBlock> },
         { BlockType::yellowDist, "yellowdist", "Yellow Distortion", 2, YellowDistBlock::addParameters, make<YellowDistBlock> },
         { BlockType::cruncher,   "cruncher",   "Cruncher",      2, CruncherBlock::addParameters,   make<CruncherBlock> },
+        { BlockType::rotary,     "rotary",     "Rotary",        2, RotaryBlock::addParameters,     make<RotaryBlock> },
     }};
 }
 

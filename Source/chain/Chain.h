@@ -9,7 +9,7 @@
 #include <vector>
 
 /** Máximo de blocos numa cadeia; precisa ser >= a soma de maxInstances de blockTypes() (o processor confere). */
-inline constexpr int kPoolSize = 56;
+inline constexpr int kPoolSize = 58;
 
 /** Ordem do sinal publicada para a thread de áudio. Imutável depois de publicada; aponta para o pool. */
 struct Chain

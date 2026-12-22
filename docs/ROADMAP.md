@@ -1066,7 +1066,7 @@ Comum aos pedais novos (TBX-716 a TBX-720): pedido do usuário (2026-12-21). Cad
 - **Oversampling por pedal:** avaliado em cada um (fidelidade, aliasing e CPU); 4× não é obrigatório. Cada tarefa registra o fator escolhido, com a medida de aliasing e de CPU que o justifica.
 - **Chaves de modo:** trocar o modo não estala (rampa ou crossfade) e os testes cobrem cada modo.
 - **Reaproveitamento:** Rato, Yellow Distortion e Cruncher clipam com diodos ao terra (com R em série e capacitor), e não na realimentação como o Green Drive. O resolvedor desse nó (trapézio + Newton, com o tipo de diodo como parâmetro: 1N914/4148, LED, BAT41) vira código comum no segundo pedal que o usar, não antes. O Big Fuzz tem outro tipo de estágio (transistor com realimentação) e não reaproveita o resolvedor.
-- **Limite de instâncias:** cada tipo tem `maxInstances` (2) instâncias criadas no pool desde a abertura do app, com os parâmetros sempre expostos ao host. Todas são preparadas no `prepareToPlay`. O `kPoolSize` (`Source/chain/Chain.h`) é o tamanho da cadeia e precisa ser ≥ a soma das instâncias. Hoje (2026-12-22): 28 tipos, 56 de 56.
+- **Limite de instâncias:** cada tipo tem `maxInstances` (2) instâncias criadas no pool desde a abertura do app, com os parâmetros sempre expostos ao host. Todas são preparadas no `prepareToPlay`. O `kPoolSize` (`Source/chain/Chain.h`) é o tamanho da cadeia e precisa ser ≥ a soma das instâncias. Hoje (2026-12-22): 29 tipos, 58 de 58.
   - Até o TBX-715: cada tarefa que cria um tipo sobe o `kPoolSize` em 2 e atualiza a contagem de parâmetros do `testParameters`. O teste confere que a soma das instâncias cabe no `kPoolSize`.
   - Conta (2026-12-22): hoje 27 tipos e 54 instâncias (o Rotary, TBX-414, entrou fora da conta original). Com o Big Fuzz e o Boost, 29 tipos e 58 instâncias; com o TBX-715 tirando o Drive genérico, 28 tipos e 56. O TBX-702 tira o teto fixo por tipo.
   - Custo real de cada tipo: ~2 × (3 a 6) parâmetros a mais no host, a memória de 2 instâncias e o tempo do `prepare`. Cada tarefa mede a memória por instância.
@@ -1197,7 +1197,14 @@ Comum aos pedais novos (TBX-716 a TBX-720): pedido do usuário (2026-12-21). Cad
   - [ ] cobre o modo boost do Drive genérico nos presets de fábrica (`crunch`, `highgain`, `solo`) com som aprovado
   - [ ] oversampling só se medido como necessário; sem NaN/Inf; nenhuma alocação na thread de áudio; CPU e latência medidas
   - [ ] presets, automação e desfazer; aprovação de ouvido do usuário
-- **Evidências:**
+- **Evidências (2026-12-22):**
+  - **Estudo e escolha:** MXR Micro Amp (análise do ElectroSmash com todos os valores; conferido no barbarach.com): TL061 não inversor de 0 a 26 dB, sem diodos nem tone, limpo com folga e saturando no trilho quando empurrado. Rejeitados: EHX LPB-1 (ganho fixo ~25, valores incompletos nas fontes) e Xotic EP Booster (sem valores publicados). O boost do JHS AT+ não tem esquema nem valores públicos: não modelado.
+  - **Implementado:** `Source/dsp/Boost.*`, bloco `boost` ("Clean boost", categoria Drive), um parâmetro só: Gain em dB, 0 a +26, padrão +6, versionHint 3. `kPoolSize` 56 → 58. Sem chave interna (os circuitos estudados não compartilham o DSP).
+  - **Do esquema:** todos os componentes e a fórmula do ganho. **Aproximação:** GBW (1 MHz) e slew (3,5 V/µs) do TL061 de memória da folha (o PDF não deu para ler). **Calibração:** trilhos de ±3,0 V a 9 V. **Desvios decididos:** o knob é o ganho em dB e vai a 0 dB (o pedal real não desce de +0,5 dB); saída sem carga.
+  - **Medidas:** pequeno sinal igual à fórmula (0,01 dB até 6 kHz, 0,24 dB em 10/16 kHz); ganho a 1 kHz igual ao knob (erro máx. 0,004 dB em 14 posições); em 0 dB, plano de 40 Hz a 16 kHz (−0,03 dB). Limpo até a saída chegar a ~2,9 V; daí o clipe é duro, de op-amp no trilho (THD 1% com entrada de 1,49 V em +6 dB e de 0,15 V em +26 dB).
+  - **Oversampling 2×** (1× reprova; aliasing a 26 dB de −61,5 dB a 1,23 kHz; abaixo de ~20 dB o circuito é linear). CPU 0,5 a 1,2% do bloco a 48 kHz; pior bloco a 192 kHz/32: 10% do prazo. Latência 4 amostras. Antes e depois do Green Drive, ligando, desligando e girando, sem estalo. Newton com 0 esgotadas. `ctest` 7/7.
+  - O aceite "cobre o modo boost do Drive genérico nos presets de fábrica" deixou de valer: pelo TBX-715 o Drive genérico vira Green Drive em todos os modos.
+  - **Falta:** revisão de código; ouvido do usuário (se o +26 dB soa "levemente sujo" ou duro demais, os ±3 V dos trilhos, o padrão de +6 dB).
 
 ### TBX-721: Block Context Menu
 - **Papel:** designer-ui · **Relacionado a:** TBX-722 (Block Selector) e TBX-723 (UI Language)

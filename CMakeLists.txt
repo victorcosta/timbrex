@@ -228,6 +228,7 @@ target_sources(Timbrex PRIVATE
     Source/dsp/YellowDist.cpp
     Source/dsp/Cruncher.cpp
     Source/dsp/BigFuzz.cpp
+    Source/dsp/Boost.cpp
     Source/dsp/Compressor.cpp
     Source/dsp/AmpEq.cpp
     Source/dsp/CutFilter.cpp
@@ -301,6 +302,7 @@ if(TIMBREX_BUILD_TESTS)
         Source/dsp/YellowDist.cpp
         Source/dsp/Cruncher.cpp
         Source/dsp/BigFuzz.cpp
+        Source/dsp/Boost.cpp
         Source/dsp/Compressor.cpp
         Source/dsp/AmpEq.cpp
         Source/dsp/CutFilter.cpp
@@ -370,6 +372,7 @@ if(TIMBREX_BUILD_TESTS)
         Source/dsp/YellowDist.cpp
         Source/dsp/Cruncher.cpp
         Source/dsp/BigFuzz.cpp
+        Source/dsp/Boost.cpp
         Source/dsp/Compressor.cpp
         Source/dsp/AmpEq.cpp
         Source/dsp/CutFilter.cpp
@@ -412,6 +415,7 @@ if(TIMBREX_BUILD_TESTS)
         Source/dsp/YellowDist.cpp
         Source/dsp/Cruncher.cpp
         Source/dsp/BigFuzz.cpp
+        Source/dsp/Boost.cpp
         Source/dsp/Compressor.cpp
         Source/dsp/AmpEq.cpp
         Source/dsp/CutFilter.cpp

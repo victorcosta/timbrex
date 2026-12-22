@@ -3,6 +3,7 @@
 #include "dsp/AmpEq.h"
 #include "dsp/BBDrive.h"
 #include "dsp/BigFuzz.h"
+#include "dsp/Boost.h"
 #include "dsp/Centauro.h"
 #include "dsp/Chorus.h"
 #include "dsp/Compressor.h"
@@ -572,6 +573,7 @@ namespace
     class PedalBlock : public Block
     {
     public:
+        PedalBlock (AudioProcessorValueTreeState& s, const String& instanceId, const char* k1) : PedalBlock (s, instanceId, k1, k1, k1) {}   // pedal de um knob só (a = b = c)
         PedalBlock (AudioProcessorValueTreeState& s, const String& instanceId, const char* k1, const char* k2, const char* k3)
             : Block (instanceId, raw (s, instanceId, "bypass")), a (raw (s, instanceId, k1)), b (raw (s, instanceId, k2)), c (raw (s, instanceId, k3)) {}
 
@@ -762,6 +764,25 @@ namespace
 
     private:
         std::atomic<float>* version;
+    };
+
+    // O Boost (TBX-720): um knob só, o ganho em dB (0 a +26), padrão +6 dB.
+    class BoostBlock final : public PedalBlock<Boost>
+    {
+    public:
+        BoostBlock (AudioProcessorValueTreeState& s, const String& id) : PedalBlock (s, id, "gain") {}
+
+        static void addParameters (AudioProcessorParameterGroup& g, const String& prefix, const String& name)
+        {
+            g.addChild (std::make_unique<Float> (pid (prefix, "gain", 3), pname (name, "Gain"), NormalisableRange<float> (0.0f, Boost::maxGainDb, 0.1f), 6.0f,
+                                                 Attr().withStringFromValueFunction (formatDb)));
+        }
+
+        void process (dsp::ProcessContextReplacing<float>& ctx, const BlockContext&) noexcept override
+        {
+            pedal.setGainDb (a->load());
+            pedal.process (ctx);
+        }
     };
 
     // --- Compressor ---------------------------------------------------------------------------
@@ -1200,7 +1221,7 @@ namespace
     template <typename T>
     std::unique_ptr<Block> make (AudioProcessorValueTreeState& s, const String& id) { return std::make_unique<T> (s, id); }
 
-    const std::array<BlockTypeInfo, 28> types {{
+    const std::array<BlockTypeInfo, 29> types {{
         { BlockType::gate,   "gate",   "Gate",     2, GateBlock::addParameters,   make<GateBlock> },
         { BlockType::amp,    "amp",    "Amp",      2, AmpBlock::addParameters,    make<AmpBlock> },
         { BlockType::cab,    "cab",    "Cab", 2, CabBlock::addParameters,    make<CabBlock> },
@@ -1229,6 +1250,7 @@ namespace
         { BlockType::cruncher,   "cruncher",   "Cruncher",      2, CruncherBlock::addParameters,   make<CruncherBlock> },
         { BlockType::rotary,     "rotary",     "Rotary",        2, RotaryBlock::addParameters,     make<RotaryBlock> },
         { BlockType::bigFuzz,    "bigfuzz",    "Big Fuzz",      2, BigFuzzBlock::addParameters,    make<BigFuzzBlock> },
+        { BlockType::boost,      "boost",      "Boost",         2, BoostBlock::addParameters,      make<BoostBlock> },
     }};
 }
 

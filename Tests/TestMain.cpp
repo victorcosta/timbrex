@@ -1054,8 +1054,8 @@ namespace
         for (auto* p : proc.getParameters())
             if (auto* r = dynamic_cast<juce::RangedAudioParameter*> (p))
                 ids.addIfNotAlreadyThere (r->paramID);
-        check (ids.size() == proc.getParameters().size() && ids.size() == 341,   // + 10 do Big Fuzz (TBX-719: 2 x (bypass + Sustain, Tone, Volume + Version)) + 8 do Rotary (TBX-414: 2 x (bypass + Speed, Balance, Mix)) + 12 do Cruncher (TBX-718: 2 x (bypass + Volume, Drive, EQ, Air + Headroom)) + 10 do Yellow Distortion (TBX-716: 2 x (bypass + Distortion, Tone, Level + Mode)) + 10 do Rato (TBX-717: 2 x (bypass + Distortion, Filter, Volume + Mode)) + 2 da chave TS9/TS808 do Green Drive (TBX-714: 2 x 1) + 26 de BB Drive, Centauro e ODC (TBX-712: 2 x (4 + 4 + 5)) + 14 do TBX-417 (2 x (5 do Amp + 2 do Gabinete)) + 8 do Green Drive (TBX-712) + 2 globais do limitador de saída + 141 + 14 do delay (TBX-407) + 4 do reverb (TBX-408) + 4 do ganho de Amp e Gabinete - 4 (delay: Sync e ping-pong) - 4 (tremolo: Sync e Division), TBX-412 + 4 do reverb (Low Damp e Mod, TBX-413) + 28 de Pitch, Harmonizer e Octaver (TBX-409) + 52 do reverb virando um bloco por tipo (TBX-415: 2 x (7 + 7 + 7 + 5 + 8) - 16)
-               juce::String (ids.size()) + " parâmetros com id único (5 globais + 2 instâncias de 28 tipos)"_u);
+        check (ids.size() == proc.getParameters().size() && ids.size() == 345,   // + 4 do Boost (TBX-720: 2 x (bypass + Gain)) + 10 do Big Fuzz (TBX-719: 2 x (bypass + Sustain, Tone, Volume + Version)) + 8 do Rotary (TBX-414: 2 x (bypass + Speed, Balance, Mix)) + 12 do Cruncher (TBX-718: 2 x (bypass + Volume, Drive, EQ, Air + Headroom)) + 10 do Yellow Distortion (TBX-716: 2 x (bypass + Distortion, Tone, Level + Mode)) + 10 do Rato (TBX-717: 2 x (bypass + Distortion, Filter, Volume + Mode)) + 2 da chave TS9/TS808 do Green Drive (TBX-714: 2 x 1) + 26 de BB Drive, Centauro e ODC (TBX-712: 2 x (4 + 4 + 5)) + 14 do TBX-417 (2 x (5 do Amp + 2 do Gabinete)) + 8 do Green Drive (TBX-712) + 2 globais do limitador de saída + 141 + 14 do delay (TBX-407) + 4 do reverb (TBX-408) + 4 do ganho de Amp e Gabinete - 4 (delay: Sync e ping-pong) - 4 (tremolo: Sync e Division), TBX-412 + 4 do reverb (Low Damp e Mod, TBX-413) + 28 de Pitch, Harmonizer e Octaver (TBX-409) + 52 do reverb virando um bloco por tipo (TBX-415: 2 x (7 + 7 + 7 + 5 + 8) - 16)
+               juce::String (ids.size()) + " parâmetros com id único (5 globais + 2 instâncias de 29 tipos)"_u);
 
         const auto* group = proc.getParameterTree().getGroupsForParameter (findParam (proc, "delay1.time")).getFirst();
         check (group != nullptr && group->getName() == "Delay 1", "pasta \"Delay 1\" no host"_u);
@@ -1640,6 +1640,7 @@ namespace
             { "cruncher",   "cruncher1.headroom",  "Cruncher 1: Headroom",        { { "cruncher1.drive", 0.7f }, { "cruncher1.volume", 1.0f } } },
             { "rotary",     "rotary1.speed",       "Rotary 1: Speed",             { { "rotary1.speed", 1.0f } } },
             { "bigfuzz",    "bigfuzz1.version",    "Big Fuzz 1: Version",         { { "bigfuzz1.sustain", 0.7f }, { "bigfuzz1.volume", 0.5f } } },
+            { "boost",      "boost1.gain",         "Boost 1: Gain",               { { "boost1.gain", 12.0f } } },
         };
 
         const auto input = makeRichSignal ((int) sr, sr, 0.3, 0.0);
@@ -1676,7 +1677,7 @@ namespace
 
             juce::MessageManager::getInstance()->runDispatchLoopUntil (300);   // timer repassa a latência
             const int latency = proc.getLatencySamples();
-            check ((latency > 0) == juce::StringArray { "drive", "greendrive", "bbdrive", "centauro", "odc", "rato", "yellowdist", "cruncher", "bigfuzz" }.contains (c.type), id + ": latência informada "_u + juce::String (latency));   // os drives têm o oversampling
+            check ((latency > 0) == juce::StringArray { "drive", "greendrive", "bbdrive", "centauro", "odc", "rato", "yellowdist", "cruncher", "bigfuzz", "boost" }.contains (c.type), id + ": latência informada "_u + juce::String (latency));   // os drives têm o oversampling
 
             proc.setBlockEnabled (id, false);
             renderProcessor (proc, input, block);   // rampa de 10 ms
@@ -2410,6 +2411,49 @@ namespace
             }
             std::cout << "    automação da chave: erro máx. " << worstErr << " do pico; versões vizinhas diferem em pelo menos " << apart << std::endl;
             check (worstErr < 0.02f && apart > 5.0f * worstErr, "automação da chave com o áudio rodando: termina igual à versão fixa (Russian -> Triangle -> Ram's Head -> Russian)"_u);
+        }
+    }
+
+    // TBX-720: o Boost antes e depois de outro bloco (o Green Drive): ligar, desligar e girar sem estalo, em qualquer ordem
+    void testBoostInChain()
+    {
+        std::cout << "Boost antes e depois de outro bloco: ligar, desligar e girar (TBX-720)" << std::endl;
+        constexpr double sr = 48000.0;
+        constexpr int block = 128, seg = 28800;   // segmentos de 0,6 s; entre eles, o evento
+        for (const bool boostFirst : { true, false })
+        {
+            TimbrexProcessor proc;
+            proc.prepareToPlay (sr, block);
+            for (const auto& old : proc.getChain())
+                proc.removeBlock (old);
+            setParam (proc, ParamIDs::outputGain, 0.0f);
+            if (boostFirst) { proc.addBlock ("boost"); proc.addBlock ("greendrive"); }
+            else            { proc.addBlock ("greendrive"); proc.addBlock ("boost"); }
+            setParam (proc, "boost1.gain", 6.0f);
+            setParam (proc, "greendrive1.drive", 0.5f);
+            setParam (proc, "greendrive1.level", 0.5f);
+
+            const auto tone = makeSine (6 * seg, sr, 220.0);
+            std::vector<float> y;
+            std::vector<int> events;
+            const std::function<void()> actions[] = { [&] { proc.setBlockEnabled ("boost1", false); }, [&] { proc.setBlockEnabled ("boost1", true); },
+                                                      [&] { setParam (proc, "boost1.gain", 20.0f); }, [&] { setParam (proc, "boost1.gain", 0.0f); }, [&] { setParam (proc, "boost1.gain", 26.0f); } };
+            for (int k = 0; k < 6; ++k)
+            {
+                if (k > 0) { events.push_back ((int) y.size()); actions[(size_t) k - 1](); }
+                const auto part = renderProcessor (proc, std::vector<float> (tone.begin() + k * seg, tone.begin() + (k + 1) * seg), block)[0];
+                y.insert (y.end(), part.begin(), part.end());
+            }
+            check (allFinite (y), juce::String (boostFirst ? "Boost -> Green Drive" : "Green Drive -> Boost") + ": saída finita"_u);
+            const char* what[] = { "desligar", "ligar", "girar 6 -> 20 dB", "girar 20 -> 0 dB", "girar 0 -> 26 dB" };
+            for (size_t e = 0; e < events.size(); ++e)
+            {
+                const int t = events[e];
+                const float before = maxStep (y, t - 4800, t), after = maxStep (y, t + 14400, t + 19200), during = maxStep (y, t, t + 14400);
+                check (during <= 1.5f * juce::jmax (before, after) + 1.0e-4f,
+                       juce::String (boostFirst ? "Boost -> Green Drive: " : "Green Drive -> Boost: ") + what[e] + ": sem estalo (maior salto "_u + juce::String (during, 4)
+                           + " durante, " + juce::String (before, 4) + " antes, " + juce::String (after, 4) + " depois)");
+            }
         }
     }
 
@@ -3958,6 +4002,7 @@ int main (int argc, char** argv)
     testAdoptWhileBypassed (wavenet);
     testProcessorStress (wavenet);
     testEffectBlocks();
+    testBoostInChain();
     testState (wavenet);
     testPresetRoundTrip (wavenet);
     testPresetFiles (wavenet);

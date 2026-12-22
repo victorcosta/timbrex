@@ -9,6 +9,7 @@
 #include "dsp/AmpEq.h"
 #include "dsp/BBDrive.h"
 #include "dsp/BigFuzz.h"
+#include "dsp/Boost.h"
 #include "dsp/Centauro.h"
 #include "dsp/Compressor.h"
 #include "dsp/CutFilter.h"
@@ -1160,7 +1161,7 @@ namespace
 
     // NaN e Inf na entrada, e NaN num knob (o host pode mandar): a saída fica finita e, depois, volta ao que seria sem a falha
     template <typename Fx>
-    void checkNonFinite (const juce::String& name, Fx& fx, const std::function<void()>& setup, const std::function<void (float)>& setKnob, float goodKnob)
+    void checkNonFinite (const juce::String& name, Fx& fx, const std::function<void()>& setup, const std::function<void (float)>& setKnob, float goodKnob, float quietLimit = 1.0e-4f)
     {
         const float nan = std::numeric_limits<float>::quiet_NaN(), inf = std::numeric_limits<float>::infinity();
         const auto clean = sine (220.0, 0.05, 2 * (int) sr);
@@ -1189,7 +1190,7 @@ namespace
         // ganho), recarregaria os capacitores por ~100 ms e daria um estouro.
         float quietPeak = 0.0f;
         for (size_t i = (size_t) (0.07 * sr); i < quiet.size(); ++i) quietPeak = juce::jmax (quietPeak, std::abs (quiet[i]));
-        check (finiteAndBounded (input, 1000.0f) && finiteAndBounded (knob, 1000.0f) && inErr < 0.01f * peak && knobErr < 0.01f * peak && quietPeak < 1.0e-4f,
+        check (finiteAndBounded (input, 1000.0f) && finiteAndBounded (knob, 1000.0f) && inErr < 0.01f * peak && knobErr < 0.01f * peak && quietPeak < quietLimit,
                name + ": NaN/Inf na entrada e NaN no knob: saída finita e recupera (erro depois "_u + juce::String (inErr / peak, 5) + " e " + juce::String (knobErr / peak, 5)
                     + " do pico; silêncio de entrada depois do knob NaN: saída até "_u + juce::String (quietPeak, 7) + " V)");
     }
@@ -2915,6 +2916,203 @@ namespace
         }
     }
 
+    // ---------------------------------------------------------------- Boost (MXR Micro Amp: op-amp limpo, 0 a 26 dB; TBX-720)
+    void testBoost()
+    {
+        std::cout << "Boost (MXR Micro Amp)" << std::endl;
+        Boost p;
+        auto setup = [&] (float db) { p.setGainDb (db); p.prepare ({ sr, (juce::uint32) blockSize, 2 }); };
+        constexpr double amp = 1.0e-4;   // pequeno sinal: com 26 dB a saída tem 2 mV, longe dos trilhos
+        const double railOut = Boost::opAmp().railHi * 10.0e3 / (470.0 + 10.0e3);   // o teto da saída pelo divisor de 470 / 10 k
+
+        // 1. Pequeno sinal = a fórmula do circuito (entrada, op-amp com o GBW e a realimentação com o C3, divisor e acoplamento de saída)
+        {
+            SmallSignalError worst;
+            for (const float g : { 0.0f, 3.0f, 6.0f, 12.0f, 20.0f, 26.0f })
+                for (const double f : { 10.0, 20.0, 40.0, 100.0, 300.0, 720.0, 1500.0, 3000.0, 6000.0, 10000.0, 16000.0 })
+                {
+                    setup (g);
+                    const double got = smallSignalDb (p, f, amp), want = toDb (std::abs (Boost::linearResponse (f, g)));
+                    worst.add (f, std::abs (got - want));
+                    if (std::abs (got - want) > 0.3) std::cout << "    " << g << " dB, " << f << " Hz: " << got << " dB, fórmula " << want << std::endl;
+                }
+            check (worst.ok(), "pequeno sinal igual à fórmula do esquema (6 ganhos x 11 frequências de 10 Hz a 16 kHz, erro máx. "_u + worst.text() + ")");
+        }
+
+        // 2. O ganho medido é o do controle (1 kHz, DSP contra o valor do knob), e os números do ElectroSmash batem com o mapa knob -> pot
+        {
+            double worst = 0.0;
+            std::cout << "    ganho medido a 1 kHz (dB), por knob:";
+            for (float g = 0.0f; g <= 26.0f; g += 2.0f)
+            {
+                setup (g);
+                const double got = smallSignalDb (p, 1000.0, amp);
+                worst = juce::jmax (worst, std::abs (got - g));
+                std::cout << "  " << g << " -> " << std::setprecision (3) << std::fixed << got << ";";
+            }
+            std::cout << std::endl;
+            check (worst < 0.03, "ganho medido a 1 kHz igual ao do knob em 14 posições de 0 a 26 dB (erro máx. "_u + juce::String (worst, 3) + " dB)");
+
+            const double r5At05 = Boost::gainResistance (0.5), r5Max = Boost::gainResistance (26.0), r5Min = Boost::gainResistance (0.0);
+            const double stageMax = 1.0 + 56.0e3 / 2.7e3, divider = 10.0e3 / (470.0 + 10.0e3);
+            std::cout << "    pot de ganho: 0 dB " << juce::String (r5Min / 1000.0, 0) << " k, +0,5 dB " << juce::String (r5At05 / 1000.0, 1) << " k, +26 dB " << juce::String (r5Max, 0) << " ohm; ganho máx. com o pot em 0: "
+                      << juce::String (toDb (stageMax * divider), 2) << " dB" << std::endl;
+            check (std::abs (r5At05 - 500.0e3) < 0.05 * 500.0e3 && r5Max < 200.0 && std::abs (toDb (stageMax * divider) - 26.0) < 0.5,
+                   "o mapa dB -> pot reproduz o circuito: +0,5 dB com o pot de 500 k (o mínimo do pedal), +26 dB perto de 0 ohm (21,7 x 0,955 = 26,3 dB)"_u);
+        }
+
+        // 3. Sem coloração em 0 dB (resposta plana pelo DSP, de 40 Hz a 16 kHz) e a resposta nos extremos
+        {
+            double lo = 1.0e9, hi = -1.0e9;
+            setup (0.0f);
+            for (const double f : { 40.0, 100.0, 300.0, 1000.0, 3000.0, 6000.0, 10000.0, 16000.0 })
+            {
+                const double d = smallSignalDb (p, f, amp);
+                lo = juce::jmin (lo, d); hi = juce::jmax (hi, d);
+            }
+            check (lo > -0.1 && hi < 0.1, "0 dB: resposta plana de 40 Hz a 16 kHz, de "_u + juce::String (lo, 3) + " a " + juce::String (hi, 3) + " dB");
+            std::cout << "    +26 dB, resposta pela fórmula (dB, relativa a 1 kHz):";
+            const double ref = toDb (std::abs (Boost::linearResponse (1000.0, 26.0f)));
+            for (const double f : { 20.0, 100.0, 5000.0, 10000.0, 16000.0, 20000.0 })
+                std::cout << "  " << f << " Hz " << std::setprecision (2) << std::fixed << toDb (std::abs (Boost::linearResponse (f, 26.0f))) - ref << ";";
+            std::cout << std::endl;
+        }
+
+        // 4. Headroom e saturação: THD (2º a 5º harmônico) de um seno de 1 kHz em função do nível de entrada, em cada ganho. O op-amp (TL061 a 9 V, +-3 V) é limpo até o trilho
+        //    e satura duro depois dele (sem diodos, sem tone); o teto da saída é o trilho vezes o divisor de saída.
+        {
+            auto measure = [&] (float g, double a, float& peak)
+            {
+                setup (g);
+                const auto y = run (p, sine (1000.0, a, (int) sr)).left;
+                peak = 0.0f;
+                for (size_t i = y.size() - 4800; i < y.size(); ++i) peak = juce::jmax (peak, std::abs (y[i]));
+                return (double) thdRatio (y, 1000.0);
+            };
+            std::cout << "    THD (%) / pico de saída (V) de um seno de 1 kHz, por ganho (linhas) e amplitude de entrada (colunas):" << std::endl;
+            std::cout << "      ganho \\ entrada (V):";
+            for (const double a : { 0.01, 0.05, 0.1, 0.25, 0.5, 1.0, 2.0, 4.0 }) std::cout << std::setw (14) << a;
+            std::cout << std::endl;
+            for (const float g : { 0.0f, 6.0f, 12.0f, 20.0f, 26.0f })
+            {
+                std::cout << "      " << std::setw (4) << g << " dB:         ";
+                for (const double a : { 0.01, 0.05, 0.1, 0.25, 0.5, 1.0, 2.0, 4.0 })
+                {
+                    float peak;
+                    const double thd = measure (g, a, peak);
+                    std::cout << std::setw (7) << std::setprecision (3) << std::fixed << thd * 100.0 << "/" << std::setw (5) << std::setprecision (2) << peak;
+                }
+                std::cout << std::endl;
+            }
+            float pk;
+            check (measure (0.0f, 1.0, pk) < 0.001 && measure (0.0f, 2.0, pk) < 0.001, "0 dB: limpo (THD < 0,1 %) com 1 V e 2 V de entrada (folga até o trilho de "_u + juce::String (railOut, 2) + " V)");
+            check (measure (12.0f, 0.5, pk) < 0.001 && measure (20.0f, 0.1, pk) < 0.001 && measure (26.0f, 0.1, pk) < 0.001, "12 dB com 0,5 V, 20 dB e 26 dB com 0,1 V: ainda limpos (a saída fica abaixo do trilho)"_u);
+            double over = 0.0;
+            bool ok = true;
+            for (const float g : { 6.0f, 12.0f, 20.0f, 26.0f })
+            {
+                // amplitude de entrada em que o THD chega a 1 %, por bisseção (em escala log)
+                double lo = 1.0e-3, hi = 50.0;
+                for (int i = 0; i < 14; ++i)
+                {
+                    const double mid = std::sqrt (lo * hi);
+                    float q;
+                    (measure (g, mid, q) < 0.01 ? lo : hi) = mid;
+                }
+                const double outAtOnset = lo * std::pow (10.0, (double) g / 20.0);
+                std::cout << "    " << g << " dB: THD de 1 % com " << juce::String (lo, 3) << " V na entrada, " << juce::String (outAtOnset, 2) << " V na saída (trilho de saída " << juce::String (railOut, 2) << " V)" << std::endl;
+                ok = ok && outAtOnset > 0.9 * railOut && outAtOnset < 1.2 * railOut;
+                over = juce::jmax (over, (double) measure (g, 50.0 / std::pow (10.0, (double) g / 20.0) * 0.5, pk));
+            }
+            check (ok, "o THD de 1 % começa quando a saída chega perto do trilho (0,9 a 1,2 x "_u + juce::String (railOut, 2) + " V), em 6, 12, 20 e 26 dB");
+            float peak;
+            const double thdHot = measure (26.0f, 0.5, peak);
+            check (thdHot > 0.1 && peak > 0.97 * railOut && peak < 1.12 * railOut, "26 dB com 0,5 V: saturado (THD "_u + juce::String (thdHot * 100.0, 1) + " %), pico de saída " + juce::String (peak, 3) + " V preso no trilho");
+            p.resetProbe();
+            setup (26.0f);
+            p.resetProbe();
+            run (p, sine (1000.0, 1.0, (int) sr));
+            const auto pr = p.getProbe();
+            std::cout << "    excursão do op-amp com 26 dB e 1 V: +" << juce::String (pr.maxOut, 3) << " / " << juce::String (pr.minOut, 3) << " V (trilhos +"
+                      << juce::String (Boost::opAmp().railHi, 2) << " / " << juce::String (Boost::opAmp().railLo, 2) << ")" << std::endl;
+            check (pr.maxOut <= Boost::opAmp().railHi + 1.0e-9 && pr.minOut >= Boost::opAmp().railLo - 1.0e-9 && pr.maxOut > 0.98 * Boost::opAmp().railHi && pr.minOut < 0.98 * Boost::opAmp().railLo,
+                   "a saída do op-amp chega aos trilhos e não passa deles"_u);
+        }
+
+        // 5. Robustez, DC, latência, estalo
+        bool ok = true;
+        for (const float g : { 0.0f, 26.0f })
+        {
+            setup (g);
+            std::cout << "    " << g << " dB, pico de saída (V) com seno de 10 V / ruído de 1 V / impulso de 1 V:";
+            for (const auto& y : { run (p, sine (997.0, 10.0, 4800)).left, run (p, noise (4800, 1.0f)).left, run (p, impulse (1024)).left })
+            {
+                float peak = 0.0f;
+                for (const float v : y) peak = juce::jmax (peak, std::abs (v));
+                std::cout << "  " << peak;
+            }
+            std::cout << " (trilho de saída " << railOut << ")" << std::endl;
+            setup (g);
+            ok = ok && survives (p, 8.5f);   // ruído com o op-amp preso vira quase binário (+-3 V) e o filtro de decimação o limita em banda: o pico passa do trilho (~2,6x)
+        }
+        check (ok, "seno de 10 V, ruído e impulso em 0 e 26 dB: sem NaN/Inf, preso pelo op-amp"_u);
+        setup (20.0f);
+        const auto dc = run (p, Signal ((size_t) (10.0 * sr), 0.5f)).left;   // o acoplamento de entrada (0,1 uF / 10 M) tem constante de tempo de 1 s
+        check (std::abs (dc.back()) < 1.0e-3f, "DC na entrada não passa (acoplamentos, depois de 10 s): "_u + juce::String (dc.back(), 5));
+        std::cout << "    latência informada: " << p.getLatencySamples() << " amostras (oversampling " << (1 << boostOsOrder) << "x)" << std::endl;
+        {
+            double worstLat = 0.0;
+            for (const float g : { 0.0f, 12.0f, 26.0f })
+                for (const double f : { 150.0, 300.0, 600.0 })
+                {
+                    setup (g);
+                    worstLat = juce::jmax (worstLat, std::abs (measuredLatency (p, f, amp, Boost::linearResponse (f, g)) - (double) p.getLatencySamples()));
+                }
+            check (worstLat < 0.1, "latência medida pela fase (150 a 600 Hz, 0, 12 e 26 dB) = a informada, "_u + juce::String (p.getLatencySamples()) + " amostras (diferença máx. " + juce::String (worstLat, 3) + ")");
+        }
+        const auto guitarish = sine (220.0, 0.02, 24000), hotSignal = sine (220.0, 0.25, 24000);
+        checkNoClick ("Boost: gain 0 -> 26 dB (sinal fraco)", p, guitarish, [&] { setup (0.0f); }, [&] { p.setGainDb (26.0f); });
+        checkNoClick ("Boost: gain 26 -> 0 dB (sinal fraco)", p, guitarish, [&] { setup (26.0f); }, [&] { p.setGainDb (0.0f); });
+        checkNoClick ("Boost: gain 0 -> 26 dB (sinal quente, no trilho)", p, hotSignal, [&] { setup (0.0f); }, [&] { p.setGainDb (26.0f); });
+        checkNoClick ("Boost: gain 26 -> 6 dB (sinal quente, no trilho)", p, hotSignal, [&] { setup (26.0f); }, [&] { p.setGainDb (6.0f); });
+        for (const auto& [from, to] : { std::pair { 0.0, 26.0 }, { 26.0, 0.0 }, { 6.0, 20.0 } })
+            checkQuasiStatic ("Boost gain "_u + juce::String (from, 0) + " -> " + juce::String (to, 0) + " dB", p, [&] (double g) { p.setGainDb ((float) g); }, from, to,
+                              [] (double g) { return Boost::linearResponse (220.0, (float) g); }, amp, 0.1);
+        checkNonFinite ("Boost", p, [&] { setup (12.0f); }, [&] (float k) { p.setGainDb (k); }, 12.0f, 2.0e-3f);   // o acoplamento de entrada (1 s) e o C3 (até 5 s) deixam uma cauda de ~1e-3 V do início do seno
+
+        // 6. Estéreo, alocação, CPU, aliasing
+        checkStereo ("Boost", p, [&] { setup (26.0f); });
+        setup (12.0f);
+        checkNoAllocations ("Boost", p, [&] (int k) { p.setGainDb ((float) (k % 27)); });
+        for (const float g : { 0.0f, 26.0f })
+        {
+            setup (g);
+            reportCpu ((juce::String ("Boost ") + juce::String (g, 0) + " dB (L = R)").toRawUTF8(), p);
+        }
+        setup (26.0f);
+        reportCpuStereo ("Boost", p);
+        setup (12.0f);
+        reportCpuMoving ("Boost", p, [&] (int k) { p.setGainDb (k % 2 == 0 ? 2.0f : 24.0f); });
+        std::cout << "    memória: " << sizeof (Boost) << " bytes por instância no objeto, fora os buffers do oversampling (~ " << (1 << boostOsOrder) * 4 * 2 * 3 / 2 << " bytes por amostra do bloco máximo)" << std::endl;
+        std::cout << "    aliasing (dB, 1,23 / 2,21 / 3,31 kHz, 0,25 V, até 20 kHz), oversampling " << (1 << boostOsOrder) << "x:";
+        for (const float g : { 12.0f, 20.0f, 26.0f })
+        {
+            const auto a = measureAliasing (p, [&] { setup (g); }, 20000.0);
+            std::cout << "  " << g << " dB: " << std::setprecision (1) << std::fixed << a[0] << " / " << a[1] << " / " << a[2] << ";";
+        }
+        std::cout << std::endl;
+        // Limites = o medido + 2 dB (em 0,5 dB), como no Cruncher e no Big Fuzz. Medido a 48 kHz, 2x (1,23 / 2,21 / 3,31 kHz): -61,5 / -55,0 / -48,9 dB; 4x: -74,8 / -66,3 / -63,0; 1x: -47,8 / -41,5 / -35,7.
+        checkAliasingLimits ("Boost", p, [&] { setup (26.0f); }, 1 << boostOsOrder, { -59.5, -53.0, -46.5 }, 20000.0);
+        {   // pior bloco de 32 amostras (o prazo mais curto de cada taxa no ADR-008), L e R diferentes, o ganho mexendo a cada bloco
+            const auto w = worstBlockUs (p, sr, 32, [&] (int k) { p.setGainDb (k % 2 == 0 ? 3.0f : 24.0f); });
+            const double deadline = 32.0 / sr * 1.0e6;
+            std::cout << "  CPU Boost, blocos de 32 a " << sr / 1000.0 << " kHz (prazo " << juce::String (deadline, 0) << " us; L e R diferentes, ganho mexendo): média " << juce::String (w[0], 1) << " us ("
+                      << juce::String (100.0 * w[0] / deadline, 1) << " %), p99 " << juce::String (w[1], 1) << " us (" << juce::String (100.0 * w[1] / deadline, 1) << " %), pior " << juce::String (w[2], 1) << " us ("
+                      << juce::String (100.0 * w[2] / deadline, 1) << " %)" << std::endl;
+            check (w[1] < 0.5 * deadline, "Boost: p99 do bloco de 32 amostras abaixo de 50 % do prazo a "_u + juce::String (sr / 1000.0, 1) + " kHz");
+        }
+    }
+
     // ---------------------------------------------------------------- Green Drive: chave TS9 / TS808 (TBX-714)
     // A diferença entre os modos vem do buffer de saída (Keen): no modelo, só o divisor 100 Ω / 10k (808) contra 470 Ω / 100k (TS9).
     void testGreenDriveMode()
@@ -3104,7 +3302,16 @@ namespace
             into.take ((long) (sr / 2) * 4);
         };
         const std::pair<float, float> knobs[] = { { 0.0f, 1.0f }, { 0.5f, 0.0f }, { 0.5f, 1.0f }, { 1.0f, 0.0f }, { 1.0f, 1.0f } };   // (Distortion ou Gain, Filter/Tone/Treble)
-        NewtonCounts ratoHot, ratoOver, centauroHot, centauroOver, yellowHot, yellowOver, cruncherHot, cruncherOver, fuzzHot, fuzzOver, fuzzAbsurd;
+        NewtonCounts boostHot, boostOver, ratoHot, ratoOver, centauroHot, centauroOver, yellowHot, yellowOver, cruncherHot, cruncherOver, fuzzHot, fuzzOver, fuzzAbsurd;
+
+        Boost bo;   // o op-amp no trilho: ganhos nos extremos, e o ganho em movimento
+        for (const float g : { 0.0f, 6.0f, 12.0f, 20.0f, 26.0f })
+        {
+            bo.setGainDb (g); prepare (bo);
+            stressSignals (bo, boostHot, boostOver);
+        }
+        bo.setGainDb (26.0f); prepare (bo);
+        moving (bo, boostOver, [&] (int blk) { bo.setGainDb (blk % 30 < 15 ? 0.0f : 26.0f); });
 
         Rato rt;
         for (const auto m : { Rato::Mode::vintage, Rato::Mode::modern })
@@ -3188,6 +3395,7 @@ namespace
         fuzzOver.take ((long) (sr / 2) * 4);
 
         std::cout << "    Newton esgotado a " << rate << " Hz, em amostras sobreamostradas (0,25 V / sobrecarga de 10 V):" << std::endl
+                  << "      Boost: op-amp " << boostHot.text (boostHot.opAmp) << " / " << boostOver.text (boostOver.opAmp) << std::endl
                   << "      Rato: op-amp " << ratoHot.text (ratoHot.opAmp) << " / " << ratoOver.text (ratoOver.opAmp) << "; nó de diodos " << ratoHot.node.n << " / " << ratoOver.node.n << std::endl
                   << "      Centauro: nó de diodos " << centauroHot.node.n << " / " << centauroOver.node.n << std::endl
                   << "      Yellow: op-amp " << yellowHot.text (yellowHot.opAmp) << " / " << yellowOver.text (yellowOver.opAmp) << "; cadeia de diodos " << yellowHot.chain.n << " / " << yellowOver.chain.n
@@ -3210,8 +3418,8 @@ namespace
             const int maxIters = juce::jmax (cruncherHot.maxNodeIterations, cruncherOver.maxNodeIterations);
             check (maxIters <= 24, "Newton do nó de diodos do Cruncher: máximo de "_u + juce::String (maxIters) + " iterações usadas de 32 permitidas (virada de trilho a trilho no LED e no BAT41) a " + juce::String (rate, 0) + " Hz");
         }
-        check (ratoHot.opAmp.n + ratoOver.opAmp.n + yellowHot.opAmp.n + yellowOver.opAmp.n + cruncherHot.opAmp.n + cruncherOver.opAmp.n == 0,
-               "Newton do op-amp (Rato, Yellow e os dois do Cruncher): nunca esgota as iterações (0 de "_u + juce::String (ratoHot.samples + ratoOver.samples + yellowHot.samples + yellowOver.samples + cruncherHot.samples + cruncherOver.samples) + " amostras sobreamostradas) a " + juce::String (rate, 0) + " Hz");
+        check (ratoHot.opAmp.n + ratoOver.opAmp.n + yellowHot.opAmp.n + yellowOver.opAmp.n + cruncherHot.opAmp.n + cruncherOver.opAmp.n + boostHot.opAmp.n + boostOver.opAmp.n == 0,
+               "Newton do op-amp (Rato, Yellow, os dois do Cruncher e Boost): nunca esgota as iterações (0 de "_u + juce::String (ratoHot.samples + ratoOver.samples + yellowHot.samples + yellowOver.samples + cruncherHot.samples + cruncherOver.samples + boostHot.samples + boostOver.samples) + " amostras sobreamostradas) a " + juce::String (rate, 0) + " Hz");
         // Big Fuzz: 0 esgotadas nas quatro taxas com guitarra, 10 V, ruído de até 10 V, impulso e a chave em movimento; máximo medido de ~25 iterações (ruído de 10 V com o Sustain no máximo).
         // Com ruído de 100 V (40x a alimentação, não acontece com guitarra) usa até 40 e esgota em ~1 a 6 amostras em 10^5 (fica a melhor estimativa, finita; o passo final fica abaixo de 0,05 V).
         // O teste falha se o uso normal passar de 30 iterações, antes de o limite de 40 ficar apertado.
@@ -3227,9 +3435,9 @@ namespace
     {
         const double oldSr = sr;
         sr = rate;
-        std::cout << "BB Drive, Centauro, ODC, Rato, Yellow Distortion e Cruncher a " << rate << " Hz" << std::endl;
-        BBDrive bb; Centauro kl; ODC oc; Rato rt; YellowDist yd; Cruncher cr; BigFuzz bf;
-        SmallSignalError worstBB, worstKL, worstOC, worstRT[2][2], worstYD[2], worstCR[2], worstBF[3];   // Rato: [Distortion 0,7 ou 1][Vintage ou Modern]; Cruncher: [Drive 0,7 ou 1]; Big Fuzz: [versão]
+        std::cout << "BB Drive, Centauro, ODC, Rato, Yellow Distortion, Cruncher, Big Fuzz e Boost a " << rate << " Hz" << std::endl;
+        BBDrive bb; Centauro kl; ODC oc; Rato rt; YellowDist yd; Cruncher cr; BigFuzz bf; Boost bo;
+        SmallSignalError worstBB, worstKL, worstOC, worstRT[2][2], worstYD[2], worstCR[2], worstBF[3], worstBO[2];   // Boost: [6 ou 26 dB]; Rato: [Distortion 0,7 ou 1][Vintage ou Modern]; Cruncher: [Drive 0,7 ou 1]; Big Fuzz: [versão]
         const BigFuzz::Version fuzzVersions[] = { BigFuzz::Version::triangle, BigFuzz::Version::ramsHead, BigFuzz::Version::russian };
         // 5, 10 e 20 Hz conferem os filtros de ordem alta em double: a 192 kHz o oversampling roda a 768 kHz, com polos de ~1 a 100 Hz.
         // A revisão viu ~1 dB de erro abaixo de 5 Hz no FF2 do Centauro a 192 kHz (fora da faixa audível). Pela cadeia completa isso não
@@ -3263,6 +3471,11 @@ namespace
                 bf.setSustain (0.7f); bf.setTone (0.6f); bf.setVolume (1.0f); bf.setVersion (v); bf.prepare ({ sr, (juce::uint32) blockSize, 2 });
                 worstBF[(size_t) v].add (f, std::abs (smallSignalDb (bf, f, 1.0e-7) - toDb (std::abs (BigFuzz::linearResponse (f, 0.7f, 0.6f, 1.0f, v)))));
             }
+            for (const float g : { 6.0f, 26.0f })
+            {
+                bo.setGainDb (g); bo.prepare ({ sr, (juce::uint32) blockSize, 2 });
+                worstBO[g == 26.0f].add (f, std::abs (smallSignalDb (bo, f, 1.0e-4) - toDb (std::abs (Boost::linearResponse (f, g)))));
+            }
         }
         rt.setMode (Rato::Mode::modern); rt.setDistortion (1.0f); rt.setFilter (0.0f); rt.prepare ({ sr, (juce::uint32) blockSize, 2 });
         bool ydStable = true;
@@ -3283,13 +3496,19 @@ namespace
             bf.setVersion (v); bf.setSustain (1.0f); bf.setTone (1.0f); bf.setVolume (1.0f); bf.prepare ({ sr, (juce::uint32) blockSize, 2 });
             bfStable = bfStable && survives (bf, 9.0f);
         }
-        const bool stable = survives (bb, 5.0f) && survives (kl, 13.0f) && survives (oc, 6.0f) && survives (rt, 3.0f) && ydStable && crStable && bfStable;
+        bool boStable = true;
+        for (const float g : { 0.0f, 26.0f })
+        {
+            bo.setGainDb (g); bo.prepare ({ sr, (juce::uint32) blockSize, 2 });
+            boStable = boStable && survives (bo, 8.5f);
+        }
+        const bool stable = boStable && survives (bb, 5.0f) && survives (kl, 13.0f) && survives (oc, 6.0f) && survives (rt, 3.0f) && ydStable && crStable && bfStable;
         std::cout << "    latência: BB " << bb.getLatencySamples() << ", Centauro " << kl.getLatencySamples() << ", ODC " << oc.getLatencySamples() << ", Rato " << rt.getLatencySamples() << ", Yellow " << yd.getLatencySamples()
-                  << ", Cruncher " << cr.getLatencySamples() << ", Big Fuzz " << bf.getLatencySamples() << " amostras" << std::endl;
+                  << ", Cruncher " << cr.getLatencySamples() << ", Big Fuzz " << bf.getLatencySamples() << ", Boost " << bo.getLatencySamples() << " amostras" << std::endl;
         check (worstBB.ok (1.2) && worstKL.ok (1.2) && worstOC.ok (1.2) && worstRT[0][0].ok (1.2) && worstRT[0][1].ok (1.2) && worstRT[1][0].ok (1.2) && worstRT[1][1].ok (1.2) && worstYD[0].ok (1.2) && worstYD[1].ok (1.2)
-                   && worstCR[0].ok (1.2) && worstCR[1].ok (1.2) && worstBF[0].ok (1.2) && worstBF[1].ok (1.2) && worstBF[2].ok (1.2),
+                   && worstCR[0].ok (1.2) && worstCR[1].ok (1.2) && worstBF[0].ok (1.2) && worstBF[1].ok (1.2) && worstBF[2].ok (1.2) && worstBO[0].ok (1.2) && worstBO[1].ok (1.2),
                "pequeno sinal = fórmula (erro máx. BB "_u + worstBB.text() + "; Centauro " + worstKL.text() + "; ODC " + worstOC.text() + "; Rato Distortion 0,7 Vintage " + worstRT[0][0].text() + ", Modern " + worstRT[0][1].text() + "; Rato Distortion 1 Vintage " + worstRT[1][0].text() + ", Modern " + worstRT[1][1].text() + "; Yellow Standard " + worstYD[0].text() + ", Custom " + worstYD[1].text() + "; Cruncher Drive 0,7 " + worstCR[0].text() + ", Drive 1 " + worstCR[1].text()
-                   + "; Big Fuzz Triangle " + worstBF[0].text() + ", Ram's Head " + worstBF[1].text() + ", Russian " + worstBF[2].text() + ")");
+                   + "; Big Fuzz Triangle " + worstBF[0].text() + ", Ram's Head " + worstBF[1].text() + ", Russian " + worstBF[2].text() + "; Boost 6 dB " + worstBO[0].text() + ", 26 dB " + worstBO[1].text() + ")");
         check (stable, "10 V, ruído e impulso: finito e preso pela alimentação"_u);
 
         if (rate < 46000.0)   // o aliasing só era medido a 48 kHz (a 44,1 kHz os harmônicos dobram em outros lugares: folga de 1 dB nos limites; o Centauro dá -49,6 dB a 1,23 kHz)
@@ -3313,6 +3532,8 @@ namespace
             for (const auto v : fuzzVersions)
                 checkAliasingLimits (v == BigFuzz::Version::triangle ? "Big Fuzz Triangle" : v == BigFuzz::Version::ramsHead ? "Big Fuzz Ram's Head" : "Big Fuzz Russian", bf,
                                      [&] { bf.setSustain (1.0f); bf.setTone (1.0f); bf.setVolume (0.5f); bf.setVersion (v); bf.prepare ({ sr, (juce::uint32) blockSize, 2 }); }, 1 << bigFuzzOsOrder, fuzzLimits[(size_t) v], 20000.0);
+            // Mesma regra do testBoost (medido + 2 dB, em 0,5 dB). Medido a 44,1 kHz, 2x, 26 dB e 0,25 V (1,23 / 2,21 / 3,31 kHz): -59,7 / -51,2 / -44,2 dB.
+            checkAliasingLimits ("Boost", bo, [&] { bo.setGainDb (26.0f); bo.prepare ({ sr, (juce::uint32) blockSize, 2 }); }, 1 << boostOsOrder, { -57.5, -49.0, -42.0 }, 20000.0);
         }
         if (rate > 190000.0)   // a 192 kHz o bloco de 128 amostras dura 0,67 ms: o pior caso de CPU (L e R diferentes, knobs em rampa), só informativo (< 50 %)
         {
@@ -3350,8 +3571,20 @@ namespace
             bf.setSustain (1.0f); bf.setTone (1.0f); bf.setVolume (0.5f); bf.setVersion (BigFuzz::Version::triangle); bf.prepare ({ sr, (juce::uint32) blockSize, 2 });
             reportCpu ("Big Fuzz Triangle (L = R)", bf, 0.5);
             reportCpuStereo ("Big Fuzz", bf, 0.5);
+            bo.setGainDb (26.0f); bo.prepare ({ sr, (juce::uint32) blockSize, 2 });
+            reportCpu ("Boost 26 dB (L = R)", bo, 0.5);
+            reportCpuStereo ("Boost", bo, 0.5);
+            reportCpuMoving ("Boost", bo, [&] (int k) { bo.setGainDb (k % 2 == 0 ? 2.0f : 24.0f); }, 0.5);
             bf.setSustain (0.5f); bf.setTone (0.5f);
             reportCpuMoving ("Big Fuzz", bf, [&] (int k) { const float v = k % 2 == 0 ? 0.2f : 0.8f; bf.setSustain (v); bf.setTone (v); bf.setVolume (v); bf.setVersion (fuzzVersions[(size_t) (k / 2) % 3]); }, 0.5);
+        }
+        {   // Boost: pior bloco de 32 amostras nesta taxa, L e R diferentes, o ganho mexendo a cada bloco
+            const auto w = worstBlockUs (bo, sr, 32, [&] (int k) { bo.setGainDb (k % 2 == 0 ? 3.0f : 24.0f); });
+            const double deadline = 32.0 / sr * 1.0e6;
+            std::cout << "  CPU Boost, blocos de 32 a " << sr / 1000.0 << " kHz (prazo " << juce::String (deadline, 0) << " us; L e R diferentes, ganho mexendo): média " << juce::String (w[0], 1) << " us ("
+                      << juce::String (100.0 * w[0] / deadline, 1) << " %), p99 " << juce::String (w[1], 1) << " us (" << juce::String (100.0 * w[1] / deadline, 1) << " %), pior " << juce::String (w[2], 1) << " us ("
+                      << juce::String (100.0 * w[2] / deadline, 1) << " %)" << std::endl;
+            check (w[1] < 0.5 * deadline, "Boost: p99 do bloco de 32 amostras abaixo de 50 % do prazo a "_u + juce::String (sr / 1000.0, 1) + " kHz");
         }
         {   // Big Fuzz: pior bloco de 32 amostras nesta taxa (o prazo mais curto de cada taxa no ADR-008), L e R diferentes, knobs e a chave mexendo a cada bloco
             const auto w = worstBlockUs (bf, sr, 32, [&] (int k) { const float v = k % 2 == 0 ? 0.3f : 0.9f; bf.setSustain (v); bf.setTone (v); bf.setVolume (0.5f); bf.setVersion (fuzzVersions[(size_t) (k / 50) % 3]); });
@@ -3732,6 +3965,7 @@ int main()
     testYellow();
     testCruncher();
     testBigFuzz();
+    testBoost();
     testGreenDriveMode();
     for (const double rate : { 44100.0, 96000.0, 192000.0 })
         testPedalSampleRates (rate);

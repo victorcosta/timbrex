@@ -271,6 +271,8 @@ endforeach()
 
 # ---------------------------------------------------------------------------
 # Testes (cmake -DTIMBREX_BUILD_TESTS=ON)
+# TIMBREX_TESTING=1 (só no TimbrexEffectsTestsA, que mede os pedais): liga as sondas e os contadores de Newton esgotado dos pedais (PedalBase.h);
+# o plugin e os demais alvos não o definem, e nada disso é escrito na thread de áudio deles.
 # ---------------------------------------------------------------------------
 option(TIMBREX_BUILD_TESTS "Compila os testes de linha de comando" OFF)
 if(TIMBREX_BUILD_TESTS)
@@ -408,6 +410,7 @@ if(TIMBREX_BUILD_TESTS)
     target_compile_definitions(TimbrexEffectsTestsA PRIVATE
         JUCE_WEB_BROWSER=0
         JUCE_USE_CURL=0
+        TIMBREX_TESTING=1
     )
     target_link_libraries(TimbrexEffectsTestsA PRIVATE
         juce::juce_dsp

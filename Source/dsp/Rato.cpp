@@ -165,9 +165,11 @@ double Rato::tickOs (Channel& s, double x) noexcept
     double u = slew * std::tanh ((vPlus - hist - b0 * vo) * invVlin);
     if ((vo >= railHi && u > 0.0) || (vo <= railLo && u < 0.0))
         u = 0.0;
+#ifdef TIMBREX_TESTING
     probe.maxSlewVps = juce::jmax (probe.maxSlewVps, std::abs (vo - s.vo) * osRate);
     probe.maxOut = juce::jmax (probe.maxOut, vo);
     probe.minOut = juce::jmin (probe.minOut, vo);
+#endif
     analog::Iir<3>::push (vo, b0 * vo + hist, s.fb);
     s.vo = vo;
     s.u = u;

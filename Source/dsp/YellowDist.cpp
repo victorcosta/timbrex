@@ -86,6 +86,7 @@ namespace
     // Newton 3x3 nas tensões absolutas b, c, e (KCL dos três nós). Passo limitado a 0,2 V; as exponenciais saturam em 50 Vt. Sem alocação.
     void boosterNewton (const BoosterTerms& k, double& b, double& c, double& e, int maxIter) noexcept
     {
+        double m = 0.0;
         for (int n = 0; n < maxIter; ++n)
         {
             const double vbe = b - e, vbc = b - c;
@@ -104,13 +105,16 @@ namespace
 
             const double det = j11 * (j22 * j33 - j23 * j32) - j12 * (j21 * j33 - j23 * j31) + j13 * (j21 * j32 - j22 * j31);
             if (! (std::abs (det) > 1.0e-300))
+            {
+                TBX_EXHAUSTED (booster, HUGE_VAL);   // Jacobiana singular: também conta como não convergido
                 return;
+            }
             // J d = r, r = -f (Cramer)
             const double r1 = -f1, r2 = -f2, r3 = -f3;
             double d1 = (r1 * (j22 * j33 - j23 * j32) - j12 * (r2 * j33 - j23 * r3) + j13 * (r2 * j32 - j22 * r3)) / det;
             double d2 = (j11 * (r2 * j33 - j23 * r3) - r1 * (j21 * j33 - j23 * j31) + j13 * (j21 * r3 - r2 * j31)) / det;
             double d3 = (j11 * (j22 * r3 - r2 * j32) - j12 * (j21 * r3 - r2 * j31) + r1 * (j21 * j32 - j22 * j31)) / det;
-            const double m = std::max ({ std::abs (d1), std::abs (d2), std::abs (d3) });
+            m = std::max ({ std::abs (d1), std::abs (d2), std::abs (d3) });
             d1 = juce::jlimit (-0.15, 0.15, d1);   // as junções (b, e) andam devagar; o coletor, que não tem exponencial, anda até 3 V por passo
             d3 = juce::jlimit (-0.15, 0.15, d3);
             d2 = juce::jlimit (-3.0, 3.0, d2);
@@ -120,6 +124,7 @@ namespace
             if (m < 1.0e-6)   // Newton é quadrático: o erro depois deste passo é ~m^2 / (2 Vt) = 2e-11 V
                 return;
         }
+        TBX_EXHAUSTED (booster, m);
     }
 
     // ---------------------------------------------------------------- op-amp: realimentação F(s) = V(-) / V(saída)
@@ -394,8 +399,10 @@ double YellowDist::tickOs (Channel& s, double x) noexcept
     s.i5 = i5;
     s.b = b; s.c = c; s.e = e;
     const double vPlus = R10 * i5;   // entrada + do op-amp, em torno do Vref
+#ifdef TIMBREX_TESTING
     probe.plusMax = juce::jmax (probe.plusMax, vPlus);
     probe.plusMin = juce::jmin (probe.plusMin, vPlus);
+#endif
 
     // Op-amp: a saída é o estado do integrador, presa nos trilhos (preso, a derivada é zero). V(-) = b0 vo + hist, da rede de realimentação.
     constexpr double g39 = 1.0 / R39;
@@ -406,8 +413,10 @@ double YellowDist::tickOs (Channel& s, double x) noexcept
     double u = slew * std::tanh ((vPlus - hist - b0 * vo) * invVlin);
     if ((vo >= railHi && u > 0.0) || (vo <= railLo && u < 0.0))
         u = 0.0;
+#ifdef TIMBREX_TESTING
     probe.opMax = juce::jmax (probe.opMax, vo);
     probe.opMin = juce::jmin (probe.opMin, vo);
+#endif
     {
         const double j = b0 * vo + hist, w = (fbYt * vo - ih7 + fbG8 * h8 + g39 * j) / fbS;
         s.fbV7 = vo - w;
@@ -434,8 +443,10 @@ double YellowDist::tickOs (Channel& s, double x) noexcept
     const double i1 = (vo - v - h1) * g1;
     s.vC9 += r9 * (i1 + s.i9);
     s.i9 = i1;
+#ifdef TIMBREX_TESTING
     probe.nodeMax = juce::jmax (probe.nodeMax, v);
     probe.nodeMin = juce::jmin (probe.nodeMin, v);
+#endif
     analog::Iir<3>::push (v, gl * v + yHist, s.load);
 
     return hpOut.process (out.process (v, s.out), s.hpOut);

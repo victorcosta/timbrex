@@ -1278,9 +1278,11 @@ namespace
             p.prepare ({ sr, (juce::uint32) blockSize, 2 });
         };
 
-        // 0. O som não mudou com o resolvedor do nó dos diodos virar código comum (PedalBase.h, TBX-717): 8 amostras e o RMS de um seno de
-        //    0,4 V + ruído, gain 0,7, treble 0,6, output 0,8, capturados antes da extração. Na máquina de desenvolvimento a saída inteira
-        //    (e as de um seno de 2 V e de ruído) tem o mesmo hash bit a bit; a tolerância cobre só a diferença de libm entre plataformas.
+        // 0. TESTE DOURADO (regressão da extração, não do som certo): o som não mudou com o resolvedor do nó dos diodos virar código comum
+        //    (PedalBase.h, TBX-717): 8 amostras e o RMS de um seno de 0,4 V + ruído, gain 0,7, treble 0,6, output 0,8, capturados antes da extração.
+        //    Na máquina de desenvolvimento a saída inteira (e as de um seno de 2 V e de ruído) tem o mesmo hash bit a bit; a tolerância cobre só a
+        //    diferença de libm entre plataformas. Se o som do Centauro for retocado DE PROPÓSITO, estes valores podem (e devem) ser recapturados
+        //    com a nova saída; se mudarem sem esse propósito, é regressão.
         {
             auto in = sine (220.0, 0.4, 4800);
             const auto nz = noise (4800, 0.05f);
@@ -1292,7 +1294,7 @@ namespace
             float worstGolden = 0.0f;
             for (const auto& [i, v] : golden) worstGolden = juce::jmax (worstGolden, std::abs (y[i] - v));
             check (worstGolden < 1.0e-6f && std::abs (rms (y, 0, y.size()) - 0.654631338) < 1.0e-6,
-                   "saída igual à de antes do código comum (8 amostras e RMS; erro máx. "_u + juce::String (worstGolden, 9) + ")");
+                   "dourado (regressão da extração do código comum; atualizar se o som mudar de propósito): saída igual à de antes (8 amostras e RMS; erro máx. "_u + juce::String (worstGolden, 9) + ")");
         }
 
         // 1. Pequeno sinal = a fórmula do circuito (buffer, 3 caminhos, soma, treble e output)
@@ -1672,7 +1674,12 @@ namespace
                 }
                 std::cout << std::endl;
             }
-            check (worstFormula < 0.3, "a diferença de resposta entre os modos segue a da fórmula (erro máx. "_u + juce::String (worstFormula, 2) + " dB); a maior é " + juce::String (worstDiff, 2) + " dB");
+            // O limite vem da física: o GBW do OP07 (0,6 MHz) contra o do LM308 (1 MHz) tira até ~4,9 dB do agudo com o ganho no máximo (a fórmula dá o mesmo);
+            // 6 dB é a folga sobre isso. Se o modelo ou os dados do op-amp mudarem e a diferença passar disso, o teste avisa.
+            check (worstFormula < 0.3, "a diferença de resposta entre os modos segue a da fórmula (erro máx. "_u + juce::String (worstFormula, 2) + " dB)");
+            check (worstDiff < 6.0, "resposta de pequeno sinal: Modern e Vintage diferem no máximo "_u + juce::String (worstDiff, 2) + " dB (limite 6 dB, até 16 kHz)");
+            double satLevel = 0.0, satHarm = 0.0, satPlateau = 0.0;
+            int satCases = 0;
 
             // 6b. nível e harmônicos (dB em relação à fundamental) de um seno, nos dois modos, do quase limpo ao saturado (Filter no meio)
             std::cout << "    seno: Distortion, frequência, entrada: nível Modern - Vintage; 2º e 3º harmônicos Vintage / Modern; patamar (mediana de |y| acima de 0,3 V) Vintage / Modern" << std::endl;
@@ -1695,11 +1702,23 @@ namespace
                         double lv, v2, v3, vp, lm, m2, m3, mp;
                         measure (Mode::vintage, lv, v2, v3, vp);
                         measure (Mode::modern, lm, m2, m3, mp);
+                        if (vp > 0.5 && mp > 0.5)   // saturado nos dois (patamar dos diodos): o que sobra da diferença é nível e harmônicos
+                        {
+                            ++satCases;
+                            satLevel = juce::jmax (satLevel, std::abs (lm - lv));
+                            satHarm = std::max ({ satHarm, std::abs (v3 - m3), std::abs (juce::jmax (v2, -60.0) - juce::jmax (m2, -60.0)) });   // abaixo de -60 dB o 2º harmônico é ruído de medida
+                            satPlateau = juce::jmax (satPlateau, std::abs (vp - mp));
+                        }
                         std::cout << std::setprecision (2) << std::fixed << "      d " << distortion << ", " << f0 << " Hz, " << a * 1000.0 << " mV: nível " << lm - lv << " dB; 2º "
                                   << juce::jmax (v2, -120.0) << " / " << juce::jmax (m2, -120.0) << ", 3º " << v3 << " / " << m3 << "; patamar " << vp << " / " << mp << " V" << std::endl;
                     }
 
+            check (satCases > 0 && satLevel < 1.0 && satHarm < 1.0 && satPlateau < 0.1,
+                   "saturado ("_u + juce::String (satCases) + " casos): Modern e Vintage diferem no máximo " + juce::String (satLevel, 2) + " dB de nível e " + juce::String (satHarm, 2)
+                       + " dB de harmônico, e " + juce::String (satPlateau, 3) + " V no patamar (limites 1 dB, 1 dB, 0,1 V)");
+
             // 6c. envelope: nível da fundamental (dB) em função do nível de entrada, e o tempo de subida de um tom de 440 Hz
+            double worstRise = 0.0;
             for (const float distortion : { 0.5f, 1.0f })
             {
                 std::cout << "    envelope, Distortion " << distortion << ", 220 Hz, saída (dBV) Vintage / Modern por entrada:";
@@ -1728,8 +1747,9 @@ namespace
                     rise[m == Mode::modern] = (double) (at - (size_t) (sr / 8)) / sr * 1000.0;
                 }
                 std::cout << "      subida a 90 % de um tom de 440 Hz e 0,1 V: Vintage " << std::setprecision (2) << rise[0] << " ms, Modern " << rise[1] << " ms" << std::endl;
+                worstRise = juce::jmax (worstRise, std::abs (rise[1] - rise[0]));
             }
-            check (true, "diferença entre os modos medida e impressa acima"_u);
+            check (worstRise < 0.5, "tempo de subida do tom de 440 Hz: Modern e Vintage diferem no máximo "_u + juce::String (worstRise, 2) + " ms (limite 0,5 ms; slew 0,25 contra 0,3 V/us)");
         }
 
         // 7. Robustez, DC, latência e estalo (inclusive na chave Vintage / Modern)
@@ -1782,6 +1802,8 @@ namespace
         setup (0.0f, 0.0f, 1.0f);
         checkLatency ("Rato", p);
         checkNonFinite ("Rato", p, [&] { setup (0.5f, 0.5f, 1.0f); }, [&] (float k) { p.setDistortion (k); }, 0.5f);
+        checkNonFinite ("Rato (Filter)", p, [&] { setup (0.5f, 0.5f, 1.0f); }, [&] (float k) { p.setFilter (k); }, 0.5f);
+        checkNonFinite ("Rato (Volume)", p, [&] { setup (0.5f, 0.5f, 1.0f); }, [&] (float k) { p.setVolume (k); }, 1.0f);
 
         // 8. Estéreo, alocação, CPU, aliasing
         checkStereo ("Rato", p, [&] { setup (1.0f, 0.5f, 1.0f); });
@@ -2054,6 +2076,8 @@ namespace
         setup (0.0f, 1.0f, 1.0f);
         checkLatency ("Yellow Distortion", p, 4);   // o passa-baixas fixo de 7,2 kHz (R14 e C10) e o passa-altas do booster somam ~3 amostras de atraso de grupo ao pico
         checkNonFinite ("Yellow Distortion", p, [&] { setup (0.5f, 0.5f, 1.0f); }, [&] (float k) { p.setDistortion (k); }, 0.5f);
+        checkNonFinite ("Yellow Distortion (Tone)", p, [&] { setup (0.5f, 0.5f, 1.0f); }, [&] (float k) { p.setTone (k); }, 0.5f);
+        checkNonFinite ("Yellow Distortion (Level)", p, [&] { setup (0.5f, 0.5f, 1.0f); }, [&] (float k) { p.setLevel (k); }, 1.0f);
 
         // 6. Estéreo, alocação, CPU, aliasing
         checkStereo ("Yellow Distortion", p, [&] { setup (1.0f, 0.5f, 1.0f); });
@@ -2249,13 +2273,107 @@ namespace
     }
 
     // Os três pedais em outras taxas (44,1 / 96 / 192 kHz): pequeno sinal = fórmula, estável com 10 V, aliasing (44,1 kHz) e CPU (192 kHz).
+    // Newton dos pedais modelados do circuito (revisão do TBX-717): os resolvedores devolvem uma estimativa finita e limitada se esgotam as iterações, mas
+    // isso só é rede de segurança. Aqui se conta quantas vezes cada um esgotou (contadores de PedalBase.h, só neste build de teste) com seno de 10 V, ruído e
+    // impulso, nos extremos dos knobs, nos dois modos e com a chave em movimento. O op-amp tem 12 iterações; o nó de diodos do Centauro e do Rato, 24; a cadeia de
+    // diodos do Yellow e o Newton 3x3 do seu booster, 40. L = R (o `run` copia o canal), então cada amostra é resolvida uma vez.
+    struct NewtonCounts
+    {
+        struct Tally { long n = 0, bad = 0; };   // esgotadas, e dessas as com o último passo acima de 1e-6 (a estimativa não chegou na raiz)
+        Tally opAmp, node, chain, booster;
+        long samples = 0;
+        void take (long processed)   // soma o que os contadores têm e zera
+        {
+            const auto add = [] (Tally& t, const analog::Exhausted::Counter& c) { t.n += c.count.load(); t.bad += c.bad.load(); };
+            add (opAmp, analog::exhausted.opAmp); add (node, analog::exhausted.diodeNode); add (chain, analog::exhausted.diodeChain); add (booster, analog::exhausted.booster);
+            samples += processed;
+            analog::exhausted.reset();
+        }
+        double percent (long n) const { return 100.0 * (double) n / (double) juce::jmax (1L, samples); }
+        juce::String text (const Tally& t) const { return juce::String (t.n) + " (" + juce::String (t.bad) + " sem chegar na raiz, " + juce::String (percent (t.bad), 2) + " %)"; }
+    };
+
+    // `hot`: o seno de 0,25 V (guitarra quente); `over`: o resto (seno de 10 V a 1 e 10 kHz, ruído de 1 e 10 V, impulso). Amostras na taxa sobreamostrada (4x).
+    template <typename Fx>
+    void stressSignals (Fx& fx, NewtonCounts& hot, NewtonCounts& over)
+    {
+        const auto go = [&] (const Signal& in, NewtonCounts& into) { analog::exhausted.reset(); run (fx, in); into.take ((long) in.size() * 4); };
+        go (sine (220.0, 0.25, (int) (sr / 8)), hot);
+        go (sine (997.0, 10.0, (int) (sr / 8)), over);
+        go (sine (10000.0, 10.0, (int) (sr / 8)), over);
+        go (noise ((int) (sr / 8), 1.0f), over);
+        go (noise ((int) (sr / 8), 10.0f), over);
+        go (impulse (4096), over);
+    }
+
+    void testNewtonConvergence (double rate)
+    {
+        const double oldSr = sr;
+        sr = rate;
+        const auto prepare = [] (auto& fx) { fx.prepare ({ sr, (juce::uint32) blockSize, 2 }); };
+        const auto moving = [] (auto& fx, NewtonCounts& into, const std::function<void (int)>& turn)
+        {
+            analog::exhausted.reset();
+            run (fx, sine (997.0, 10.0, (int) (sr / 2)), turn);
+            into.take ((long) (sr / 2) * 4);
+        };
+        const std::pair<float, float> knobs[] = { { 0.0f, 1.0f }, { 0.5f, 0.0f }, { 0.5f, 1.0f }, { 1.0f, 0.0f }, { 1.0f, 1.0f } };   // (Distortion ou Gain, Filter/Tone/Treble)
+        NewtonCounts ratoHot, ratoOver, centauroHot, centauroOver, yellowHot, yellowOver;
+
+        Rato rt;
+        for (const auto m : { Rato::Mode::vintage, Rato::Mode::modern })
+            for (const auto& [distortion, filter] : knobs)
+            {
+                rt.setDistortion (distortion); rt.setFilter (filter); rt.setVolume (1.0f); rt.setMode (m); prepare (rt);
+                stressSignals (rt, ratoHot, ratoOver);
+            }
+        rt.setDistortion (1.0f); rt.setFilter (0.5f); rt.setMode (Rato::Mode::vintage); prepare (rt);   // chave e Distortion em movimento
+        moving (rt, ratoOver, [&] (int blk) { rt.setMode (blk % 40 < 20 ? Rato::Mode::modern : Rato::Mode::vintage); rt.setDistortion (blk % 30 < 15 ? 0.0f : 1.0f); });
+
+        Centauro kl;
+        for (const auto& [gain, treble] : knobs)
+        {
+            kl.setGain (gain); kl.setTreble (treble); kl.setOutput (1.0f); prepare (kl);
+            stressSignals (kl, centauroHot, centauroOver);
+        }
+
+        YellowDist yd;
+        for (const auto m : { YellowDist::Mode::standard, YellowDist::Mode::custom })
+            for (const auto& [distortion, tone] : knobs)
+            {
+                yd.setDistortion (distortion); yd.setTone (tone); yd.setLevel (1.0f); yd.setMode (m); prepare (yd);
+                stressSignals (yd, yellowHot, yellowOver);
+            }
+        yd.setDistortion (1.0f); yd.setTone (0.5f); yd.setMode (YellowDist::Mode::standard); prepare (yd);
+        moving (yd, yellowOver, [&] (int blk) { yd.setMode (blk % 40 < 20 ? YellowDist::Mode::custom : YellowDist::Mode::standard); yd.setDistortion (blk % 30 < 15 ? 0.0f : 1.0f); });
+
+        std::cout << "    Newton esgotado a " << rate << " Hz, em amostras sobreamostradas (0,25 V / sobrecarga de 10 V):" << std::endl
+                  << "      Rato: op-amp " << ratoHot.text (ratoHot.opAmp) << " / " << ratoOver.text (ratoOver.opAmp) << "; nó de diodos " << ratoHot.node.n << " / " << ratoOver.node.n << std::endl
+                  << "      Centauro: nó de diodos " << centauroHot.node.n << " / " << centauroOver.node.n << std::endl
+                  << "      Yellow: op-amp " << yellowHot.text (yellowHot.opAmp) << " / " << yellowOver.text (yellowOver.opAmp) << "; cadeia de diodos " << yellowHot.chain.n << " / " << yellowOver.chain.n
+                  << "; booster 3x3 " << yellowHot.text (yellowHot.booster) << " / " << yellowOver.text (yellowOver.booster) << std::endl;
+        // Medido (44,1 a 192 kHz): os nós de diodos nunca esgotam. O op-amp e o booster do Yellow esgotam fora do uso normal (e, no Yellow, também a 0,25 V com o
+        // Distortion no meio): o laço do op-amp cai num ciclo entre a parte plana e a íngreme da tanh (o Newton salta de um lado a outro e a bisseção, que só
+        // age quando o passo sai do intervalo, não entra) e o booster, na sobrecarga, para contra os limites da caixa de busca (base >= -2 V, coletor <= 12 V: num caso rastreado a base ficou em -2 V com o passo constante em 0,07 V). Onde a
+        // raiz passa do trilho o limite do op-amp esconde o erro; fora disso é erro real, de até ~0,2 V de pico no teste de ruído de 10 V. Os limites abaixo são os
+        // valores registrados com folga (não uma meta): pegam piora, não provam convergência. Corrigir exige mexer no resolvedor (ver o relatório da revisão).
+        const auto bad = [] (const NewtonCounts& c, const NewtonCounts::Tally& t) { return c.percent (t.bad); };
+        check (ratoHot.node.n + ratoOver.node.n + centauroHot.node.n + centauroOver.node.n + yellowHot.chain.n + yellowOver.chain.n == 0,
+               "Newton do nó de diodos (Rato, Centauro) e da cadeia de diodos (Yellow): nunca esgota as iterações, com 0,25 V, 10 V, ruído, impulso e a chave em movimento a "_u + juce::String (rate, 0) + " Hz");
+        check (ratoHot.opAmp.bad == 0 && yellowHot.booster.bad == 0,
+               "op-amp do Rato e booster do Yellow a 0,25 V: nunca esgotam sem chegar na raiz a "_u + juce::String (rate, 0) + " Hz");
+        check (bad (ratoOver, ratoOver.opAmp) < 0.5 && bad (yellowHot, yellowHot.opAmp) < 1.5 && bad (yellowOver, yellowOver.opAmp) < 12.0 && bad (yellowOver, yellowOver.booster) < 40.0,
+               "limites registrados de Newton esgotado (op-amp do Rato na sobrecarga < 0,5 %, op-amp do Yellow a 0,25 V < 1,5 % e na sobrecarga < 12 %, booster na sobrecarga < 40 %) a "_u + juce::String (rate, 0) + " Hz");
+        sr = oldSr;
+    }
+
     void testPedalSampleRates (double rate)
     {
         const double oldSr = sr;
         sr = rate;
         std::cout << "BB Drive, Centauro, ODC, Rato e Yellow Distortion a " << rate << " Hz" << std::endl;
         BBDrive bb; Centauro kl; ODC oc; Rato rt; YellowDist yd;
-        SmallSignalError worstBB, worstKL, worstOC, worstRT[2], worstYD[2];
+        SmallSignalError worstBB, worstKL, worstOC, worstRT[2][2], worstYD[2];   // Rato: [Distortion 0,7 ou 1][Vintage ou Modern]
         // 5, 10 e 20 Hz conferem os filtros de ordem alta em double: a 192 kHz o oversampling roda a 768 kHz, com polos de ~1 a 100 Hz.
         // A revisão viu ~1 dB de erro abaixo de 5 Hz no FF2 do Centauro a 192 kHz (fora da faixa audível). Pela cadeia completa isso não
         // aparece: de 1 a 4 Hz o erro ficou abaixo de 0,005 dB (Gain 0, 0,2, 0,5 e 1), na forma direta I e na II transposta.
@@ -2267,11 +2385,12 @@ namespace
             worstKL.add (f, std::abs (smallSignalDb (kl, f, 3.0e-5) - toDb (std::abs (Centauro::linearResponse (f, 0.7f, 0.6f, 1.0f)))));
             oc.setDrive (0.7f); oc.setTone (0.6f); oc.setVolume (1.0f); oc.setHighPeak (true); oc.prepare ({ sr, (juce::uint32) blockSize, 2 });
             worstOC.add (f, std::abs (smallSignalDb (oc, f, 5.0e-5) - toDb (std::abs (ODC::linearResponse (f, 0.7f, 0.6f, 1.0f, true)))));
-            for (const auto m : { Rato::Mode::vintage, Rato::Mode::modern })
-            {
-                rt.setDistortion (0.7f); rt.setFilter (0.6f); rt.setVolume (1.0f); rt.setMode (m); rt.prepare ({ sr, (juce::uint32) blockSize, 2 });
-                worstRT[m == Rato::Mode::modern].add (f, std::abs (smallSignalDb (rt, f, 1.0e-5) - toDb (std::abs (Rato::linearResponse (f, 0.7f, 0.6f, 1.0f, m)))));
-            }
+            for (const float d : { 0.7f, 1.0f })   // 1,0 = o ganho máximo (56 dB): o op-amp mais perto do limite do GBW
+                for (const auto m : { Rato::Mode::vintage, Rato::Mode::modern })
+                {
+                    rt.setDistortion (d); rt.setFilter (0.6f); rt.setVolume (1.0f); rt.setMode (m); rt.prepare ({ sr, (juce::uint32) blockSize, 2 });
+                    worstRT[d == 1.0f][m == Rato::Mode::modern].add (f, std::abs (smallSignalDb (rt, f, 1.0e-5) - toDb (std::abs (Rato::linearResponse (f, d, 0.6f, 1.0f, m)))));
+                }
             for (const auto m : { YellowDist::Mode::standard, YellowDist::Mode::custom })
             {
                 yd.setDistortion (0.7f); yd.setTone (0.6f); yd.setLevel (1.0f); yd.setMode (m); yd.prepare ({ sr, (juce::uint32) blockSize, 2 });
@@ -2282,8 +2401,8 @@ namespace
         yd.setMode (YellowDist::Mode::custom); yd.setDistortion (1.0f); yd.setTone (1.0f); yd.prepare ({ sr, (juce::uint32) blockSize, 2 });
         const bool stable = survives (bb, 5.0f) && survives (kl, 13.0f) && survives (oc, 6.0f) && survives (rt, 3.0f) && survives (yd, 5.0f);
         std::cout << "    latência: BB " << bb.getLatencySamples() << ", Centauro " << kl.getLatencySamples() << ", ODC " << oc.getLatencySamples() << ", Rato " << rt.getLatencySamples() << ", Yellow " << yd.getLatencySamples() << " amostras" << std::endl;
-        check (worstBB.ok (1.2) && worstKL.ok (1.2) && worstOC.ok (1.2) && worstRT[0].ok (1.2) && worstRT[1].ok (1.2) && worstYD[0].ok (1.2) && worstYD[1].ok (1.2),
-               "pequeno sinal = fórmula (erro máx. BB "_u + worstBB.text() + "; Centauro " + worstKL.text() + "; ODC " + worstOC.text() + "; Rato Vintage " + worstRT[0].text() + ", Modern " + worstRT[1].text() + "; Yellow Standard " + worstYD[0].text() + ", Custom " + worstYD[1].text() + ")");
+        check (worstBB.ok (1.2) && worstKL.ok (1.2) && worstOC.ok (1.2) && worstRT[0][0].ok (1.2) && worstRT[0][1].ok (1.2) && worstRT[1][0].ok (1.2) && worstRT[1][1].ok (1.2) && worstYD[0].ok (1.2) && worstYD[1].ok (1.2),
+               "pequeno sinal = fórmula (erro máx. BB "_u + worstBB.text() + "; Centauro " + worstKL.text() + "; ODC " + worstOC.text() + "; Rato Distortion 0,7 Vintage " + worstRT[0][0].text() + ", Modern " + worstRT[0][1].text() + "; Rato Distortion 1 Vintage " + worstRT[1][0].text() + ", Modern " + worstRT[1][1].text() + "; Yellow Standard " + worstYD[0].text() + ", Custom " + worstYD[1].text() + ")");
         check (stable, "10 V, ruído e impulso: finito e preso pela alimentação"_u);
 
         if (rate < 46000.0)   // o aliasing só era medido a 48 kHz (a 44,1 kHz os harmônicos dobram em outros lugares: folga de 1 dB nos limites; o Centauro dá -49,6 dB a 1,23 kHz)
@@ -2698,6 +2817,8 @@ int main()
     testGreenDriveMode();
     for (const double rate : { 44100.0, 96000.0, 192000.0 })
         testPedalSampleRates (rate);
+    for (const double rate : { 44100.0, 48000.0, 96000.0, 192000.0 })
+        testNewtonConvergence (rate);
     testSampleRate (44100.0);
     testSampleRate (96000.0);
     for (const double rate : { 44100.0, 48000.0, 192000.0 })

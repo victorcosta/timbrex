@@ -53,10 +53,12 @@ public:
     /** Só o estágio do op-amp, pela fórmula: 1 / (F + s / wT), F = a realimentação. `gbwHz` = 0 é o op-amp ideal (ganho 1 + Zf / Zi). */
     static std::complex<double> ampGain (double hz, float distortion, double gbwHz);
 
-    /** Só para os testes: extremos que o op-amp atingiu desde o último `resetProbe` (todos os canais). */
+#ifdef TIMBREX_TESTING
+    /** Só no build de teste (escrita na thread de áudio): extremos que o op-amp atingiu desde o último `resetProbe` (todos os canais). */
     struct Probe { double maxSlewVps = 0.0, maxOut = 0.0, minOut = 0.0; };
     Probe getProbe() const noexcept { return probe; }
     void resetProbe() noexcept { probe = {}; }
+#endif
 
     static constexpr double voltsPerUnit = 1.0;
 
@@ -80,5 +82,7 @@ private:
     juce::SmoothedValue<float> distortion { 0.5f }, filter { 0.5f }, volume { 0.1f }, mode { 0.0f };   // volume guarda o ganho do pot
     float lastDistortion = -1.0f, lastFilter = -1.0f, lastMode = -1.0f;
     double volumeGain = 0.1;
+#ifdef TIMBREX_TESTING
     Probe probe;
+#endif
 };

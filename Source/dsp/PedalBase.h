@@ -16,6 +16,33 @@ namespace analog
 {
     constexpr int maxOrder = 6;
 
+    /** Só no build de teste (TIMBREX_TESTING, nos alvos de teste do CMakeLists.txt): quantas vezes cada Newton esgotou as iterações (`count`), quantas
+        delas com o último passo ainda acima de 1e-6 (`bad`: não era só a tolerância apertada de 1e-12, a estimativa não chegou na raiz) e o maior
+        último passo (|erro| da última iteração, na unidade do solver). No build de produção a macro some e nada é escrito na thread de áudio. */
+#ifdef TIMBREX_TESTING
+    struct Exhausted
+    {
+        struct Counter
+        {
+            std::atomic<long> count { 0 }, bad { 0 };
+            std::atomic<double> worstStep { 0.0 };
+            void add (double step) noexcept
+            {
+                count.fetch_add (1, std::memory_order_relaxed);
+                if (! (step <= 1.0e-6)) bad.fetch_add (1, std::memory_order_relaxed);
+                for (double w = worstStep.load(); ! (step <= w) && ! worstStep.compare_exchange_weak (w, step);) {}
+            }
+            void reset() noexcept { count = bad = 0; worstStep = 0.0; }
+        };
+        Counter opAmp, diodeNode, diodeChain, booster;
+        void reset() noexcept { opAmp.reset(); diodeNode.reset(); diodeChain.reset(); booster.reset(); }
+    };
+    inline Exhausted exhausted;
+  #define TBX_EXHAUSTED(counter, step) analog::exhausted.counter.add (std::abs (step))
+#else
+  #define TBX_EXHAUSTED(counter, step) ((void) 0)
+#endif
+
     /** Polinômio em s, c[k] multiplica s^k. */
     struct Poly
     {
@@ -131,16 +158,18 @@ namespace analog
         Sem alocação; se não convergir, devolve a melhor estimativa (sempre finita para entrada finita). */
     inline double solveDiodeNode (double vin, double h1, double g1, double h2, double g2, const Diode& d, double v) noexcept
     {
+        double dv = 0.0;
         for (int n = 0; n < 24; ++n)
         {
             const double e = std::exp (v / d.nVt), en = 1.0 / e;
             const double f = (vin - v - h1) * g1 - (v - h2) * g2 - d.Is * (e - en);
             const double df = -g1 - g2 - d.Is / d.nVt * (e + en);
-            const double dv = juce::jlimit (-0.3, 0.3, f / df);
+            dv = juce::jlimit (-0.3, 0.3, f / df);
             v = juce::jlimit (-d.vMax, d.vMax, v - dv);
             if (std::abs (dv) < 1.0e-12)
-                break;
+                return v;
         }
+        TBX_EXHAUSTED (diodeNode, dv);
         return v;
     }
 
@@ -161,7 +190,8 @@ namespace analog
         double lo = -uMax, hi = uMax;
         double u = juce::jlimit (lo, hi, juce::jlimit (-0.6 / d.nVt, 0.6 / d.nVt, iOc / (gSum * a)));
         double v = 0.0, ch = 1.0, sh = 0.0, step = 0.0;
-        for (int k = 0; k < 40; ++k)
+        int k = 0;
+        for (; k < 40; ++k)
         {
             const double e = std::exp (u), ei = 1.0 / e;
             sh = 0.5 * (e - ei);
@@ -178,6 +208,8 @@ namespace analog
             }
             u = (next > lo && next < hi) ? next : 0.5 * (lo + hi);
         }
+        if (k == 40)
+            TBX_EXHAUSTED (diodeChain, step);
         i = twoIs * (sh - ch * step);   // linearizado no último passo
         return v - (a + rSeries * twoIs * ch) * step;
     }
@@ -189,18 +221,19 @@ namespace analog
     inline double solveOpAmp (double vPrev, double uPrev, double vPlus, double hist, double b0, double halfT, double slew, double invVlin) noexcept
     {
         double lo = vPrev + halfT * (uPrev - slew), hi = vPrev + halfT * (uPrev + slew);
-        double v = juce::jlimit (lo, hi, vPrev + 2.0 * halfT * uPrev);
+        double v = juce::jlimit (lo, hi, vPrev + 2.0 * halfT * uPrev), step = 0.0;
         for (int n = 0; n < 12; ++n)
         {
             const double t = std::tanh ((vPlus - hist - b0 * v) * invVlin);
             const double g = v - vPrev - halfT * (slew * t + uPrev);
             (g > 0.0 ? hi : lo) = v;
-            const double step = g / (1.0 + halfT * slew * invVlin * b0 * (1.0 - t * t));
+            step = g / (1.0 + halfT * slew * invVlin * b0 * (1.0 - t * t));
             if (std::abs (step) < 1.0e-12)
                 return v - step;
             const double next = v - step;
             v = (next >= lo && next <= hi) ? next : 0.5 * (lo + hi);
         }
+        TBX_EXHAUSTED (opAmp, step);
         return v;
     }
 

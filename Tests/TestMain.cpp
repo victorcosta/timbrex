@@ -1963,6 +1963,69 @@ namespace
         TimbrexProcessor c;
         c.setStateInformation (saved.getData(), (int) saved.getSize());
         check (near (param (c, "rato1.mode"), 1.0f), "estado do host: ida e volta guarda o modo"_u);
+
+        // desfazer: o arraste da chave (gesto) é um desfazer; automação do host (sem gesto) não entra no histórico
+        {
+            TimbrexProcessor u;
+            useTempSettings (u, tmp);
+            u.addBlock ("rato");
+            u.getUndoManager().clearUndoHistory();
+            auto* prm = u.apvts.getParameter ("rato1.mode");
+            prm->beginChangeGesture();
+            prm->setValueNotifyingHost (prm->convertTo0to1 (1.0f));
+            prm->endChangeGesture();
+            check (u.canUndo() && near (param (u, "rato1.mode"), 1.0f), "chave Modern por gesto: pode desfazer"_u);
+            u.undo();
+            check (near (param (u, "rato1.mode"), 0.0f) && ! u.canUndo() && u.canRedo(), "desfazer volta ao Vintage"_u);
+            u.redo();
+            check (near (param (u, "rato1.mode"), 1.0f) && ! u.canRedo(), "refazer volta ao Modern"_u);
+            u.undo();
+            u.getUndoManager().clearUndoHistory();
+            setParam (u, "rato1.mode", 1.0f);   // automação do host
+            check (near (param (u, "rato1.mode"), 1.0f) && ! u.canUndo(), "automação da chave não entra no histórico"_u);
+        }
+
+        // automação: o host troca a chave com o áudio rodando; depois da rampa de 50 ms e de 2 s o som é o do modo fixo, dentro de 2 % do pico (o sinal é
+        // quente e o laço do op-amp tem estado de sobra: ~0,8 % de resíduo medido, contra 117 % de diferença entre os dois modos), e a chave volta pela automação também
+        {
+            const auto input = makeRichSignal ((int) sr, sr, 0.3, 0.0);
+            auto makeRato = [&] (float modeIndex)
+            {
+                auto q = std::make_unique<TimbrexProcessor>();
+                q->prepareToPlay (sr, block);
+                for (const auto& b : q->getChain())
+                    q->removeBlock (b);
+                setParam (*q, ParamIDs::outputGain, 0.0f);
+                q->addBlock ("rato");
+                setParam (*q, "rato1.distortion", 1.0f);
+                setParam (*q, "rato1.filter", 0.3f);
+                setParam (*q, "rato1.volume", 1.0f);
+                setParam (*q, "rato1.mode", modeIndex);
+                return q;
+            };
+            auto settled = [&] (TimbrexProcessor& q) { renderProcessor (q, input, block); return renderProcessor (q, input, block)[0]; };
+            auto maxDiff = [] (const std::vector<float>& x, const std::vector<float>& y)
+            {
+                float d = 0.0f;
+                for (size_t i = 0; i < x.size(); ++i) d = juce::jmax (d, std::abs (x[i] - y[i]));
+                return d;
+            };
+            auto fixedV = makeRato (0.0f), fixedM = makeRato (1.0f);
+            const auto yv = settled (*fixedV), ym = settled (*fixedM);
+            float peak = 0.0f;
+            for (const float v : ym) peak = juce::jmax (peak, std::abs (v));
+
+            auto moving = makeRato (0.0f);
+            settled (*moving);
+            setParam (*moving, "rato1.mode", 1.0f);
+            const auto toModern = settled (*moving);
+            setParam (*moving, "rato1.mode", 0.0f);
+            const auto backToVintage = settled (*moving);
+            const float errM = maxDiff (toModern, ym), errV = maxDiff (backToVintage, yv), apart = maxDiff (yv, ym);
+            std::cout << "    automação da chave: erro Vintage -> Modern " << errM << ", Modern -> Vintage " << errV << " (pico " << peak << "); Vintage e Modern diferem em " << apart << std::endl;
+            check (allFinite (toModern) && allFinite (backToVintage) && errM < 0.02f * peak && errV < 0.02f * peak && apart > 10.0f * juce::jmax (errM, errV),
+                   "automação da chave com o áudio rodando: termina igual ao modo fixo, nos dois sentidos"_u);
+        }
     }
 
     // TBX-716: a chave Standard / Custom do Yellow Distortion. Parâmetros novos (versionHint 3, padrão Standard): preset antigo ou sem o modo carrega como Standard.

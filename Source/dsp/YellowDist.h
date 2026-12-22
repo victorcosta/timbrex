@@ -70,10 +70,12 @@ public:
     struct Bias { double b, c, e; };
     static Bias boosterBias();
 
-    /** Só para os testes: extremos que a saída do booster (entrada + do op-amp), o op-amp e o nó dos diodos atingiram desde o último `resetProbe` (todos os canais). */
+#ifdef TIMBREX_TESTING
+    /** Só no build de teste (escrita na thread de áudio): extremos que a saída do booster (entrada + do op-amp), o op-amp e o nó dos diodos atingiram desde o último `resetProbe` (todos os canais). */
     struct Probe { double plusMax = 0.0, plusMin = 0.0, opMax = 0.0, opMin = 0.0, nodeMax = 0.0, nodeMin = 0.0; };
     Probe getProbe() const noexcept { return probe; }
     void resetProbe() noexcept { probe = {}; }
+#endif
 
     static constexpr double voltsPerUnit = 1.0;
 
@@ -105,5 +107,7 @@ private:
     double r9 = 0.0, g1 = 0.0, chainPairs = 1.0, chainR = 0.0;
     juce::SmoothedValue<float> distortion { 0.5f }, tone { 0.5f }, level { 0.5f }, mode { 0.0f };
     float lastDistortion = -1.0f, lastTone = -1.0f, lastLevel = -1.0f, lastMode = -1.0f;
+#ifdef TIMBREX_TESTING
     Probe probe;
+#endif
 };

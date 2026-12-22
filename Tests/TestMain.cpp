@@ -3251,12 +3251,32 @@ namespace
                        && near (param (p, "greendrive1.drive"), 0.9f) && std::abs (param (p, "greendrive2.drive") - 0.13f) < 0.006f,
                    "id ocupado: instância livre, sem mexer no dono ("_u + p.getChain().joinIntoString (",") + ")");
         }
-        {   // sem instância livre: pula com aviso (ADR-005, regra 5)
+        {   // sem instância livre: pula com aviso (ADR-005, regra 5) e sem deixar o Boost de compensação órfão
             TimbrexProcessor p;
             useTempSettings (p, tmp);
             const auto r = p.loadPresetJson (v2 (R"({ "id": "greendrive1", "type": "greendrive" }, { "id": "greendrive2", "type": "greendrive" }, { "id": "greendrive3", "type": "greendrive" }, { "id": "greendrive4", "type": "greendrive" }, )"
-                                                 + drive ("drive1", R"({ "gain": 0 })", false)));
-            check (r.ok && r.warnings.size() == 1 && p.getChain() == juce::StringArray { "greendrive1", "greendrive2", "greendrive3", "greendrive4" }, "sem vaga: pulado com um aviso"_u);
+                                                 + drive ("drive1", R"({ "mode": 1, "gain": 22 })", false)));
+            check (r.ok && r.warnings.size() == 1 && p.getChain() == juce::StringArray { "greendrive1", "greendrive2", "greendrive3", "greendrive4" },
+                   "sem vaga: pulado com um aviso, sem Boost ("_u + p.getChain().joinIntoString (",") + ")");
+        }
+        {   // uma vaga para dois drives: fica o primeiro do sinal, com o Boost dele
+            TimbrexProcessor p;
+            useTempSettings (p, tmp);
+            const auto r = p.loadPresetJson (v2 (R"({ "id": "greendrive1", "type": "greendrive" }, { "id": "greendrive2", "type": "greendrive" }, { "id": "greendrive3", "type": "greendrive" }, )" + drive ("drive1", R"({ "mode": 1, "gain": 22 })", false)
+                                                 + ", " + drive ("drive2", R"({ "mode": 1, "gain": 36 })", false)));
+            check (r.ok && r.warnings.size() == 1 && p.getChain() == juce::StringArray { "greendrive1", "greendrive2", "greendrive3", "greendrive4", "boost1" }
+                       && std::abs (param (p, "greendrive4.drive") - 0.13f) < 0.006f,
+                   "uma vaga para dois drives: fica o primeiro ("_u + p.getChain().joinIntoString (",") + ")");
+        }
+        {   // v1 -> v2 -> v3, com parâmetros ausentes (padrões do Drive) e fora da faixa (limitados)
+            TimbrexProcessor p;
+            useTempSettings (p, tmp);
+            const auto r = p.loadPresetJson (R"({ "format": "timbrex", "version": 1, "chain": [ { "id": "drive1", "type": "drive" },
+                                                  { "id": "drive2", "type": "drive", "params": { "mode": 99, "gain": 1e9, "tone": -5, "level": -1e9 } },
+                                                  { "id": "reverb1", "type": "reverb", "params": { "type": 1 } } ] })");
+            check (r.ok && r.warnings.isEmpty() && p.getChain()[0] == "greendrive1" && p.getChain().contains ("greendrive2") && p.getChain().contains ("hall1")
+                       && near (param (p, "greendrive1.drive"), 0.0f) && near (param (p, "greendrive2.drive"), 1.0f) && near (param (p, "greendrive2.tone"), 0.0f),
+                   "v1 com drive: passa pelas duas migrações ("_u + p.getChain().joinIntoString (",") + ")");
         }
         {   // Boost de compensação sem instância livre: o Green Drive entra, o Boost é pulado com aviso
             TimbrexProcessor p;
@@ -3288,13 +3308,33 @@ namespace
             b.setStateInformation (data.getData(), (int) data.getSize());
             check (b.getChain()[1] == "greendrive1" && param (b, "greendrive1.bypass") > 0.5f && near (param (b, "greendrive1.drive"), 1.0f),
                    "estado XML antigo com drive: migrado ("_u + b.getChain().joinIntoString (",") + ")");
+
+            // valor não finito no XML (estado corrompido): vale o padrão, como no JSON
+            xml.setAttribute ("chain", "drive1,delay1");
+            for (auto* e : xml.getChildIterator())
+                e->setAttribute ("value", "nan");
+            auto* mix = xml.createNewChildElement ("PARAM");
+            mix->setAttribute ("id", "delay1.mix");
+            mix->setAttribute ("value", "inf");
+            juce::AudioProcessor::copyXmlToBinary (xml, data);
+            TimbrexProcessor c, defaults;
+            useTempSettings (c, tmp);
+            useTempSettings (defaults, tmp);
+            c.setStateInformation (data.getData(), (int) data.getSize());
+            defaults.loadPresetJson (v2 (drive ("drive1", "{}", false) + R"(, { "id": "delay1", "type": "delay" })"));
+            bool same = c.getChain() == defaults.getChain();
+            for (const auto* id : { "greendrive1.drive", "greendrive1.tone", "greendrive1.level", "boost1.gain", "delay1.mix" })
+                same = same && near (param (c, id), param (defaults, id));
+            check (same, "estado XML com nan/inf: valores padrão ("_u + c.getChain().joinIntoString (",") + ")");
         }
         // presets de fábrica: já na versão atual e sem aviso
+        int factory = 0;
         for (int i = 0; i < BinaryData::namedResourceListSize; ++i)
         {
             const juce::String resource (BinaryData::namedResourceList[i]);
             if (! resource.endsWith ("_timbrex"))
                 continue;
+            ++factory;
             int size = 0;
             const char* data = BinaryData::getNamedResource (BinaryData::namedResourceList[i], size);
             const auto text = juce::String::fromUTF8 (data, size);
@@ -3304,6 +3344,7 @@ namespace
             check (r.ok && r.warnings.isEmpty() && juce::JSON::parse (text)["version"] == juce::var (preset::currentVersion),
                    resource + ": versão atual, sem aviso"_u);
         }
+        check (factory == 5, "os 5 presets de fábrica foram conferidos"_u);
     }
 
     // Item de revisão: remover e readicionar o mesmo id em menos de 20 ms, e arquivo do estado que não carrega.

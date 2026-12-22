@@ -1,5 +1,6 @@
 #include "PresetFormat.h"
 #include "Text.h"
+#include "chain/BlockTypes.h"
 
 #include <cmath>
 #include <cstdio>
@@ -92,8 +93,9 @@ namespace preset
             Drive: boost e overdrive, (gain - 20) / 16; fuzz, (gain - 18) / 12 (mesma compressão; o Green Drive no mínimo já
             comprime como o antigo perto de 20 dB). Tone: pela energia de 2,5 a 10 kHz. Level: o RMS de antes; quando nem o Level
             no máximo chega (falta 1 dB ou mais), um Boost logo depois completa o que falta. Sem instância de Boost livre, ele é
-            pulado com aviso (regra 5), como um Green Drive sem vaga. Um drive depois de outro ligado recebe sinal quente, em que o
-            antigo já saturava e crescia menos: desconta até 5 dB, conforme o gain dele. */
+            pulado com aviso (regra 5). As vagas de Green Drive vão para os primeiros drives do sinal; o que fica sem vaga segue
+            sem Boost e sem contar como drive anterior, e a leitura o pula com aviso. Um drive depois de outro ligado recebe sinal
+            quente, em que o antigo já saturava e crescia menos: desconta até 5 dB, conforme o gain dele. */
         void migrateV2toV3 (Preset& p)
         {
             static constexpr double gains[] { 0, 10, 18, 22, 26, 30, 36, 40 };                       // gain do Drive, dB
@@ -122,6 +124,7 @@ namespace preset
             for (const auto& b : p.chain)
                 if (b.type == "greendrive")
                     taken.add (b.id);
+            int freeSlots = findBlockType ("greendrive")->maxInstances - taken.size();
 
             std::vector<Block> chain;
             bool hot = false;   // já passou um drive ligado
@@ -149,14 +152,15 @@ namespace preset
                 auto atGain = [&] (size_t g) { return deficit[mode][g][j] + ft * (deficit[mode][g][j + 1] - deficit[mode][g][j]); };
                 const double missing = atGain (i) + fg * (atGain (i + 1) - atGain (i)) + levelDb
                                      - (hot ? juce::jlimit (0.0, 5.0, (gain - 14.0) / 4.0) : 0.0);
-                hot = hot || ! b.bypass;
+                const bool fits = freeSlots-- > 0;
+                hot = hot || (fits && ! b.bypass);
                 auto hundredths = [] (double v) { return std::round (v * 100.0) / 100.0; };
 
                 const double drive = mode == 2 ? (gain - 18.0) / 12.0 : (gain - 20.0) / 16.0;
                 b.type = "greendrive";
                 if (b.id.startsWith ("drive"))
                     b.id = b.type + b.id.substring (5);
-                if (taken.contains (b.id))
+                if (! fits || taken.contains (b.id))
                     b.id = {};   // instância livre (regra 5)
                 b.params = { { "drive", hundredths (juce::jlimit (0.0, 1.0, drive)) },
                              { "tone", hundredths (toneKnobs[j] + ft * (toneKnobs[j + 1] - toneKnobs[j])) },
@@ -165,7 +169,7 @@ namespace preset
 
                 const bool bypass = b.bypass;
                 chain.push_back (std::move (b));
-                if (missing >= 1.0)
+                if (fits && missing >= 1.0)
                 {
                     Block boost;
                     boost.type = "boost";
@@ -317,7 +321,8 @@ namespace preset
                 for (const auto& [from, to] : renames)
                     if (id == from)
                         id = to;
-            values[id] = param->getDoubleAttribute ("value");
+            if (const auto value = param->getDoubleAttribute ("value"); std::isfinite (value))   // como no JSON: sem valor, vale o padrão
+                values[id] = value;
         }
 
         juce::StringArray order;

@@ -7,11 +7,11 @@
 #include <memory>
 #include <span>
 
-enum class BlockType { gate, amp, cab, delay, room, hall, plate, spring, cloud, drive, compressor, eq, chorus, phaser, tremolo, wah, pitch, harmonizer, octaver, greenDrive /* acrescentar no fim */ };
+enum class BlockType { gate, amp, cab, delay, room, hall, plate, spring, cloud, compressor, eq, chorus, phaser, tremolo, wah, pitch, harmonizer, octaver, greenDrive, bbDrive, centauro, odc, rato, yellowDist, cruncher, rotary, bigFuzz, boost /* acrescentar no fim */ };
 
 /**
-    Um tipo de bloco (ADR-004 §1). Cada tipo tem `maxInstances` instâncias fixas no pool e no host:
-    instância "<id><n>" (n a partir de 1), parâmetros "<instância>.<parâmetro>", nome "<Tipo> <n>: <Parâmetro>".
+    Um tipo de bloco (ADR-004 §1). Cada tipo tem até `maxInstances` instâncias, todas com os parâmetros
+    declarados no host desde o começo; o bloco em si só é criado quando entra na cadeia (ADR-008 §4). Instância "<id><n>" (n a partir de 1), parâmetros "<instância>.<parâmetro>", nome "<Tipo> <n>: <Parâmetro>".
     O parâmetro "<instância>.bypass" é criado pelo processor para todos os tipos; addParameters cria só os do tipo.
 */
 struct BlockTypeInfo
@@ -19,7 +19,7 @@ struct BlockTypeInfo
     BlockType type;
     const char* id;            // "delay": prefixo de id e "type" no preset
     const char* displayName;   // "Delay" (UTF-8)
-    int maxInstances;          // 2 por padrão; subir é seguro, baixar quebra automação e presets
+    int maxInstances;          // 4; subir é seguro, baixar quebra automação e presets
     // idPrefix = id da instância ("delay1"); namePrefix = nome da instância ("Delay 1").
     void (*addParameters) (juce::AudioProcessorParameterGroup&, const juce::String& idPrefix, const juce::String& namePrefix);
     std::unique_ptr<Block> (*create) (juce::AudioProcessorValueTreeState&, const juce::String& idPrefix);

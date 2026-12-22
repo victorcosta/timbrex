@@ -35,12 +35,20 @@ inline BlockStyle blockStyle (const juce::String& instanceOrTypeId)
     if (t == "gate")                                        return { C::dynamics, "Noise gate" };
     if (t.contains ("comp"))                                return { C::dynamics, "Compressor" };
     if (t == "greendrive")                                  return { C::drive, "Mid-hump overdrive" };
-    if (t.contains ("drive") || t.contains ("fuzz") || t.contains ("boost")) return { C::drive, "Drive" };
+    if (t == "bbdrive")                                     return { C::drive, "Low-gain overdrive" };
+    if (t == "centauro")                                    return { C::drive, "Clean-blend overdrive" };
+    if (t == "odc")                                         return { C::drive, "MOSFET overdrive" };
+    if (t == "rato")                                        return { C::drive, "Op-amp distortion" };
+    if (t == "yellowdist")                                  return { C::drive, "Hard-clipping distortion" };
+    if (t == "cruncher")                                    return { C::drive, "Amp-in-a-box drive" };
+    if (t == "bigfuzz")                                     return { C::drive, "Four-stage fuzz" };
+    if (t == "boost")                                       return { C::drive, "Clean boost" };
     if (t == "wah")                                         return { C::eq, "Wah filter" };
     if (t.contains ("eq") || t.contains ("filter"))         return { C::eq, "Parametric EQ" };
     if (t == "chorus")                                      return { C::modulation, "Chorus and flanger" };
     if (t == "phaser")                                      return { C::modulation, "Phaser" };
     if (t == "tremolo")                                     return { C::modulation, "Tremolo" };
+    if (t == "rotary")                                      return { C::modulation, "Rotating speaker" };
     if (t == "flanger" || t == "vibrato")                   return { C::modulation, "Modulation" };
     if (t.contains ("delay"))                               return { C::delay, "Digital delay" };
     if (t == "room")                                        return { C::reverb, "Room reverb" };
@@ -106,12 +114,75 @@ inline bool acceptsFile (const BlockStyle& style, const juce::File& file)
     return false;
 }
 
-/** Carrega o arquivo no bloco (botão Carregar e arrastar e soltar). Devolve a mensagem do status; `isError` diz se falhou. */
-inline juce::String loadFileIntoBlock (TimbrexProcessor& processor, const juce::String& instanceId, const juce::File& file, bool& isError)
+inline juce::String percent (float proportion) { return juce::String (juce::roundToInt (proportion * 100.0f)) + "%"; }
+/** "~78%": todo valor estimado aparece com o til. */
+inline juce::String estimated (float proportion) { return "~" + percent (proportion); }
+
+/** A pergunta de uma edição que pode estalar (ADR-008, Revisão §1). `what`: "Yellow Distortion", "this capture". */
+inline juce::String budgetQuestion (const budget::Check& check, const juce::String& what)
 {
-    const auto error = processor.loadBlockFile (instanceId, file);
+    return capitalised (what) + (check.level == budget::Level::over ? " is likely to cause dropouts" : " may cause dropouts")
+           + " (estimated peak " + estimated (check.peak) + ").";
+}
+
+/** O aviso sobre a cadeia montada; vazio com folga. */
+inline juce::String budgetNote (const budget::Check& check)
+{
+    const auto peak = " (estimated peak " + estimated (check.peak) + ").";
+    switch (check.level)
+    {
+        case budget::Level::ok:      return {};
+        case budget::Level::warn:    return "Close to the CPU limit" + peak;
+        case budget::Level::confirm: return "Dropouts are possible" + peak;
+        case budget::Level::over:    return "Dropouts are likely" + peak;
+    }
+    return {};
+}
+
+/** O que tentar. É estimativa: "may", nunca promessa. */
+inline juce::String budgetAdvice (const budget::Check& check, double sampleRate, bool isPlugin)
+{
+    if (check.betterBuffer > 0)
+        return "A " + juce::String (check.betterBuffer) + "-sample buffer" + (isPlugin ? " in your host" : "") + " may help (estimated "
+               + estimated (check.betterPeak) + "), with more latency.";
+    return sampleRate > 48000.0 ? "Consider removing a block or trying a lower sample rate" + juce::String (isPlugin ? " in your host" : "") + " (usually lighter, but adds latency)."
+                                : juce::String ("A larger buffer may not be enough. Consider removing a block.");
+}
+
+inline bool isPlugin (const juce::AudioProcessor& p) { return p.wrapperType != juce::AudioProcessor::wrapperType_Standalone && p.wrapperType != juce::AudioProcessor::wrapperType_Undefined; }
+
+/** Uma edição que pode estalar: o editor pergunta (ou não, se já houve um "sim" para essa carga, ou recusa com a trava ligada) e chama
+    `yes` se for para fazer. `action`: "Add Anyway". */
+using AskConfirm = std::function<void (const budget::Check&, const juce::String& what, const juce::String& action, std::function<void()> yes)>;
+
+/** Carrega o arquivo no bloco (botão Carregar e arrastar e soltar), pela regra do orçamento. Devolve a mensagem do status (vazia se
+    ficou esperando a confirmação: aí o resultado sai por `onMessage`); `isError` diz se falhou. */
+inline juce::String loadFileIntoBlock (TimbrexProcessor& processor, const juce::String& instanceId, const juce::File& file, bool& isError,
+                                       const AskConfirm& askConfirm, const std::function<void (const juce::String&, bool)>& onMessage)
+{
+    const auto loaded = [&processor, name = capitalised (blockStyle (instanceId).fileNoun) + " loaded: " + file.getFileNameWithoutExtension()]
+    {
+        const auto note = budgetNote (processor.getEstimate());
+        return note.isEmpty() ? name : name + ". " + note;
+    };
+    budget::Check check;
+    const auto error = processor.loadBlockFile (instanceId, file, &check);
     isError = error.isNotEmpty();
-    return isError ? error : capitalised (blockStyle (instanceId).fileNoun) + " loaded: " + file.getFileNameWithoutExtension();
+    if (isError && check.level >= budget::Level::confirm)
+    {
+        const auto what = "this " + blockStyle (instanceId).fileNoun;
+        if (! askConfirm)
+            return budgetQuestion (check, what);
+        isError = false;
+        askConfirm (check, what, "Load Anyway", [&processor, instanceId, file, onMessage, loaded]
+        {
+            const auto failure = processor.loadBlockFile (instanceId, file);
+            if (onMessage)
+                onMessage (failure.isEmpty() ? loaded() : failure, failure.isNotEmpty());
+        });
+        return {};
+    }
+    return isError ? error : loaded();
 }
 
 /** A interface em inglês mostra ponto decimal. A entrada de vírgula continua aceita nos knobs (TBX-723). */

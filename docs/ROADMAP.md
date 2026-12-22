@@ -2,11 +2,11 @@
 
 Plano mestre do projeto. Os agentes pegam daqui a próxima tarefa aberta, na ordem, e ao concluir marcam `[x]` e preenchem as **Evidências**.
 
-**Em andamento (pedido do usuário em 2026-12-21, antes da ordem abaixo):** TBX-721 (Block Context Menu), TBX-724 (Compact Chain), TBX-722 (Block Selector) e TBX-723 (UI Language) implementados e revisados; faltam as conferências à mão e as decisões do usuário anotadas em cada um.
+**Implementadas, à espera do teste do usuário (ouvido e conferência à mão):** TBX-721 (Block Context Menu), TBX-722 (Block Selector), TBX-723 (UI Language), TBX-724 (Compact Chain), TBX-712 (drives clássicos), TBX-714 (chave 808/TS9), TBX-717 (Rato), TBX-716 (Yellow Distortion), TBX-718 (Cruncher), TBX-414 (Rotary), TBX-719 (Big Fuzz), TBX-720 (Boost), TBX-715 (excluir o Drive genérico) e TBX-702 (medidor de recursos). O TBX-701 (orçamento de CPU) entregou o ADR-008: limite, regras e medidor aprovados; falta o aceite final, depois da validação em host. As decisões pendentes estão anotadas em cada tarefa.
 
 **TBX-417 concluído** (EQ e Gain no Amp; cortes e Volume no Gabinete; aprovado no ouvido em 2026-12-21).
 
-**Próximas, nesta ordem** (decisão do usuário, 2026-12-21): TBX-712 (drives clássicos: BB Drive, Centauro e ODC) → TBX-714 (chave 808/TS9) → TBX-717 (Rato) → TBX-716 (Yellow Distortion) → TBX-718 (Cruncher) → TBX-414 (Rotary) → TBX-701 (orçamento de CPU) → TBX-719 (Big Fuzz) → TBX-720 (Boost) → TBX-715 (excluir o Drive genérico) → TBX-702 (medidor de recursos) → TBX-703 (delay duplo estéreo) → TBX-708 (cadeia com caminhos paralelos) → TBX-709 (acoplamento da UI; atualizar o graphify antes de iniciar) → TBX-713 (amps modelados) → TBX-705 (oitavador polifônico) → TBX-706 (pitch bend). O TBX-704 (Cloud) já foi feito dentro do TBX-415 (reverbs de referência). Mapeadas fora da ordem: TBX-721 (Block Context Menu) e TBX-722 (Block Selector), validados pelo usuário em 2026-12-21, TBX-723 (UI Language) e TBX-724 (Compact Chain), que o TBX-722 (Block Selector) usa na janela mínima.
+**Próximas, nesta ordem** (decisão do usuário, 2026-12-21 e 2026-12-22): TBX-725 (New Preset) → TBX-726 (Delete Presets) → TBX-727 (Local Block Transition) → TBX-703 (delay duplo estéreo) → TBX-708 (cadeia com caminhos paralelos) → TBX-709 (acoplamento da UI; atualizar o graphify antes de iniciar) → TBX-713 (amps modelados) → TBX-705 (oitavador polifônico) → TBX-706 (pitch bend). O TBX-704 (Cloud) já foi feito dentro do TBX-415 (reverbs de referência).
 
 Legenda de modelos: **Opus** (arquitetura, decisões difíceis) · **Sonnet** (DSP, UI, planejamento, revisão) · **Haiku** (código de tarefa bem definida, testes, CI). Modelo é preferência: se o Haiku travar duas vezes, suba para o Sonnet.
 
@@ -618,7 +618,12 @@ Cada efeito é um `Block`, com teste automatizado, parâmetros suavizados e cor 
 - **Modelo:** Sonnet · **Papel:** dsp-engineer
 - **Origem:** pedido do usuário (2026-12-16), junto do tempo global (TBX-506).
 - **Aceite:** efeito rotary com velocidade lenta e rápida e transição entre elas; pode seguir o tempo global. Critérios mínimos do M4 (abaixo).
-- **Evidências:**
+- **Evidências (2026-12-22):**
+  - **Implementado:** `Source/dsp/Rotary.*`, bloco `rotary` estéreo (categoria Modulation, "Rotating speaker"), com Speed (Slow/Fast), Balance (tambor x corneta) e Mix (padrão 100%), versionHint 3. `kPoolSize` 52 → 54. Sem Drive e sem tempo global (TBX-506, ainda não existe).
+  - **Modelo e fontes:** Smith, Serafin, Abel e Berners (DAFx 2002): rotor como fonte girando num círculo, atraso interpolado (Hermite) pela distância a cada microfone, diretividade. Pekonen, Pihlajamäki e Välimäki (DAFx 2011): crossover de 4ª ordem em 800 Hz e um modulador por rotor. Constantes de inércia e geometria do setBfree (`whirl.c`, GPL-2+; só os números, código próprio). Velocidades do Leslie 147 (HammondWiki): corneta 0,8 / 6,67 Hz, tambor 0,67 / 5,7 Hz.
+  - **Medidas** (iguais nas quatro taxas): velocidades a 2%; inércia (constante de tempo) 0,16 / 0,32 s na corneta e 4,1 / 1,4 s no tambor (subida/descida), a 3%; Doppler de ~2,4% de frequência (~±42 cents no Fast), batendo com a geometria; AM de 14,5 dB na corneta e 6,1 dB no tambor; crossover −47/−49 dB fora da banda; estéreo com correlação 0,02; Mix 0 = entrada exata; troca de Speed, Balance e Mix sem estalo; 0 alocações. CPU 2,7 µs por bloco (0,1% a 48 kHz). Latência 0. Um bug achado pelos testes de taxa (a velocidade em float travava antes do alvo a 192 kHz) foi corrigido para double. `ctest` 7/7.
+  - **Revisão (code-reviewer), 2026-12-22:** sem bloqueador de tempo real. Corrigido (2026-12-22, teste de bloco que falhava antes): o Speed só chegava ao DSP depois do reset, então um preset ou sessão em Fast abre com os rotores em Slow (o tambor leva ~12 s para acelerar), e o mesmo ao religar o bloco depois de mudar o Speed com ele desligado. Registrar: blocos mono depois do Rotary (Gate, Amp, Cab) juntam L e R e o efeito vira phasing (use o Rotary depois do Cab); o pico pode passar de 0 dBFS dentro da cadeia (+4,5 dB com a corneta virada para o microfone); o filtro girante tem corte um pouco diferente por taxa acima de ~8 kHz.
+  - **Falta:** ouvido do usuário: o Doppler do tambor nos graves (`drumRadius`), a largura do estéreo (`micHalfAngle`; em mono pode soar com phasing), a pulsação da corneta (sem as reflexões da caixa) e a subida lenta do tambor (~12 s até 95%, fiel ao setBfree; `drumAccSeconds`).
 
 ### TBX-415: Reverb sobre algoritmos de referência
 - **Modelo:** Opus (ADR), Sonnet (DSP, calibração, testes e revisão), Haiku (código de terceiros, bloco, painel e presets) · **Papel:** software-architect → devops-engineer → dsp-engineer → developer → code-reviewer. O usuário aprova cada tipo ouvindo.
@@ -882,24 +887,46 @@ Para cada um, o aceite mínimo é: teste com impulso e seno; sem NaN/Inf; sem es
 Itens planejados para versões posteriores. A numeração identifica as tarefas. A ordem de implementação segue as dependências de cada item.
 
 ### TBX-701: Estudar o orçamento de processamento em tempo real
+- **Aprovado pelo usuário (2026-12-21)** para começar antes do TBX-719 (Big Fuzz).
 - **Papel:** software-architect + dsp-engineer
 - **Base:** reutilizar o medidor de TBX-106, o benchmark de TBX-107 e os testes de estresse de TBX-203.
 - **Estudo:** avaliar o tempo de processamento em relação ao prazo de cada callback (`amostras do bloco ÷ taxa de amostragem`). Comparar carga observada, picos, atrasos e estabilidade das medições com diferentes buffers, taxas, hosts e máquinas. Considerar custo de captura NAM, IR, parâmetros, canais, processos concorrentes do host e transições entre cadeias. Tratar memória e latência como métricas próprias quando forem relevantes.
 - **Aceite:**
-  - [ ] comparar medição da cadeia real com estimativa do custo por bloco, inclusive para cadeias com mais de um amp. Propor como estimar o impacto antes da inserção e como recalibrar ao mudar a configuração de áudio
-  - [ ] propor margem de segurança e regras para avisar, confirmar ou impedir uma nova edição. Justificar os critérios com benchmarks e registrar hipóteses, limitações e resultados em um ADR para revisão
-  - [ ] definir onde medir e publicar telemetria com custo baixo, sem alocação, lock bloqueante ou I/O na thread de áudio
-- **Evidências:**
+  - [x] comparar medição da cadeia real com estimativa do custo por bloco, inclusive para cadeias com mais de um amp. Propor como estimar o impacto antes da inserção e como recalibrar ao mudar a configuração de áudio
+  - [x] propor margem de segurança e regras para avisar, confirmar ou impedir uma nova edição. Justificar os critérios com benchmarks e registrar hipóteses, limitações e resultados em um ADR para revisão
+  - [x] definir onde medir e publicar telemetria com custo baixo, sem alocação, lock bloqueante ou I/O na thread de áudio
+- **Evidências (2026-12-22):** estudo e proposta no **ADR-008** (`docs/decisions/ADR-008-orcamento-de-processamento.md`, status `proposed`, falta a aprovação do usuário). `TimbrexTests --bench [seções] [captura.nam]` (`benchBudget`, fora do ctest) mede o `processBlock` inteiro nos 27 tipos, em 24 configurações (32 a 1024 amostras, 44,1 a 192 kHz), cadeias reais, troca de cadeia, memória e o callback real do CoreAudio. Máquina: Apple M5, 24 GB, macOS 26.6.1.
+  - **Custo a 48 kHz/128 (prazo 2667 µs):** Amp NAM 87 a 160 µs (3 a 6%); Yellow 105 µs; ODC 72; Cruncher 68; Green, BB, Centauro e Rato 43 a 55; Cloud 51; os demais até 26 µs. Depois de um efeito estéreo, os pedais custam até 1,9×. A % do prazo não muda com o buffer e dobra com a taxa. Pitch, Harmonizer e Octaver processam em saltos (o Octaver sozinho, a 192 kHz/32, tem p99 de 130% do prazo).
+  - **O teto atual de 2 por tipo não protege a CPU:** o pool inteiro ocupa 89% do prazo a 48 kHz/128, 171% a 96 kHz e 330% a 192 kHz. Memória do pool: 54 MB a 48 kHz e 208 MB a 192 kHz (2/3 são os dois Cloud).
+  - **Estimativa:** soma por bloco acompanhando onde a cadeia fica estéreo erra de −10 a +3 pontos do prazo; cadeia medida + diferença da tabela, −6 a +4%. Os estouros começam com o p99 real em ~97% do prazo.
+  - **Proposta:** medir cada bloco no callback real (dois relógios por bloco, atômicos) e usar a tabela do bench para os tipos que ainda não rodaram; regras sobre o pico estimado: abaixo de 70% faz, 70 a 85% faz e avisa, 85 a 100% pede confirmação, a partir de 100% recusa e mantém a cadeia em execução; automação, cena, preset, sessão e mudança de taxa/buffer nunca são bloqueados (só avisam). TBX-702: parâmetros de N instâncias por tipo declarados de antemão e cada bloco criado só quando entra na cadeia pela primeira vez.
+  - **Decidido pelo usuário (2026-12-22):** 4 instâncias por tipo; blocos desligados contam na estimativa; faixas de 70/85/100% só avisam e perguntam, sem recusar, com trava opcional desligada. Detalhes no TBX-702.
+  - Limites do estudo: só esta máquina, sem host de plugin; o callback real só a 48 kHz nos alto-falantes internos.
 
 ### TBX-702: Remover o teto fixo por tipo e exibir medidor de recursos
+- **Aprovado pelo usuário (2026-12-21)**, inclusive a mudança de arquitetura (tirar o teto fixo de instâncias por tipo); o ADR é escrito junto com a implementação.
 - **Papel:** software-architect + developer + designer-ui · **Depende de:** TBX-701 (Orçamento de CPU) e revisão do ADR-004
 - **Objetivo:** permitir repetir blocos conforme o orçamento medido na máquina do usuário. Reutilizar a barra de status e tornar visível a folga disponível para a cadeia.
 - **Aceite:**
-  - [ ] adicionar mais de duas instâncias de um mesmo tipo quando houver folga, incluindo amps e efeitos. Atualizar o medidor ao adicionar, remover, desligar ou alterar um bloco que afete a carga
-  - [ ] sinalizar quando a cadeia se aproxima do orçamento seguro. Aplicar a regra aprovada para operações que o ultrapassem e preservar a cadeia em execução se uma alteração for recusada
-  - [ ] revisar como o limite vigente sustenta os slots de automação do VST3/AU, a identidade dos blocos e os presets. Validar compatibilidade de sessões, automações e presets existentes, com migração quando necessária
+  - [x] adicionar mais de duas instâncias de um mesmo tipo quando houver folga, incluindo amps e efeitos. Atualizar o medidor ao adicionar, remover, desligar ou alterar um bloco que afete a carga
+  - [x] sinalizar quando a cadeia se aproxima do orçamento seguro. Aplicar a regra aprovada para operações que o ultrapassem e preservar a cadeia em execução se uma alteração for recusada
+  - [x] revisar como o limite vigente sustenta os slots de automação do VST3/AU, a identidade dos blocos e os presets. Validar compatibilidade de sessões, automações e presets existentes, com migração quando necessária
   - [ ] validar adição, remoção, presets e estabilidade em tempo real no standalone e nos formatos de plugin suportados
-- **Evidências:**
+- **Evidências (2026-12-22):**
+  - **4 instâncias por tipo** (`kPoolSize` 112). O bloco nasce quando entra na cadeia pela primeira vez, preparado fora da thread de áudio. Memória do processor preparado: 54,2 → 3,3 MB (48k/128).
+  - **Medição por bloco no callback real** (`ChainRunner::addLoad`, só atômicos; 13 ns por bloco) e estimativa do pico em `Source/chain/Budget.*`. Tipo novo precisa de uma linha na tabela de lá.
+  - **Regra sobre o pico estimado** ao acrescentar, trocar de modelo e carregar captura ou IR: 70% avisa e 85% pede confirmação (a primeira versão recusava a partir de 100%; ver abaixo). Presets, sessão do host, automação, reordenar e desfazer só avisam.
+  - **Tela:** medidor na barra de status; seletor com "1 of 4 in use" e os avisos de CPU; confirmação em faixa dentro da janela.
+  - **Compatibilidade:** 335 → 665 parâmetros; os 335 ficam nos mesmos índices, as instâncias 3 e 4 entram no fim. Formato de preset e ids iguais.
+  - **Testes:** `testPoolOnDemand`, `testLoadTelemetry`, `testBudgetRules`, `testBudgetUi`; 90 blocos criados com o áudio rodando, sem alocação no `processBlock`. `ctest` 7/7.
+  - **Aprovado (usuário, 2026-12-22):** 4 instâncias por tipo.
+  - **Revisão de código (2026-12-22), corrigida e com testes novos:** soltar uma captura no cartão fechava a pergunta de confirmação na hora; a pergunta valia mesmo depois de a cadeia mudar; "Load Anyway" não dizia o erro; o pico da tabela era inflado em taxa alta; trocar por uma captura do mesmo peso podia ser recusado; faltava mensagem no limite de 4.
+  - **Regras de CPU aprovadas (usuário, 2026-12-22) e implementadas:** acima de 100 % o app pergunta com mais força, mas não recusa; trava opcional em Settings, desligada por padrão, que nunca barra preset, sessão, automação nem desfazer; blocos desligados contam na estimativa. Depois de um "sim", pergunta de novo se a carga subir mais de 5 pontos ou passar de 100 %.
+  - **Medidor aprovado e implementado** (`Source/ui/panels/CpuMeter.*`, maquete em `docs/design/cpu-meter.html`): barra compacta e painel de detalhes, com Dropouts ou Late blocks, Reset e sugestão de buffer. Conferido em 960×600 a 75, 100, 150 e 200 %.
+  - **Segunda revisão de código (2026-12-22), corrigida e com testes:** Tab não chegava a "Add Anyway", ao Reset nem aos controles do Block Selector (este desde o TBX-722); Espaço no medidor ligava ou desligava o bloco; a oscilação da medida repetia a pergunta; o "sim" valia para o outro lado do A/B.
+  - **Trava sem contorno (pedido do usuário, 2026-12-22):** capturas cada vez um pouco mais pesadas passavam uma a uma, por uma folga de 20% no tempo medido. Agora cada rede NAM tem um custo fixo (por arquitetura, tamanho, taxa declarada, taxa do host e buffer) e a folga acabou. O custo passou a incluir a reamostragem, que faltava (`testCaptureCost`). Testes de regressão para isso e para o A/B, os dois conferidos falhando sem a proteção.
+  - **Falta:** GarageBand, Logic, Reaper e VST3 (o AU passou no `auval` com esta versão); dropouts do dispositivo com hardware; VoiceOver; outras máquinas. Lista completa em ADR-008, "Validação".
+  - **Limites conhecidos:** a 192 kHz a tabela superestima os reverbs em cerca de 2 vezes até serem medidos; numa máquina mais lenta, a primeira estimativa pode sair baixa.
 
 ### TBX-703: Delay duplo estéreo com divisões rítmicas independentes
 - **Papel:** dsp-engineer + designer-ui · **Relacionado a:** TBX-407 (Delay completo)
@@ -983,7 +1010,7 @@ Itens planejados para versões posteriores. A numeração identifica as tarefas.
   - O que distingue cada um: TS9 com corte de graves antes da clipagem (o "mid hump" em ~720 Hz) e clipagem suave no laço; Bluesbreaker com clipagem simétrica mais aberta e pouca compressão; Klon com a soma do sinal limpo com o clipado (o Gain mexe nos dois ao mesmo tempo) e diodos de germânio; OCD com clipagem para o terra (mais dura) e chave HP/LP.
   - Procurar implementações abertas antes de escrever do zero (ex.: o ChowCentaur e os drives do BYOD, que já usamos na Spring) e conferir licença. Comparar com modelagem por equações do circuito (WDF/nodal) e com waveshaper + filtros calibrados; escolher ouvindo, como no TBX-415.
 - **Decisões do usuário (2026-12-18):**
-  - Nomes próprios, sem as marcas: TS9 = **Green Drive**, Klon = **Centaurus**, OCD = **ODC**, Bluesbreaker = **BB Drive**.
+  - Nomes próprios, sem as marcas: TS9 = **Green Drive**, Klon = **Centauro**, OCD = **ODC**, Bluesbreaker = **BB Drive**.
   - O Drive genérico (boost, overdrive, fuzz) continua e ganha nome próprio: **Ember** (sugestão; brasa, do morno ao fuzz). Só muda o nome exibido; o id `drive` fica, para presets e automação não quebrarem.
     - **Substituído (usuário, 2026-12-21):** o Drive genérico vai ser excluído (TBX-715); o "Ember" não acontece.
   - Um bloco por pedal, como os reverbs (variantes em blocos separados, e não um seletor de tipo).
@@ -1000,6 +1027,16 @@ Itens planejados para versões posteriores. A numeração identifica as tarefas.
     - level: pot B de 100k.
   - Testes (`TimbrexEffectsTestsA`, `testGreenDrive`): pequeno sinal igual à fórmula do esquema (5 ajustes x 7 frequências, erro máx. 0,04 dB); 1 kHz 11,9 dB acima de 100 Hz no drive máximo (mid hump); drive 0 -> 1 = +19,1 dB em 2 kHz (ganho 12 -> 107 do Keen); clipping simétrico (2º harmônico desprezível, 3º em -14,7 dB); THD sobe com o drive; level linear; sem NaN com 10 V na entrada; sem estalo ao girar drive e tone; CPU 2,8% do bloco de 128 a 48 kHz quando L = R (o normal antes do amp; ~6% com L e R diferentes, depois de um efeito estéreo); L e R diferentes saem iguais a processar cada um sozinho; aliasing desprezível. Revisão de código: sem bloqueador; corrigidos NaN na entrada e a rampa dos knobs ao carregar preset. `ctest` 7/7.
   - Aprovado de ouvido pelo usuário (2026-12-21: "ficou bom"). O pool está cheio (40 de 40 instâncias): BB Drive, Centauro e ODC vão pedir para aumentar o `kPoolSize`.
+  - **BB Drive, Centauro e ODC, 2026-12-21:** blocos `bbdrive` (Gain, Tone, Volume), `centauro` (Gain, Treble, Output) e `odc` (Drive, Tone, Volume e a chave HP/LP do original), modelados do circuito no padrão do Green Drive; peças comuns em `Source/dsp/PedalBase.h` (função de transferência bilinear, oversampling, rampas). `kPoolSize` 40 → 46.
+    - **Fontes:** Centauro pela análise do ElectroSmash e pelos valores e topologia do ChowCentaur (BSD-3, sem copiar código; o tone dele tem erro de sinal e foi derivado de novo). BB Drive por BOMs de clones (GGG, Aion Cerulean), sem esquema oficial: tone e capacitores do estágio 1 são inferência, marcada no código. ODC pelo esquema e pelas curvas simuladas de analogisnotdead.com.
+    - **Calibração (não vem do esquema):** diodos de germânio do Centauro (Is 300 nA, n 1,3) e o MOSFET do ODC (Vth 0,9 V, calibrado pela curva simulada; o 2N7000 de datasheet seria 2,1 V, mais duro e assimétrico); pots A de 500k no ODC, como nos clones; limites dos op-amps estimados.
+    - **Testes** (`TimbrexEffectsTestsA`): pequeno sinal igual à fórmula do esquema (erro máx. 0,03 / 0,05 / 0,38 dB) também a 44,1, 96 e 192 kHz; BB sem graves no estágio 1 e simétrico; Centauro somando limpo e clipado (sinal 4× maior: o clipado cresce 1,29× e o limpo 4×); ODC com pico em 700 Hz, HP 6,3 dB acima de LP em 1 kHz e clipe assimétrico; sem NaN/Inf a 10 V; sem estalo nos knobs e na chave; L e R independentes; 0 alocações. `ctest` 7/7.
+    - **Oversampling por medida:** BB 4×, Centauro 4×, ODC 4× (o ODC começou a 2× e passou a 4× na revisão). Latência 6 amostras nos três. CPU a 48 kHz com L = R: 2,5% / 2,0% / 2,8%; pior caso (L ≠ R, knobs em rampa) 4,6% / 4,3% / 5,5%; a 192 kHz, pior caso 17 a 21%.
+    - **Revisão (code-reviewer):** sem bloqueador. Corrigido:
+      - ODC a 2× perdia agudos (até 3 dB em 16 kHz contra a fórmula): passou a 4× (erro máx. 0,72 dB em 10/16 kHz; aliasing −71 dB a 1,23 kHz). Os testes de pequeno sinal agora vão até 16 kHz nas quatro taxas.
+      - Transitório ao mexer nos knobs: o filtro comum (`PedalBase.h`) passou de forma direta II transposta para forma direta I, como no `AmpEq` do TBX-417. O estalo do Centauro voltou à tolerância padrão (salto 0,0062 → 0,0039, igual ao regime); teste novo compara com a resposta quase estática do circuito.
+      - versionHint 3 nos parâmetros dos três pedais; Newton do BB limitado; saída não finita zera o estado e recupera; testes de NaN/Inf, de latência real e de 5 a 20 Hz.
+    - **Falta:** ouvido do usuário. Conferir no ouvido o Tone e o nível do BB (sai ~−10 dB em 0,5), a compressão do Centauro (depende dos diodos) e a dureza do clipe do ODC (Vth).
 - **Depois:** chave 808 / TS9 no TBX-714.
 
 ### TBX-714: Chave 808 / TS9 no Green Drive
@@ -1014,10 +1051,16 @@ Itens planejados para versões posteriores. A numeração identifica as tarefas.
   - [ ] diferença entre 808 e TS9 medida (resposta, harmônicos, nível) e registrada; decisão do usuário se a chave entra
   - [ ] se entrar: chave no bloco Green Drive, sem estalo ao trocar; presets antigos do Green Drive carregam como TS9 (o som de hoje)
   - [ ] aprovação de ouvido do usuário
-- **Evidências:**
+- **Evidências (2026-12-21):**
+  - **Fontes:** R.G. Keen, "The Technology of the Tube Screamer": TS808, TS9 e TS9 reissue são a mesma placa; só mudam o op-amp e os dois resistores de saída (808: 100 Ω e 10k; TS9: 470 Ω e 100k), e os originais usavam o mesmo JRC4558. O próprio Keen calcula a diferença de amplitude como inaudível.
+  - **Implementado:** parâmetro `greendrive<n>.mode` {TS9, TS808}, padrão TS9, versionHint 3; um ganho com rampa de 50 ms junto do Level. TS9 sai bit a bit igual a antes (hash da saída inteira idêntico); preset sem `mode` carrega como TS9.
+  - **Medido:** o TS808 sai **−0,046 dB** em relação ao TS9, plano de 40 Hz a 10 kHz, com os mesmos harmônicos e o mesmo clipping. Troca sem estalo, 0 alocações, latência igual (6 amostras). `ctest` 7/7.
+  - **Fora do modelo (inaudível ou sem medida):** o corte do acoplamento de saída (0,03 dB em 20 Hz), a impedância de descida do seguidor (sem efeito numa captura NAM) e o corte do seguidor do 808, que só aparece com mais de ~1,7 V na entrada (pode importar com um Boost forte na frente).
+  - **Decisão do usuário pendente:** pela regra de não exagerar diferenças, a chave praticamente não muda o som. Manter, tirar, ou trocar por uma variação audível documentada (ex.: a mod clássica do capacitor de 47 nF para 100 nF, com mais graves). Os rótulos "TS9" e "TS808" levam as marcas; o id `mode` não muda se forem trocados.
 
 ### TBX-715: Excluir o Drive genérico
-- **Papel:** developer + dsp-engineer · **Depende de:** substitutos para todos os modos relevantes do Drive (overdrive: Green Drive, que já existe; fuzz: Big Fuzz, TBX-719 (Big Fuzz); boost: Boost, TBX-720 (Boost)). Só começa com os três prontos (decisão do usuário, 2026-12-21).
+- **Papel:** developer + dsp-engineer · **Depende de:** nada além do Green Drive, que já existe
+- **Decisão do usuário (2026-12-21):** o substituto do Drive genérico é o **Green Drive**. Presets e sessões com o bloco `drive` migram para o `greendrive` (em todos os modos do Drive), em vez de manter o Drive como legado oculto; a tarefa não espera mais o Big Fuzz nem o Boost.
 - **Origem:** pedido do usuário (2026-12-21): o Drive genérico (TBX-401; boost, overdrive e fuzz por waveshaper) sai do Timbrex quando os pedais modelados o cobrirem. Substitui a decisão do TBX-712 de renomeá-lo para "Ember".
 - **O que pesa:**
   - Três presets de fábrica usam o bloco `drive`: `crunch`, `highgain` (2 vezes) e `solo`.
@@ -1030,18 +1073,27 @@ Itens planejados para versões posteriores. A numeração identifica as tarefas.
   - [ ] compatibilidade: presets de fábrica, presets do usuário e sessões de DAW antigos com o Drive abrem sem erro e com o comportamento decidido, coberto por teste
   - [ ] presets de fábrica regravados com os pedais novos e aprovados de ouvido
   - [ ] se legado: o Drive não aparece no catálogo nem no menu de adicionar, mas carrega de presets e sessões; se migração: bloco, parâmetros, DSP (`Source/dsp/Drive.*`, se nada mais usar) e testes do Drive removidos; `ctest` verde nos dois casos
-- **Evidências:**
+- **Evidências (2026-12-22):**
+  - **Formato v3** (`migrateV2toV3`, ADR-005): `driveN` vira `greendriveN` (TS9) na mesma posição, com o mesmo bypass; vale para arquivo, sessão do host e estado XML antigo. Mapeamento medido por modo com guitarra sintética: Drive (gain − 20)/16 em boost e overdrive e (gain − 18)/12 em fuzz; Tone pela energia de 2,5 a 10 kHz; Level pelo RMS do Drive antigo.
+  - **Boost de compensação (decisão além do pedido, a confirmar):** em ganho alto o Green Drive sai até 16 dB mais baixo que o Drive antigo; quando falta 1 dB ou mais, a migração põe um **Boost** logo depois, com o mesmo bypass. Nível final a ±2 dB com um drive (até 5,7 dB com entrada muito fraca ou muito forte).
+  - **Presets de fábrica regravados,** um Boost a mais em cada (2,3 / 3,2 / 7,9 dB): saída a +0,39 dB (Crunch), +0,19 dB (High Gain) e +0,46 dB (Solo) da antiga. Timbre: menos grave (−3,6 a −6 dB em 80–250 Hz), mais médio (+1 a +2,5 dB) e, no High Gain, menos agudo (−4 dB). Ajustados pela medida da cadeia inteira, não são a saída literal da migração: ela daria Boost de 3,9 dB no Crunch e 8,8 dB no Solo, e o `makeup` do compressor do Solo subiu de 4 para 5,4 dB. Uma cópia v2 do Crunch salva pelo usuário abre, portanto, com ~1,6 dB a mais de Boost que o de fábrica. Alternativa sem o Boost: Crunch ~2,8 dB mais baixo na entrada do amp, High Gain ~2 dB, Solo ~8 dB antes do compressor.
+  - **Removido:** `Source/dsp/Drive.*`, bloco e parâmetros `drive`, testes e entradas do CMake. `kPoolSize` 58 → 56, 28 tipos, 335 parâmetros. Print do README e `docs/ARCHITECTURE.md` atualizados.
+  - **Deixa de funcionar:** automação e mapeamentos do host em `drive1.*`/`drive2.*` (só o valor salvo migra). Preset antigo com 2 drives e já com Green Drive ou Boost perde blocos, com aviso, por causa do limite de 2 por tipo (o TBX-702 tira esse limite).
+  - **Testes:** `testDriveMigration` (3 modos, com e sem bypass, dois drives, id ocupado, sem instância livre, sessão v2, XML antigo, presets de fábrica sem aviso). `ctest` 7/7.
+  - **Revisão de código (2026-12-22), corrigida:** drive sem vaga deixava o Boost de compensação órfão na cadeia; com uma vaga para dois drives, ficava o segundo em vez do primeiro; `nan` no estado XML antigo estragava os knobs. Os três com teste que falhava antes. Testes novos também para v1 com drive, parâmetros ausentes e fora da faixa, e a contagem dos 5 presets de fábrica. `ctest`: 6/7 na suíte completa com a máquina sobrecarregada (dois limites de tempo de CPU do Big Fuzz); o `TimbrexEffectsTestsA` passou ao rodar sozinho.
+  - **Não coberto por teste:** nível da migração com gain abaixo de 14, tone abaixo de 3 kHz ou `level` positivo (o Drive antigo já saiu do código).
+  - **Falta:** ouvido do usuário (Crunch, High Gain e Solo com captura; e se prefere sem os Boosts a mais).
 
 Comum aos pedais novos (TBX-716 a TBX-720): pedido do usuário (2026-12-21). Cada um vira um bloco próprio, modelado do circuito como o Green Drive (`Source/dsp/GreenDrive.*`), com 1,0 = 1 V, knobs de 0 a 1, `linearResponse` do esquema para os testes e aprovação de ouvido. **Estudo de viabilidade e ordem aprovados pelo usuário em 2026-12-21.**
 - **Variantes (decisão do usuário, 2026-12-21):** um bloco por variante continua sendo a preferência. Exceção: chave interna quando as variantes compartilham a mesma arquitetura de DSP e a escolha agrega valor sem complexidade desnecessária (Yellow Distortion, Rato, Cruncher e Big Fuzz).
 - **Oversampling por pedal:** avaliado em cada um (fidelidade, aliasing e CPU); 4× não é obrigatório. Cada tarefa registra o fator escolhido, com a medida de aliasing e de CPU que o justifica.
 - **Chaves de modo:** trocar o modo não estala (rampa ou crossfade) e os testes cobrem cada modo.
 - **Reaproveitamento:** Rato, Yellow Distortion e Cruncher clipam com diodos ao terra (com R em série e capacitor), e não na realimentação como o Green Drive. O resolvedor desse nó (trapézio + Newton, com o tipo de diodo como parâmetro: 1N914/4148, LED, BAT41) vira código comum no segundo pedal que o usar, não antes. O Big Fuzz tem outro tipo de estágio (transistor com realimentação) e não reaproveita o resolvedor.
-- **Limite de instâncias:** cada tipo tem `maxInstances` (2) instâncias criadas no pool desde a abertura do app, com os parâmetros sempre expostos ao host. Todas são preparadas no `prepareToPlay`. O `kPoolSize` (`Source/chain/Chain.h`) é o tamanho da cadeia e precisa ser ≥ a soma das instâncias. Hoje: 20 tipos, 40 de 40.
+- **Limite de instâncias:** cada tipo tem `maxInstances` (2) instâncias criadas no pool desde a abertura do app, com os parâmetros sempre expostos ao host. Todas são preparadas no `prepareToPlay`. O `kPoolSize` (`Source/chain/Chain.h`) é o tamanho da cadeia e precisa ser ≥ a soma das instâncias. Hoje (2026-12-22): 28 tipos, 56 de 56.
   - Até o TBX-715: cada tarefa que cria um tipo sobe o `kPoolSize` em 2 e atualiza a contagem de parâmetros do `testParameters`. O teste confere que a soma das instâncias cabe no `kPoolSize`.
-  - Conta: BB Drive, Centauro e ODC (TBX-712), Yellow, Rato, Cruncher, Big Fuzz e Boost são 8 tipos novos, ou seja, 28 tipos e 56 instâncias. Se o TBX-715 excluir o Drive, ficam 54; se o Drive ficar como legado oculto, continuam 56.
+  - Conta (2026-12-22): hoje 27 tipos e 54 instâncias (o Rotary, TBX-414, entrou fora da conta original). Com o Big Fuzz e o Boost, 29 tipos e 58 instâncias; com o TBX-715 tirando o Drive genérico, 28 tipos e 56. O TBX-702 tira o teto fixo por tipo.
   - Custo real de cada tipo: ~2 × (3 a 6) parâmetros a mais no host, a memória de 2 instâncias e o tempo do `prepare`. Cada tarefa mede a memória por instância.
-  - O teto fixo por tipo sai no TBX-702.
+  - TBX-702 (feito): 4 instâncias por tipo, criadas sob demanda; `kPoolSize` = tipos × 4.
 - **Licenças:** ChowDSP BYOD é GPL-3 (compatível com AGPL-3) e serve de comparação; o Big-Bubble-Muff (MIT) serve de referência para o Big Fuzz. Do ElectroSmash usam-se só valores de componentes (dados), não o texto.
 
 ### TBX-716: Yellow Distortion (Boss DS-1 e DS-1W)
@@ -1054,12 +1106,25 @@ Comum aos pedais novos (TBX-716 a TBX-720): pedido do usuário (2026-12-21). Cad
 - **Riscos:** o Custom depende de um único esquema traçado; o vale do tone diverge entre as fontes (−20 dB x −14,5 dB); trocar de modo sem estalo.
 - **Decisão do usuário:** a chave Standard/Custom fica. Se o Custom não puder ser validado por inteiro contra o esquema, a tarefa documenta quais características dele são aproximações sonoras (e de onde vêm), sem apresentá-las como modelo do circuito.
 - **Aceite:**
-  - [ ] pequeno sinal igual à fórmula do esquema (Distortion e Tone em 0, 0,5 e 1; 100 Hz a 8 kHz; ±0,5 dB); 72 Hz com Distortion mínimo; vale de médios perto de 500 Hz
+  - [ ] pequeno sinal igual à fórmula do esquema (Distortion e Tone em 0, 0,5 e 1; 100 Hz a 8 kHz; ±0,5 dB); 72 Hz com Distortion máximo (corrigido: no mínimo o corte é ~3 Hz); vale de médios perto de 500 Hz
   - [ ] clipping simétrico; Custom com pico ~2× o do Standard; troca de modo sem estalo
   - [ ] Custom: cada estágio marcado como "conferido no esquema" ou "aproximação sonora", com a fonte; as aproximações registradas nas Evidências
   - [ ] oversampling escolhido por medida (aliasing abaixo de −60 dB com ganho alto, CPU); sem NaN/Inf; nenhuma alocação na thread de áudio; CPU e latência medidas
   - [ ] presets, automação e desfazer; aprovação de ouvido do usuário
-- **Evidências:**
+- **Evidências (2026-12-22):**
+  - **Implementado:** `Source/dsp/YellowDist.*`, bloco `yellowdist` (Distortion, Tone, Level e Mode Standard/Custom, padrão Standard, versionHint 3). `kPoolSize` 48 → 50. Código comum: `solveDiodeChain` (diodos em série com resistor) e `solveOpAmp` (saiu do Rato) em `PedalBase.h`.
+  - **Fontes:** ElectroSmash, análise do DS-1 (revisão DS1-A; espelho electrosmash.mas-effects.com); esquema do DS-1W traçado por dylan159 no freestompboxes (lido pelo Wayback, mais a simulação de tone e o "DS-R" do mesmo autor); folha do NJM2904.
+  - **DS-1 (Standard):** booster por Ebers-Moll completo, calibrado (βF 70, Is 1e-14) para reproduzir as duas medidas do ElectroSmash (coletor em 5,73 V, ganho de 34,9 dB). Op-amp NJM2904 (GBW 0,6 MHz, slew 0,5 V/µs), ganho de 0 a 26,9 dB, um par de 1N4148 ao Vref, tone e Level do esquema. A realimentação do op-amp entra como rede física com os estados dos capacitores (como filtro de coeficientes, mexer no Distortion estalava).
+  - **Divergências resolvidas pela fórmula do esquema:** o vale do tone fica em 680 Hz e −14,8 dB (bate com a simulação do dylan159 e com os −14,5 dB, não com −20 dB nem com os 500 Hz do texto do ElectroSmash); o corte de 72 Hz é com o Distortion no **máximo** (no mínimo, ~3 Hz).
+  - **Custom, estágio por estágio:** conferidos no esquema o booster e os buffers, a realimentação (R39, R40, R43), o clipe (2 pares em série com 470 Ω, a chave pondo em curto no Standard), o tone (33 nF/68 nF) e o Level (carga de 47k). **Aproximações sonoras:** capacitores SMD sem valor no traçado (C2, C8, C11, C33 com os do DS-1; C30 = 2,7 nF, do "DS-R" do mesmo autor), o op-amp discreto do DS-1W modelado como o NJM2904, diodos genéricos como 1N4148. **Não modelado:** R36/C26 (o próprio autor desconfia do valor e os omite), R4 de 1 M e C28 de 1 µF (só abaixo de ~5 Hz ou iguais nos dois modos).
+  - **Custom x Standard, medido:** pico no nó dos diodos 2,81× (saída 2,25×); com Distortion no máximo o Custom concentra o ganho abaixo de ~400 Hz (−9 a −12 dB de 1 a 5 kHz) e o vale do tone fica raso. Mais grave, menos "fizzy" e mais alto.
+  - **Testes:** pequeno sinal igual à fórmula nos dois modos (erro até 0,04 dB até 6 kHz e 0,48 dB em 10/16 kHz), nas quatro taxas; clipe simétrico no Standard; troca de modo sem estalo; NaN, estéreo, 0 alocações; preset sem `mode` carrega Standard. `ctest` 7/7.
+  - **Oversampling 4×**, com o aliasing abaixo do alvo: −43,6 / −35,5 / −30,5 dB a 1,23 / 2,21 / 3,31 kHz no Standard (nas notas graves, −53 a −75 dB). A borda do clipe (limitada pelo slew) passa dos 96 kHz do 4×. O 8× dá −57,7 dB, mas custaria 55% do bloco no pior caso a 192 kHz. CPU a 4×: 4,5% (L = R) e 8,6% (L ≠ R) a 48 kHz.
+  - **Revisão (code-reviewer) e correções, 2026-12-22:**
+    - **R40 compartilhado no Custom:** o esquema mostra saída → R35 → nó A → R40 → nó F, com o ramo R43 + C30 e o R44 até o clipe saindo de F. Agora modelado assim: a corrente do clipe cai no R40 antes da realimentação. Custom − Standard com Distortion no máximo passou a ter mais agudo (−10,4 dB em 2 kHz, antes −11,8); o pico quase não muda (2,79×). O aliasing do Custom piorou ~6 dB (−42,6 dB a 1,23 kHz), um efeito físico do modelo.
+    - **Newton que não convergia (achado pelos contadores do commit abb2399):** o do op-amp (Rato e Yellow) ciclava com a tanh saturada; agora é Newton com salvaguarda (bisseção quando o passo não reduz o erro pela metade), com 0 esgotadas nas quatro taxas. O do booster parava contra limites que não eram do circuito (a base vai a −20 V com 10 V na entrada); agora usa o limite de junção do SPICE (`pnjlim`), com 0 esgotadas até 100 V de ruído e CPU 8 a 15% menor.
+    - Textos: o Standard é o DS-1 (DS1-A) e o Custom é o DS-1 com as mudanças da posição Custom do DS-1W, com as aproximações listadas. C28 de 1 µF não modelado: o corte com Distortion no máximo iria de 72 Hz a 34 Hz (+2,1 dB em 72 Hz). NaN recupera para o estado de repouso do pedal (antes ficava um estouro de ~0,09 V). Latência medida pela fase: 6,000 amostras, igual à informada. C7 = 0 sem modo parasita.
+  - **Falta:** ouvido do usuário (Custom x Standard, o fizz do Standard no máximo, e se o aliasing a 4× incomoda nas notas agudas; o 8× é uma constante só).
 
 ### TBX-717: Rato (Pro Co RAT e RAT 2)
 - **Papel:** dsp-engineer · **Relacionado a:** TBX-712 (Drives clássicos). Ver o parágrafo comum acima do TBX-716 (Yellow Distortion).
@@ -1079,7 +1144,15 @@ Comum aos pedais novos (TBX-716 a TBX-720): pedido do usuário (2026-12-21). Cad
   - [ ] Vintage e Modern: GBW, slew e excursão de cada op-amp com a fonte registrada; resposta, harmônicos e envelope medidos nos dois modos e a diferença registrada como saiu, sem ajuste para aumentá-la; troca de modo sem estalo
   - [ ] oversampling escolhido por medida (aliasing e CPU); sem NaN/Inf; nenhuma alocação na thread de áudio; CPU e latência medidas
   - [ ] presets, automação e desfazer; aprovação de ouvido do usuário, nos dois modos
-- **Evidências:**
+- **Evidências (2026-12-22):**
+  - **Implementado:** `Source/dsp/Rato.*` sobre o `PedalBase`, bloco `rato` (Distortion, Filter, Volume e Mode Vintage/Modern, padrão Vintage, versionHint 3). `kPoolSize` 46 → 48. O resolvedor do nó dos diodos ao terra saiu do Centauro para `PedalBase.h` (`solveDiodeNode`), com o som do Centauro bit a bit igual (hash da saída idêntico antes e depois).
+  - **Fontes:** esquema do RAT 2 (simulação LTSpice de JoshFalejczyk, todos os R e C), datasheets do LM308 (TI SNOSBS5A, tabela do LM108) e do OP07 (TI SLOS099H), documentação do GuitarPedal (Torvalds). A página do ElectroSmash está fora do ar.
+  - **Op-amp modelado:** integrador de polo dominante com entrada em tanh e saída presa nos trilhos, resolvido por amostra. LM308: GBW 1 MHz, slew 0,25 V/µs, trilhos ±3,5 V. OP07: 0,6 MHz, 0,3 V/µs, ±2,5 V.
+  - **Calibração (não vem do esquema):** ganho do seguidor JFET (0,972), taper A do Filter (as fontes divergem), polarização de entrada de 1 M (só muda abaixo de 7 Hz). A assimetria de trilhos medida de um OP07 (rat.md) ficou de fora: a fonte não diz a alimentação e ela sozinha seria a maior diferença entre os modos.
+  - **Vintage x Modern, medido sem ajuste:** a diferença está no agudo com Distortion alto (Modern −4 a −5 dB acima de 1,5 kHz); saturado, quase igual (−0,27 dB, harmônicos iguais a 0,1 dB), porque o diodo manda. Slew medido igual ao do componente.
+  - **Medidas:** pequeno sinal igual à fórmula nos dois modos (erro até 0,06 dB até 6 kHz e 0,41 dB em 10/16 kHz), nas quatro taxas. O Filter tem −3 dB em 542 Hz e 18,5 kHz com os diodos parados (o roteiro de 475 Hz e 32 kHz ignora o R6 e a carga do JFET). Patamar do clipe em ±0,61 V (Vintage) e ±0,59 V (Modern).
+  - **Oversampling 4×** (2× reprova; aliasing a 4× de −52 a −57 dB a 1,23/2,21 kHz). Latência 6 amostras. CPU 2,5% (L = R) e 5,2% (pior caso) a 48 kHz. Troca de modo sem estalo; 0 alocações. `ctest` 7/7.
+  - **Falta:** revisão de código; ouvido do usuário (a diferença entre os modos, o taper do Filter e o nível de saída).
 
 ### TBX-718: Cruncher (MI Audio Crunch Box, JHS Angry Charlie e JHS AT/AT+)
 - **Papel:** dsp-engineer · **Relacionado a:** TBX-712 (Drives clássicos) e TBX-715 (Excluir o Drive). Ver o parágrafo comum acima do TBX-716 (Yellow Distortion).
@@ -1095,7 +1168,17 @@ Comum aos pedais novos (TBX-716 a TBX-720): pedido do usuário (2026-12-21). Cad
   - [ ] o que vem do esquema do Crunch Box e o que é calibração de ouvido para chegar ao AT, registrado nas Evidências
   - [ ] oversampling escolhido por medida (aliasing e CPU); sem NaN/Inf com Drive no máximo e 2 V na entrada; nenhuma alocação na thread de áudio; CPU e latência medidas
   - [ ] presets, automação e desfazer; aprovação de ouvido do usuário
-- **Evidências:**
+- **Evidências (2026-12-22):**
+  - **Implementado:** `Source/dsp/Cruncher.*`, bloco `cruncher` (Volume, Drive, EQ, Air e Headroom 25W/50W/100W, padrão 50W, versionHint 3). `kPoolSize` 50 → 52. Diodos novos no código comum: BAT41 (0,40 V a 1 mA, folha Vishay) e LED vermelho (1,70 V a 1 mA; calibração, sem folha do componente). O chute inicial do `solveOpAmp` comum passou a ser a raiz com a tanh linearizada: 2 a 3 iterações em vez de 6 a 9, com Rato e Yellow iguais a 1e-10 V (testes inalterados) e o Yellow mais barato.
+  - **Fontes:** esquema do Madbean Turnabout ("baseado no JHS Andy Timmons / Angry Charlie"), lido da imagem do post do prentisseffects, com a análise e as diferenças para o JHS; layouts do Crunch Box V2 (tagboardeffects) e do Angry Charlie (effectslayouts); folha do LM833.
+  - **Do esquema do Turnabout (conferido):** estágio 1 não inversor com ganho de 2 a 102 acima de 723 Hz (R4 1k + Drive 100k ‖ 100 pF; R5 1k + C4 220 nF); estágio 2 inversor com ganho 100 que sempre satura (pico de 39,2 dB em 500 Hz); 470 Ω e o clipe ao terra; EQ e Air como passa-baixas (EQ mínimo em 408 Hz, Air mínimo em 362 Hz, contando a carga do Volume); Volume. Divergências: C4 é 220 nF (não 47 nF); o "723 Hz" é o canto do ganho, não um filtro; o EQ é passa-baixas.
+  - **Atribuído ao AT, sem confirmação no próprio AT (não há esquema público):** C7 de 2,2 µF (texto do Prentiss e layout do Angry Charlie) e o Headroom 25W = BAT41, 50W = LED, 100W = sem diodos (texto do Prentiss sobre o Turnabout; o manual do AT só diz que a chave existe).
+  - **Escolhas e calibração (registradas no código):** curva C no EQ (três fontes contra uma), curva A no Volume (o esquema marca B), trilhos do LM833 a 9 V estimados (±2,85 V; GBW e slew são os típicos da folha a ±15 V, sem dado a 9 V, com efeito desprezível no som), parâmetros dos diodos. Não modelado: o 100 nF em paralelo no Air do Angry Charlie V1/V2 (é o primeiro ajuste a tentar se o Air mínimo do AT real for mais escuro).
+  - **Headroom medido** (Drive no máximo, 0,25 V): pico no nó do clipe 0,46 / 1,77 / 2,78 V (na saída, depois de EQ, Air e Volume no máximo: 0,44 / 1,75 / 2,85 V); o 25W sai ~12 dB abaixo do 50W e o 100W ~4 dB acima; simétrico; o 3º harmônico quase igual (com Drive alto vira onda quase quadrada).
+  - **Testes:** pequeno sinal igual à fórmula (0,09 dB até 6 kHz, 0,72 dB em 10/16 kHz) nas quatro taxas; ganhos dos estágios; ordem dos picos do Headroom; 6 transições da chave sem estalo e terminando iguais ao modo fixo; sem NaN/Inf com 2 V e 10 V; 0 alocações; Newton com 0 esgotadas; preset sem o parâmetro carrega 50W, desfazer/refazer e automação. `ctest` 7/7.
+  - **Oversampling 4×**, com o aliasing acima do alvo nas notas agudas (−39 a −42 dB a 1,23 kHz; nas notas graves −51 dB a 440 Hz e −55 a −76 dB a 110–220 Hz), como no Yellow. O 8× (−58 a −63 dB) dobra a CPU e passaria de 50% do bloco a 192 kHz. CPU a 4× e 48 kHz: 2,2 a 4,1% (L = R) e 7,9% no pior caso. Latência 6 amostras, medida pela fase.
+  - **Revisão (code-reviewer), 2026-12-22:** sem bloqueador; o chute novo do `solveOpAmp` foi conferido (mesma raiz, salvaguarda intacta). Corrigidos no roadmap: atribuições ao AT e os picos (nó x saída). Ajustes de teste feitos depois: limites de aliasing por frequência e posição do Headroom (medido + 2 dB); o teste de slew agora prova que o slew do LM833 não limita a 4×; o Newton do nó dos diodos usa no máximo 21 iterações (limite subiu de 24 para 32, vale também para Rato e Centauro).
+  - **Falta:** ouvido do usuário: o Drive satura quase todo nos primeiros ~20% do curso (é o estágio 2 com ganho 100, do circuito); a ordem de volume entre as posições do Headroom; o EQ e o Air (curva C e 22 nF são apostas); e se o aliasing a 4× incomoda nas notas agudas.
 
 ### TBX-719: Big Fuzz (Electro-Harmonix Big Muff Pi)
 - **Papel:** dsp-engineer (Opus para a modelagem dos transistores) · **Relacionado a:** TBX-701 (orçamento de CPU) e TBX-715 (Excluir o Drive). Ver o parágrafo comum acima do TBX-716 (Yellow Distortion).
@@ -1114,7 +1197,17 @@ Comum aos pedais novos (TBX-716 a TBX-720): pedido do usuário (2026-12-21). Cad
   - [ ] Triangle, Ram's Head e Russian: componentes de cada variante conforme a revisão documentada escolhida (fonte registrada); diferenças de scoop, graves e ganho medidas; troca sem estalo
   - [ ] oversampling escolhido por medida (aliasing e CPU; comparar 2×, 4× e 8×); CPU medida e dentro do orçamento do TBX-701; nenhuma alocação na thread de áudio
   - [ ] presets, automação e desfazer; aprovação de ouvido do usuário
-- **Evidências:**
+- **Evidências (2026-12-22):**
+  - **Implementado:** `Source/dsp/BigFuzz.*`, bloco `bigfuzz` (Sustain, Tone, Volume e Version Triangle/Ram's Head/Russian, versionHint 3; padrão **Russian**, a única validada contra o ngspice e com duas fontes concordando). `kPoolSize` 54 → 56. `solveComplex` saiu do Yellow para o `PedalBase.h` (segundo usuário).
+  - **Fontes:** valores por versão dos esquemas traçados do Kit Rae (Triangle "V1 72#2", Ram's Head "V2 Violet 1st 1973 #4", Russian "V7C/V8 Bubble Font") e das BOMs da GGG; netlist, modelos SPICE do BC547C e do 1N914 e 31 pontos de referência do ngspice do Big-Bubble-Muff-VST3 (MIT, embutidos no teste com atribuição; nenhum código copiado). ElectroSmash só para conferir números (é o V3, que não foi modelado).
+  - **Escolhas registradas:** Ram's Head "Violet 1st" (a V2 mais comum segundo o Kit Rae); R4 de 2,7k no Russian (Kit Rae, não os 2k da GGG); o Triangle original é PNP, modelado como NPN espelhado; o mesmo transistor (BC547C) e diodo (1N914) nas três versões; pots lineares (os três esquemas do Kit Rae). Desvio deliberado: a cada passo de rampa do Tone ou da chave, as cargas dos capacitores são rebalanceadas para o novo repouso (sem isso, ~1 V de tranco com a guitarra parada; com isso, 3 mV).
+  - **Método:** o circuito inteiro numa rede só (14 incógnitas), Newton com eliminação por blocos, junções limitadas pelo `pnjlim`, 40 iterações no máximo. O nodal foi escolhido porque, medido durante o desenvolvimento, bateu melhor com o ngspice que o estágio a estágio com a mesma CPU (o número do estágio a estágio não é reproduzido por teste).
+  - **Contra o ngspice (Russian):** ponto de repouso com erro de 0,0037 mV, resposta AC com 0,0003 dB, forma de onda de −44 a −100 dB.
+  - **Medidas:** pequeno sinal igual à fórmula (até 0,11 dB até 6 kHz a 48 kHz; 0,8 dB em 10/16 kHz) nas quatro taxas; os quatro transistores na região ativa nas três versões; vale do tone no meio do knob em 824 Hz (Triangle), 948 Hz (Ram's Head) e 1,42 kHz (Russian, igual ao ngspice; o "~1 kHz" do estudo vem do V3); picos dos clippers 0,44 a 0,54 V, simétricos (o C6/C7 em série limita a corrente, por isso abaixo de ~0,6 V). Ganho a 1 kHz com Sustain no máximo: 59,4 / 62,9 / 49,1 dB. Troca de versão sem estalo (6 transições).
+  - **Segurança numérica:** 0 esgotadas nas quatro taxas com guitarra, 10 V, ruído, impulso e a chave em movimento (máximo de 25 iterações de 40); com ruído de 100 V, 1 a 5 amostras esgotadas por taxa, saída finita. NaN forçado no estado e Newton limitado a 1 iteração voltam ao normal sem NaN nem estalo (esse teste achou e corrigiu um NaN que ficava preso no primeiro transistor).
+  - **Oversampling 4×** (2× reprova; aliasing de −52 a −75 dB nas notas agudas, −72 dB ou melhor nas graves). CPU a 48 kHz: 5,6% (L = R) e 10,6% (L ≠ R); pior bloco a 192 kHz/32 com L ≠ R e knobs mexendo: p99 31%, pior 40% do prazo. No bench do ADR-008: 100 µs a 48 kHz/128, parecido com o Yellow. Latência 6 amostras. `ctest` 7/7.
+  - **Revisão (code-reviewer), 2026-12-22:** sem bloqueador; a álgebra do Newton, o `pnjlim`, o rebalanceamento, a recuperação de NaN e o `solveComplex` movido foram conferidos. **Corrigido depois (som igual, medidas idênticas):** a assimetria do Triangle é real (reconferida no esquema "KITS V1 72-2" do Kit Rae e na BOM da GGG); a forma de onda contra o ngspice agora está em teste (`Tests/BigBubbleMuffSpice.h`, transitórios do ngspice-47 do próprio Big-Bubble-Muff: −64,9 / −59,1 / −44,1 dB a 1 kHz e −100 dB a 100 Hz); a tabela de repouso é calculada uma vez por processo (prepare de 0,10 para 0,01 ms; instância de 30 KB para 2 KB); resíduo de Kirchhoff da tabela testado (3,7e-18 A); aviso e texto da MIT do Big-Bubble-Muff no teste e nos créditos do README; valores da GGG fora dos comentários. Lista original da revisão: no Triangle, R18/R21 diferem de R11/R10 (único caso de estágios de clipe diferentes entre si; reconferir no esquema do Kit Rae); a comparação de forma de onda com o ngspice que justificou o método não está em teste (embutir um trecho); a tabela de repouso é recalculada em todo `prepare` (fazer uma vez só); o cálculo offline do repouso não avisa se não convergir; aviso completo da licença MIT do Big-Bubble-Muff; citar as divergências da GGG sem listar os valores. CPU: "dentro do orçamento" só vale depois da aprovação do ADR-008; a 192 kHz/32, duas instâncias estéreo ou uma mais o amp podem passar do prazo no callback real (o ADR mede o callback 1,2 a 2× o laço do bench).
+  - **Falta:** ouvido do usuário (o caráter de cada versão: Ram's Head o mais quente, Russian o mais escuro e com menos ganho; o Sustain satura cedo com pot linear; o nível de saída; o rebalanceamento do Tone e da chave).
 
 ### TBX-720: Boost
 - **Papel:** dsp-engineer · **Relacionado a:** TBX-718 (Cruncher) e TBX-715 (Excluir o Drive). Ver o parágrafo comum acima do TBX-716 (Yellow Distortion).
@@ -1127,7 +1220,16 @@ Comum aos pedais novos (TBX-716 a TBX-720): pedido do usuário (2026-12-21). Cad
   - [ ] cobre o modo boost do Drive genérico nos presets de fábrica (`crunch`, `highgain`, `solo`) com som aprovado
   - [ ] oversampling só se medido como necessário; sem NaN/Inf; nenhuma alocação na thread de áudio; CPU e latência medidas
   - [ ] presets, automação e desfazer; aprovação de ouvido do usuário
-- **Evidências:**
+- **Evidências (2026-12-22):**
+  - **Estudo e escolha:** MXR Micro Amp (análise do ElectroSmash com todos os valores; conferido no barbarach.com): TL061 não inversor de 0 a 26 dB, sem diodos nem tone, limpo com folga e saturando no trilho quando empurrado. Rejeitados: EHX LPB-1 (ganho fixo ~25, valores incompletos nas fontes) e Xotic EP Booster (sem valores publicados). O boost do JHS AT+ não tem esquema nem valores públicos: não modelado.
+  - **Implementado:** `Source/dsp/Boost.*`, bloco `boost` ("Clean boost", categoria Drive), um parâmetro só: Gain em dB, 0 a +26, padrão +6, versionHint 3. `kPoolSize` 56 → 58. Sem chave interna (os circuitos estudados não compartilham o DSP).
+  - **Do esquema:** todos os componentes e a fórmula do ganho. **Aproximação:** GBW (1 MHz) e slew (3,5 V/µs) do TL061 de memória da folha (o PDF não deu para ler). **Calibração:** trilhos de ±3,0 V a 9 V. **Desvios decididos:** o knob é o ganho em dB e vai a 0 dB (o pedal real não desce de +0,5 dB); saída sem carga.
+  - **Medidas:** pequeno sinal igual à fórmula (0,01 dB até 6 kHz, 0,24 dB em 10/16 kHz); ganho a 1 kHz igual ao knob (erro máx. 0,004 dB em 14 posições); em 0 dB, plano de 40 Hz a 16 kHz (−0,03 dB). Limpo até a saída chegar a ~2,9 V; daí o clipe é duro, de op-amp no trilho (THD 1% com entrada de 1,49 V em +6 dB e de 0,15 V em +26 dB).
+  - **Oversampling 4×** (passou de 2× na revisão; aliasing a 26 dB de −74,8 / −66,3 / −63,0 dB a 1,23 / 2,21 / 3,31 kHz; abaixo de ~20 dB o circuito é linear). CPU 1,0 a 1,4% do bloco a 48 kHz (L ≠ R 2,4%); pior bloco a 192 kHz/32: 15% do prazo. Latência 6 amostras. Antes e depois do Green Drive, ligando, desligando e girando, sem estalo. Newton com 0 esgotadas. `ctest` 7/7.
+  - O aceite "cobre o modo boost do Drive genérico nos presets de fábrica" deixou de valer: pelo TBX-715 o Drive genérico vira Green Drive em todos os modos.
+  - **Revisão (code-reviewer), 2026-12-22, corrigida:** sem bloqueador de tempo real. O divisor de saída (R9 em série com R10, −0,40 dB) confere com a fórmula do ElectroSmash; o corte de saída passou a usar R9 + R10 (1,01 Hz). Oversampling 2× → 4×. GBW e slew do TL061 marcados como valores típicos a ±15 V (conferidos na página do produto da TI, não na folha). Testes: NaN no knob, cauda comparada com uma corrida sem NaN, 53 textos com `_u`.
+  - **Decisão do usuário (medido):** o Boost é um estágio de 9 V e corta em ±2,87 V. Em 0 dB depois do Centauro no máximo com 0,5 V na entrada chegam 2,55 V (não corta); depois do Yellow no máximo, 0,3 V. Só um pedal mais quente que isso o faria cortar em 0 dB.
+  - **Falta:** ouvido do usuário (se o +26 dB soa "levemente sujo" ou duro demais, os ±3 V dos trilhos, o padrão de +6 dB).
 
 ### TBX-721: Block Context Menu
 - **Papel:** designer-ui · **Relacionado a:** TBX-722 (Block Selector) e TBX-723 (UI Language)
@@ -1245,6 +1347,56 @@ Comum aos pedais novos (TBX-716 a TBX-720): pedido do usuário (2026-12-21). Cad
   - A decisão do TBX-417 de manter a rolagem do Amp a 960×600 deixa de ser necessária: não rola mais.
   - Visto na galeria (offscreen); o redimensionamento à mão no app ainda não foi conferido.
 
+### TBX-725: New Preset
+- **Papel:** designer-ui + developer · **Relacionado a:** TBX-726 (Delete Presets), TBX-722 (Block Selector)
+- **Origem:** pedido do usuário (2026-12-22): um botão de novo preset, que comece com a cadeia de sinal limpa, para montar o próprio preset do zero.
+- **Proposta:** botão `New` na barra de presets (ao lado do nome e do Save) e no navegador de presets. Ele começa um preset `Untitled` com a **cadeia vazia** (hoje o app abre com Gate, Amp, Cab, Delay e Room; `defaultChain` em `Source/PluginProcessor.cpp`), mantendo o ganho de entrada, o volume de saída e as preferências do app. O editor já suporta cadeia vazia (mensagem e ＋).
+  - Com mudanças não salvas, pede confirmação antes, como ao trocar de preset.
+  - É uma operação só de desfazer, e o áudio passa limpo com a cadeia vazia (sem estalo ao trocar).
+  - Decidir com o usuário: só cadeia vazia, ou também modelos prontos (ex.: só Amp + Cab).
+- **Aceite:**
+  - [ ] `New` na barra e no navegador, com atalho e nome acessível; cadeia vazia, nome `Untitled`, sem ponto de modificado
+  - [ ] confirmação quando há mudanças não salvas; cancelar mantém tudo
+  - [ ] ganho de entrada, volume de saída, limitador e afinador não mudam; desfazer volta ao preset anterior
+  - [ ] salvar o preset novo cria o arquivo na pasta do usuário (o `Save` abre o "Save as")
+  - [ ] testes de sessão e de galeria; conferido rodando a 1280×800 e a 960×600
+- **Evidências:**
+
+### TBX-726: Delete Presets
+- **Papel:** designer-ui + developer · **Relacionado a:** TBX-725 (New Preset)
+- **Origem:** pedido do usuário (2026-12-22): os presets de fábrica têm de poder ser excluídos.
+- **Hoje:** não dá para excluir preset nenhum pela interface, nem os do usuário. Os de fábrica são embutidos no app (`BinaryData`, `PresetSession::factoryResources`), então não são arquivos que se possa apagar.
+- **Proposta:** `Delete` (com ícone de lixeira, como no TBX-721) no navegador de presets, para os dois tipos:
+  - **Do usuário:** move o arquivo para a Lixeira do sistema (não apaga de vez), com confirmação.
+  - **De fábrica:** some da lista e da navegação ←/→, e a escolha fica guardada nas preferências do app. Um item "Restore factory presets" traz todos de volta. Uma atualização do app não traz de volta o que foi excluído.
+  - Excluir o preset aberto não muda o som: ele vira `Untitled`, com a cadeia como está.
+- **Aceite:**
+  - [ ] excluir presets do usuário (para a Lixeira) e de fábrica (escondidos), com confirmação; atalho e nome acessível
+  - [ ] os excluídos não aparecem no navegador, na busca, na barra ←/→ nem no onboarding, também depois de reabrir o app
+  - [ ] "Restore factory presets" devolve todos os de fábrica
+  - [ ] excluir o preset aberto mantém o som e vira `Untitled`; sessões de DAW com esse preset continuam abrindo (o estado do host é próprio)
+  - [ ] testes de sessão, preferências e galeria; conferido rodando
+- **Evidências:**
+
+### TBX-727: Local Block Transition
+- **Papel:** software-architect + dsp-engineer · **Relacionado a:** TBX-702 (Medidor de CPU), TBX-722 (Block Selector), ADR-004 §4, ADR-008 (Revisão §3)
+- **Origem:** pedido do usuário (2026-12-22). Posição aprovada: depois do TBX-726 (Delete Presets), sem interromper tarefa prioritária ou em andamento.
+- **Hoje:** acrescentar, remover ou trocar um bloco derruba a saída inteira por ~18 ms (~11 ms abaixo de −6 dB, até 1 ms de silêncio; com buffer de 1024, 29 ms e 11 ms de silêncio), inclusive a cauda de delay e reverb.
+- **Objetivo:** estudar e implementar uma transição só no bloco que muda, sem a queda da cadeia inteira. A solução só se define depois das validações.
+- **Ponto de partida:** a rampa `wet` de 10 ms que já liga e desliga blocos. Na troca, o bloco velho sai enquanto o novo entra.
+- **Validar antes de decidir:**
+  - [ ] **custo temporário:** os dois blocos rodando juntos, com o pior callback medido em 48k/32, 48k/128, 96k/64 e 192k/32, e somado à estimativa do ADR-008
+  - [ ] **latência:** bloco que entra ou sai com latência própria (captura reamostrada, Pitch); alinhamento do seco e aviso ao host
+  - [ ] **caudas:** remover ou trocar Delay e reverbs corta a cauda, deixa terminar ou faz fade; medir o custo de cada opção
+  - [ ] **estalos:** nenhum salto acima do regime, com seno, acorde e sinal quente, inclusive com trocas seguidas mais rápidas que a rampa
+  - [ ] **mono e estéreo:** trocar um bloco mono por um estéreo antes de outros blocos
+- **Aceite:**
+  - [ ] ADR com a solução escolhida e os casos em que a transição local **não** é adequada (candidatos: preset inteiro, reordenar, mudança de latência)
+  - [ ] a saída fora do bloco trocado não cai mais que 1 dB durante a troca, medido em teste
+  - [ ] nenhuma alocação nem trava na thread de áudio; `ctest` verde
+  - [ ] aprovado de ouvido pelo usuário, com nota sustentada e com cauda de reverb
+- **Evidências:**
+
 ### TBX-713: Estudar a viabilidade de amps modelados (Fender, Vox e Dumble)
 - **Papel:** software-architect + dsp-engineer · **Relacionado a:** amp NAM (M1), TBX-712 (Drives clássicos)
 - **Origem:** pedido do usuário (2026-12-18). Ter amps com knobs que se comportam como os do amp real, como os da UAD: **Fender** Deluxe Reverb (referência: Dream '65), **Vox** AC30 Top Boost (Ruby '63) e **Dumble** Overdrive Special (Enigmatic '82). Hoje o amp é uma captura NAM: um único ajuste de knobs congelado.
@@ -1258,7 +1410,7 @@ Comum aos pedais novos (TBX-716 a TBX-720): pedido do usuário (2026-12-21). Cad
     2. **NAM + tone stack em DSP: descartado.** A captura do amp inteiro já tem o tone stack dentro; um EQ por cima seria um segundo EQ, não o circuito. Só funcionaria com captura do pré sem o stack, o que exige o amp físico.
     3. **Rede condicionada nos knobs:** o NAM paramétrico só existe como protótipo de pedal (ParametricOD, 2024). O GuitarML grava cada knob em 5 posições (25 combinações para 2 knobs, cresce rápido). Exige o amp físico e um pipeline de treino.
     4. **Modelagem do circuito:** fiel aos knobs e sem precisar do amp. O custo varia muito: WDF é barato, o método nodal pode ser caro. O `chowdsp_wdf` (BSD-3) não traz triodo pronto.
-  - **Recomendação: modelo "caixa cinza" por amp, calibrado com capturas NAM do amp real.**
+  - **Recomendação de 2026-12-18: modelo "caixa cinza" por amp, calibrado com capturas NAM do amp real.** (O papel das capturas mudou em 2026-12-22: ver "Plano aprovado".)
     - Cada parte do circuito vira um bloco de DSP simples:
       - estágios de válvula como não-linearidade com filtros de acoplamento e de catodo (o `chowdsp_waveshapers`, que já temos, tem antialiasing);
       - tone stack exato pela fórmula do circuito (Yeh e Smith no Fender e no Dumble; Top Boost derivado do esquema);
@@ -1270,26 +1422,47 @@ Comum aos pedais novos (TBX-716 a TBX-720): pedido do usuário (2026-12-21). Cad
     - **Ordem:** Fender primeiro (circuito mais documentado e stack com fórmula pronta; dá para reaproveitar a Spring do TBX-415 e o tremolo), depois o Vox (derivar o Top Boost) e por último o Dumble (sem esquema oficial; escolher uma versão, ex. #124 ou um clone, e calibrar pelas capturas).
     - **Sem dependência nova:** a fórmula do tone stack é matemática e as não-linearidades são código nosso. O `chowdsp_wdf` só entra se o protótipo pedir.
     - **Esforço estimado (incerto até o protótipo):** algumas semanas para o primeiro amp e menos para os seguintes, que reaproveitam válvula, potência e sag.
-- **Decisões do usuário (2026-12-18):**
+- **Decisões do usuário (2026-12-18; a régua e o plano foram revistos em 2026-12-22, abaixo):**
   - Caixa cinza aprovada, com o Fender como protótipo.
   - Nomes: Fender = **Dreamer**, Vox = **Vocare**, Dumble = **Albus**.
   - Cada amp é um **amp completo com gabinete próprio**, mas sem efeitos: sem reverb, tremolo ou vibrato dentro (esses vêm dos blocos que já existem, como a Spring e o Tremolo).
     - A definir: de onde vem o gabinete de cada amp. Opções: IRs gratuitos com licença que permita embutir, ou um modelo de alto-falante feito em DSP. Também a definir se dá para desligar o gabinete interno e usar o bloco de IR.
-  - Não tem os amps físicos. **Gabarito: capturas NAM dos amps reais no Tone3000** (preferência do usuário: sem precisar ligar a pedaleira nem tocar).
+  - Não tem os amps físicos. ~~Gabarito: capturas NAM dos amps reais no Tone3000~~ (substituído em 2026-12-22: a captura é só referência externa; preferência do usuário: sem precisar ligar a pedaleira nem tocar).
     - A calibração é offline: o mesmo sinal de teste passa pela captura (no `NamAmp` que já temos) e pelo nosso modelo, no mesmo ajuste de knobs, e compara resposta, harmônicos e compressão. Os parâmetros do modelo podem ser ajustados automaticamente para chegar perto. Não é treinar uma rede neural: a captura é só a régua.
     - Preferir capturas só do amp (sem gabinete), com o ajuste de knobs na descrição, e vários ajustes por amp (ex.: volume em 3, 5 e 10). O usuário baixa os arquivos; a captura é usada só para medir, não vai junto com o app. Preferir licença CC0 ou CC BY.
     - Plano B: os modelos do Hotone Ampero II Stomp dele, medidos com sinal de teste pela USB (sem tocar). Mas são modelos de outro fabricante, não o amp real.
     - O ouvido do usuário decide no fim.
-- **Plano de execução (combinado em 2026-12-18), amp por amp: Dreamer, depois Vocare, depois Albus:**
-  1. **Capturas (eu escolho, o usuário baixa):** separo os links das melhores capturas do amp no Tone3000, de preferência só do amp (sem gabinete), com o ajuste de knobs na descrição, vários ajustes por amp e licença CC0 ou CC BY. O usuário baixa os 3 ou 4 arquivos (o site pede login, e não uso a conta dele; a API oficial com chave dele é alternativa, se os termos permitirem). Os arquivos ficam fora do repositório: servem só para medir.
-  2. **Modelo (sozinho):** o amp em caixa cinza, com estágios de válvula, tone stack pela fórmula, potência com sag e gabinete próprio.
-  3. **Calibração (sozinho, offline):** o mesmo sinal de teste passa pela captura (no `NamAmp`) e pelo modelo, nos mesmos knobs; comparo resposta, harmônicos e compressão e ajusto os parâmetros automaticamente até bater. Testes provam a margem atingida.
-  4. **Ouvido (usuário):** testa com guitarra e aprova ou pede ajuste. Eu não ouço: medida certa não garante som bom.
+- **Plano aprovado (usuário, 2026-12-22; substitui o de 2026-12-18), amp por amp: Dreamer, depois Vocare, depois Albus:**
+  - **Base:** esquema e simulação (ngspice, como no TBX-719, Big Fuzz). A captura NAM é só referência externa de comparação: não entra no processamento, no app nem no ajuste automático do modelo. Se divergir, investigar o circuito, e não forçar o modelo a imitá-la.
+  - **Etapas:**
+    1. **Circuito de referência:** escolher a revisão do esquema e confirmar os controles do amp original. O usuário aprova antes do código.
+    2. **Estágios:** modelar cada um (pré, equalização, inversor, potência, transformador, fonte) e comparar com a simulação: resposta, ganho, harmônicos e compressão.
+    3. **Primeira versão completa:** medir CPU e latência; primeira comparação com captura, nos mesmos knobs, e primeira audição do usuário.
+    4. **Ajustes:** repetir a comparação e a audição depois de cada mudança importante.
+    5. **Final:** comparação completa e aprovação de ouvido.
+  - **CPU:** nenhuma estimativa vale antes do protótipo do Dreamer. Medir em 48k/32, 48k/128, 96k/64 e 192k/32 e só então projetar os outros.
+  - **Arquitetura:** cada amp é um bloco novo, como os pedais; o bloco Amp (capturas) não muda.
+- **Referências levantadas em 2026-12-22** (confirmar ao começar cada amp):
+
+  | Amp | Esquema | Outras referências | Controles a confirmar |
+  |---|---|---|---|
+  | Dreamer | [Fender AB763, de fábrica, com tensões](https://www.thetubestore.com/lib/thetubestore/schematics/Fender/Fender-Deluxe-Reverb-AB763-Schematic.pdf) | [transformador Fender medido, Paiva 2011](https://link.springer.com/article/10.1155/2011/347645) | Volume, Treble, Bass; o original não tem Master nem Presence |
+  | Vocare | [JMI OS/065](https://www.voxac30.org.uk/images/schematics/closeups/large_os_065.jpg) (1964) e [OS/010, Top Boost](https://www.voxac30.org.uk/images/schematics/thumbs3/top_boost_circuit.jpg) (1965) | [potência do AC30 medida, Zollner](https://www.gitec-forum-eng.de/wp-content/uploads/2019/02/poteg-10-05-12-vox-marshall-fender.pdf) | Volume, Treble, Bass, Cut; sem Master nem Presence |
+  | Albus | [nº 124, engenharia reversa](https://github.com/mathgeek2/dumble_124_simulation), versão de 1988, sem licença declarada | [tensões medidas, Amp Garage](https://ampgarage.com/forum/viewtopic.php?t=5719) | Volume, Overdrive, Bass, Mid, Treble, Presence; confirmar Master e as chaves |
+
+  - **Revisão a decidir:** no Vocare, a tensão da fonte (230 ou 320 V) e o resistor de catodo da potência (80 ou 50 Ω) mudaram por volta de 1963. No Albus não há esquema de 1982, e cada unidade é diferente.
+- **Aproximações a identificar e documentar em cada amp:**
+  - **Transformador de saída:** há medida de peças parecidas, não das originais.
+  - **Fonte e sag:** a resistência dos enrolamentos originais não foi encontrada.
+  - **Alto-falante:** a impedância muda com a frequência e reage com a potência; não foi achada curva publicada.
+  - **Potência saturada:** os modelos de válvula divergem na corrente de grade e nas válvulas de potência.
+  - **Interação entre estágios:** onde a carga de um estágio no outro foi simplificada, e quanto isso muda contra a simulação completa.
+- **Pendências antes de usar material de terceiros:** licença dos modelos SPICE de válvula; confirmar com o Tone3000 ou com o autor o uso de capturas como referência de medida. Achadas poucas capturas sem gabinete e com knobs descritos.
 - **Aceite:**
   - [x] referências, circuitos e caminhos levantados, com licenças (estudo acima)
-  - [ ] Dreamer: tone stack medido contra a fórmula; resposta, harmônicos e compressão comparados com as capturas nos mesmos ajustes; CPU e latência medidas; aprovado de ouvido pelo usuário
-  - [ ] ADR com a escolha e o custo por amp, depois do Dreamer
-  - [ ] Vocare e Albus pelo mesmo plano
+  - [ ] Dreamer: circuito e controles aprovados; cada estágio comparado com a simulação; amp completo comparado com captura desde a primeira versão; CPU e latência medidas; aproximações documentadas; aprovado de ouvido pelo usuário
+  - [ ] ADR com a solução e o custo medido, depois do Dreamer
+  - [ ] Vocare e Albus pelo mesmo plano, cada um com o próprio custo medido
 - **Evidências:**
 
 Nos novos efeitos, manter os critérios de teste do M4, medir CPU e latência e documentar resultados antes de escolher bibliotecas ou aprovar dependências.

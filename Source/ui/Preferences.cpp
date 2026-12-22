@@ -50,5 +50,7 @@ bool isOnboardingDone()                 { return get ("onboardingDone") == "1"; 
 void setOnboardingDone (bool done)      { set ("onboardingDone", done ? "1" : "0"); }
 bool getReducedMotion()                 { return get ("reducedMotion") == "1"; }
 void setReducedMotion (bool on)         { set ("reducedMotion", on ? "1" : "0"); }
+bool getBlockOverload()                 { return get ("blockOverload") == "1"; }
+void setBlockOverload (bool on)         { set ("blockOverload", on ? "1" : "0"); }
 
 } // namespace ui::Preferences

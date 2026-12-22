@@ -3,6 +3,7 @@
 - Status: accepted (aprovado pelo usuário em 2026-12-15)
 - Data: 2026-12-15
 - Aprovação: usuário, em 2026-12-15
+- Alterado pelo ADR-008 (TBX-702, 2026-12-22): 4 instâncias por tipo em vez de 2, e o pool (C3) passa a criar cada bloco quando ele entra na cadeia pela primeira vez, na thread da interface, sob o `chainMutex` e antes de publicar a cadeia. O resto vale igual: o bloco nunca é apagado durante a sessão, os parâmetros de todas as instâncias existem desde o começo e a troca é sem trava. As notas "ADR-008" abaixo marcam os trechos afetados.
 
 ## Contexto
 
@@ -70,7 +71,7 @@ std::span<const BlockTypeInfo> blockTypes();
 - **Id do parâmetro:** `<instância>.<parâmetro>`: `delay1.time`, `delay1.bypass`.
 - **Nome no host:** `"<Tipo> <n>: <Parâmetro>"`: "Delay 1: Tempo", "Delay 1: Desligado". Cada instância é um `AudioProcessorParameterGroup` ("Delay 1"), e os hosts que suportam mostram em pastas.
 - **Globais fora da cadeia:** `inputGain` e `outputGain` continuam com o mesmo id e ficam antes e depois da cadeia, como hoje. O looper (TBX-505) também é um estágio fixo depois da cadeia, não um bloco.
-- **Instâncias:** 2 por tipo no começo. Subir depois é seguro (acrescenta parâmetros); baixar quebra automação e presets, então não se baixa.
+- **Instâncias:** 2 por tipo no começo (4 desde o ADR-008; as 3 e 4 entram no fim da lista, com `ParameterID { id, 3 }`). Subir depois é seguro (acrescenta parâmetros); baixar quebra automação e presets, então não se baixa.
 - **Versão do parâmetro:** os parâmetros criados neste ADR usam `ParameterID { id, 2 }`; quem chegar numa versão futura usa o próximo número (o AU usa isso para manter a ordem).
 - **Adicionar bloco:** usa a instância livre de menor número daquele tipo. Sem instância livre, a interface desabilita a opção ("máximo de 2 delays"). Ao adicionar, os parâmetros da instância voltam ao padrão.
 - **Reordenar:** muda só a ordem. Os ids não mudam, então a automação, o MIDI learn e as cenas seguem o mesmo bloco.
@@ -162,7 +163,7 @@ Fluxo:
 
 Nada é alocado nem liberado na thread de áudio: a `Chain` é criada e apagada pela interface; os blocos nunca são apagados durante a sessão. Não há trava na cadeia. Sobra um `std::mutex` no `ChainModel` para `getStateInformation/setStateInformation`, que o host pode chamar fora da thread da interface; a thread de áudio nunca toca nele.
 
-**O pool:** o processor cria todas as instâncias no construtor (`kPoolSize` = soma de `maxInstances`, ~28 com 14 tipos × 2) e o `prepareToPlay` prepara todas. Blocos fora da cadeia não gastam CPU.
+**O pool** (ADR-008: sob demanda, `kPoolSize` = 112, e o `prepareToPlay` prepara só os blocos já criados): o processor cria todas as instâncias no construtor (`kPoolSize` = soma de `maxInstances`, ~28 com 14 tipos × 2) e o `prepareToPlay` prepara todas. Blocos fora da cadeia não gastam CPU.
 
 ### 4. Ligar/desligar sem estalo
 
@@ -192,8 +193,8 @@ O som do projeto antigo fica igual. A automação gravada sobre os ids antigos (
 ## Consequências
 
 - O host mostra uns 170 parâmetros (2 instâncias × ~14 tipos), em pastas por instância. Nomes, faixas e unidades certos em qualquer host, sem truque de renomear.
-- No máximo 2 blocos de cada tipo na cadeia até alguém pedir mais; subir o número é compatível.
-- Memória fixa de todas as instâncias preparadas (estimativa de 10–20 MB a 96 kHz; medir no TBX-203).
+- No máximo 2 blocos de cada tipo na cadeia até alguém pedir mais (ADR-008: 4, e quem limita a CPU é o orçamento medido); subir o número é compatível.
+- (ADR-008: memória só do que a sessão usa.) Memória fixa de todas as instâncias preparadas (estimativa de 10–20 MB a 96 kHz; medir no TBX-203).
 - MIDI learn, pedal de expressão e cenas (M5) trabalham com ids de parâmetro estáveis; não precisam de nada novo da cadeia.
 - Reordenar, adicionar ou remover dá um vazio de ~20 ms no som. Ligar/desligar e cenas não.
 - Desfazer (TBX-207): as mudanças de estrutura são ações sobre o `ChainModel`; as de parâmetro já passam pelo APVTS.

@@ -201,6 +201,7 @@ set(TIMBREX_UI_SOURCES
     Source/ui/panels/ChainView.cpp
     Source/ui/panels/BlockPanel.cpp
     Source/ui/panels/StatusBar.cpp
+    Source/ui/panels/CpuMeter.cpp
     Source/ui/panels/Tuner.cpp
     Source/ui/panels/Onboarding.cpp
     Source/ui/panels/PresetBrowser.cpp
@@ -212,6 +213,7 @@ target_sources(Timbrex PRIVATE
     Source/PluginProcessor.cpp
     Source/PluginEditor.cpp
     Source/chain/Chain.cpp
+    Source/chain/Budget.cpp
     Source/presets/PresetFormat.cpp
     Source/presets/PresetManager.cpp
     Source/chain/BlockTypes.cpp
@@ -219,8 +221,15 @@ target_sources(Timbrex PRIVATE
     Source/dsp/Delay.cpp
     Source/dsp/Tuner.cpp
     ${TIMBREX_UI_SOURCES}
-    Source/dsp/Drive.cpp
     Source/dsp/GreenDrive.cpp
+    Source/dsp/BBDrive.cpp
+    Source/dsp/Centauro.cpp
+    Source/dsp/ODC.cpp
+    Source/dsp/Rato.cpp
+    Source/dsp/YellowDist.cpp
+    Source/dsp/Cruncher.cpp
+    Source/dsp/BigFuzz.cpp
+    Source/dsp/Boost.cpp
     Source/dsp/Compressor.cpp
     Source/dsp/AmpEq.cpp
     Source/dsp/CutFilter.cpp
@@ -228,6 +237,7 @@ target_sources(Timbrex PRIVATE
     Source/dsp/Chorus.cpp
     Source/dsp/Phaser.cpp
     Source/dsp/Tremolo.cpp
+    Source/dsp/Rotary.cpp
     Source/dsp/Wah.cpp
     ${TIMBREX_REVERB_SOURCES}
     Source/dsp/PitchShifter.cpp
@@ -266,6 +276,8 @@ endforeach()
 
 # ---------------------------------------------------------------------------
 # Testes (cmake -DTIMBREX_BUILD_TESTS=ON)
+# TIMBREX_TESTING=1 (só no TimbrexEffectsTestsA, que mede os pedais): liga as sondas e os contadores de Newton esgotado dos pedais (PedalBase.h);
+# o plugin e os demais alvos não o definem, e nada disso é escrito na thread de áudio deles.
 # ---------------------------------------------------------------------------
 option(TIMBREX_BUILD_TESTS "Compila os testes de linha de comando" OFF)
 if(TIMBREX_BUILD_TESTS)
@@ -276,14 +288,22 @@ if(TIMBREX_BUILD_TESTS)
         Source/PluginProcessor.cpp
         Source/PluginEditor.cpp
         Source/chain/Chain.cpp
+        Source/chain/Budget.cpp
         Source/presets/PresetFormat.cpp
         Source/presets/PresetManager.cpp
         Source/chain/BlockTypes.cpp
         Source/dsp/NamAmp.cpp
         Source/dsp/Delay.cpp
         Source/dsp/Tuner.cpp
-        Source/dsp/Drive.cpp
         Source/dsp/GreenDrive.cpp
+        Source/dsp/BBDrive.cpp
+        Source/dsp/Centauro.cpp
+        Source/dsp/ODC.cpp
+        Source/dsp/Rato.cpp
+        Source/dsp/YellowDist.cpp
+        Source/dsp/Cruncher.cpp
+        Source/dsp/BigFuzz.cpp
+        Source/dsp/Boost.cpp
         Source/dsp/Compressor.cpp
         Source/dsp/AmpEq.cpp
         Source/dsp/CutFilter.cpp
@@ -291,6 +311,7 @@ if(TIMBREX_BUILD_TESTS)
         Source/dsp/Chorus.cpp
         Source/dsp/Phaser.cpp
         Source/dsp/Tremolo.cpp
+        Source/dsp/Rotary.cpp
         Source/dsp/Wah.cpp
         ${TIMBREX_REVERB_SOURCES}
         Source/dsp/PitchShifter.cpp
@@ -337,14 +358,22 @@ if(TIMBREX_BUILD_TESTS)
         Source/PluginProcessor.cpp
         Source/PluginEditor.cpp
         Source/chain/Chain.cpp
+        Source/chain/Budget.cpp
         Source/presets/PresetFormat.cpp
         Source/presets/PresetManager.cpp
         Source/chain/BlockTypes.cpp
         Source/dsp/NamAmp.cpp
         Source/dsp/Delay.cpp
         Source/dsp/Tuner.cpp
-        Source/dsp/Drive.cpp
         Source/dsp/GreenDrive.cpp
+        Source/dsp/BBDrive.cpp
+        Source/dsp/Centauro.cpp
+        Source/dsp/ODC.cpp
+        Source/dsp/Rato.cpp
+        Source/dsp/YellowDist.cpp
+        Source/dsp/Cruncher.cpp
+        Source/dsp/BigFuzz.cpp
+        Source/dsp/Boost.cpp
         Source/dsp/Compressor.cpp
         Source/dsp/AmpEq.cpp
         Source/dsp/CutFilter.cpp
@@ -352,6 +381,7 @@ if(TIMBREX_BUILD_TESTS)
         Source/dsp/Chorus.cpp
         Source/dsp/Phaser.cpp
         Source/dsp/Tremolo.cpp
+        Source/dsp/Rotary.cpp
         Source/dsp/Wah.cpp
         ${TIMBREX_REVERB_SOURCES}
         Source/dsp/PitchShifter.cpp
@@ -377,8 +407,15 @@ if(TIMBREX_BUILD_TESTS)
     juce_add_console_app(TimbrexEffectsTestsA PRODUCT_NAME "TimbrexEffectsTestsA")
     target_sources(TimbrexEffectsTestsA PRIVATE
         Tests/EffectsTestsA.cpp
-        Source/dsp/Drive.cpp
         Source/dsp/GreenDrive.cpp
+        Source/dsp/BBDrive.cpp
+        Source/dsp/Centauro.cpp
+        Source/dsp/ODC.cpp
+        Source/dsp/Rato.cpp
+        Source/dsp/YellowDist.cpp
+        Source/dsp/Cruncher.cpp
+        Source/dsp/BigFuzz.cpp
+        Source/dsp/Boost.cpp
         Source/dsp/Compressor.cpp
         Source/dsp/AmpEq.cpp
         Source/dsp/CutFilter.cpp
@@ -388,6 +425,7 @@ if(TIMBREX_BUILD_TESTS)
     target_compile_definitions(TimbrexEffectsTestsA PRIVATE
         JUCE_WEB_BROWSER=0
         JUCE_USE_CURL=0
+        TIMBREX_TESTING=1
     )
     target_link_libraries(TimbrexEffectsTestsA PRIVATE
         juce::juce_dsp
@@ -401,6 +439,7 @@ if(TIMBREX_BUILD_TESTS)
         Source/dsp/Delay.cpp
         Source/dsp/Phaser.cpp
         Source/dsp/Tremolo.cpp
+        Source/dsp/Rotary.cpp
         Source/dsp/Wah.cpp
     )
     target_include_directories(TimbrexEffectsTestsB PRIVATE Source)

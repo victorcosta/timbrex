@@ -13,7 +13,7 @@
           └──── troca sem trava: std::atomic<Chain*> + geração ◀────┘ para o pool) e modelos NAM
 ```
 
-Desde o M2 a cadeia é uma lista de blocos (ADR-004). Todas as instâncias possíveis (2 por tipo) são criadas no construtor do processor, num pool que vive até o fim; a cadeia só aponta para elas. `inputGain` e `outputGain` são globais, antes e depois da cadeia.
+Desde o M2 a cadeia é uma lista de blocos (ADR-004). Os parâmetros de todas as instâncias (4 por tipo) existem desde o construtor; o bloco é criado quando entra na cadeia pela primeira vez, num pool que vive até o fim (ADR-008), e a cadeia só aponta para ele. `inputGain` e `outputGain` são globais, antes e depois da cadeia.
 
 ## 2. Estrutura de pastas
 
@@ -26,6 +26,7 @@ Source/
   Text.h              literal "..."_u para texto com acento
   chain/Block.h       interface Block e BlockContext
   chain/Chain.*       Chain (lista imutável) e ChainRunner (roda e troca sem trava)
+  chain/Budget.*      orçamento de CPU: tabela de custos, pico estimado e regras (ADR-008)
   chain/ChainModel.h  ordem dos ids montada pelo usuário (fonte do estado salvo)
   presets/PresetFormat.*   formato .timbrex (JSON): ler, escrever, estado XML antigo
   presets/PresetManager.*  pasta de biblioteca (preferência) e caminhos de arquivo
@@ -104,8 +105,9 @@ struct BlockTypeInfo { BlockType type; const char* id; const char* displayName; 
 std::span<const BlockTypeInfo> blockTypes();   // BlockTypes.cpp: gate, amp, cab, delay, reverb (o M4 acrescenta no fim)
 ```
 
-- **Instâncias e parâmetros:** 2 por tipo, todas criadas no construtor (pool, `kPoolSize` = 32). Id da instância `<tipo><n>` (`delay1`), id do parâmetro `<instância>.<parâmetro>` (`delay1.time`, `ParameterID` versão 2), nome "Delay 1: Time", uma pasta por instância. `<instância>.bypass` ("Delay 1: Bypass") é criado pelo processor para todos os tipos. Bloco lê seus parâmetros por `std::atomic<float>*` pegos no `create`.
+- **Instâncias e parâmetros:** 4 por tipo (`kPoolSize` = 112). Os parâmetros são declarados no construtor (as instâncias 3 e 4 no fim da lista, `ParameterID` versão 3); o bloco é criado e preparado por `obtainBlock` na primeira vez que entra na cadeia, com o `chainMutex`, antes de publicar, e nunca é apagado. Id da instância `<tipo><n>` (`delay1`), id do parâmetro `<instância>.<parâmetro>` (`delay1.time`, `ParameterID` versão 2), nome "Delay 1: Time", uma pasta por instância. `<instância>.bypass` ("Delay 1: Bypass") é criado pelo processor para todos os tipos. Bloco lê seus parâmetros por `std::atomic<float>*` pegos no `create`.
 - **Troca da cadeia:** a interface muda o `ChainModel` (ids em ordem, sob `chainMutex`), monta uma `Chain` (lista de ponteiros para o pool) e publica no `ChainRunner` (`std::atomic<Chain*>`). No começo do `process`, a thread de áudio faz fade-out de 10 ms, pega a cadeia com `exchange`, dá `reset()` nos blocos que entraram e faz fade-in de 10 ms (vazio de ~20 ms ao mudar a estrutura). O `prepareToPlay` adota direto. A interface apaga as cadeias com geração menor que a ativa.
+- **Orçamento de CPU (ADR-008):** o `ChainRunner` cronometra cada bloco no callback e publica média e excesso de pico em atomics do `Block`; `budget::peak` soma a cadeia (tabela × fator para o que não foi medido; desligado conta). A interface consulta `checkAdd`, `checkReplace` e o `gate` do `loadBlockFile`: < 70 % faz, 70–85 % avisa, ≥ 85 % pergunta (`budget::needsConfirm`), sempre com a opção de seguir. A trava opcional das preferências (`blockOverload`, desligada) recusa essas edições acima de 100 %; preset, sessão, automação e desfazer nunca são barrados. Tipo novo precisa de uma linha em `Budget.cpp` (`--bench 1`).
 - **Ligar/desligar:** rampa `wet` de 10 ms por bloco (mistura seco/molhado com o `scratch` de 2 × bloco). Desligado e parado, o bloco não roda (só `processBypassed`). Religar dá `reset()` antes da rampa.
 - **Latência:** soma dos blocos da cadeia, ligados ou não; repassada ao host pelo timer.
 - **Remoção diferida do arquivo:** `removeBlock` (e o estado carregado sem arquivo para um bloco) guarda `{id, geração publicada}`; o timer limpa o bloco quando `getActiveGeneration() >= geração`. Sem áudio a geração não avança, então `addBlock` (daquele id), `loadBlockFile` (daquele id) e `prepareToPlay` (todos) limpam o que ficou pendente. `clearBlockFile` (botão da interface, bloco que continua na cadeia) segue imediato.
@@ -118,7 +120,7 @@ std::span<const BlockTypeInfo> blockTypes();   // BlockTypes.cpp: gate, amp, cab
 
 ## 6. Presets `.timbrex` (TBX-206, ADR-005)
 
-Arquivo de texto UTF-8, JSON, caminhos sempre com `/`. Escrito e lido por `Source/presets/PresetFormat.*` (`juce::JSON`, sem dependência nova); o mesmo JSON é o estado do host (`getStateInformation`). Versão atual: **1**.
+Arquivo de texto UTF-8, JSON, caminhos sempre com `/`. Escrito e lido por `Source/presets/PresetFormat.*` (`juce::JSON`, sem dependência nova); o mesmo JSON é o estado do host (`getStateInformation`). Versão atual: **3** (2: um bloco por tipo de reverb; 3: o Drive genérico virou Green Drive, ADR-005).
 
 | Campo | Tipo | Obrigatório | Significado |
 |---|---|---|---|
@@ -130,11 +132,11 @@ Arquivo de texto UTF-8, JSON, caminhos sempre com `/`. Escrito e lido por `Sourc
 
 Bloco: `id` (`delay1`), `type` (`delay`), `bypass` (bool, padrão `false`), `params` (`{ "time": 380.0 }`, unidades reais), `file` (`library`: relativo à biblioteca; `absolute`: reserva; um dos dois basta). Exemplo completo no ADR-005.
 
-- **Leitura:** JSON inválido ou `format` diferente = falha inteira (nada muda, mensagem em português). `version` maior que a atual carrega o que entende e avisa; menor passa pelas migrações em sequência sobre o `juce::var` (`fromJson`), cada uma com teste. Tipo desconhecido é pulado; id inválido ou repetido usa a instância livre de menor número do tipo (sem vaga, pula); parâmetro desconhecido é ignorado, ausente fica no padrão, fora da faixa é limitado; instâncias fora de `chain` voltam ao padrão. Tudo vira `LoadResult::warnings`.
+- **Leitura:** JSON inválido ou `format` diferente = falha inteira (nada muda, mensagem em português). `version` maior que a atual carrega o que entende e avisa; menor passa pelas migrações em sequência sobre o `Preset` lido (`fromJson`), cada uma com teste. Tipo desconhecido é pulado; id inválido ou repetido usa a instância livre de menor número do tipo (sem vaga, pula); parâmetro desconhecido é ignorado, ausente fica no padrão, fora da faixa é limitado; instâncias fora de `chain` voltam ao padrão. Tudo vira `LoadResult::warnings`.
 - **Arquivo:** procura biblioteca + `library`, depois `absolute`, depois a pasta do `.timbrex` + nome do arquivo. Não achou, ou achou e não carrega: o bloco entra na cadeia com os parâmetros, marcado "arquivo não encontrado" (`getMissingFile(id)`), sem captura; a referência original é salva de novo até o usuário localizar (`locateMissingFile`) ou trocar o arquivo.
 - **Escrita:** `library` só quando o arquivo está dentro da pasta de biblioteca; `absolute` sempre. Só blocos da cadeia, com todos os parâmetros (também os padrão), em ordem fixa.
 - **Biblioteca:** pasta na preferência `libraryFolder` (`PresetManager` sobre `ui::Preferences`, arquivo `Timbrex.ui.settings`; não o `Timbrex.settings` do wrapper standalone, que o JUCE reescreve inteiro ao fechar), padrão `~/Documents/Timbrex/Biblioteca`. O TBX-306 acrescenta o índice por cima.
-- **Versão 0:** o XML do M0/M1 (ids antigos, cadeia fixa, `namPath`/`irPath`) e o provisório do M2 são lidos por `fromLegacyXml` e entram como preset normal; ao salvar, gravam JSON versão 1.
+- **Versão 0:** o XML do M0/M1 (ids antigos, cadeia fixa, `namPath`/`irPath`) e o provisório do M2 são lidos por `fromLegacyXml` e entram como preset normal; ao salvar, gravam JSON na versão atual.
 - **API (thread da interface):** `getPresetName/setPresetName`, `getPresetJson`, `loadPresetJson (json, presetFolder)`, `loadPreset (file)`, `savePreset (file)`, `getMissingFile`, `locateMissingFile`, `get/setLibraryFolder`. Carregar preset não é desfazível e limpa o histórico.
 
 ## 7. Testes

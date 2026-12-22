@@ -24,6 +24,7 @@ public:
 
     std::function<void (const juce::String& instanceId)> onSelect;
     std::function<void (const juce::String& text, bool isError)> onMessage;
+    AskConfirm onConfirm;                   // arquivo solto que pode passar do orçamento (ADR-008)
     std::function<void()> onAddRequested;   // o ＋ pede o seletor de blocos (TBX-722)
 
     /** Relê cadeia, valores-chave e arquivos. Devolve a cadeia mostrada. */

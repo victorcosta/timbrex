@@ -24,6 +24,7 @@ public:
     ~BlockPanel() override;
 
     std::function<void (const juce::String& text, bool isError)> onMessage;
+    AskConfirm onConfirm;   // carregar um arquivo que pode passar do orçamento (ADR-008)
     std::function<void (const juce::File& folder)> onLibraryFolder;   // "Pasta…" da biblioteca: o editor troca e reindexa
     std::function<void()> onChangeModel;   // nome do bloco com o chevron: abre o seletor em Change Model (TBX-722)
     LibraryBrowser* getLibraryBrowser() { return library.get(); }

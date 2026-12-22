@@ -1,6 +1,6 @@
 {
   "format": "timbrex",
-  "version": 2,
+  "version": 3,
   "name": "Ambient",
   "chain": [
     { "id": "gate1", "type": "gate", "params": { "threshold": -75 } },

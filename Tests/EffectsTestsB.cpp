@@ -1,15 +1,17 @@
 // Testes dos efeitos de modulação do M4: Chorus/Flanger (TBX-404), Phaser (TBX-405),
-// Tremolo (TBX-406), Delay (TBX-407) e Wah (TBX-410). Mede também a CPU por bloco de 128 amostras a 48 kHz.
+// Tremolo (TBX-406), Delay (TBX-407), Wah (TBX-410) e Rotary (TBX-414). Mede também a CPU por bloco de 128 amostras a 48 kHz.
 // Rodar: cmake --build build --target TimbrexEffectsTestsB && ctest --test-dir build -R EffectsTestsB
 
 #include <juce_core/juce_core.h>
 #include <juce_dsp/juce_dsp.h>
 
 #include "Text.h"
+#include "AllocCounter.h"
 
 #include "dsp/Chorus.h"
 #include "dsp/Delay.h"
 #include "dsp/Phaser.h"
+#include "dsp/Rotary.h"
 #include "dsp/TapTempo.h"
 #include "dsp/Tremolo.h"
 #include "dsp/Wah.h"
@@ -1034,6 +1036,314 @@ namespace
     }
 
     // ------------------------------------------------------------------------------------
+    // Rotary (TBX-414)
+    std::vector<double> risingCrossings (const Signal& v, size_t from)
+    {
+        std::vector<double> t;
+        for (size_t i = std::max<size_t> (from, 1); i < v.size(); ++i)
+            if (v[i - 1] < 0.0f && v[i] >= 0.0f)
+                t.push_back ((double) (i - 1) + (double) (-v[i - 1]) / (double) (v[i] - v[i - 1]));
+        return t;
+    }
+
+    /** RMS de janelas consecutivas de `win` amostras, a partir de `from`. */
+    Signal rmsEnvelope (const Signal& x, int win, size_t from)
+    {
+        Signal env;
+        for (size_t i = from; i + (size_t) win <= x.size(); i += (size_t) win)
+            env.push_back (rms (Signal (x.begin() + (long) i, x.begin() + (long) i + win)));
+        return env;
+    }
+
+    /** Frequência (Hz) de um envelope periódico, pelas passagens ascendentes pela média; `envRate` = janelas por segundo. */
+    float envelopeHz (const Signal& env, double envRate)
+    {
+        double mean = 0.0;
+        for (auto e : env) mean += e;
+        mean /= (double) env.size();
+        std::vector<double> t;
+        for (size_t i = 1; i < env.size(); ++i)
+            if (env[i - 1] < mean && env[i] >= mean)
+                t.push_back ((double) (i - 1) + (mean - env[i - 1]) / (double) (env[i] - env[i - 1]));
+        return t.size() < 3 ? 0.0f : (float) ((double) (t.size() - 1) / (t.back() - t.front()) * envRate);
+    }
+
+    float rangeDb (const Signal& env)
+    {
+        return 20.0f * std::log10 (*std::max_element (env.begin(), env.end()) / std::max (1.0e-9f, *std::min_element (env.begin(), env.end())));
+    }
+
+    void prepareRotary (Rotary& fx, Rotary::Speed speed, float balance, float mix = 1.0f)
+    {
+        fx.setSpeed (speed);
+        fx.setBalance (balance);
+        fx.setMix (mix);
+        fx.prepare ({ sr, (juce::uint32) blockSize, 2 });
+    }
+
+    /** Maior desvio de frequência relativo (Doppler) e variação pico a pico do atraso (amostras) de um seno que passa só por um rotor. */
+    struct DopplerMeasure { float peakDeviation, delayPeakToPeak; };
+
+    DopplerMeasure measureDoppler (float toneHz, float balance, double seconds)
+    {
+        Rotary fx;
+        prepareRotary (fx, Rotary::Speed::fast, balance);
+        const auto y = render ([&] (auto& c) { fx.process (c); }, sine ((int) (seconds * sr), toneHz, 0.3f));
+        const auto t = risingCrossings (y, (size_t) (0.5 * sr));
+        const double period = sr / (double) toneHz;
+        double fMin = 1.0e9, fMax = 0.0, fSum = 0.0, dMin = 1.0e9, dMax = -1.0e9;
+        for (size_t k = 1; k < t.size(); ++k)
+        {
+            const double f = sr / (t[k] - t[k - 1]);
+            fMin = std::min (fMin, f); fMax = std::max (fMax, f); fSum += f;
+            const double d = t[k] - t[0] - (double) k * period;
+            dMin = std::min (dMin, d); dMax = std::max (dMax, d);
+        }
+        const double mean = fSum / (double) (t.size() - 1);
+        return { (float) ((fMax - fMin) / 2.0 / mean), (float) (dMax - dMin) };
+    }
+
+    /** Desvio máximo de frequência previsto pela geometria: max |d(distância)/dt| / c, com a distância de um microfone à saída do rotor. */
+    float expectedDeviation (float radius, float rotorHz)
+    {
+        float worst = 0.0f;
+        for (int i = 0; i < 3600; ++i)
+        {
+            const float th = 2.0f * pi * (float) i / 3600.0f;
+            const float d = Rotary::micDistance, dist = std::sqrt (d * d + radius * radius - 2.0f * d * radius * std::cos (th));
+            worst = std::max (worst, d * radius * std::abs (std::sin (th)) / dist);
+        }
+        return worst * 2.0f * pi * rotorHz / Rotary::speedOfSound;
+    }
+
+    /** Constante de tempo medida (s): tempo para o rotor andar 63,2% do caminho entre a velocidade inicial e o alvo. */
+    float measureTimeConstant (bool horn, bool accelerate, float* t90 = nullptr)
+    {
+        Rotary fx;
+        prepareRotary (fx, accelerate ? Rotary::Speed::slow : Rotary::Speed::fast, 0.5f);
+        fx.setSpeed (accelerate ? Rotary::Speed::fast : Rotary::Speed::slow);
+        const float from = horn ? (accelerate ? Rotary::hornSlowHz : Rotary::hornFastHz) : (accelerate ? Rotary::drumSlowHz : Rotary::drumFastHz);
+        const float to = horn ? (accelerate ? Rotary::hornFastHz : Rotary::hornSlowHz) : (accelerate ? Rotary::drumFastHz : Rotary::drumSlowHz);
+        const float tau = horn ? (accelerate ? Rotary::hornAccSeconds : Rotary::hornDecSeconds) : (accelerate ? Rotary::drumAccSeconds : Rotary::drumDecSeconds);
+
+        juce::AudioBuffer<float> buf (2, blockSize);
+        buf.clear();
+        juce::dsp::AudioBlock<float> ab (buf);
+        float t63 = 0.0f, t95 = 0.0f, prev = 0.0f, last = 0.0f;
+        const int blocks = (int) (9.0 * tau * sr / blockSize);
+        bool monotonic = true;
+        for (int b = 0; b < blocks; ++b)
+        {
+            juce::dsp::ProcessContextReplacing<float> ctx (ab);
+            fx.process (ctx);
+            const float progress = ((horn ? fx.getHornHz() : fx.getDrumHz()) - from) / (to - from);
+            const float time = (float) ((b + 1) * blockSize / sr);
+            if (progress < prev - 1.0e-6f) monotonic = false;
+            if (t63 == 0.0f && progress >= 0.632f) t63 = time - (float) blockSize / (float) sr * (progress - 0.632f) / (progress - prev);
+            if (t95 == 0.0f && progress >= 0.95f)  t95 = time;
+            prev = progress; last = progress;
+        }
+        if (t90 != nullptr) *t90 = t95;
+        return (monotonic && last > 0.999f && std::abs (t63 / tau - 1.0f) < 0.03f) ? t63 : -t63;   // negativo = falhou
+    }
+
+    void testRotary (double rate)
+    {
+        sr = rate;
+        const juce::String tag = juce::String ((int) rate) + " Hz: ";
+        const bool primary = rate == 48000.0;
+        std::cout << "Rotary a " << (int) rate << " Hz" << std::endl;
+        const juce::dsp::ProcessSpec spec { sr, (juce::uint32) blockSize, 2 };
+        const int horn1ms = (int) std::lround (0.001 * sr), drum10ms = (int) std::lround (0.01 * sr);
+
+        {   // velocidade de rotação medida no áudio (envelope da amplitude no microfone L), nos dois modos
+            struct Case { Rotary::Speed speed; bool horn; float expected; const char* name; };
+            for (auto c : { Case { Rotary::Speed::slow, true, Rotary::hornSlowHz, "corneta lenta" }, Case { Rotary::Speed::fast, true, Rotary::hornFastHz, "corneta rápida" },
+                            Case { Rotary::Speed::slow, false, Rotary::drumSlowHz, "tambor lento" }, Case { Rotary::Speed::fast, false, Rotary::drumFastHz, "tambor rápido" } })
+            {
+                Rotary fx;
+                prepareRotary (fx, c.speed, c.horn ? 1.0f : 0.0f);
+                const float seconds = c.speed == Rotary::Speed::slow ? 10.0f : 4.0f;
+                const auto y = render ([&] (auto& x) { fx.process (x); }, sine ((int) (seconds * (float) sr), c.horn ? 2000.0f : 100.0f, 0.3f));
+                const int win = c.horn ? horn1ms : drum10ms;
+                const float f = envelopeHz (rmsEnvelope (y, win, (size_t) (0.5 * sr)), sr / win);
+                check (std::abs (f / c.expected - 1.0f) < 0.02f, tag + juce::String (c.name) + ": " + juce::String (f, 3) + " Hz (esperado " + juce::String (c.expected, 3) + ")");
+            }
+        }
+        {   // inércia: constante de tempo (63%) de cada rotor na subida e na descida
+            juce::String detail;
+            bool ok = true;
+            for (bool horn : { true, false })
+                for (bool accelerate : { true, false })
+                {
+                    float t90 = 0.0f;
+                    const float t = measureTimeConstant (horn, accelerate, &t90);
+                    ok = ok && t > 0.0f;
+                    detail << (horn ? " corneta " : " tambor ") << (accelerate ? "sobe " : "desce ") << juce::String (std::abs (t), 3) << " s (95%: " << juce::String (t90, 2) << " s);";
+                }
+            check (ok, tag + "inércia, 1ª ordem monotônica, constantes 0,161/0,321 s (corneta) e 4,127/1,371 s (tambor) a 3%:"_u + detail);
+        }
+        {   // Doppler: variação de frequência e de atraso, corneta e tambor (rápidos)
+            const auto h = measureDoppler (2000.0f, 1.0f, 2.0), d = measureDoppler (100.0f, 0.0f, 3.0);
+            const float eh = expectedDeviation (Rotary::hornRadius, Rotary::hornFastHz), ed = expectedDeviation (Rotary::drumRadius, Rotary::drumFastHz);
+            // geometria (2 r / c) mais a diferença de atraso do passa-baixas de um polo entre "de frente" e "de costas" (1 / 2 pi fc)
+            auto lag = [] (float away, float facing) { return 1.0f / (2.0f * pi * away) - 1.0f / (2.0f * pi * facing); };
+            const float dh = (2.0f * Rotary::hornRadius / Rotary::speedOfSound + lag (Rotary::hornLowpassAwayHz, Rotary::hornLowpassFacingHz)) * (float) sr;
+            const float dd = (2.0f * Rotary::drumRadius / Rotary::speedOfSound + lag (Rotary::drumLowpassAwayHz, Rotary::drumLowpassFacingHz)) * (float) sr;
+            std::cout << "    Doppler corneta: desvio " << juce::String (100.0f * h.peakDeviation, 2).toRawUTF8() << " % (previsto " << juce::String (100.0f * eh, 2).toRawUTF8() << "), atraso pico a pico "
+                      << juce::String (1000.0f * h.delayPeakToPeak / (float) sr, 3).toRawUTF8() << " ms (previsto " << juce::String (1000.0f * dh / (float) sr, 3).toRawUTF8() << "); tambor: desvio "
+                      << juce::String (100.0f * d.peakDeviation, 2).toRawUTF8() << " % (previsto " << juce::String (100.0f * ed, 2).toRawUTF8() << "), atraso "
+                      << juce::String (1000.0f * d.delayPeakToPeak / (float) sr, 3).toRawUTF8() << " ms (previsto " << juce::String (1000.0f * dd / (float) sr, 3).toRawUTF8() << ")" << std::endl;
+            check (std::abs (h.peakDeviation / eh - 1.0f) < 0.10f && std::abs (d.peakDeviation / ed - 1.0f) < 0.10f, tag + "Doppler: desvio de frequência de pico dentro de 10% do previsto pela geometria"_u);
+            check (std::abs (h.delayPeakToPeak / dh - 1.0f) < 0.05f && std::abs (d.delayPeakToPeak / dd - 1.0f) < 0.05f, tag + "Doppler: variação do atraso (2 r / c + atraso do filtro) da corneta e do tambor a 5%"_u);
+        }
+        {   // modulação de amplitude (microfone L) e do filtro: a corneta muda mais, e mais nos agudos
+            auto am = [&] (float hz, float balance, int win)
+            {
+                Rotary fx;
+                prepareRotary (fx, Rotary::Speed::fast, balance);
+                const auto y = render ([&] (auto& x) { fx.process (x); }, sine ((int) (2.0 * sr), hz, 0.3f));
+                return rangeDb (rmsEnvelope (y, win, (size_t) (0.5 * sr)));
+            };
+            const float h2k = am (2000.0f, 1.0f, horn1ms), h5k = am (5000.0f, 1.0f, horn1ms), d100 = am (100.0f, 0.0f, drum10ms);
+            std::cout << "    AM: corneta " << juce::String (h2k, 1).toRawUTF8() << " dB a 2 kHz, " << juce::String (h5k, 1).toRawUTF8() << " dB a 5 kHz; tambor " << juce::String (d100, 1).toRawUTF8() << " dB a 100 Hz" << std::endl;
+            check (h2k > 11.0f && h2k < 17.0f && d100 > 5.0f && d100 < 7.5f, tag + "AM: corneta 11 a 17 dB (piso -12 dB + filtro), tambor 5 a 7,5 dB (piso -6 dB)"_u);
+            check (h5k > h2k + 3.0f, tag + "o filtro gira junto: a corneta fecha mais nos agudos (5 kHz varia mais de 3 dB além de 2 kHz)"_u);
+        }
+        {   // crossover em 800 Hz: cada tom segue só o seu rotor
+            auto level = [&] (float hz, float balance)
+            {
+                Rotary fx;
+                prepareRotary (fx, Rotary::Speed::fast, balance);
+                const auto y = render ([&] (auto& x) { fx.process (x); }, sine ((int) (2.0 * sr), hz, 0.3f));
+                return rms (Signal (y.begin() + (long) (0.5 * sr), y.end()));
+            };
+            const float leakLow = 20.0f * std::log10 (level (200.0f, 1.0f) / level (3000.0f, 1.0f));    // graves na corneta
+            const float leakHigh = 20.0f * std::log10 (level (3000.0f, 0.0f) / level (200.0f, 0.0f));   // agudos no tambor
+            check (leakLow < -35.0f && leakHigh < -35.0f, tag + "crossover: 200 Hz na corneta " + juce::String (leakLow, 1) + " dB, 3 kHz no tambor " + juce::String (leakHigh, 1) + " dB (< -35)");
+            // com os dois rotores iguais (balanço central) o nível médio de cada banda fica perto do da entrada
+            Rotary fx;
+            prepareRotary (fx, Rotary::Speed::fast, 0.5f);
+            const auto lo = render ([&] (auto& x) { fx.process (x); }, sine ((int) (6.0 * sr), 400.0f, 0.3f));
+            Rotary fy;
+            prepareRotary (fy, Rotary::Speed::fast, 0.5f);
+            const auto hi = render ([&] (auto& x) { fy.process (x); }, sine ((int) (6.0 * sr), 1600.0f, 0.3f));
+            const float rin = 0.3f / std::sqrt (2.0f);
+            const float dbLo = 20.0f * std::log10 (rms (Signal (lo.begin() + (long) sr, lo.end())) / rin), dbHi = 20.0f * std::log10 (rms (Signal (hi.begin() + (long) sr, hi.end())) / rin);
+            check (std::abs (dbLo) < 2.0f && std::abs (dbHi) < 2.0f, tag + "nível médio com balanço central: 400 Hz " + juce::String (dbLo, 2) + " dB, 1,6 kHz " + juce::String (dbHi, 2) + " dB (|x| < 2)");
+        }
+        {   // estéreo: L e R diferentes; com mix 0 sai a entrada
+            Rotary fx;
+            prepareRotary (fx, Rotary::Speed::fast, 0.5f);
+            Signal right;
+            const auto in = noise ((int) (2.0 * sr), 0.3f, 5);
+            const auto left = render ([&] (auto& x) { fx.process (x); }, in, &right);
+            Signal diff (left.size());
+            double lr = 0.0, ll = 0.0, rr = 0.0;
+            for (size_t i = (size_t) sr / 2; i < left.size(); ++i)
+            {
+                diff[i] = left[i] - right[i];
+                lr += (double) left[i] * right[i]; ll += (double) left[i] * left[i]; rr += (double) right[i] * right[i];
+            }
+            const float corr = (float) (lr / std::sqrt (ll * rr)), ratio = rms (Signal (diff.begin() + (long) (sr / 2), diff.end())) / rms (left);
+            check (ratio > 0.3f && corr < 0.9f, tag + "estéreo: (L - R) = " + juce::String (ratio, 2) + " do nível de L, correlação " + juce::String (corr, 2));
+
+            Rotary dry;
+            prepareRotary (dry, Rotary::Speed::fast, 0.5f, 0.0f);
+            Signal dryRight;
+            const auto dryLeft = render ([&] (auto& x) { dry.process (x); }, in, &dryRight);
+            float err = 0.0f;
+            for (size_t i = 0; i < in.size(); ++i) err = std::max ({ err, std::abs (dryLeft[i] - in[i]), std::abs (dryRight[i] - in[i]) });
+            check (err < 1.0e-6f, tag + "mix 0: sai a entrada (erro " + juce::String (err, 8) + ")");
+            check (fx.getLatencySamples() == 0, tag + "latência 0"_u);
+        }
+        {   // impulso: resposta curta e finita (só o crossover e o atraso do rotor), sem cauda
+            Rotary fx;
+            prepareRotary (fx, Rotary::Speed::slow, 0.5f);
+            Signal right;
+            const auto left = render ([&] (auto& x) { fx.process (x); }, impulseAt ((int) (0.3 * sr), 100), &right);
+            const size_t tail = (size_t) (100 + 0.03 * sr);
+            const float head = std::max (rms (Signal (left.begin(), left.begin() + (long) tail)), rms (Signal (right.begin(), right.begin() + (long) tail)));
+            const float after = std::max (rms (Signal (left.begin() + (long) tail, left.end())), rms (Signal (right.begin() + (long) tail, right.end())));
+            check (finiteAndBounded (left) && finiteAndBounded (right) && head > 1.0e-4f && after < 1.0e-4f * head, tag + "impulso: finito, resposta de 30 ms e depois silêncio (" + juce::String (20.0f * std::log10 (after / head + 1.0e-12f), 0) + " dB)");
+        }
+        if (primary)
+        {
+            // sem estalo: a maior variação de amostra a cada troca não passa de 1,25 do maior valor estável (lenta e rápida)
+            struct Click { const char* name; float hz, balance; Rotary::Speed from, to; };
+            for (auto c : { Click { "corneta, lenta -> rápida", 1500.0f, 1.0f, Rotary::Speed::slow, Rotary::Speed::fast }, Click { "corneta, rápida -> lenta", 1500.0f, 1.0f, Rotary::Speed::fast, Rotary::Speed::slow },
+                            Click { "tambor, lento -> rápido", 100.0f, 0.0f, Rotary::Speed::slow, Rotary::Speed::fast }, Click { "tambor, rápido -> lento", 100.0f, 0.0f, Rotary::Speed::fast, Rotary::Speed::slow } })
+            {
+                Rotary fx;
+                prepareRotary (fx, c.from, c.balance);
+                const int switchBlock = (int) (3.0 * sr / blockSize);
+                const auto y = render ([&] (auto& x) { fx.process (x); }, sine ((int) (16.0 * sr), c.hz, 0.2f), nullptr, [&] (int b) { if (b == switchBlock) fx.setSpeed (c.to); });
+                const size_t cut = (size_t) switchBlock * blockSize;
+                const float before = maxStep (y, (size_t) (0.5 * sr), cut), settled = maxStep (y, y.size() - (size_t) (3.0 * sr), y.size()), during = maxStep (y, cut, y.size());
+                check (during < 1.25f * std::max (before, settled), tag + "troca de Speed sem estalo, " + c.name + ": passo máx " + juce::String (during, 4) + " (antes " + juce::String (before, 4) + ", depois " + juce::String (settled, 4) + ")");
+            }
+            {   // Balance e Mix também mudam sem degrau
+                Rotary fx;
+                prepareRotary (fx, Rotary::Speed::fast, 0.5f);
+                const auto y = render ([&] (auto& x) { fx.process (x); }, sine ((int) (4.0 * sr), 600.0f, 0.2f), nullptr, [&] (int b)
+                {
+                    if (b == 600) fx.setBalance (0.0f);
+                    if (b == 900) fx.setBalance (1.0f);
+                    if (b == 1200) fx.setMix (0.0f);
+                    if (b == 1500) fx.setMix (1.0f);
+                    if (b == 1800) fx.setBalance (0.5f);
+                });
+                const float base = maxStep (y, (size_t) (0.5 * sr), 600 * blockSize), moved = maxStep (y, 600 * blockSize, y.size());
+                check (moved < 1.5f * base, tag + "Balance e Mix: sem estalo, passo máx " + juce::String (moved, 4) + " (estável " + juce::String (base, 4) + ")");
+            }
+            {   // 0 dBFS e parâmetros fora da faixa mudando a cada bloco: finito e limitado
+                Rotary fx;
+                prepareRotary (fx, Rotary::Speed::slow, 0.5f);
+                juce::Random rnd (31);
+                auto setRandom = [&] (int) { fx.setSpeed (rnd.nextBool() ? Rotary::Speed::fast : Rotary::Speed::slow); fx.setBalance (rnd.nextFloat() * 3.0f - 1.0f); fx.setMix (rnd.nextFloat() * 3.0f - 1.0f); };
+                Signal right;
+                const auto a = render ([&] (auto& x) { fx.process (x); }, noise ((int) (2 * sr), 1.0f), &right, setRandom);
+                const auto b = render ([&] (auto& x) { fx.process (x); }, squareFullScale ((int) (2 * sr)), nullptr, setRandom);
+                check (finiteAndBounded (a, 8.0f) && finiteAndBounded (right, 8.0f) && finiteAndBounded (b, 8.0f), tag + "0 dBFS + parâmetros extremos a cada bloco: sem NaN/Inf, pico <= 8"_u);
+            }
+            {   // 0 alocações no process, mexendo nos controles
+                Rotary fx;
+                prepareRotary (fx, Rotary::Speed::slow, 0.5f);
+                juce::AudioBuffer<float> buf (2, blockSize);
+                juce::Random rnd (3);
+                for (int ch = 0; ch < 2; ++ch)
+                    for (int i = 0; i < blockSize; ++i) buf.setSample (ch, i, 0.3f * (rnd.nextFloat() * 2.0f - 1.0f));
+                juce::dsp::AudioBlock<float> ab (buf);
+                AllocCounter::allocs = 0;
+                AllocCounter::active = true;
+                for (int b = 0; b < 2000; ++b)
+                {
+                    fx.setSpeed (b % 300 < 150 ? Rotary::Speed::slow : Rotary::Speed::fast);
+                    fx.setBalance (rnd.nextFloat());
+                    fx.setMix (rnd.nextFloat());
+                    juce::dsp::ProcessContextReplacing<float> ctx (ab);
+                    fx.process (ctx);
+                }
+                AllocCounter::active = false;
+                check (AllocCounter::allocs.load() == 0, tag + "0 alocações no process ("_u + juce::String (AllocCounter::allocs.load()) + ")");
+            }
+        }
+        {   // extremos nesta taxa
+            Rotary fx;
+            prepareRotary (fx, Rotary::Speed::fast, 0.5f);
+            const auto y = render ([&] (auto& x) { fx.process (x); }, noise ((int) sr, 1.0f, 8));
+            check (finiteAndBounded (y, 8.0f), tag + "ruído a 0 dBFS: finito"_u);
+        }
+        if (rate == 48000.0 || rate == 192000.0)
+        {
+            Rotary fx;
+            prepareRotary (fx, Rotary::Speed::fast, 0.5f);
+            reportCpu ("rotary a " + juce::String ((int) rate) + " Hz", cpuMicrosPerBlock ([&] (auto& c) { fx.process (c); }));
+        }
+        sr = 48000.0;
+    }
+
+    // ------------------------------------------------------------------------------------
     /** Comportamento principal de cada efeito em outra taxa (44,1 e 96 kHz), mais extremos sem NaN/Inf. */
     void testSampleRate (double rate)
     {
@@ -1120,6 +1430,8 @@ int main()
     testWah();
     testSampleRate (44100.0);
     testSampleRate (96000.0);
+    for (const double rate : { 48000.0, 44100.0, 96000.0, 192000.0 })
+        testRotary (rate);
 
     std::cout << (failures == 0 ? "\nTodos os testes passaram." : "\nHá testes falhando."_u) << std::endl;
     return failures == 0 ? 0 : 1;

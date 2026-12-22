@@ -4,6 +4,7 @@
 #include <juce_dsp/juce_dsp.h>
 
 #include <atomic>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <vector>
@@ -48,11 +49,15 @@ public:
     /** Atraso (em amostras do host) que a captura ativa introduz; 0 sem reamostragem. */
     int getLatencySamples() const noexcept { return latency.load(); }
 
-    /** Retorna string vazia em caso de sucesso, ou a mensagem de erro. */
-    juce::String loadModel (const juce::File& file);
+    /** Retorna string vazia em caso de sucesso, ou a mensagem de erro. `accept` recebe a carga estimada (getModelLoad)
+        antes de a captura entrar; se devolver false, a captura anterior fica. */
+    juce::String loadModel (const juce::File& file, const std::function<bool (float)>& accept = {});
     void clearModel();
 
     bool hasModel() const noexcept { return modelLoaded.load(); }
+
+    /** Carga da captura, com a reamostragem, cronometrada ao carregar (e no prepare), em fração do prazo do callback; 0 sem captura (ADR-008 §1). */
+    float getModelLoad() const noexcept { return modelLoaded.load() ? modelLoad.load() : 0.0f; }
 
     /** Taxa de amostragem em que a captura foi treinada (0 se desconhecida). */
     double getModelSampleRate() const noexcept { return modelSampleRate.load(); }
@@ -79,6 +84,7 @@ private:
 
     std::atomic<bool> modelLoaded { false };
     std::atomic<double> modelSampleRate { 0.0 };
+    std::atomic<float> modelLoad { 0.0f };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (NamAmp)
 };

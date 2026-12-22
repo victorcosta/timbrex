@@ -112,11 +112,6 @@ TimbrexProcessor::TimbrexProcessor()
     }
     savedLimiter = limiterPrefValue();
 
-    for (const auto& type : blockTypes())
-        for (int n = 1; n <= type.maxInstances; ++n)
-            pool.push_back (type.create (apvts, type.id + juce::String (n)));
-    jassert ((int) pool.size() <= kPoolSize);
-
     {
         const std::scoped_lock lock (chainMutex);
         model.order = defaultChain;
@@ -148,16 +143,19 @@ juce::AudioProcessorValueTreeState::ParameterLayout TimbrexProcessor::createLayo
     layout.add (std::make_unique<AudioParameterBool> (ParameterID { ParamIDs::tunerMute, 1 }, "Tuner Mute", true));
 
     // Uma pasta por instância ("Delay 1"), com "<id>.bypass" e os parâmetros do tipo (ADR-004 §1).
+    constexpr int firstInstances = 2;   // as que existem desde o começo; as outras entram no fim da lista
+    const auto addInstance = [&layout] (const BlockTypeInfo& type, int n)
+    {
+        const auto id = type.id + String (n);
+        const auto name = instanceName (type, n);
+        auto group = std::make_unique<AudioProcessorParameterGroup> (id, name, " | ");
+        group->addChild (std::make_unique<AudioParameterBool> (ParameterID { id + ".bypass", n <= firstInstances ? 2 : 3 }, name + ": Bypass", false));
+        type.addParameters (*group, id, name);
+        layout.add (std::move (group));
+    };
     for (const auto& type : blockTypes())
-        for (int n = 1; n <= type.maxInstances; ++n)
-        {
-            const auto id = type.id + String (n);
-            const auto name = instanceName (type, n);
-            auto group = std::make_unique<AudioProcessorParameterGroup> (id, name, " | ");
-            group->addChild (std::make_unique<AudioParameterBool> (ParameterID { id + ".bypass", 2 }, name + ": Bypass", false));
-            type.addParameters (*group, id, name);
-            layout.add (std::move (group));
-        }
+        for (int n = 1; n <= firstInstances; ++n)
+            addInstance (type, n);
 
     // Limitador de saída: no fim, para não mudar o índice dos parâmetros que já existiam (hosts que ligam por índice).
     // Não automatizável: é ajuste do app (preferências), e a automação do host sobrescreveria a escolha do usuário.
@@ -166,6 +164,11 @@ juce::AudioProcessorValueTreeState::ParameterLayout TimbrexProcessor::createLayo
     layout.add (std::make_unique<AudioParameterChoice> (ParameterID { ParamIDs::limiterMode, 1 }, "Output Limiter Mode",
                                                         StringArray { "Lookahead", "Zero Latency" }, 0,
                                                         AudioParameterChoiceAttributes().withAutomatable (false)));
+
+    // Instâncias 3 e 4 (TBX-702): depois de tudo, pelo mesmo motivo.
+    for (const auto& type : blockTypes())
+        for (int n = firstInstances + 1; n <= type.maxInstances; ++n)
+            addInstance (type, n);
     return layout;
 }
 
@@ -181,6 +184,10 @@ bool TimbrexProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
 
 void TimbrexProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
 {
+    {   // as medidas são da configuração antiga: delas fica só o fator da máquina
+        const std::scoped_lock lock (chainMutex);
+        budgetPrior.store (budget::scale (budgetItems(), currentSampleRate.load(), budgetPrior.load()));
+    }
     currentSampleRate.store (sampleRate);
     blockSize.store (samplesPerBlock);
     loadMeasurer.reset (sampleRate, samplesPerBlock);
@@ -196,8 +203,15 @@ void TimbrexProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     tuner.prepare (sampleRate, samplesPerBlock);
 
     flushPendingClears ({}, false);   // sem áudio a geração não avança: o que ficou pendente sai agora
-    for (auto& block : pool)
-        block->prepare (stereo);
+    {
+        const std::scoped_lock lock (chainMutex);   // a interface pode estar criando um bloco agora
+        for (auto& block : pool)
+            if (block != nullptr)
+            {
+                block->prepare (stereo);
+                block->restartLoad();
+            }
+    }
     scratch.setSize (2, juce::jmax (1, samplesPerBlock));
     runner.prepare (stereo);
 
@@ -215,6 +229,7 @@ void TimbrexProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
     blocksProcessed.fetch_add (1, std::memory_order_relaxed);
 
     const int numSamples = buffer.getNumSamples();
+    const auto startTicks = juce::Time::getHighResolutionTicks();
     juce::AudioProcessLoadMeasurer::ScopedTimer loadTimer (loadMeasurer, numSamples);
     const int numOut = getTotalNumOutputChannels();
 
@@ -256,6 +271,15 @@ void TimbrexProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
     tuner.applyOutputMute (buffer, pTunerMute->load() > 0.5f);
 
     outputPeak.store (juce::jmax (outputPeak.load(), buffer.getMagnitude (0, numSamples)));
+
+    if (numSamples > 0)
+    {
+        const double seconds = juce::Time::highResolutionTicksToSeconds (juce::Time::getHighResolutionTicks() - startTicks);
+        const auto load = (float) (seconds * currentSampleRate.load() / numSamples);
+        cpuPeak.store (juce::jmax (cpuPeak.load(), load));
+        if (load > 1.0f && ! isNonRealtime())
+            lateBlocks.fetch_add (1, std::memory_order_relaxed);
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -263,10 +287,29 @@ void TimbrexProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
 // ---------------------------------------------------------------------------
 Block* TimbrexProcessor::findBlock (const juce::String& instanceId) const
 {
+    const std::scoped_lock lock (chainMutex);
     for (const auto& b : pool)
-        if (b->id == instanceId)
-            return b.get();
+        if (b != nullptr && b->id == instanceId)
+            return b.get();   // o bloco nunca é apagado: o ponteiro vale fora da trava
     return nullptr;
+}
+
+Block* TimbrexProcessor::obtainBlock (const juce::String& instanceId)
+{
+    if (auto* existing = findBlock (instanceId))
+        return existing;
+
+    const auto* type = findBlockType (preset::typeOf (instanceId));
+    const auto slot = std::find (pool.begin(), pool.end(), nullptr);
+    if (type == nullptr || ! validInstanceId (*type, instanceId) || slot == pool.end())
+        return nullptr;
+
+    auto block = type->create (apvts, instanceId);
+    // Antes do primeiro prepareToPlay não há configuração; se um estiver em andamento noutra thread, ele prepara de novo com a nova.
+    if (const double sr = currentSampleRate.load(); sr > 0.0)
+        block->prepare ({ sr, (juce::uint32) blockSize.load(), 2 });
+    *slot = std::move (block);
+    return slot->get();
 }
 
 void TimbrexProcessor::publishChain()
@@ -283,7 +326,7 @@ void TimbrexProcessor::publishChain()
             excludedFromChain.add (id);
             continue;
         }
-        if (auto* b = findBlock (id); b != nullptr && chain->size < kPoolSize)
+        if (auto* b = obtainBlock (id); b != nullptr && chain->size < kPoolSize)
             chain->blocks[(size_t) chain->size++] = b;
     }
 
@@ -532,6 +575,90 @@ int TimbrexProcessor::chainLatency() const
 }
 
 // ---------------------------------------------------------------------------
+// Orçamento de processamento (ADR-008)
+// ---------------------------------------------------------------------------
+std::vector<budget::Item> TimbrexProcessor::budgetItems() const
+{
+    const std::scoped_lock lock (chainMutex);
+    std::vector<budget::Item> items;
+    for (const auto& id : model.order)
+    {
+        budget::Item item;
+        item.type = preset::typeOf (id);
+        item.on = apvts.getRawParameterValue (id + ".bypass")->load() < 0.5f;
+        if (const auto* b = findBlock (id))
+        {
+            item.mean = b->getMeanLoad();
+            item.excess = b->getExcessLoad();
+            item.fileLoad = b->getFileLoad();
+        }
+        items.push_back (std::move (item));
+    }
+    budget::setMeasuredStereo (items, currentSampleRate.load());
+    return items;
+}
+
+float TimbrexProcessor::peakOf (const std::vector<budget::Item>& chain, const std::vector<budget::Item>& running) const
+{
+    const double sr = currentSampleRate.load();
+    return budget::peak (chain, sr, blockSize.load(), budget::scale (running, sr, budgetPrior.load()));
+}
+
+budget::Item TimbrexProcessor::newBudgetItem (const juce::String& typeId, const std::vector<budget::Item>& running) const
+{
+    budget::Item item;
+    item.type = typeId;
+    for (const auto& other : running)   // outra instância do mesmo tipo já medida vale mais que a tabela; a de arquivo entra sem arquivo
+        if (other.type == typeId && other.fileLoad <= 0.0f && other.mean > item.mean)
+            item = other;
+    return item;
+}
+
+float TimbrexProcessor::getEstimatedPeak() const
+{
+    const auto items = budgetItems();
+    return peakOf (items, items);
+}
+
+budget::Check TimbrexProcessor::checkEdit (float before, const std::vector<budget::Item>& edited, const std::vector<budget::Item>& running) const
+{
+    auto c = budget::check (before, peakOf (edited, running));
+    if (c.level >= budget::Level::warn)
+        budget::suggestBuffer (c, edited, currentSampleRate.load(), blockSize.load(), budget::scale (running, currentSampleRate.load(), budgetPrior.load()));
+    return c;
+}
+
+budget::Check TimbrexProcessor::getEstimate() const
+{
+    const auto items = budgetItems();
+    return checkEdit (0.0f, items, items);
+}
+
+bool TimbrexProcessor::isCalibrating() const
+{
+    const auto items = budgetItems();
+    return std::any_of (items.begin(), items.end(), [] (const auto& item) { return item.on && item.mean < 0.0f; });
+}
+
+budget::Check TimbrexProcessor::checkAdd (const juce::String& typeId) const
+{
+    const auto running = budgetItems();
+    auto edited = running;
+    edited.push_back (newBudgetItem (typeId, running));
+    return checkEdit (peakOf (running, running), edited, running);
+}
+
+budget::Check TimbrexProcessor::checkReplace (const juce::String& instanceId, const juce::String& typeId) const
+{
+    const std::scoped_lock lock (chainMutex);
+    const auto running = budgetItems();
+    auto edited = running;
+    if (const int index = model.order.indexOf (instanceId); index >= 0)
+        edited[(size_t) index] = newBudgetItem (typeId, running);
+    return checkEdit (peakOf (running, running), edited, running);
+}
+
+// ---------------------------------------------------------------------------
 // Arquivos
 // ---------------------------------------------------------------------------
 TimbrexProcessor::BlockFile TimbrexProcessor::getBlockFileState (const juce::String& instanceId) const
@@ -541,7 +668,7 @@ TimbrexProcessor::BlockFile TimbrexProcessor::getBlockFileState (const juce::Str
     return it == blockFiles.end() ? BlockFile() : it->second;
 }
 
-juce::String TimbrexProcessor::applyBlockFile (const juce::String& instanceId, const BlockFile& s)
+juce::String TimbrexProcessor::applyBlockFile (const juce::String& instanceId, const BlockFile& s, const Block::AcceptLoad& accept)
 {
     auto* b = findBlock (instanceId);
     if (b == nullptr || ! b->acceptsFile())
@@ -550,7 +677,7 @@ juce::String TimbrexProcessor::applyBlockFile (const juce::String& instanceId, c
     const bool hadPendingClear = dropPendingClears (instanceId);   // senão o timer apagaria o arquivo recém-carregado
     if (s.file != juce::File())
     {
-        if (const auto error = b->loadFile (s.file); error.isNotEmpty())
+        if (const auto error = b->loadFile (s.file, accept); error.isNotEmpty())
         {
             if (hadPendingClear)
                 clearBlockFileAfterSwap (instanceId);   // o estado já não tem o arquivo velho: a limpeza volta a ficar pendente
@@ -561,6 +688,7 @@ juce::String TimbrexProcessor::applyBlockFile (const juce::String& instanceId, c
     {
         b->clearFile();
     }
+    b->restartLoad();   // o custo medido era o do arquivo anterior
 
     const std::scoped_lock lock (chainMutex);
     if (s.isEmpty())
@@ -576,11 +704,29 @@ void TimbrexProcessor::restoreBlockFile (const juce::String& instanceId, const B
         applyBlockFile (instanceId, { {}, presetManager.makeRef (s.file) });
 }
 
-juce::String TimbrexProcessor::loadBlockFile (const juce::String& instanceId, const juce::File& file)
+juce::String TimbrexProcessor::loadBlockFile (const juce::String& instanceId, const juce::File& file, budget::Check* gate)
 {
     const auto before = getBlockFileState (instanceId);
     const BlockFile after { file, {} };
-    if (const auto error = applyBlockFile (instanceId, after); error.isNotEmpty())
+    Block::AcceptLoad accept;
+    if (gate != nullptr)
+        accept = [this, instanceId, gate] (float fileLoad)
+        {
+            const std::scoped_lock lock (chainMutex);
+            const auto running = budgetItems();
+            const int index = model.order.indexOf (instanceId);
+            if (index < 0)
+                return true;
+            auto edited = running;
+            edited[(size_t) index].fileLoad = fileLoad;
+            edited[(size_t) index].mean = -1.0f;
+            // Um arquivo que não pesa mais que o atual não aumenta a carga: o medido e o estimado não se comparam, os custos dos arquivos sim.
+            const float current = running[(size_t) index].fileLoad;
+            const bool noHeavier = current > 0.0f && fileLoad <= current;
+            *gate = checkEdit (peakOf (noHeavier ? edited : running, running), edited, running);
+            return gate->level < budget::Level::confirm;
+        };
+    if (const auto error = applyBlockFile (instanceId, after, accept); error.isNotEmpty())
         return error;
 
     performUndoable ([this, instanceId, after] { restoreBlockFile (instanceId, after); return true; },
@@ -670,20 +816,25 @@ void TimbrexProcessor::timerCallback()
     lastBlocksProcessed = processed;
 
     flushPendingClears ({}, true);
-    for (auto& b : pool)
-        b->releaseRetired();
     {
         const std::scoped_lock lock (chainMutex);
+        for (auto& b : pool)
+            if (b != nullptr)
+                b->releaseRetired();
         runner.collectGarbage();
     }
 
     if (resetCpu.exchange (false))
     {
         cpuHistory.fill (0.0f);
+        cpuPeakHistory.fill (0.0f);
+        cpuPeak.store (0.0f);
         cpuHistoryPos = 0;
     }
 
     // Média móvel de 1 s (10 leituras a 10 Hz) sobre o medidor do JUCE, que só suaviza por bloco.
+    cpuPeakHistory[cpuHistoryPos % cpuPeakHistory.size()] = cpuPeak.exchange (0.0f);
+    cpuPeakHeld.store (*std::max_element (cpuPeakHistory.begin(), cpuPeakHistory.end()));
     cpuHistory[cpuHistoryPos++ % cpuHistory.size()] = (float) loadMeasurer.getLoadAsProportion();
     float sum = 0.0f;
     for (auto v : cpuHistory) sum += v;
@@ -897,15 +1048,18 @@ preset::LoadResult TimbrexProcessor::applyPreset (const preset::Preset& src, con
 
     // 4. Arquivos (thread da interface) e histórico de desfazer.
     std::vector<std::pair<juce::String, preset::FileRef>> wanted;   // id -> referência; vazia = sem arquivo
-    for (const auto& b : pool)
-        if (b->acceptsFile())
-        {
-            preset::FileRef ref;
-            for (const auto& slot : slots)
-                if (slot.id == b->id)
-                    ref = slot.src->file;
-            wanted.emplace_back (b->id, ref);
-        }
+    {
+        const std::scoped_lock lock (chainMutex);   // os blocos do preset já existem (publishChain)
+        for (const auto& b : pool)
+            if (b != nullptr && b->acceptsFile())
+            {
+                preset::FileRef ref;
+                for (const auto& slot : slots)
+                    if (slot.id == b->id)
+                        ref = slot.src->file;
+                wanted.emplace_back (b->id, ref);
+            }
+    }
 
     if (juce::MessageManager::existsAndIsCurrentThread())
     {

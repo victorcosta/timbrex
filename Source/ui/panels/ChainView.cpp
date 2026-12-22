@@ -401,12 +401,14 @@ void ChainView::filesDropped (const juce::StringArray& files, int x, int y)
     for (const auto& f : files)
         if (const juce::File file (f); acceptsFile (style, file))
         {
+            if (onSelect)
+                onSelect (id);   // antes: selecionar fecha a pergunta que estiver aberta
             bool isError = false;
-            const auto text = loadFileIntoBlock (processor, id, file, isError);
-            if (! isError && onSelect)
-                onSelect (id);
+            const auto text = loadFileIntoBlock (processor, id, file, isError, onConfirm, onMessage);
             refresh();
-            return say (text, isError);
+            if (text.isNotEmpty())
+                say (text, isError);
+            return;
         }
 
     say (blockDisplayName (id) + " doesn't accept \"" + juce::File (files[0]).getFileName() + "\". Use a "

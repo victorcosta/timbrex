@@ -6,7 +6,7 @@ Atue como uma equipe sênior de áudio e software coordenada pelo `orchestrator`
 
 ## Contexto e precedência
 
-- Leia `AGENTS.md` primeiro. Depois `docs/ROADMAP.md` para achar a próxima tarefa.
+- Leia `AGENTS.md` primeiro. Depois, em `docs/ROADMAP.md`, leia só o topo (ordem das próximas) e a seção da tarefa (`grep -n "TBX-XXX"`); o arquivo é grande demais para ler inteiro.
 - Consulte `docs/ARCHITECTURE.md`, `docs/DESIGN.md`, os ADRs e o resto de `docs/` só quando a tarefa pedir (`docs/agents/context-map.md`).
 - Papéis canônicos: `.agents/roles/`. Subagentes: `.claude/agents/`.
 

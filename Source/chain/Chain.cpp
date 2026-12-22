@@ -5,6 +5,7 @@
 namespace
 {
     constexpr double rampSeconds = 0.01;   // fade de troca e rampa de ligar/desligar
+    constexpr double loadWindowSeconds = 0.5;   // cada medição de custo por bloco
 
     bool isOn (const std::atomic<float>* bypass) noexcept { return bypass->load() < 0.5f; }
 
@@ -63,6 +64,7 @@ void ChainRunner::adopt() noexcept
         if (contains (active, &b))
             continue;
         b.reset();   // entrou agora: sem cauda de quando esteve na cadeia antes
+        b.restartLoad();
         b.wet.reset (sampleRate, rampSeconds);
         b.wet.setCurrentAndTargetValue (isOn (b.bypass) ? 1.0f : 0.0f);
     }
@@ -130,6 +132,7 @@ void ChainRunner::runBlock (Block& b, juce::dsp::AudioBlock<float> main, juce::d
     }
 
     const auto n = (int) main.getNumSamples();
+    const auto start = juce::Time::getHighResolutionTicks();
     if (b.isMono() && main.getNumChannels() > 1)
     {
         float* left = main.getChannelPointer (0);
@@ -146,6 +149,7 @@ void ChainRunner::runBlock (Block& b, juce::dsp::AudioBlock<float> main, juce::d
         juce::dsp::ProcessContextReplacing<float> ctx (main);
         b.process (ctx, context);
     }
+    addLoad (b, juce::Time::getHighResolutionTicks() - start, n);
 
     if (ramping)
         for (int i = 0; i < n; ++i)
@@ -157,4 +161,31 @@ void ChainRunner::runBlock (Block& b, juce::dsp::AudioBlock<float> main, juce::d
                 main.setSample ((int) ch, i, d + w * (main.getSample ((int) ch, i) - d));
             }
         }
+}
+
+void ChainRunner::addLoad (Block& b, juce::int64 ticks, int numSamples) noexcept
+{
+    constexpr auto relaxed = std::memory_order_relaxed;
+    auto& w = b.window;
+    if (b.loadRestart.load (relaxed) && b.loadRestart.exchange (false))
+    {
+        w = {};
+        b.meanLoad.store (-1.0f, relaxed);   // uma janela velha pode ter fechado depois do restartLoad()
+    }
+
+    w.busy += ticks;
+    w.second = juce::jmax (w.second, juce::jmin (w.longest, ticks));
+    w.longest = juce::jmax (w.longest, ticks);
+    w.samples += numSamples;
+    w.callback = juce::jmax (w.callback, numSamples);
+    if (w.samples < (int) (sampleRate * loadWindowSeconds))
+        return;
+
+    // Pico = o segundo callback mais longo: os saltos do pitch se repetem na janela, uma preempção isolada do sistema não.
+    const auto mean = (float) (juce::Time::highResolutionTicksToSeconds (w.busy) * sampleRate / w.samples);
+    const auto top = (float) (juce::Time::highResolutionTicksToSeconds (w.second) * sampleRate / w.callback);
+    const float before = b.meanLoad.load (relaxed);
+    b.excessLoad.store (juce::jmax (top - mean, 0.5f * b.excessLoad.load (relaxed), 0.0f), relaxed);
+    b.meanLoad.store (before < 0.0f ? mean : 0.5f * (before + mean), relaxed);
+    w = {};
 }

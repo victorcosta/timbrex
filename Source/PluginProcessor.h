@@ -5,6 +5,7 @@
 
 #include <array>
 
+#include "chain/Budget.h"
 #include "chain/Chain.h"
 #include "chain/ChainModel.h"
 #include "dsp/OutputLimiter.h"
@@ -31,8 +32,8 @@ namespace ParamIDs
 /**
     entrada -> ganho -> [mono para estéreo] -> cadeia de blocos (ChainRunner) -> volume de saída -> limitador
 
-    Os blocos vêm de um pool fixo (todas as instâncias de blockTypes(), criadas no construtor);
-    a cadeia padrão é gate1, amp1, cab1, delay1, room1 (ADR-004; o reverb virou um bloco por tipo no TBX-415).
+    Os parâmetros de todas as instâncias de blockTypes() existem desde o construtor; o bloco é criado quando entra na cadeia
+    pela primeira vez e fica no pool até o fim da sessão (ADR-008 §4). A cadeia padrão é gate1, amp1, cab1, delay1, room1 (ADR-004; o reverb virou um bloco por tipo no TBX-415).
 */
 class TimbrexProcessor final : public juce::AudioProcessor,
                                  private juce::Timer
@@ -81,8 +82,9 @@ public:
     void setBlockEnabled (const juce::String& instanceId, bool enabled);
 
     // --- Arquivos dos blocos (amp: .nam; gabinete: IR) -------------------------------------
-    /** Carrega o arquivo no bloco (desfazível). Vazio = ok, senão a mensagem de erro (o arquivo anterior fica). */
-    juce::String loadBlockFile (const juce::String& instanceId, const juce::File& file);
+    /** Carrega o arquivo no bloco (desfazível). Vazio = ok, senão a mensagem de erro (o arquivo anterior fica).
+        Com `gate`, aplica a regra do orçamento: em `confirm` e `over` nada muda e a mensagem não é vazia. */
+    juce::String loadBlockFile (const juce::String& instanceId, const juce::File& file, budget::Check* gate = nullptr);
     void clearBlockFile (const juce::String& instanceId);   // desfazível; tira também a marca "arquivo não encontrado"
     /** Arquivo carregado no bloco; File() sem arquivo ou com o arquivo ausente (ver getMissingFile). */
     juce::File getBlockFile (const juce::String& instanceId) const;
@@ -91,6 +93,18 @@ public:
     juce::File getMissingFile (const juce::String& instanceId) const;
     /** "Localizar…": carrega `file` no bloco que está com o arquivo ausente. Mesmo retorno de loadBlockFile. */
     juce::String locateMissingFile (const juce::String& instanceId, const juce::File& file);
+
+    // --- Orçamento de processamento (ADR-008). Thread da interface --------------------------
+    // Só respondem: quem edita (a interface) aplica a regra. addBlock, replaceBlock, desfazer, presets, estado do host e
+    // automação nunca são barrados aqui. Bloco desligado conta como ligado, então ligar não passa pela regra.
+    /** Pico estimado da cadeia montada, em fração do prazo; 0 sem áudio. */
+    float getEstimatedPeak() const;
+    /** O mesmo, com o nível e a sugestão de buffer. */
+    budget::Check getEstimate() const;
+    /** Algum bloco ligado ainda não foi medido: a estimativa dele vem da tabela (até 0,5 s de áudio). */
+    bool isCalibrating() const;
+    budget::Check checkAdd (const juce::String& typeId) const;                                       // no fim da cadeia
+    budget::Check checkReplace (const juce::String& instanceId, const juce::String& typeId) const;
 
     // --- Presets .timbrex (TBX-206, ADR-005). Thread da interface ---------------------------
     /** Nome do preset carregado/salvo (barra superior); vazio = sem título. */
@@ -134,6 +148,12 @@ public:
     int getBlockSize() const noexcept { return blockSize.load(); }
     /** Carga de CPU do processBlock (0..1), média móvel de ~1 s. */
     float getCpuLoad() const noexcept { return cpuLoad.load(); }
+    /** O callback mais pesado do último segundo (0..1; passa de 1 num estouro). */
+    float getCpuPeak() const noexcept { return cpuPeakHeld.load(); }
+    /** Callbacks do Timbrex que passaram do prazo desde o último resetLateBlocks(); mudar a taxa ou o buffer não zera. Não conta no
+        bounce offline, que não tem prazo. */
+    int getLateBlocks() const noexcept { return lateBlocks.load(); }
+    void resetLateBlocks() noexcept { lateBlocks.store (0); }
 
     juce::AudioProcessorValueTreeState apvts;
 
@@ -141,8 +161,14 @@ private:
     static juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
     void timerCallback() override;
 
-    Block* findBlock (const juce::String& instanceId) const;
+    Block* findBlock (const juce::String& instanceId) const;   // nullptr se ainda não foi criado
+    Block* obtainBlock (const juce::String& instanceId);       // com chainMutex; cria e prepara na primeira vez
     void publishChain();   // com chainMutex
+    /** A cadeia montada com os custos medidos, e o fator da máquina (ADR-008 §1). */
+    std::vector<budget::Item> budgetItems() const;
+    float peakOf (const std::vector<budget::Item>& chain, const std::vector<budget::Item>& running) const;
+    budget::Check checkEdit (float before, const std::vector<budget::Item>& edited, const std::vector<budget::Item>& running) const;
+    budget::Item newBudgetItem (const juce::String& typeId, const std::vector<budget::Item>& running) const;
     /** Arquivo de um bloco: carregado (`file`), ou referência que não foi encontrada (`missing`), ou nenhum. */
     struct BlockFile
     {
@@ -152,7 +178,7 @@ private:
     };
     BlockFile getBlockFileState (const juce::String& instanceId) const;
     /** Põe o bloco no estado de arquivo `s`, sem desfazer. Vazio = ok, senão o erro do carregamento (nada muda). */
-    juce::String applyBlockFile (const juce::String& instanceId, const BlockFile& s);
+    juce::String applyBlockFile (const juce::String& instanceId, const BlockFile& s, const Block::AcceptLoad& accept = {});
     /** Como applyBlockFile; se o arquivo não carrega mais, o bloco fica "arquivo não encontrado". */
     void restoreBlockFile (const juce::String& instanceId, const BlockFile& s);
     /** Tira o arquivo do estado já e do bloco só depois que a cadeia publicada agora foi adotada (sem estalo). */
@@ -171,7 +197,7 @@ private:
     /** Uma ação desfazível numa transação própria. */
     bool performUndoable (std::function<bool()> doIt, std::function<bool()> undoIt, bool alreadyDone = false);
 
-    std::vector<std::unique_ptr<Block>> pool;   // todas as instâncias; vivem até o fim
+    std::array<std::unique_ptr<Block>, kPoolSize> pool;   // com chainMutex; vazio até a instância entrar na cadeia; depois vive até o fim
     ChainModel model;
     ChainRunner runner;
     mutable std::recursive_mutex chainMutex;    // model, runner (lado da interface) e apvts.state; nunca no áudio. Recursiva: o host pode reentrar ao ser avisado de parâmetro
@@ -199,8 +225,12 @@ private:
     std::atomic<double> currentSampleRate { 0.0 };
     std::atomic<int> blockSize { 0 };
     std::atomic<float> cpuLoad { 0.0f };
+    std::atomic<float> cpuPeak { 0.0f };       // o callback guarda o maior; o timer lê e zera
+    std::atomic<float> cpuPeakHeld { 0.0f };
+    std::atomic<int> lateBlocks { 0 };
+    std::atomic<float> budgetPrior { budget::defaultScale };   // fator da máquina medido na configuração de áudio anterior
     std::atomic<bool> resetCpu { false };  // prepareToPlay pede, o timer zera o histórico (só ele mexe nele)
-    std::array<float, 10> cpuHistory {};   // uma leitura a cada 100 ms (timer): 10 = 1 s
+    std::array<float, 10> cpuHistory {}, cpuPeakHistory {};   // uma leitura a cada 100 ms (timer): 10 = 1 s
     size_t cpuHistoryPos = 0;
     std::atomic<float> inputPeak { 0.0f }, outputPeak { 0.0f };
 

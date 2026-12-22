@@ -1,15 +1,23 @@
 #include "BlockTypes.h"
 
 #include "dsp/AmpEq.h"
+#include "dsp/BBDrive.h"
+#include "dsp/BigFuzz.h"
+#include "dsp/Boost.h"
+#include "dsp/Centauro.h"
 #include "dsp/Chorus.h"
 #include "dsp/Compressor.h"
+#include "dsp/Cruncher.h"
 #include "dsp/CutFilter.h"
 #include "dsp/Delay.h"
-#include "dsp/Drive.h"
 #include "dsp/GreenDrive.h"
 #include "dsp/Harmonizer.h"
 #include "dsp/MixLaw.h"
 #include "dsp/NamAmp.h"
+#include "dsp/ODC.h"
+#include "dsp/Rato.h"
+#include "dsp/Rotary.h"
+#include "dsp/YellowDist.h"
 #include "dsp/ParametricEq.h"
 #include "dsp/Phaser.h"
 #include "dsp/PitchShifter.h"
@@ -34,8 +42,12 @@ namespace
     String formatRatio (float v, int) { return String (v, 1) + ":1"; }
     String formatPct (float v, int) { return String (roundToInt (v * 100.0f)) + "%"; }
 
-    // versionHint: 2 nos parâmetros que já existiam; os que entram depois sobem (TBX-417: 3). Os antigos nunca mudam.
-    ParameterID pid (const String& prefix, const char* param, int version = 2) { return { prefix + "." + param, version }; }
+    // versionHint: 2 nos parâmetros que já existiam; os que entram depois sobem (TBX-417: 3; as instâncias 3 e 4 inteiras, TBX-702: 3).
+    // Os antigos nunca mudam.
+    ParameterID pid (const String& prefix, const char* param, int version = 2)
+    {
+        return { prefix + "." + param, prefix.getTrailingIntValue() > 2 ? jmax (3, version) : version };
+    }
     String pname (const String& prefix, const String& param)  { return prefix + ": " + param; }
     int choiceIndex (const std::atomic<float>* p, int last) noexcept { return jlimit (0, last, roundToInt (p->load())); }
     std::atomic<float>* raw (AudioProcessorValueTreeState& s, const String& prefix, const char* param)
@@ -221,7 +233,8 @@ namespace
         int getLatencySamples() const noexcept override { return nam.getLatencySamples(); }
 
         bool acceptsFile() const override { return true; }
-        String loadFile (const File& f) override { return nam.loadModel (f); }
+        String loadFile (const File& f, const AcceptLoad& accept) override { return nam.loadModel (f, accept); }
+        float getFileLoad() const override { return nam.getModelLoad(); }
         void clearFile() override { nam.clearModel(); }
         void releaseRetired() override { nam.releaseRetiredModels(); }
 
@@ -262,6 +275,8 @@ namespace
         void prepare (const dsp::ProcessSpec& spec) override
         {
             conv.prepare ({ spec.sampleRate, spec.maximumBlockSize, 1 });
+            sampleRate.store (spec.sampleRate);
+            maxBlock.store ((int) spec.maximumBlockSize);
             lowCut.setCutoffHz (lowCutHz->load());
             highCut.setCutoffHz (highCutHz->load());
             lowCut.prepare (spec.sampleRate, irLoaded.load());
@@ -291,25 +306,41 @@ namespace
 
         bool acceptsFile() const override { return true; }
 
-        String loadFile (const File& file) override
+        String loadFile (const File& file, const AcceptLoad& accept) override
         {
             if (! file.existsAsFile())
                 return "File not found: " + file.getFullPathName();
 
             AudioFormatManager fm;
             fm.registerBasicFormats();
-            if (std::unique_ptr<AudioFormatReader> reader { fm.createReaderFor (file) }; reader == nullptr)
+            const std::unique_ptr<AudioFormatReader> reader { fm.createReaderFor (file) };
+            if (reader == nullptr)
                 return "Unrecognized IR format. Use a .wav or .aiff file.";
+            const auto seconds = (double) reader->lengthInSamples / jmax (1.0, reader->sampleRate);
+            if (accept && ! accept (loadFor (seconds)))
+                return "Not loaded.";
 
             conv.loadImpulseResponse (file, dsp::Convolution::Stereo::no, dsp::Convolution::Trim::yes, 0,
                                       dsp::Convolution::Normalise::yes);
+            irSeconds.store (seconds);
             irLoaded.store (true);
             return {};
         }
 
         void clearFile() override { irLoaded.store (false); }
+        float getFileLoad() const override { return irLoaded.load() ? loadFor (irSeconds.load()) : 0.0f; }
 
     private:
+        // Ajuste sobre as medidas do ADR-008 §1 (IR de 43 e de 500 ms, 48k/128 a 192k/32): a convolução tem uma parte por amostra
+        // e outra por callback, que cresce com o tamanho da IR.
+        float loadFor (double seconds) const
+        {
+            const double sr = sampleRate.load(), n = maxBlock.load();
+            return (float) ((0.08 * n + 0.0006 * seconds * sr) * 1.0e-6 * sr / n);
+        }
+
+        std::atomic<double> sampleRate { 48000.0 }, irSeconds { 0.0 };
+        std::atomic<int> maxBlock { 512 };
         std::atomic<float>* lowCutHz;
         std::atomic<float>* highCutHz;
         CutFilter lowCut { CutFilter::Type::lowCut }, highCut { CutFilter::Type::highCut };
@@ -469,65 +500,22 @@ namespace
         }
     };
 
-    // --- Drive (boost, overdrive, fuzz) --------------------------------------------------------
-    class DriveBlock final : public Block
-    {
-    public:
-        DriveBlock (AudioProcessorValueTreeState& s, const String& instanceId)
-            : Block (instanceId, raw (s, instanceId, "bypass")), mode (raw (s, instanceId, "mode")), gain (raw (s, instanceId, "gain")),
-              tone (raw (s, instanceId, "tone")), level (raw (s, instanceId, "level")) {}
-
-        static void addParameters (AudioProcessorParameterGroup& g, const String& prefix, const String& name)
-        {
-            g.addChild (std::make_unique<AudioParameterChoice> (pid (prefix, "mode"), pname (name, "Mode"),
-                                                                StringArray { "Boost", "Overdrive", "Fuzz" }, 1),
-                        std::make_unique<Float> (pid (prefix, "gain"), pname (name, "Gain"),
-                                                 NormalisableRange<float> (0.0f, 40.0f, 0.1f), 12.0f, Attr().withStringFromValueFunction (formatDb)),
-                        std::make_unique<Float> (pid (prefix, "tone"), pname (name, "Tone"),
-                                                 NormalisableRange<float> (500.0f, 12000.0f, 1.0f, 0.4f), 6000.0f, Attr().withStringFromValueFunction (formatHz)),
-                        std::make_unique<Float> (pid (prefix, "level"), pname (name, "Level"),
-                                                 NormalisableRange<float> (-24.0f, 12.0f, 0.1f), 0.0f, Attr().withStringFromValueFunction (formatDb)));
-        }
-
-        void prepare (const dsp::ProcessSpec& spec) override
-        {
-            drive.prepare (spec);
-            dry.prepare();
-        }
-
-        void process (dsp::ProcessContextReplacing<float>& ctx, const BlockContext&) noexcept override
-        {
-            drive.setMode ((Drive::Mode) choiceIndex (mode, 2));
-            drive.setDriveDb (gain->load());
-            drive.setToneHz (tone->load());
-            drive.setLevelDb (level->load());
-            drive.process (ctx);
-        }
-
-        void processBypassed (dsp::ProcessContextReplacing<float>& ctx) noexcept override { dry.process (ctx, drive.getLatencySamples()); }
-        void reset() noexcept override { drive.reset(); }
-        int getLatencySamples() const noexcept override { return drive.getLatencySamples(); }
-
-    private:
-        std::atomic<float>*mode, *gain, *tone, *level;
-        Drive drive;
-        DryDelay dry;
-    };
-
     // --- Green Drive (TBX-712): o overdrive verde clássico, modelado do circuito ----------------
-    // Knobs de 0 a 1, como no pedal (Drive é o pot A de 500k, Tone o de 20k, Level o B de 100k).
+    // Knobs de 0 a 1, como no pedal (Drive é o pot A de 500k, Tone o de 20k, Level o B de 100k). A chave TS9/TS808 (TBX-714) entra depois
+    // dos knobs, com versionHint 3 e padrão TS9: presets e sessões antigos carregam como TS9 (o som de antes).
     class GreenDriveBlock final : public Block
     {
     public:
         GreenDriveBlock (AudioProcessorValueTreeState& s, const String& instanceId)
             : Block (instanceId, raw (s, instanceId, "bypass")), drive (raw (s, instanceId, "drive")), tone (raw (s, instanceId, "tone")),
-              level (raw (s, instanceId, "level")) {}
+              level (raw (s, instanceId, "level")), mode (raw (s, instanceId, "mode")) {}
 
         static void addParameters (AudioProcessorParameterGroup& g, const String& prefix, const String& name)
         {
             const auto pct = Attr().withStringFromValueFunction (formatPct);
             for (const auto& [id, label] : { std::pair { "drive", "Drive" }, { "tone", "Tone" }, { "level", "Level" } })
                 g.addChild (std::make_unique<Float> (pid (prefix, id), pname (name, label), NormalisableRange<float> (0.0f, 1.0f, 0.01f), 0.5f, pct));
+            g.addChild (std::make_unique<AudioParameterChoice> (pid (prefix, "mode", 3), pname (name, "Mode"), StringArray { "TS9", "TS808" }, 0));
         }
 
         void prepare (const dsp::ProcessSpec& spec) override
@@ -541,6 +529,7 @@ namespace
             pedal.setDrive (drive->load());
             pedal.setTone (tone->load());
             pedal.setLevel (level->load());
+            pedal.setMode (choiceIndex (mode, 1) == 1 ? GreenDrive::Mode::ts808 : GreenDrive::Mode::ts9);
             pedal.process (ctx);
         }
 
@@ -549,9 +538,228 @@ namespace
         int getLatencySamples() const noexcept override { return pedal.getLatencySamples(); }
 
     private:
-        std::atomic<float>*drive, *tone, *level;
+        std::atomic<float>*drive, *tone, *level, *mode;
         GreenDrive pedal;
         DryDelay dry;
+    };
+
+    // --- Pedais modelados do circuito: BB Drive, Centauro e ODC (TBX-712), Rato, Yellow Distortion, Cruncher, Big Fuzz, Boost etc. ----------------
+    // Knobs de 0 a 1, como no pedal (o Boost, em dB). Todos têm o mesmo molde do Green Drive: até 3 knobs + bypass, latência do oversampling compensada.
+    // Parâmetros novos: versionHint 3.
+    template <class Pedal>
+    class PedalBlock : public Block
+    {
+    public:
+        PedalBlock (AudioProcessorValueTreeState& s, const String& instanceId, const char* k1) : PedalBlock (s, instanceId, k1, k1, k1) {}   // pedal de um knob só (a = b = c)
+        PedalBlock (AudioProcessorValueTreeState& s, const String& instanceId, const char* k1, const char* k2, const char* k3)
+            : Block (instanceId, raw (s, instanceId, "bypass")), a (raw (s, instanceId, k1)), b (raw (s, instanceId, k2)), c (raw (s, instanceId, k3)) {}
+
+        static void addKnobs (AudioProcessorParameterGroup& g, const String& prefix, const String& name,
+                              std::initializer_list<std::pair<const char*, const char*>> knobs)
+        {
+            const auto pct = Attr().withStringFromValueFunction (formatPct);
+            for (const auto& [id, label] : knobs)
+                g.addChild (std::make_unique<Float> (pid (prefix, id, 3), pname (name, label), NormalisableRange<float> (0.0f, 1.0f, 0.01f), 0.5f, pct));
+        }
+
+        void prepare (const dsp::ProcessSpec& spec) override
+        {
+            pedal.prepare (spec);
+            dry.prepare();
+        }
+
+        void processBypassed (dsp::ProcessContextReplacing<float>& ctx) noexcept override { dry.process (ctx, pedal.getLatencySamples()); }
+        void reset() noexcept override { pedal.reset(); }
+        int getLatencySamples() const noexcept override { return pedal.getLatencySamples(); }
+
+    protected:
+        std::atomic<float>*a, *b, *c;
+        Pedal pedal;
+        DryDelay dry;
+    };
+
+    class BBDriveBlock final : public PedalBlock<BBDrive>
+    {
+    public:
+        BBDriveBlock (AudioProcessorValueTreeState& s, const String& id) : PedalBlock (s, id, "gain", "tone", "volume") {}
+
+        static void addParameters (AudioProcessorParameterGroup& g, const String& prefix, const String& name)
+        {
+            addKnobs (g, prefix, name, { { "gain", "Gain" }, { "tone", "Tone" }, { "volume", "Volume" } });
+        }
+
+        void process (dsp::ProcessContextReplacing<float>& ctx, const BlockContext&) noexcept override
+        {
+            pedal.setGain (a->load());
+            pedal.setTone (b->load());
+            pedal.setVolume (c->load());
+            pedal.process (ctx);
+        }
+    };
+
+    class CentauroBlock final : public PedalBlock<Centauro>
+    {
+    public:
+        CentauroBlock (AudioProcessorValueTreeState& s, const String& id) : PedalBlock (s, id, "gain", "treble", "output") {}
+
+        static void addParameters (AudioProcessorParameterGroup& g, const String& prefix, const String& name)
+        {
+            addKnobs (g, prefix, name, { { "gain", "Gain" }, { "treble", "Treble" }, { "output", "Output" } });
+        }
+
+        void process (dsp::ProcessContextReplacing<float>& ctx, const BlockContext&) noexcept override
+        {
+            pedal.setGain (a->load());
+            pedal.setTreble (b->load());
+            pedal.setOutput (c->load());
+            pedal.process (ctx);
+        }
+    };
+
+    // A chave HP/LP é física no pedal, então entra como opção do bloco (regra de exceção do roadmap).
+    class ODCBlock final : public PedalBlock<ODC>
+    {
+    public:
+        ODCBlock (AudioProcessorValueTreeState& s, const String& id) : PedalBlock (s, id, "drive", "tone", "volume"), peak (raw (s, id, "mode")) {}
+
+        static void addParameters (AudioProcessorParameterGroup& g, const String& prefix, const String& name)
+        {
+            addKnobs (g, prefix, name, { { "drive", "Drive" }, { "tone", "Tone" }, { "volume", "Volume" } });
+            g.addChild (std::make_unique<AudioParameterChoice> (pid (prefix, "mode", 3), pname (name, "HP/LP"), StringArray { "HP", "LP" }, 0));
+        }
+
+        void process (dsp::ProcessContextReplacing<float>& ctx, const BlockContext&) noexcept override
+        {
+            pedal.setDrive (a->load());
+            pedal.setTone (b->load());
+            pedal.setVolume (c->load());
+            pedal.setHighPeak (choiceIndex (peak, 1) == 0);
+            pedal.process (ctx);
+        }
+
+    private:
+        std::atomic<float>* peak;
+    };
+
+    // O Rato (TBX-717): a chave Vintage/Modern troca o op-amp (LM308 ou OP07), então entra como opção do bloco.
+    class RatoBlock final : public PedalBlock<Rato>
+    {
+    public:
+        RatoBlock (AudioProcessorValueTreeState& s, const String& id) : PedalBlock (s, id, "distortion", "filter", "volume"), mode (raw (s, id, "mode")) {}
+
+        static void addParameters (AudioProcessorParameterGroup& g, const String& prefix, const String& name)
+        {
+            addKnobs (g, prefix, name, { { "distortion", "Distortion" }, { "filter", "Filter" }, { "volume", "Volume" } });
+            g.addChild (std::make_unique<AudioParameterChoice> (pid (prefix, "mode", 3), pname (name, "Mode"), StringArray { "Vintage", "Modern" }, 0));
+        }
+
+        void process (dsp::ProcessContextReplacing<float>& ctx, const BlockContext&) noexcept override
+        {
+            pedal.setDistortion (a->load());
+            pedal.setFilter (b->load());
+            pedal.setVolume (c->load());
+            pedal.setMode (choiceIndex (mode, 1) == 1 ? Rato::Mode::modern : Rato::Mode::vintage);
+            pedal.process (ctx);
+        }
+
+    private:
+        std::atomic<float>* mode;
+    };
+
+    // O Yellow Distortion (TBX-716): a chave Standard/Custom (DS-1 / DS-1W) muda diodos, tone, Level e a realimentação do op-amp, então entra como opção do bloco.
+    class YellowDistBlock final : public PedalBlock<YellowDist>
+    {
+    public:
+        YellowDistBlock (AudioProcessorValueTreeState& s, const String& id) : PedalBlock (s, id, "distortion", "tone", "level"), mode (raw (s, id, "mode")) {}
+
+        static void addParameters (AudioProcessorParameterGroup& g, const String& prefix, const String& name)
+        {
+            addKnobs (g, prefix, name, { { "distortion", "Distortion" }, { "tone", "Tone" }, { "level", "Level" } });
+            g.addChild (std::make_unique<AudioParameterChoice> (pid (prefix, "mode", 3), pname (name, "Mode"), StringArray { "Standard", "Custom" }, 0));
+        }
+
+        void process (dsp::ProcessContextReplacing<float>& ctx, const BlockContext&) noexcept override
+        {
+            pedal.setDistortion (a->load());
+            pedal.setTone (b->load());
+            pedal.setLevel (c->load());
+            pedal.setMode (choiceIndex (mode, 1) == 1 ? YellowDist::Mode::custom : YellowDist::Mode::standard);
+            pedal.process (ctx);
+        }
+
+    private:
+        std::atomic<float>* mode;
+    };
+
+    // O Cruncher (TBX-718): quatro knobs (Volume, Drive, EQ, Air) e a chave Headroom (25W / 50W / 100W: BAT41, LED ou sem diodos no clipe).
+    class CruncherBlock final : public PedalBlock<Cruncher>
+    {
+    public:
+        CruncherBlock (AudioProcessorValueTreeState& s, const String& id)
+            : PedalBlock (s, id, "volume", "drive", "eq"), air (raw (s, id, "air")), headroom (raw (s, id, "headroom")) {}
+
+        static void addParameters (AudioProcessorParameterGroup& g, const String& prefix, const String& name)
+        {
+            addKnobs (g, prefix, name, { { "volume", "Volume" }, { "drive", "Drive" }, { "eq", "EQ" }, { "air", "Air" } });
+            g.addChild (std::make_unique<AudioParameterChoice> (pid (prefix, "headroom", 3), pname (name, "Headroom"), StringArray { "25W", "50W", "100W" }, 1));
+        }
+
+        void process (dsp::ProcessContextReplacing<float>& ctx, const BlockContext&) noexcept override
+        {
+            pedal.setVolume (a->load());
+            pedal.setDrive (b->load());
+            pedal.setEq (c->load());
+            pedal.setAir (air->load());
+            pedal.setHeadroom ((Cruncher::Headroom) choiceIndex (headroom, 2));
+            pedal.process (ctx);
+        }
+
+    private:
+        std::atomic<float>*air, *headroom;
+    };
+
+    // O Big Fuzz (TBX-719): Sustain, Tone e Volume e a chave de versão (Triangle / Ram's Head / Russian: a mesma topologia com os componentes de cada revisão).
+    class BigFuzzBlock final : public PedalBlock<BigFuzz>
+    {
+    public:
+        BigFuzzBlock (AudioProcessorValueTreeState& s, const String& id) : PedalBlock (s, id, "sustain", "tone", "volume"), version (raw (s, id, "version")) {}
+
+        static void addParameters (AudioProcessorParameterGroup& g, const String& prefix, const String& name)
+        {
+            addKnobs (g, prefix, name, { { "sustain", "Sustain" }, { "tone", "Tone" }, { "volume", "Volume" } });
+            g.addChild (std::make_unique<AudioParameterChoice> (pid (prefix, "version", 3), pname (name, "Version"), StringArray { "Triangle", "Ram's Head", "Russian" }, 2));
+        }
+
+        void process (dsp::ProcessContextReplacing<float>& ctx, const BlockContext&) noexcept override
+        {
+            pedal.setSustain (a->load());
+            pedal.setTone (b->load());
+            pedal.setVolume (c->load());
+            pedal.setVersion ((BigFuzz::Version) choiceIndex (version, 2));
+            pedal.process (ctx);
+        }
+
+    private:
+        std::atomic<float>* version;
+    };
+
+    // O Boost (TBX-720): um knob só, o ganho em dB (0 a +26), padrão +6 dB.
+    class BoostBlock final : public PedalBlock<Boost>
+    {
+    public:
+        BoostBlock (AudioProcessorValueTreeState& s, const String& id) : PedalBlock (s, id, "gain") {}
+
+        static void addParameters (AudioProcessorParameterGroup& g, const String& prefix, const String& name)
+        {
+            g.addChild (std::make_unique<Float> (pid (prefix, "gain", 3), pname (name, "Gain"), NormalisableRange<float> (0.0f, Boost::maxGainDb, 0.1f), 6.0f,
+                                                 Attr().withStringFromValueFunction (formatDb)));
+        }
+
+        void process (dsp::ProcessContextReplacing<float>& ctx, const BlockContext&) noexcept override
+        {
+            pedal.setGainDb (a->load());
+            pedal.process (ctx);
+        }
     };
 
     // --- Compressor ---------------------------------------------------------------------------
@@ -784,6 +992,51 @@ namespace
         Tremolo fx;
     };
 
+    // --- Rotary (caixa Leslie) ----------------------------------------------------------------
+    // Estéreo: entra a média de L e R, saem os dois microfones (isMono() = false). Sem latência.
+    // Ordem recomendada na cadeia: os blocos mono (Gate, Amp, Cab...) antes do Rotary; depois dele um bloco mono junta L e R
+    // e o efeito estéreo dos dois microfones se perde.
+    class RotaryBlock final : public Block
+    {
+    public:
+        RotaryBlock (AudioProcessorValueTreeState& s, const String& instanceId)
+            : Block (instanceId, raw (s, instanceId, "bypass")), speed (raw (s, instanceId, "speed")), balance (raw (s, instanceId, "balance")), mix (raw (s, instanceId, "mix")) {}
+
+        static void addParameters (AudioProcessorParameterGroup& g, const String& prefix, const String& name)
+        {
+            g.addChild (std::make_unique<AudioParameterChoice> (pid (prefix, "speed", 3), pname (name, "Speed"), StringArray { "Slow", "Fast" }, 0),
+                        std::make_unique<Float> (pid (prefix, "balance", 3), pname (name, "Balance"),
+                                                 NormalisableRange<float> (0.0f, 1.0f, 0.01f), 0.5f,
+                                                 Attr().withStringFromValueFunction ([] (float v, int)
+                                                                                     {
+                                                                                         const int pct = roundToInt (std::abs (v - 0.5f) * 200.0f);
+                                                                                         return pct == 0 ? String ("Even") : String (v < 0.5f ? "Bass " : "Treble ") + String (pct) + "%";
+                                                                                     })),
+                        std::make_unique<Float> (pid (prefix, "mix", 3), pname (name, "Mix"),
+                                                 NormalisableRange<float> (0.0f, 1.0f, 0.01f), 1.0f, Attr().withStringFromValueFunction (formatPct)));
+        }
+
+        // O reset do DSP põe os rotores na velocidade do alvo: o Speed do parâmetro tem de chegar antes dele, no prepare
+        // (preset aberto em Fast) e no reset (Speed mudado com o bloco desligado). No process só vale a transição suave.
+        void prepare (const dsp::ProcessSpec& spec) override { applySpeed(); fx.prepare (spec); }
+
+        void process (dsp::ProcessContextReplacing<float>& ctx, const BlockContext&) noexcept override
+        {
+            applySpeed();
+            fx.setBalance (balance->load());
+            fx.setMix (mix->load());
+            fx.process (ctx);
+        }
+
+        void reset() noexcept override { applySpeed(); fx.reset(); }
+
+    private:
+        void applySpeed() noexcept { fx.setSpeed ((Rotary::Speed) choiceIndex (speed, 1)); }
+
+        std::atomic<float>*speed, *balance, *mix;
+        Rotary fx;
+    };
+
     // --- Wah (pedal e automático) -------------------------------------------------------------
     class WahBlock final : public Block
     {
@@ -945,27 +1198,35 @@ namespace
     template <typename T>
     std::unique_ptr<Block> make (AudioProcessorValueTreeState& s, const String& id) { return std::make_unique<T> (s, id); }
 
-    const std::array<BlockTypeInfo, 20> types {{
-        { BlockType::gate,   "gate",   "Gate",     2, GateBlock::addParameters,   make<GateBlock> },
-        { BlockType::amp,    "amp",    "Amp",      2, AmpBlock::addParameters,    make<AmpBlock> },
-        { BlockType::cab,    "cab",    "Cab", 2, CabBlock::addParameters,    make<CabBlock> },
-        { BlockType::delay,  "delay",  "Delay",    2, DelayBlock::addParameters,  make<DelayBlock> },
-        { BlockType::room,   "room",   "Room",     2, ReverbBlock<::Reverb::Type::room>::addParameters,   make<ReverbBlock<::Reverb::Type::room>> },
-        { BlockType::hall,   "hall",   "Hall",     2, ReverbBlock<::Reverb::Type::hall>::addParameters,   make<ReverbBlock<::Reverb::Type::hall>> },
-        { BlockType::plate,  "plate",  "Plate",    2, ReverbBlock<::Reverb::Type::plate>::addParameters,  make<ReverbBlock<::Reverb::Type::plate>> },
-        { BlockType::spring, "spring", "Spring",   2, ReverbBlock<::Reverb::Type::spring>::addParameters, make<ReverbBlock<::Reverb::Type::spring>> },
-        { BlockType::cloud,  "cloud",  "Cloud",    2, ReverbBlock<::Reverb::Type::cloud>::addParameters,  make<ReverbBlock<::Reverb::Type::cloud>> },
-        { BlockType::drive,      "drive",      "Drive",         2, DriveBlock::addParameters,      make<DriveBlock> },
-        { BlockType::compressor, "compressor", "Compressor",    2, CompressorBlock::addParameters, make<CompressorBlock> },
-        { BlockType::eq,         "eq",         "EQ",            2, EqBlock::addParameters,         make<EqBlock> },
-        { BlockType::chorus,     "chorus",     "Chorus",         2, ChorusBlock::addParameters,    make<ChorusBlock> },
-        { BlockType::phaser,     "phaser",     "Phaser",        2, PhaserBlock::addParameters,     make<PhaserBlock> },
-        { BlockType::tremolo,    "tremolo",    "Tremolo",       2, TremoloBlock::addParameters,    make<TremoloBlock> },
-        { BlockType::wah,        "wah",        "Wah",           2, WahBlock::addParameters,        make<WahBlock> },
-        { BlockType::pitch,      "pitch",      "Pitch",         2, PitchBlock::addParameters,      make<PitchBlock> },
-        { BlockType::harmonizer, "harmonizer", "Harmonizer",    2, HarmonizerBlock::addParameters, make<HarmonizerBlock> },
-        { BlockType::octaver,    "octaver",    "Octaver",       2, OctaverBlock::addParameters,    make<OctaverBlock> },
-        { BlockType::greenDrive, "greendrive", "Green Drive",   2, GreenDriveBlock::addParameters, make<GreenDriveBlock> },   // no fim: não muda a ordem dos parâmetros
+    const std::array<BlockTypeInfo, 28> types {{
+        { BlockType::gate,   "gate",   "Gate",     4, GateBlock::addParameters,   make<GateBlock> },
+        { BlockType::amp,    "amp",    "Amp",      4, AmpBlock::addParameters,    make<AmpBlock> },
+        { BlockType::cab,    "cab",    "Cab", 4, CabBlock::addParameters,    make<CabBlock> },
+        { BlockType::delay,  "delay",  "Delay",    4, DelayBlock::addParameters,  make<DelayBlock> },
+        { BlockType::room,   "room",   "Room",     4, ReverbBlock<::Reverb::Type::room>::addParameters,   make<ReverbBlock<::Reverb::Type::room>> },
+        { BlockType::hall,   "hall",   "Hall",     4, ReverbBlock<::Reverb::Type::hall>::addParameters,   make<ReverbBlock<::Reverb::Type::hall>> },
+        { BlockType::plate,  "plate",  "Plate",    4, ReverbBlock<::Reverb::Type::plate>::addParameters,  make<ReverbBlock<::Reverb::Type::plate>> },
+        { BlockType::spring, "spring", "Spring",   4, ReverbBlock<::Reverb::Type::spring>::addParameters, make<ReverbBlock<::Reverb::Type::spring>> },
+        { BlockType::cloud,  "cloud",  "Cloud",    4, ReverbBlock<::Reverb::Type::cloud>::addParameters,  make<ReverbBlock<::Reverb::Type::cloud>> },
+        { BlockType::compressor, "compressor", "Compressor",    4, CompressorBlock::addParameters, make<CompressorBlock> },
+        { BlockType::eq,         "eq",         "EQ",            4, EqBlock::addParameters,         make<EqBlock> },
+        { BlockType::chorus,     "chorus",     "Chorus",         4, ChorusBlock::addParameters,    make<ChorusBlock> },
+        { BlockType::phaser,     "phaser",     "Phaser",        4, PhaserBlock::addParameters,     make<PhaserBlock> },
+        { BlockType::tremolo,    "tremolo",    "Tremolo",       4, TremoloBlock::addParameters,    make<TremoloBlock> },
+        { BlockType::wah,        "wah",        "Wah",           4, WahBlock::addParameters,        make<WahBlock> },
+        { BlockType::pitch,      "pitch",      "Pitch",         4, PitchBlock::addParameters,      make<PitchBlock> },
+        { BlockType::harmonizer, "harmonizer", "Harmonizer",    4, HarmonizerBlock::addParameters, make<HarmonizerBlock> },
+        { BlockType::octaver,    "octaver",    "Octaver",       4, OctaverBlock::addParameters,    make<OctaverBlock> },
+        { BlockType::greenDrive, "greendrive", "Green Drive",   4, GreenDriveBlock::addParameters, make<GreenDriveBlock> },   // no fim: não muda a ordem dos parâmetros
+        { BlockType::bbDrive,    "bbdrive",    "BB Drive",      4, BBDriveBlock::addParameters,    make<BBDriveBlock> },
+        { BlockType::centauro,   "centauro",   "Centauro",      4, CentauroBlock::addParameters,   make<CentauroBlock> },
+        { BlockType::odc,        "odc",        "ODC",           4, ODCBlock::addParameters,        make<ODCBlock> },
+        { BlockType::rato,       "rato",       "Rato",          4, RatoBlock::addParameters,       make<RatoBlock> },
+        { BlockType::yellowDist, "yellowdist", "Yellow Distortion", 4, YellowDistBlock::addParameters, make<YellowDistBlock> },
+        { BlockType::cruncher,   "cruncher",   "Cruncher",      4, CruncherBlock::addParameters,   make<CruncherBlock> },
+        { BlockType::rotary,     "rotary",     "Rotary",        4, RotaryBlock::addParameters,     make<RotaryBlock> },
+        { BlockType::bigFuzz,    "bigfuzz",    "Big Fuzz",      4, BigFuzzBlock::addParameters,    make<BigFuzzBlock> },
+        { BlockType::boost,      "boost",      "Boost",         4, BoostBlock::addParameters,      make<BoostBlock> },
     }};
 }
 

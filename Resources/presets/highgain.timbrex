@@ -1,11 +1,12 @@
 {
   "format": "timbrex",
-  "version": 2,
+  "version": 3,
   "name": "Modern High Gain",
   "chain": [
     { "id": "gate1", "type": "gate", "params": { "threshold": -55 } },
-    { "id": "drive1", "type": "drive", "params": { "mode": 0, "gain": 14, "tone": 5000, "level": 0 } },
-    { "id": "drive2", "type": "drive", "params": { "mode": 1, "gain": 32, "tone": 3800, "level": -6 } },
+    { "id": "greendrive1", "type": "greendrive", "params": { "drive": 0, "tone": 0.95, "level": 1, "mode": 0 } },
+    { "id": "boost1", "type": "boost", "params": { "gain": 3.2 } },
+    { "id": "greendrive2", "type": "greendrive", "params": { "drive": 0.75, "tone": 0.9, "level": 1, "mode": 0 } },
     { "id": "amp1", "type": "amp", "params": { "normalize": 1 } },
     { "id": "cab1", "type": "cab" },
     { "id": "eq1", "type": "eq", "params": { "lowcut": 100, "highcut": 7000, "b2freq": 400, "b2gain": -3, "b2q": 1, "b4freq": 3000, "b4gain": 3, "b4q": 1 } },

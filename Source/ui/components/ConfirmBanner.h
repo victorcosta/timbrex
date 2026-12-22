@@ -1,0 +1,110 @@
+#pragma once
+
+#include "../Theme.h"
+#include "PanelKeys.h"
+
+namespace ui
+{
+
+/** Pergunta dentro da janela, sem modal (DESIGN.md §4), no estilo da faixa do navegador de presets: pergunta, o que tentar, a ação e
+    Cancel. `strong`: borda em danger.
+    Abre com o foco no Cancel; Escape cancela; Tab alterna entre os dois botões. */
+class ConfirmBanner final : public juce::Component
+{
+public:
+    ConfirmBanner()
+    {
+        yes.setColour (juce::TextButton::buttonColourId, Theme::Colours::danger);
+        yes.setColour (juce::TextButton::textColourOffId, Theme::Colours::textOnAccent);
+        yes.onClick = [this]
+        {
+            const auto action = std::exchange (onYes, nullptr);
+            dismiss();
+            if (action) action();
+        };
+        cancel.onClick = [this] { dismiss(); };
+        addAndMakeVisible (yes);
+        addAndMakeVisible (cancel);
+        setVisible (false);
+    }
+
+    void ask (const juce::String& question, const juce::String& advice, const juce::String& actionLabel, bool strong, std::function<void()> action)
+    {
+        if (! hasKeyboardFocus (true))
+            opener = getCurrentlyFocusedComponent();
+        text = question;
+        detail = advice;
+        isStrong = strong;
+        yes.setButtonText (actionLabel);
+        onYes = std::move (action);
+        setTitle (question + " " + advice);
+        setVisible (true);
+        toFront (false);
+        repaint();
+        if (isShowing())
+            cancel.grabKeyboardFocus();
+    }
+
+    void dismiss()
+    {
+        onYes = nullptr;
+        const bool hadFocus = hasKeyboardFocus (true);
+        setVisible (false);
+        if (hadFocus && opener != nullptr && opener->isShowing())
+            opener->grabKeyboardFocus();
+    }
+
+    const juce::String& getText() const { return text; }
+    const juce::String& getDetail() const { return detail; }
+    bool isStrongWarning() const { return isStrong; }
+    juce::Button& getYesButton() { return yes; }
+    juce::Button& getCancelButton() { return cancel; }
+
+    void paint (juce::Graphics& g) override
+    {
+        using namespace Theme::Colours;
+        const auto box = getLocalBounds().toFloat();
+        g.setColour (bgPanel);
+        g.fillRoundedRectangle (box, Theme::Radius::control);
+        g.setColour (isStrong ? danger : accent);
+        g.drawRoundedRectangle (box.reduced (0.5f), Theme::Radius::control, 1.0f);
+        g.setFont (Theme::font (Theme::Type::body));
+        g.setColour (textPrimary);
+        auto area = getLocalBounds().reduced (Theme::Space::m, Theme::Space::s).withRight (yes.getX() - Theme::Space::m);
+        g.drawText (text, area.removeFromTop (area.getHeight() / 2), juce::Justification::centredLeft, true);
+        g.setFont (Theme::font (Theme::Type::small));
+        g.setColour (textSecondary);
+        g.drawText (detail, area, juce::Justification::centredLeft, true);
+    }
+
+    void resized() override
+    {
+        auto r = getLocalBounds().reduced (Theme::Space::m);
+        cancel.setBounds (r.removeFromRight (96));
+        r.removeFromRight (Theme::Space::s);
+        yes.setBounds (r.removeFromRight (150));
+    }
+
+    bool keyPressed (const juce::KeyPress& k) override
+    {
+        if (k == juce::KeyPress::escapeKey)
+        {
+            dismiss();
+            return true;
+        }
+        return keepKeysInPanel (*this, k);
+    }
+
+    static constexpr int height = 56;
+
+private:
+    juce::String text, detail;
+    bool isStrong = false;
+    std::function<void()> onYes;
+    juce::Component::SafePointer<juce::Component> opener;   // recebe o foco de volta
+    juce::TextButton yes, cancel { "Cancel" };
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ConfirmBanner)
+};
+
+} // namespace ui

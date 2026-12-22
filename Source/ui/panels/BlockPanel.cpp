@@ -226,11 +226,11 @@ void BlockPanel::refreshFile()
 void BlockPanel::loadFile (const juce::File& f)
 {
     bool isError = false;
-    const auto text = loadFileIntoBlock (processor, id, f, isError);
+    const auto text = loadFileIntoBlock (processor, id, f, isError, onConfirm, onMessage);
     refreshFile();
     if (library != nullptr)
         library->setCurrentFile (processor.getBlockFile (id));   // se a carga falhou, o destaque volta ao que ficou
-    if (onMessage)
+    if (onMessage && text.isNotEmpty())
         onMessage (text, isError);
 }
 

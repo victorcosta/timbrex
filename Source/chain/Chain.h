@@ -8,8 +8,8 @@
 #include <memory>
 #include <vector>
 
-/** Máximo de blocos numa cadeia; precisa ser >= a soma de maxInstances de blockTypes() (o processor confere). */
-inline constexpr int kPoolSize = 40;
+/** Máximo de blocos numa cadeia; precisa ser >= a soma de maxInstances de blockTypes() (testParameters confere). */
+inline constexpr int kPoolSize = 112;   // 28 tipos x 4 instâncias
 
 /** Ordem do sinal publicada para a thread de áudio. Imutável depois de publicada; aponta para o pool. */
 struct Chain
@@ -52,6 +52,7 @@ private:
     void adopt() noexcept;
     void runBlock (Block&, juce::dsp::AudioBlock<float> main, juce::dsp::AudioBlock<float> dry,
                    const BlockContext&) noexcept;
+    void addLoad (Block&, juce::int64 ticks, int numSamples) noexcept;   // telemetria por bloco (ADR-008 §1)
 
     std::atomic<Chain*> pending { nullptr };
     std::atomic<uint64_t> activeGeneration { 0 };

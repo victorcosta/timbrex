@@ -47,7 +47,7 @@ Cada bloco:
 ### Leitura (regras que mantêm o preset de pé)
 
 1. JSON inválido ou `format` diferente: o preset não carrega e a interface diz por quê. É o único caso de falha inteira; o estado atual fica como está.
-2. `version` menor que a atual: passa pelas migrações em sequência (`migrateV1toV2`, ...) sobre o `juce::var` antes de ler. Cada migração é uma função pequena com teste.
+2. `version` menor que a atual: passa pelas migrações em sequência (`migrateV1toV2`, `migrateV2toV3`, ...) sobre o `Preset` já lido. Cada migração é uma função pequena com teste.
 3. `version` maior que a atual (preset de versão mais nova do Timbrex): carrega o que entende e avisa. Salvar por cima grava a versão atual e perde o que não entendeu; a interface avisa antes.
 4. Tipo desconhecido: o bloco é pulado, com aviso.
 5. `id` inválido, repetido ou acima do máximo de instâncias: usa a instância livre de menor número do mesmo tipo; sem instância livre, pula com aviso.
@@ -75,7 +75,21 @@ Cada bloco:
 
 - Qualquer mudança no formato sobe `version` e ganha uma função de migração da versão anterior, com teste que lê um arquivo da versão antiga.
 - Versão 2 (TBX-415, ADR-007): o bloco `reverb` com seletor de tipo virou um bloco por tipo (`room`, `hall`, `plate`, `spring`, `cloud`). `migrateV1toV2` troca `reverbN` de tipo t por `<t>N`, com os mesmos parâmetros; vale também para o estado antigo em XML.
-- Mudança prevista: cenas do TBX-503 (versão 3, com migração "sem cenas → uma cena com os valores atuais").
+- Versão 3 (TBX-715, decisão do usuário de 2026-12-21): o Drive genérico (bloco `drive`: `mode`, `gain`, `tone`, `level`) saiu; o substituto é o Green Drive. Ver abaixo.
+- Mudança prevista: cenas do TBX-503 (versão 4, com migração "sem cenas → uma cena com os valores atuais").
+
+### Versão 3: `drive` vira `greendrive` (TBX-715)
+
+`migrateV2toV3` (depois da v1→v2; vale para arquivo, estado do host em JSON e estado antigo em XML):
+
+- `driveN` vira `greendriveN` (TS9), na mesma posição e com o mesmo `bypass`. Se o preset já tem um `greendriveN`, ele fica com o id e o migrado usa a instância livre (regra 5). As vagas vão para os primeiros drives do sinal; o que fica sem vaga é pulado com aviso, sem deixar Boost e sem contar como drive anterior.
+- Knobs: Drive = (`gain` − 20) / 16 no boost e no overdrive, (`gain` − 18) / 12 no fuzz, limitado a 0–1. Tone pela energia de 2,5 a 10 kHz (até 1,5 kHz → 0; 2,5 kHz → 0,25; 3,8 kHz → 0,9; 5,5 kHz → 0,97; 12 kHz → 1). Level pelo RMS de saída do Drive antigo, tabela medida com guitarra sintética de pico −12 dBFS.
+- O Green Drive sai bem mais baixo que o Drive antigo em ganho alto. Quando faltar 1 dB ou mais com o Level no máximo, entra um `boost` logo depois, com o mesmo `bypass` e o ganho que falta (até 26 dB). Sem instância de Boost livre (máximo 4), ele é pulado com aviso: o bloco fica mais baixo.
+- Um drive depois de outro ligado recebe sinal quente: o ganho de compensação desconta `(gain − 14) / 4` dB, limitado a 0–5 dB.
+- O timbre não é igual: o Green Drive tem o corte de graves e o realce de médios do TS9; boost e fuzz mudam mais. A precisão do nível é de cerca de ±2 dB em um drive (mais em entrada muito fraca ou muito forte, ou em drives empilhados). Em `level` positivo e sinal forte o Boost pode encostar no trilho do op-amp (±2,87 V, +9,2 dBFS). Com `level` 0 não encosta: pico de até +6,4 dBFS com acorde sintético de pico −6 dBFS (overdrive e fuzz, ganho e tone nos piores casos da tabela).
+- **Automação:** os parâmetros `drive1.*` e `drive2.*` deixam de existir no plugin. Automação e mapeamentos gravados no host para eles se perdem e não passam para `greendrive*`; só o valor salvo no estado é migrado. No AU, tirar parâmetros também muda o índice dos que vêm depois: no Logic e no GarageBand, a automação de outros blocos gravada antes pode cair no parâmetro errado. Risco baixo enquanto não houver release.
+- **Valor não finito** (`nan`, `inf`) no estado antigo em XML é ignorado, como já era no JSON: vale o padrão.
+- **Versão antiga abrindo um arquivo 3:** regra 3 (avisa e carrega o que entende). Builds com Green Drive e Boost soam igual; builds sem esses tipos os pulam com aviso (regra 4).
 
 ### Exemplo completo (versão 1)
 

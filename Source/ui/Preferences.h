@@ -27,4 +27,6 @@ namespace ui::Preferences
     void setOnboardingDone (bool);
     bool getReducedMotion();            // "reducedMotion"
     void setReducedMotion (bool);
+    bool getBlockOverload();            // "blockOverload": recusar edições acima de 100 % estimados (desligado por padrão, ADR-008)
+    void setBlockOverload (bool);
 }

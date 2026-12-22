@@ -1006,8 +1006,12 @@ Itens planejados para versões posteriores. A numeração identifica as tarefas.
     - **Fontes:** Centauro pela análise do ElectroSmash e pelos valores e topologia do ChowCentaur (BSD-3, sem copiar código; o tone dele tem erro de sinal e foi derivado de novo). BB Drive por BOMs de clones (GGG, Aion Cerulean), sem esquema oficial: tone e capacitores do estágio 1 são inferência, marcada no código. ODC pelo esquema e pelas curvas simuladas de analogisnotdead.com.
     - **Calibração (não vem do esquema):** diodos de germânio do Centauro (Is 300 nA, n 1,3) e o MOSFET do ODC (Vth 0,9 V, calibrado pela curva simulada; o 2N7000 de datasheet seria 2,1 V, mais duro e assimétrico); pots A de 500k no ODC, como nos clones; limites dos op-amps estimados.
     - **Testes** (`TimbrexEffectsTestsA`): pequeno sinal igual à fórmula do esquema (erro máx. 0,03 / 0,05 / 0,38 dB) também a 44,1, 96 e 192 kHz; BB sem graves no estágio 1 e simétrico; Centauro somando limpo e clipado (sinal 4× maior: o clipado cresce 1,29× e o limpo 4×); ODC com pico em 700 Hz, HP 6,3 dB acima de LP em 1 kHz e clipe assimétrico; sem NaN/Inf a 10 V; sem estalo nos knobs e na chave; L e R independentes; 0 alocações. `ctest` 7/7.
-    - **Oversampling por medida:** BB 4×, Centauro 4×, ODC 2× (aliasing a 1,23 kHz de −54,8 / −51,4 / −62,5 dB). Latência 6 / 6 / 4 amostras. CPU com L = R: 2,5% / 2,0% / 1,6% do bloco de 128 a 48 kHz (Green Drive 2,9% na mesma máquina).
-    - **Falta:** revisão de código; ouvido do usuário. Conferir no ouvido o Tone e o nível do BB (sai ~−10 dB em 0,5), a compressão do Centauro (depende dos diodos) e a dureza do clipe do ODC (Vth).
+    - **Oversampling por medida:** BB 4×, Centauro 4×, ODC 4× (o ODC começou a 2× e passou a 4× na revisão). Latência 6 amostras nos três. CPU a 48 kHz com L = R: 2,5% / 2,0% / 2,8%; pior caso (L ≠ R, knobs em rampa) 4,6% / 4,3% / 5,5%; a 192 kHz, pior caso 17 a 21%.
+    - **Revisão (code-reviewer):** sem bloqueador. Corrigido:
+      - ODC a 2× perdia agudos (até 3 dB em 16 kHz contra a fórmula): passou a 4× (erro máx. 0,72 dB em 10/16 kHz; aliasing −71 dB a 1,23 kHz). Os testes de pequeno sinal agora vão até 16 kHz nas quatro taxas.
+      - Transitório ao mexer nos knobs: o filtro comum (`PedalBase.h`) passou de forma direta II transposta para forma direta I, como no `AmpEq` do TBX-417. O estalo do Centauro voltou à tolerância padrão (salto 0,0062 → 0,0039, igual ao regime); teste novo compara com a resposta quase estática do circuito.
+      - versionHint 3 nos parâmetros dos três pedais; Newton do BB limitado; saída não finita zera o estado e recupera; testes de NaN/Inf, de latência real e de 5 a 20 Hz.
+    - **Falta:** ouvido do usuário. Conferir no ouvido o Tone e o nível do BB (sai ~−10 dB em 0,5), a compressão do Centauro (depende dos diodos) e a dureza do clipe do ODC (Vth).
 - **Depois:** chave 808 / TS9 no TBX-714.
 
 ### TBX-714: Chave 808 / TS9 no Green Drive

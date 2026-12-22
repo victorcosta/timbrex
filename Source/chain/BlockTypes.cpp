@@ -562,6 +562,7 @@ namespace
 
     // --- BB Drive, Centauro e ODC (TBX-712): overdrives clássicos modelados do circuito ----------------
     // Knobs de 0 a 1, como no pedal. Os três têm o mesmo molde do Green Drive: 3 knobs + bypass, latência do oversampling compensada.
+    // Parâmetros novos: versionHint 3.
     template <class Pedal>
     class PedalBlock : public Block
     {
@@ -574,7 +575,7 @@ namespace
         {
             const auto pct = Attr().withStringFromValueFunction (formatPct);
             for (const auto& [id, label] : knobs)
-                g.addChild (std::make_unique<Float> (pid (prefix, id), pname (name, label), NormalisableRange<float> (0.0f, 1.0f, 0.01f), 0.5f, pct));
+                g.addChild (std::make_unique<Float> (pid (prefix, id, 3), pname (name, label), NormalisableRange<float> (0.0f, 1.0f, 0.01f), 0.5f, pct));
         }
 
         void prepare (const dsp::ProcessSpec& spec) override
@@ -640,7 +641,7 @@ namespace
         static void addParameters (AudioProcessorParameterGroup& g, const String& prefix, const String& name)
         {
             addKnobs (g, prefix, name, { { "drive", "Drive" }, { "tone", "Tone" }, { "volume", "Volume" } });
-            g.addChild (std::make_unique<AudioParameterChoice> (pid (prefix, "mode"), pname (name, "HP/LP"), StringArray { "HP", "LP" }, 0));
+            g.addChild (std::make_unique<AudioParameterChoice> (pid (prefix, "mode", 3), pname (name, "HP/LP"), StringArray { "HP", "LP" }, 0));
         }
 
         void process (dsp::ProcessContextReplacing<float>& ctx, const BlockContext&) noexcept override

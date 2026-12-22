@@ -45,13 +45,15 @@ namespace analog
     struct Tf { Poly n, d; };
     inline Tf operator* (const Tf& a, const Tf& b) { return { a.n * b.n, a.d * b.d }; }
 
-    /** H(s) discretizada pela bilinear (s = K (z-1)/(z+1), K = 2 fs) e rodada em forma direta II transposta, em double.
-        Os estados ficam fora (cada canal tem os seus), os coeficientes são compartilhados. */
+    /** H(s) discretizada pela bilinear (s = K (z-1)/(z+1), K = 2 fs) e rodada em forma direta I, em double.
+        Os estados ficam fora (cada canal tem os seus), os coeficientes são compartilhados.
+        Forma direta I (estados = entradas e saídas passadas): os coeficientes mudam a cada amostra com o knob em rampa e, na forma direta II
+        transposta, o estado depende dos coeficientes antigos e vira transitório (mesmo problema e mesma troca do AmpEq, TBX-417). */
     template <int N>
     struct Iir
     {
         static_assert (N >= 1 && N <= maxOrder);
-        using State = std::array<double, (size_t) N>;
+        struct State { std::array<double, (size_t) N> x {}, y {}; };   // x[0], y[0] = a amostra anterior
 
         std::array<double, N + 1> b { 1.0 }, a {};   // a[0] = 1 (normalizado)
 
@@ -79,12 +81,14 @@ namespace analog
             for (size_t j = 0; j <= (size_t) N; ++j) { b[j] = bb[j] * inv; a[j] = aa[j] * inv; }
         }
 
-        double process (double x, State& z) const noexcept
+        double process (double x, State& s) const noexcept
         {
-            const double y = b[0] * x + z[0];
-            for (size_t i = 0; i + 1 < (size_t) N; ++i)
-                z[i] = b[i + 1] * x - a[i + 1] * y + z[i + 1];
-            z[(size_t) N - 1] = b[(size_t) N] * x - a[(size_t) N] * y;
+            double y = b[0] * x;
+            for (size_t i = 0; i < (size_t) N; ++i)
+                y += b[i + 1] * s.x[i] - a[i + 1] * s.y[i];
+            for (size_t i = (size_t) N - 1; i > 0; --i) { s.x[i] = s.x[i - 1]; s.y[i] = s.y[i - 1]; }
+            s.x[0] = x;
+            s.y[0] = y;
             return y;
         }
     };
@@ -179,8 +183,18 @@ public:
                 {
                     auto& s = state[(size_t) ch];
                     float* x = up.getChannelPointer ((size_t) ch) + start;
+                    bool bad = false;
                     for (int i = 0; i < len; ++i)
+                    {
                         x[i] = (float) self().tickOs (s, (double) x[i]);
+                        bad = bad || ! std::isfinite (x[i]);
+                    }
+                    if (bad)   // NaN/Inf interno (knob NaN do host, por exemplo): um estado NaN nunca se recupera sozinho
+                    {
+                        for (int i = 0; i < len; ++i)
+                            if (! std::isfinite (x[i])) x[i] = 0.0f;
+                        s = {};
+                    }
                 }
                 start += len;
             }

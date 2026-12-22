@@ -13,10 +13,11 @@ inline constexpr int bbDriveOsOrder = 2;
 
     entrada (10 nF / 1 M: graves abaixo de ~16 Hz)
       -> estágio 1, não-inversor: 1 + Rfb / Zg. Rfb = parte do pot Gain (100 k linear) em paralelo com 47 pF;
-         Zg = (4,7 k + 10 nF) || (3,3 k + 10 nF): sem ganho nos graves, sobe a partir de ~3,4 kHz.
+         Zg = (4,7 k + 10 nF) || (3,3 k + 10 nF): o ganho sobe com a frequência (com o Gain no máximo: 1,6 em 100 Hz, ~6 em 500 Hz,
+         ~18 em 1,5 kHz, ~33 em 3,4 kHz e ~46 em 10 kHz); no mínimo é 1.
       -> estágio 2, inversor, com os diodos na realimentação: entrada = (10 k + 100 nF + a outra parte do pot Gain),
          realimentação = 220 k || (6,8 k + 2 x 1N914 em antiparalelo com 2 x 1N914). Os dois estágios dividem o pot:
-         ganho 1 x 2 no mínimo e 22 x 22 no máximo. Resolvido por amostra (Newton), sem estado.
+         ganho do estágio 2 de 2 (mínimo) a 22 (máximo). Resolvido por amostra (Newton), sem estado.
       -> filtro de 6,8 k + 10 nF e o Tone (25 k linear em série com um segundo 10 nF), acoplamento de saída e Volume (100 k log).
 
     Unidade: 1,0 da amostra = 1 V no circuito. A polaridade (o estágio 2 inverte) não é modelada. Processa até 2 canais. */

@@ -4,8 +4,9 @@
 
 #include <complex>
 
-/** Ordem do oversampling (1 = 2x), escolhida por medida de aliasing e CPU (ver o teste do ODC). */
-inline constexpr int odcOsOrder = 1;
+/** Ordem do oversampling (2 = 4x). A 2x a bilinear sem prewarp perdia agudos (até 3 dB em 16 kHz com o Tone no mínimo, a 48 kHz) e o
+    aliasing com fundamentais de 2,21 e 3,31 kHz era de -50 / -47 dB; a 4x ficam em 0,7 dB e -61 / -71 dB, por +74 % de CPU (ver o teste do ODC). */
+inline constexpr int odcOsOrder = 2;
 
 /** ODC: modelo do circuito do overdrive com clipagem por MOSFET (Fulltone OCD), componente a componente.
     Fonte: esquema e análise do Analog Is Not Dead ("Circuit Analysis: Fulltone's OCD", versão com o 1N34A). O ElectroSmash

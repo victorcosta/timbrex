@@ -115,7 +115,7 @@ double BBDrive::tickOs (Channel& s, double x) noexcept
         const double f = u / Rf2 + k * 2.0 * Is * 0.5 * (e - en) - i;
         const double df = 1.0 / Rf2 + dk * 0.5 * (e + en);
         const double du = juce::jlimit (-0.25, 0.25, f / df);
-        u -= du;
+        u = juce::jlimit (-2.0, 2.0, u - du);   // 2 diodos em série a 0,35 mA (o teto da entrada do estágio 2) ficam em ~1,1 V
         if (std::abs (du) < 1.0e-12)
             break;
     }

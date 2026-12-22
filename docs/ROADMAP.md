@@ -2,11 +2,11 @@
 
 Plano mestre do projeto. Os agentes pegam daqui a próxima tarefa aberta, na ordem, e ao concluir marcam `[x]` e preenchem as **Evidências**.
 
-**Em andamento (pedido do usuário em 2026-12-21, antes da ordem abaixo):** TBX-721 (Block Context Menu), TBX-724 (Compact Chain), TBX-722 (Block Selector) e TBX-723 (UI Language) implementados e revisados; faltam as conferências à mão e as decisões do usuário anotadas em cada um.
+**Implementadas, à espera do teste do usuário (ouvido e conferência à mão):** TBX-721 (Block Context Menu), TBX-722 (Block Selector), TBX-723 (UI Language), TBX-724 (Compact Chain), TBX-712 (drives clássicos), TBX-714 (chave 808/TS9), TBX-717 (Rato), TBX-716 (Yellow Distortion), TBX-718 (Cruncher), TBX-414 (Rotary), TBX-719 (Big Fuzz), TBX-720 (Boost) e TBX-715 (excluir o Drive genérico). O TBX-701 (orçamento de CPU) entregou o ADR-008, à espera da aprovação. As decisões pendentes estão anotadas em cada tarefa.
 
 **TBX-417 concluído** (EQ e Gain no Amp; cortes e Volume no Gabinete; aprovado no ouvido em 2026-12-21).
 
-**Próximas, nesta ordem** (decisão do usuário, 2026-12-21): TBX-712 (drives clássicos: BB Drive, Centauro e ODC) → TBX-714 (chave 808/TS9) → TBX-717 (Rato) → TBX-716 (Yellow Distortion) → TBX-718 (Cruncher) → TBX-414 (Rotary) → TBX-701 (orçamento de CPU) → TBX-719 (Big Fuzz) → TBX-720 (Boost) → TBX-715 (excluir o Drive genérico) → TBX-702 (medidor de recursos) → TBX-703 (delay duplo estéreo) → TBX-708 (cadeia com caminhos paralelos) → TBX-709 (acoplamento da UI; atualizar o graphify antes de iniciar) → TBX-713 (amps modelados) → TBX-705 (oitavador polifônico) → TBX-706 (pitch bend). O TBX-704 (Cloud) já foi feito dentro do TBX-415 (reverbs de referência). Mapeadas fora da ordem: TBX-721 (Block Context Menu) e TBX-722 (Block Selector), validados pelo usuário em 2026-12-21, TBX-723 (UI Language) e TBX-724 (Compact Chain), que o TBX-722 (Block Selector) usa na janela mínima.
+**Próximas, nesta ordem** (decisão do usuário, 2026-12-21 e 2026-12-22): TBX-702 (medidor de recursos) → TBX-725 (New Preset) → TBX-726 (Delete Presets) → TBX-703 (delay duplo estéreo) → TBX-708 (cadeia com caminhos paralelos) → TBX-709 (acoplamento da UI; atualizar o graphify antes de iniciar) → TBX-713 (amps modelados) → TBX-705 (oitavador polifônico) → TBX-706 (pitch bend). O TBX-704 (Cloud) já foi feito dentro do TBX-415 (reverbs de referência).
 
 Legenda de modelos: **Opus** (arquitetura, decisões difíceis) · **Sonnet** (DSP, UI, planejamento, revisão) · **Haiku** (código de tarefa bem definida, testes, CI). Modelo é preferência: se o Haiku travar duas vezes, suba para o Sonnet.
 
@@ -1323,6 +1323,37 @@ Comum aos pedais novos (TBX-716 a TBX-720): pedido do usuário (2026-12-21). Cad
   - Ajuste em teste antigo: "reduzir a janela esconde o link do TONE3000" supunha que a 960×600 não sobrava lugar; agora sobra. A checagem passou a conferir o que importava (o link não fica no lugar do layout antigo).
   - A decisão do TBX-417 de manter a rolagem do Amp a 960×600 deixa de ser necessária: não rola mais.
   - Visto na galeria (offscreen); o redimensionamento à mão no app ainda não foi conferido.
+
+### TBX-725: New Preset
+- **Papel:** designer-ui + developer · **Relacionado a:** TBX-726 (Delete Presets), TBX-722 (Block Selector)
+- **Origem:** pedido do usuário (2026-12-22): um botão de novo preset, que comece com a cadeia de sinal limpa, para montar o próprio preset do zero.
+- **Proposta:** botão `New` na barra de presets (ao lado do nome e do Save) e no navegador de presets. Ele começa um preset `Untitled` com a **cadeia vazia** (hoje o app abre com Gate, Amp, Cab, Delay e Room; `defaultChain` em `Source/PluginProcessor.cpp`), mantendo o ganho de entrada, o volume de saída e as preferências do app. O editor já suporta cadeia vazia (mensagem e ＋).
+  - Com mudanças não salvas, pede confirmação antes, como ao trocar de preset.
+  - É uma operação só de desfazer, e o áudio passa limpo com a cadeia vazia (sem estalo ao trocar).
+  - Decidir com o usuário: só cadeia vazia, ou também modelos prontos (ex.: só Amp + Cab).
+- **Aceite:**
+  - [ ] `New` na barra e no navegador, com atalho e nome acessível; cadeia vazia, nome `Untitled`, sem ponto de modificado
+  - [ ] confirmação quando há mudanças não salvas; cancelar mantém tudo
+  - [ ] ganho de entrada, volume de saída, limitador e afinador não mudam; desfazer volta ao preset anterior
+  - [ ] salvar o preset novo cria o arquivo na pasta do usuário (o `Save` abre o "Save as")
+  - [ ] testes de sessão e de galeria; conferido rodando a 1280×800 e a 960×600
+- **Evidências:**
+
+### TBX-726: Delete Presets
+- **Papel:** designer-ui + developer · **Relacionado a:** TBX-725 (New Preset)
+- **Origem:** pedido do usuário (2026-12-22): os presets de fábrica têm de poder ser excluídos.
+- **Hoje:** não dá para excluir preset nenhum pela interface, nem os do usuário. Os de fábrica são embutidos no app (`BinaryData`, `PresetSession::factoryResources`), então não são arquivos que se possa apagar.
+- **Proposta:** `Delete` (com ícone de lixeira, como no TBX-721) no navegador de presets, para os dois tipos:
+  - **Do usuário:** move o arquivo para a Lixeira do sistema (não apaga de vez), com confirmação.
+  - **De fábrica:** some da lista e da navegação ←/→, e a escolha fica guardada nas preferências do app. Um item "Restore factory presets" traz todos de volta. Uma atualização do app não traz de volta o que foi excluído.
+  - Excluir o preset aberto não muda o som: ele vira `Untitled`, com a cadeia como está.
+- **Aceite:**
+  - [ ] excluir presets do usuário (para a Lixeira) e de fábrica (escondidos), com confirmação; atalho e nome acessível
+  - [ ] os excluídos não aparecem no navegador, na busca, na barra ←/→ nem no onboarding, também depois de reabrir o app
+  - [ ] "Restore factory presets" devolve todos os de fábrica
+  - [ ] excluir o preset aberto mantém o som e vira `Untitled`; sessões de DAW com esse preset continuam abrindo (o estado do host é próprio)
+  - [ ] testes de sessão, preferências e galeria; conferido rodando
+- **Evidências:**
 
 ### TBX-713: Estudar a viabilidade de amps modelados (Fender, Vox e Dumble)
 - **Papel:** software-architect + dsp-engineer · **Relacionado a:** amp NAM (M1), TBX-712 (Drives clássicos)

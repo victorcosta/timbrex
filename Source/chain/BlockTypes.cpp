@@ -186,6 +186,7 @@ namespace
 
         void prepare (const dsp::ProcessSpec& spec) override
         {
+            nam.setNormalizeLoudness (normalize->load() > 0.5f);   // antes: o prepare já põe o ganho no valor final
             nam.prepare (spec.sampleRate, (int) spec.maximumBlockSize);
             input.prepare (spec.sampleRate, nam.hasModel());
             setEqGains();

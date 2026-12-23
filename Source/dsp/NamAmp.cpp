@@ -193,13 +193,18 @@ void NamAmp::prepare (double newSampleRate, int maxBlockSize)
 
     if (clearRequested.exchange (false))
         active.reset();
+    bool ready = false;
     if (auto* next = pending.exchange (nullptr))
+    {
         active.reset (next);
+        ready = juce::exactlyEqual (active->hostRate, sampleRate) && active->maxBlock == maxBlock;   // o loadModel acabou de configurar
+    }
     delete retired.exchange (nullptr);
 
     if (active != nullptr)
     {
-        active->configure (sampleRate, maxBlock);
+        if (! ready)
+            active->configure (sampleRate, maxBlock);
         modelLoad.store (active->load);
     }
     latency.store (active != nullptr ? active->latency : 0);

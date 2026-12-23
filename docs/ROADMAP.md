@@ -6,11 +6,11 @@ Plano mestre do projeto. Os agentes pegam daqui a próxima tarefa aberta, na ord
 
 **Aprovadas pelo usuário em 2026-12-22:** TBX-721 (Block Context Menu), TBX-722 (Block Selector; falta o leitor de tela), TBX-723 (UI Language), TBX-724 (Compact Chain), TBX-712 (drives clássicos), TBX-714 (chave 808/TS9), TBX-715 (excluir o Drive genérico), TBX-716 (Yellow Distortion), TBX-717 (Rato), TBX-718 (Cruncher), TBX-719 (Big Fuzz), TBX-720 (Boost), TBX-725 (New Preset) e TBX-728 (Drive Review).
 
-**Aprovadas pelo usuário em 2026-12-23:** TBX-414 (Rotary), TBX-701 (orçamento de CPU, com o ADR-008), TBX-702 (medidor de recursos), TBX-726 (Delete Presets), TBX-703 (Dual Delay), TBX-727 (Local Block Transition, com as caudas naturais e o ADR-009) e TBX-729 (Delay Echo Click).
+**Aprovadas pelo usuário em 2026-12-23:** TBX-414 (Rotary), TBX-701 (orçamento de CPU, com o ADR-008), TBX-702 (medidor de recursos), TBX-726 (Delete Presets), TBX-703 (Dual Delay), TBX-727 (Local Block Transition, com as caudas naturais e o ADR-009), TBX-729 (Delay Echo Click) e TBX-732 (Capture Swap Click).
 
 **TBX-417 concluído** (EQ e Gain no Amp; cortes e Volume no Gabinete; aprovado no ouvido em 2026-12-21).
 
-**Próximas, nesta ordem** (decisão do usuário, 2026-12-21 e 2026-12-22): TBX-730 (Preset Tails) → TBX-708 (cadeia com caminhos paralelos) → TBX-709 (acoplamento da UI; atualizar o graphify antes de iniciar) → TBX-713 (amps modelados) → TBX-705 (oitavador polifônico) → TBX-706 (pitch bend). O TBX-704 (Cloud) já foi feito dentro do TBX-415 (reverbs de referência).
+**Próximas, nesta ordem** (decisão do usuário, 2026-12-21 a 2026-12-23): TBX-730 (Preset Tails) → TBX-708 (cadeia com caminhos paralelos) → TBX-709 (acoplamento da UI; atualizar o graphify antes de iniciar) → TBX-713 (amps modelados) → TBX-705 (oitavador polifônico) → TBX-706 (pitch bend). O TBX-704 (Cloud) já foi feito dentro do TBX-415 (reverbs de referência).
 
 Legenda de modelos: **Opus** (arquitetura, decisões difíceis) · **Sonnet** (DSP, UI, planejamento, revisão) · **Haiku** (código de tarefa bem definida, testes, CI). Modelo é preferência: se o Haiku travar duas vezes, suba para o Sonnet.
 
@@ -1553,12 +1553,18 @@ Comum aos pedais novos (TBX-716 a TBX-720): pedido do usuário (2026-12-21). Cad
 - **Origem:** achado na TBX-729 (2026-12-23). Carregar ou trocar a captura direto no Amp, sem trocar de preset, troca o modelo com o som tocando, sem fade, e o Delay repete o estalo.
 - **Medido no mesmo caminho** (A2 para A1, antes da TBX-729): 2,3x o salto do regime na hora e 6,3x no eco.
 - **Proposta:** montar um bloco novo com o arquivo, como o `loadFreshBlocks`, e entrar pela transição local (ADR-009 §1): os dois amps se cruzam, sem vazio. Vale também para remover o arquivo, desfazer e a IR do Cab.
-- **Posição:** a definir com o usuário.
+- **Posição (usuário, 2026-12-23):** antes da TBX-730 (Preset Tails).
 - **Aceite:**
-  - [ ] teste que falha antes: trocar, remover e desfazer a captura com um Delay depois não passam de 1,2x o regime, inclusive nos ecos
-  - [ ] a navegação com ↑ ↓ na biblioteca continua ágil
-  - [ ] nenhuma alocação nem trava na thread de áudio; aprovado de ouvido pelo usuário
-- **Evidências:**
+  - [x] teste que falha antes: trocar, remover e desfazer a captura com um Delay depois não passam de 1,2x o regime, inclusive nos ecos
+  - [x] a navegação com ↑ ↓ na biblioteca continua ágil
+  - [x] nenhuma alocação nem trava na thread de áudio; aprovado de ouvido pelo usuário
+- **Evidências (2026-12-23):**
+  - **Implementado:** `applyBlockFile` monta um bloco novo já com o arquivo e o põe no lugar do antigo pela transição local. Vale para Amp e Cab: carregar, remover, desfazer e localizar arquivo.
+  - **Medido:** 16 casos, metade com o áudio rodando durante a carga. Antes, 12 falhavam: remover a IR do Cab dava 43x o salto do regime; remover a captura, 3,4x; carregar no Amp vazio, 2,4x; trocar, 1,9x. Agora todos ficam até 1,2x, também a 44,1 e 96 kHz com captura reamostrada.
+  - **Sem vazio:** recarregando a mesma captura com um Hall depois, a queda máxima é de 0,9 dB.
+  - **Tempo:** carregar leva ~7 ms (captura WaveNet padrão, Apple M5), como antes.
+  - **Defeito da TBX-729 corrigido aqui:** com o Normalize desligado, a captura entrava 8 a 14 dB mais alta por um instante, por preset e no Amp. Achado pela revisão independente.
+  - **Aprovado de ouvido pelo usuário (2026-12-23).**
 
 ### TBX-713: Estudar a viabilidade de amps modelados (Fender, Vox e Dumble)
 - **Papel:** software-architect + dsp-engineer · **Relacionado a:** amp NAM (M1), TBX-712 (Drives clássicos)

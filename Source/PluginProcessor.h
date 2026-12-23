@@ -35,7 +35,7 @@ namespace ParamIDs
 
     Os parâmetros de todas as instâncias de blockTypes() existem desde o construtor; o bloco é criado quando entra na cadeia
     pela primeira vez e fica no pool até o fim da sessão (ADR-008 §4), menos o delay ou reverb que vira cauda ao sair (ADR-009 §6)
-    e o amp ou cab que troca de arquivo com o preset (ADR-009 §7). A cadeia padrão é gate1, amp1, cab1, delay1, room1 (ADR-004; o reverb virou um bloco por tipo no TBX-415).
+    e o amp ou cab que troca de arquivo com o áudio rodando (ADR-009 §7). A cadeia padrão é gate1, amp1, cab1, delay1, room1 (ADR-004; o reverb virou um bloco por tipo no TBX-415).
 */
 class TimbrexProcessor final : public juce::AudioProcessor,
                                  private juce::Timer
@@ -196,7 +196,9 @@ private:
     /** Como trocar um bloco por outro: os dois rodam juntos por ~20 ms se couberem no prazo com folga (pico estimado < 85 %, e < 100 % com as caudas); senão, o fade da cadeia inteira, sem caudas.
         Em trocas seguidas o áudio pode ainda estar numa cadeia anterior: conta o mais pesado dos blocos que ele pode estar tocando.
         Com chainMutex, antes de mudar o modelo. */
-    Transition replaceTransition (const juce::String& oldId, const juce::String& newId);
+    Transition replaceTransition (const juce::String& oldId, const juce::String& newId, budget::Item entering);
+    /** A estimativa de um bloco que vai entrar em `id` com um arquivo desta carga. */
+    budget::Item enteringItem (const juce::String& id, float fileLoad) const;
     /** A cadeia montada com os custos medidos, e o fator da máquina (ADR-008 §1). */
     std::vector<budget::Item> budgetItems() const;
     budget::Item budgetItem (const juce::String& instanceId) const;

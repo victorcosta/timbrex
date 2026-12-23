@@ -147,7 +147,8 @@ O fade que continua valendo para preset, reordenar e mais de um bloco escondia s
 - **Entrada de quem guarda som** (`Block::keepsSound`: delays, reverbs, Pitch, Harmonizer e Octaver): segue o mesmo fade.
 - **Depois de adotar:** 10 ms em silêncio, em que a entrada dos blocos novos sobe em rampa, como no preparo do §2. Então vem o fade-in.
 - **Arquivos do preset:** com o áudio rodando, amp e cab que mudam de arquivo entram como blocos novos, já carregados e com os parâmetros aplicados (`loadFreshBlocks`, `swapIn`). Os antigos são apagados depois da troca, como as caudas. Com o mesmo arquivo, o bloco fica.
-- **Preço:** a troca fica mais longa e mais funda.
+- **Arquivo trocado direto no bloco** (TBX-732; carregar, remover, desfazer): também entra como bloco novo já carregado, mas pela transição local do §1. Os dois têm o mesmo id e se cruzam, sem vazio. Se não couberem juntos no prazo (§2), é o fade da cadeia inteira.
+- **Preço:** a troca de preset fica mais longa e mais funda.
 
 ## Limites conhecidos
 

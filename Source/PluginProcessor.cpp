@@ -625,7 +625,7 @@ juce::String TimbrexProcessor::replaceBlock (const juce::String& oldId, const ju
             p->setValueNotifyingHost (value);
 
         const std::scoped_lock lock (chainMutex);
-        const auto transition = replaceTransition (oldId, newId);
+        const auto transition = replaceTransition (oldId, newId, enteringItem (newId, 0.0f));
         model.remove (oldId);
         model.insert (newId, index);
         publishChain (transition);   // uma publicação só: um sai enquanto o outro entra
@@ -645,7 +645,8 @@ juce::String TimbrexProcessor::replaceBlock (const juce::String& oldId, const ju
             flushPendingClears (oldId, audioRunning.load());
         {
             const std::scoped_lock lock (chainMutex);
-            const auto transition = replaceTransition (newId, oldId);
+            const auto* back = findBlock (oldId);   // já com o arquivo
+            const auto transition = replaceTransition (newId, oldId, enteringItem (oldId, back != nullptr ? back->getFileLoad() : 0.0f));
             model.remove (newId);
             model.insert (oldId, index);
             publishChain (transition);
@@ -808,28 +809,28 @@ budget::Check TimbrexProcessor::checkReplace (const juce::String& instanceId, co
     return checkEdit (peakOf (running, running), edited, running);
 }
 
-Transition TimbrexProcessor::replaceTransition (const juce::String& oldId, const juce::String& newId)
+Transition TimbrexProcessor::replaceTransition (const juce::String& oldId, const juce::String& newId, budget::Item entering)
 {
     const auto running = budgetItems();
     const int index = model.order.indexOf (oldId);
-    auto entering = newBudgetItem (preset::typeOf (newId), running);
-    if (const auto* b = findBlock (newId))   // desfazer devolve o bloco já com o arquivo
-        entering.fileLoad = b->getFileLoad();
+    if (index < 0)   // o estado do host mudou a cadeia por baixo
+        return Transition::whole;
 
-    juce::StringArray leaving { oldId };
+    // O que sai: o bloco de agora, ou outro que o áudio ainda pode estar tocando no lugar dele (trocas seguidas).
+    std::vector<budget::Item> leaving { running[(size_t) index] };
     runner.collectGarbage();
     for (const auto& chain : runner.getHeldChains())
         for (int i = 0; i < chain->size; ++i)
-            if (const auto& id = chain->blocks[(size_t) i]->id; ! model.order.contains (id) && id != newId
-                && std::none_of (tails.begin(), tails.end(), [&] (const Tail& t) { return t.block->id == id; }))   // as caudas entram abaixo
-                leaving.addIfNotAlreadyThere (id);
+            if (const auto* b = chain->blocks[(size_t) i]; (b != findBlock (b->id) || (! model.order.contains (b->id) && b->id != newId))
+                && std::none_of (tails.begin(), tails.end(), [&] (const Tail& t) { return t.block.get() == b; }))   // as caudas entram abaixo
+                leaving.push_back (budgetItem (*b, b->isOn()));
 
     // As caudas não impedem a troca: se só com elas passa de 85 %, limitTails encurta as mais antigas. Mas, enquanto somem, ainda rodam
     // junto com os dois blocos, e a soma tem de caber no prazo.
-    for (const auto& id : leaving)
+    for (const auto& item : leaving)
     {
         auto together = running;
-        together[(size_t) index] = budgetItem (id);
+        together[(size_t) index] = item;
         together.insert (together.begin() + index + 1, entering);
         auto withTails = together;
         for (const auto& t : tails)
@@ -838,6 +839,13 @@ Transition TimbrexProcessor::replaceTransition (const juce::String& oldId, const
             return Transition::whole;   // sem folga nem para uma cauda
     }
     return Transition::overlap;
+}
+
+budget::Item TimbrexProcessor::enteringItem (const juce::String& id, float fileLoad) const
+{
+    auto item = newBudgetItem (preset::typeOf (id), budgetItems());
+    item.fileLoad = fileLoad;
+    return item;
 }
 
 // ---------------------------------------------------------------------------
@@ -855,6 +863,25 @@ juce::String TimbrexProcessor::applyBlockFile (const juce::String& instanceId, c
     auto* b = findBlock (instanceId);
     if (b == nullptr || ! b->acceptsFile())
         return "This block does not use files.";
+
+    if (audioRunning.load() && getChain().contains (instanceId))   // tocando: entra um bloco novo, já carregado, e os dois se cruzam (TBX-732)
+    {
+        FreshBlock f { findBlockType (preset::typeOf (instanceId))->create (apvts, instanceId), s };
+        f.block->prepare ({ currentSampleRate.load(), (juce::uint32) blockSize.load(), 2 });   // `accept` recebe a carga na taxa e no buffer de agora
+        if (s.file != juce::File())
+            if (const auto error = f.block->loadFile (s.file, accept); error.isNotEmpty())
+                return error;
+
+        const std::scoped_lock lock (chainMutex);
+        if (! model.order.contains (instanceId))
+            return {};   // o host tirou o bloco enquanto o arquivo carregava
+        const auto transition = replaceTransition (instanceId, instanceId, enteringItem (instanceId, f.block->getFileLoad()));
+        std::vector<FreshBlock> fresh;
+        fresh.push_back (std::move (f));
+        swapIn (std::move (fresh));
+        publishChain (transition);
+        return {};
+    }
 
     const auto stillLoaded = dropPendingClears (instanceId);   // senão o timer apagaria o arquivo recém-carregado
     if (s.file != juce::File() && stillLoaded == s.file && ! accept)

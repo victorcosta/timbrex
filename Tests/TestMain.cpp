@@ -68,6 +68,7 @@ struct TimbrexProcessorTestAccess
     }
     static void setTailLoads (TimbrexProcessor& p, float mean) { for (auto& t : p.tails) { t.block->meanLoad.store (mean); t.block->excessLoad.store (0.0f); } }
     static bool audioRunning (TimbrexProcessor& p) { return p.audioRunning.load(); }
+    static Transition lastTransition (TimbrexProcessor& p) { const std::scoped_lock lock (p.chainMutex); return p.runner.getHeldChains().back()->transition; }
     static int retiredTails (TimbrexProcessor& p) { return (int) p.retiredTails.size(); }
     static Block* block (TimbrexProcessor& p, const juce::String& id) { return p.findBlock (id); }   // nullptr = ainda não foi criado
     static int createdBlocks (TimbrexProcessor& p) { return (int) std::count_if (p.pool.begin(), p.pool.end(), [] (const auto& b) { return b != nullptr; }); }
@@ -1667,6 +1668,19 @@ namespace
             const float db = maxDropDb (split (true), split (false), at * block, 96000);
             check (heavy ? db > 10.0f : db <= 1.0f, juce::String ("duas trocas no meio de outra, ") + (heavy ? "com um bloco pesado ainda tocando: fade"_u : "com um leve: local"_u) + ", queda " + juce::String (db, 2) + " dB");
         }
+        for (const bool heavy : { false, true })   // Yellow -> EQ cabe, e EQ -> ODC também; mas o Yellow ainda toca quando o ODC chega, e os dois juntos não
+        {
+            auto p = make (R"({ "id": "yellowdist1", "type": "yellowdist" }, )" + after);
+            renderEdit (*p, low, block, -1, {});
+            Access::setLoad (*p, "room4", 0.001f, 0.0f);   // custo fixo: o medido depende da máquina
+            Access::setLoad (*p, "delay4", 0.40f, 0.0f);
+            Access::setLoad (*p, "yellowdist1", heavy ? 0.38f : 0.02f, 0.0f);
+            p->replaceBlock ("yellowdist1", "eq");
+            const auto first = Access::lastTransition (*p);
+            p->replaceBlock ("eq1", "odc");
+            check (first == Transition::overlap && Access::lastTransition (*p) == (heavy ? Transition::whole : Transition::overlap),
+                   heavy ? "o pedal que saiu mas ainda toca entra na conta da troca seguinte"_u : "com um pedal leve ainda tocando, a troca seguinte é local"_u);
+        }
         {   // preset seguido de uma edição antes de o áudio pegar: os valores de todos os blocos mudaram, continua inteiro
             const float db = drop (eq + ", " + after, [&] (auto& p) { p.loadPresetJson (chainPreset (after + R"(, { "id": "eq2", "type": "eq" })")); p.removeBlock ("eq2"); });
             check (db > 10.0f, "preset e, logo depois, uma edição: fade da cadeia inteira, queda "_u + juce::String (db, 1) + " dB");
@@ -3192,6 +3206,71 @@ namespace
         }
     }
 
+    // Maior salto de cada janela de 10 ms contra o do regime no nível dela: os ecos que se somam deixam o som mais alto por um tempo, sem estalar.
+    // Regime: as 20000 amostras até `before` e as 24000 até `after`.
+    float clicksOverRegime (const Stereo& y, int from, int to, int before, int after)
+    {
+        float worst = 0.0f;
+        for (const auto& c : y)
+        {
+            const auto peak = [&c] (int a, int b) { float p = 1.0e-6f; for (int i = a; i < b; ++i) p = juce::jmax (p, std::abs (c[(size_t) i])); return p; };
+            const float stepBefore = maxStep (c, before - 20000, before), stepAfter = maxStep (c, after - 24000, after);
+            const float slope = juce::jmax (stepBefore / peak (before - 20000, before), stepAfter / peak (after - 24000, after));
+            for (int i = from; i + 480 <= to; i += 240)
+                worst = juce::jmax (worst, maxStep (c, i, i + 480) / juce::jmax (stepBefore, stepAfter, slope * peak (i - 240, i + 720)));
+        }
+        return worst;
+    }
+
+    /** Toca `input` numa thread e faz a edição na da interface, como no uso: o arquivo carrega com o áudio rodando. */
+    struct LiveEdit { Stereo y; int edited, loaded; bool noAllocation, swapped; };
+    LiveEdit playWhileEditing (TimbrexProcessor& p, const std::vector<float>& input, int block, int editAt, const Edit& edit)
+    {
+        using Access = TimbrexProcessorTestAccess;
+        LiveEdit r {};
+        const int total = (int) input.size();
+        for (auto& ch : r.y) ch.resize (input.size());
+        std::atomic<int> played { 0 };
+        AllocCounter::allocs.store (0);
+        AllocCounter::frees.store (0);
+        std::thread audio ([&]
+        {
+            juce::AudioBuffer<float> buffer (2, block);
+            juce::MidiBuffer midi;
+            for (int pos = 0; pos + block <= total; pos += block)
+            {
+                for (int ch = 0; ch < 2; ++ch)
+                    buffer.copyFrom (ch, 0, input.data() + pos, block);
+                AllocCounter::active = true;
+                p.processBlock (buffer, midi);
+                AllocCounter::active = false;
+                for (size_t ch = 0; ch < 2; ++ch)
+                    std::copy (buffer.getReadPointer ((int) ch), buffer.getReadPointer ((int) ch) + block, r.y[ch].begin() + pos);
+                played.store (pos + block);
+                if (pos / block % 8 == 0)   // no Windows cada sleep pode durar 15 ms
+                    std::this_thread::sleep_for (std::chrono::microseconds (3200));
+            }
+        });
+        const auto waitAudio = [&] (int until)   // o timer da interface no ritmo do app: mais rápido que o áudio, ele acharia que o áudio parou
+        {
+            for (int ms = 0; played.load() < until; ms += 2)
+            {
+                if (ms % 100 == 98) Access::tick (p);
+                juce::Thread::sleep (2);
+            }
+        };
+        waitAudio (editAt);
+        const bool running = Access::audioRunning (p);
+        r.edited = played.load();
+        edit (p);
+        r.loaded = played.load();
+        waitAudio (total);
+        audio.join();
+        r.noAllocation = AllocCounter::allocs.load() == 0 && AllocCounter::frees.load() == 0;
+        r.swapped = running && r.loaded + 48000 < total && Access::lastChainAdopted (p);   // sobrou áudio para ouvir a troca
+        return r;
+    }
+
     // TBX-729: o que a troca de preset esconde na saída não pode ficar gravado num Delay e voltar no eco
     void testPresetEchoClick (const juce::File& dir)
     {
@@ -3234,20 +3313,6 @@ namespace
             { "entra um Chorus antes do Pitch que fica", pitch, chorus + pitch },
             { "entra um Chorus antes do Harmonizer que fica", harm, chorus + harm },
             { "entra um Chorus antes do Octaver que fica", oct, chorus + oct } };
-        // Maior salto de cada janela de 10 ms contra o do regime no nível dela: os ecos que se somam deixam o som mais alto por um tempo, sem estalar.
-        const auto clicks = [] (const Stereo& y, int from, int to, int before, int after)
-        {
-            float worst = 0.0f;
-            for (const auto& c : y)
-            {
-                const auto peak = [&c] (int a, int b) { float p = 1.0e-6f; for (int i = a; i < b; ++i) p = juce::jmax (p, std::abs (c[(size_t) i])); return p; };
-                const float stepBefore = maxStep (c, before - 20000, before), stepAfter = maxStep (c, after - 24000, after);
-                const float slope = juce::jmax (stepBefore / peak (before - 20000, before), stepAfter / peak (after - 24000, after));
-                for (int i = from; i + 480 <= to; i += 240)
-                    worst = juce::jmax (worst, maxStep (c, i, i + 480) / juce::jmax (stepBefore, stepAfter, slope * peak (i - 240, i + 720)));
-            }
-            return worst;
-        };
         const auto edit = [&] (TimbrexProcessor& p, const Case& c) { if (c.undoNew) p.undo(); else p.loadPresetJson (preset (c.to)); };
         const auto start = [&] (const Case& c)
         {
@@ -3266,7 +3331,7 @@ namespace
         {
             auto p = start (c);
             const auto y = renderEdit (*p, sine, block, at, [&] (auto& q) { edit (q, c); });
-            const float direct = clicks (y, at * block - 4, at * block + 17000, at * block - 8, total), echo = clicks (y, at * block + 17000, total - 24000, at * block - 8, total);
+            const float direct = clicksOverRegime (y, at * block - 4, at * block + 17000, at * block - 8, total), echo = clicksOverRegime (y, at * block + 17000, total - 24000, at * block - 8, total);
             check (direct <= 1.2f && echo <= 1.2f && allFinite (y[0]), juce::String::fromUTF8 (c.name) + ": maior salto "_u + juce::String (direct, 2) + "x o regime na troca e " + juce::String (echo, 2) + "x nos ecos");
         }
 
@@ -3276,49 +3341,10 @@ namespace
                 continue;
             auto p = start (c);
             renderEdit (*p, sine, block, -1, {});
-            Stereo y;
-            std::atomic<bool> stop { false };
-            std::atomic<int> played { 0 };
-            AllocCounter::allocs.store (0);
-            AllocCounter::frees.store (0);
-            for (auto& ch : y) ch.resize ((size_t) total);
-            std::thread audio ([&]
-            {
-                juce::AudioBuffer<float> buffer (2, block);
-                juce::MidiBuffer midi;
-                for (int pos = 0; pos + block <= total && ! stop.load(); pos += block)
-                {
-                    for (int ch = 0; ch < 2; ++ch)
-                        buffer.copyFrom (ch, 0, sine.data() + pos, block);
-                    AllocCounter::active = true;
-                    p->processBlock (buffer, midi);
-                    AllocCounter::active = false;
-                    for (size_t ch = 0; ch < 2; ++ch)
-                        std::copy (buffer.getReadPointer ((int) ch), buffer.getReadPointer ((int) ch) + block, y[ch].begin() + pos);
-                    played.store (pos + block);
-                    if (pos / block % 8 == 0)   // no Windows cada sleep pode durar 15 ms
-                        std::this_thread::sleep_for (std::chrono::microseconds (3200));
-                }
-            });
-            const auto waitAudio = [&] (int until)   // o timer da interface no ritmo do app: mais rápido que o áudio, ele acharia que o áudio parou
-            {
-                for (int ms = 0; played.load() < until; ms += 2)
-                {
-                    if (ms % 100 == 98) Access::tick (*p);
-                    juce::Thread::sleep (2);
-                }
-            };
-            waitAudio (48000);
-            check (Access::audioRunning (*p), "  (o app sabe que o áudio está rodando)"_u);
-            const int edited = played.load();
-            edit (*p, c);
-            const int loaded = played.load();
-            waitAudio (total);
-            audio.join();
-            check (loaded + 48000 < total && Access::lastChainAdopted (*p), "  (sobrou áudio depois da troca)"_u);
-            const float worst = clicks (y, edited - 4, total - 960, edited - 8, total - block);
-            check (worst <= 1.2f, juce::String::fromUTF8 (c.name) + ", com o áudio rodando: maior salto "_u + juce::String (worst, 2) + "x o regime (o arquivo levou " + juce::String ((loaded - edited) / 48) + " ms de áudio)"_u);
-            check (AllocCounter::allocs.load() == 0 && AllocCounter::frees.load() == 0, "  sem alocar na thread de áudio"_u);
+            const auto live = playWhileEditing (*p, sine, block, 48000, [&] (auto& q) { edit (q, c); });
+            const float worst = clicksOverRegime (live.y, live.edited - 4, total - 960, live.edited - 8, total - block);
+            check (worst <= 1.2f && live.swapped, juce::String::fromUTF8 (c.name) + ", com o áudio rodando: maior salto "_u + juce::String (worst, 2) + "x o regime (o arquivo levou " + juce::String ((live.loaded - live.edited) / 48) + " ms de áudio)"_u);
+            check (live.noAllocation, "  sem alocar na thread de áudio"_u);
         }
 
         {   // Cab: a IR nova já vale na primeira amostra que se ouve; antes o bloco entrava sem IR e cruzava para ela
@@ -3391,6 +3417,157 @@ namespace
                 p.loadPresetJson (preset (amp ("amp1", i % 2 == 0 ? a1 : a2) + d1));
             const auto y = renderEdit (p, sine, block, -1, {});
             check (allFinite (y[0]) && p.getBlockFile ("amp1") == a2 && Access::retiredTails (p) == 0 && Access::heldChains (p) == 1, "seis presets em seguida: vale o último e os blocos trocados são apagados"_u);
+        }
+    }
+
+    // TBX-732: carregar, trocar, remover e desfazer o arquivo de um Amp ou Cab com o som tocando
+    void testCaptureSwapClick (const juce::File& dir)
+    {
+        std::cout << "Trocar a captura e a IR sem estalo, nem no eco (TBX-732)" << std::endl;
+        using Access = TimbrexProcessorTestAccess;
+        constexpr double sr = 48000.0;
+        constexpr int block = 128, at = 72000 / block, total = 192000 / block * block;
+        const auto a1 = dir.getChildFile ("wavenet_a1_standard.nam"), a2 = dir.getChildFile ("A2.nam"), irA = makeTestIr(), irB = makeTestIr (4096);
+        const juce::String d1 = R"({ "id": "delay1", "type": "delay", "params": { "mix": 0.7, "time": 380, "feedback": 0.35 } })";
+        const auto preset = [&] (const char* id) { return R"({ "format": "timbrex", "version": 3, "global": { "inputGain": 0, "outputGain": 0 }, "chain": [ { "id": ")" + juce::String (id) + "1\", \"type\": \"" + id + "\" }, " + d1 + " ] }"; };
+        const auto sine = makeSine (total, sr, 220.0);
+        struct Case { const char* name; const char* type; juce::File from; Edit before, edit; };
+        const std::vector<Case> cases {
+            { "Amp, A1 -> A2", "amp", a1, {}, [&] (auto& p) { p.loadBlockFile ("amp1", a2); } },
+            { "Amp, A2 -> A1", "amp", a2, {}, [&] (auto& p) { p.loadBlockFile ("amp1", a1); } },
+            { "Amp vazio -> A1", "amp", {}, {}, [&] (auto& p) { p.loadBlockFile ("amp1", a1); } },
+            { "Amp, remover a captura", "amp", a1, {}, [] (auto& p) { p.clearBlockFile ("amp1"); } },
+            { "Amp, desfazer a troca", "amp", a1, [&] (auto& p) { p.loadBlockFile ("amp1", a2); }, [] (auto& p) { p.undo(); } },
+            { "Amp, desfazer a remoção", "amp", a1, [] (auto& p) { p.clearBlockFile ("amp1"); }, [] (auto& p) { p.undo(); } },
+            { "Cab, IR A -> B", "cab", irA, {}, [&] (auto& p) { p.loadBlockFile ("cab1", irB); } },
+            { "Cab, remover a IR", "cab", irA, {}, [] (auto& p) { p.clearBlockFile ("cab1"); } } };
+        for (const auto& c : cases)
+            for (const bool live : { false, true })
+            {
+                TimbrexProcessor p;
+                p.prepareToPlay (sr, block);
+                p.loadPresetJson (preset (c.type));
+                if (c.from != juce::File())
+                    p.loadBlockFile (juce::String (c.type) + "1", c.from);
+                if (c.before)
+                    c.before (p);
+                p.prepareToPlay (sr, block);
+                renderEdit (p, sine, block, -1, {});
+                LiveEdit r {};
+                Transition transition = Transition::whole;
+                const auto edit = [&] (TimbrexProcessor& q) { c.edit (q); transition = Access::lastTransition (q); };
+                if (live)
+                    r = playWhileEditing (p, sine, block, 48000, edit);
+                else
+                    r = { renderEdit (p, sine, block, at, edit), at * block, at * block, true, Access::lastChainAdopted (p) };
+                const bool slow = p.getEstimatedPeak() > 0.25f;   // máquina lenta (CI, sanitizer): os dois podem não caber, e aí o certo é o fade
+                check (transition == Transition::overlap || slow, "  os dois se cruzam, sem o fade da cadeia inteira"_u);
+                const float worst = clicksOverRegime (r.y, r.edited - 4, total - 960, r.edited - 8, total - block);
+                check (worst <= 1.2f && r.swapped && r.noAllocation, juce::String::fromUTF8 (c.name) + (live ? ", com o áudio rodando"_u : juce::String()) + ": maior salto " + juce::String (worst, 2) + "x o regime"
+                           + (live ? " (carregar levou " + juce::String ((r.loaded - r.edited) / 48) + " ms de áudio)"_u : juce::String()));
+            }
+
+        {   // sem vazio: com uma cauda de reverb depois, o resto do som não cai
+            TimbrexProcessor p, ref;
+            for (auto* q : { &p, &ref })
+            {
+                q->prepareToPlay (sr, block);
+                q->loadPresetJson (R"({ "format": "timbrex", "version": 3, "global": { "inputGain": 0, "outputGain": 0 }, "chain": [ { "id": "amp1", "type": "amp" }, { "id": "hall1", "type": "hall", "params": { "mix": 0.6 } } ] })");
+                q->loadBlockFile ("amp1", a1);
+                q->prepareToPlay (sr, block);
+            }
+            const float drop = maxDropDb (renderEdit (p, sine, block, at, [&] (auto& q) { q.loadBlockFile ("amp1", a1); }), renderEdit (ref, sine, block, at, {}), at * block, total);
+            check (drop <= 1.0f || p.getEstimatedPeak() > 0.25f, "recarregar a mesma captura com um Hall depois: o som não cai (queda máx "_u + juce::String (drop, 2) + " dB)");
+        }
+        const auto quiet = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("timbrex_732_baixa.nam");   // Normalize daria +22 dB
+        {
+            auto json = juce::JSON::parse (a1);
+            auto* meta = new juce::DynamicObject();
+            meta->setProperty ("loudness", -40.0);
+            json.getDynamicObject()->setProperty ("metadata", juce::var (meta));
+            quiet.replaceWithText (juce::JSON::toString (json, true));
+        }
+        for (const bool byPreset : { false, true })   // Normalize desligado: a captura nova entra no nível dela, sem deslizar
+        {
+            const auto off = [&] (const juce::File& f) { return R"({ "format": "timbrex", "version": 3, "global": { "inputGain": 0, "outputGain": 0 }, "chain": [ { "id": "amp1", "type": "amp", "params": { "normalize": 0 }, "file": { "absolute": )" + juce::JSON::toString (juce::var (f.getFullPathName())) + " } } ] }"; };
+            TimbrexProcessor p;
+            p.prepareToPlay (sr, block);
+            p.loadPresetJson (off (a2));
+            p.prepareToPlay (sr, block);
+            const auto y = renderEdit (p, sine, block, at, [&] (auto& q) { if (byPreset) q.loadPresetJson (off (quiet)); else q.loadBlockFile ("amp1", quiet); });
+            const auto level = [&] (int from, int n) { return rms (std::vector<float> (y[0].begin() + from, y[0].begin() + from + n)); };
+            const float early = juce::Decibels::gainToDecibels (level (at * block + 1680, 960) / level (total - 9600, 9600));   // de 35 a 55 ms depois
+            check (std::abs (early) < 0.5f, juce::String ("Normalize desligado, ") + (byPreset ? "por preset"_u : "no Amp"_u) + ": a captura entra no nível certo (" + juce::String (early, 2) + " dB)");
+        }
+        for (const double rate : { 44100.0, 96000.0 })   // captura de 48 kHz reamostrada: o bloco que entra e o que sai têm latências diferentes
+        {
+            TimbrexProcessor p;
+            p.prepareToPlay (rate, block);
+            p.loadPresetJson (preset ("amp"));
+            const auto x = makeSine (total, rate, 220.0);
+            p.prepareToPlay (rate, block);
+            renderEdit (p, x, block, -1, {});
+            const auto y = renderEdit (p, x, block, at, [&] (auto& q) { q.loadBlockFile ("amp1", a2); });
+            const auto z = renderEdit (p, x, block, at, [&] (auto& q) { q.clearBlockFile ("amp1"); });
+            const float in = clicksOverRegime (y, at * block - 4, total - 960, at * block - 8, total), out = clicksOverRegime (z, at * block - 4, total - 960, at * block - 8, total);
+            check (in <= 1.2f && out <= 1.2f, juce::String (rate / 1000.0, 1) + " kHz: captura entra ("_u + juce::String (in, 2) + "x) e sai (" + juce::String (out, 2) + "x)");
+        }
+        {   // trocas seguidas no mesmo Amp: a captura pesada que ainda toca entra na conta, mesmo com o id igual
+            for (const bool heavy : { false, true })
+            {
+                TimbrexProcessor p;
+                p.prepareToPlay (sr, block);
+                p.loadPresetJson (preset ("amp"));
+                p.loadBlockFile ("amp1", a2);
+                renderEdit (p, sine, block, -1, {});
+                Access::setLoad (p, "delay1", 0.40f, 0.0f);
+                Access::setLoad (p, "amp1", heavy ? 0.42f : 0.02f, 0.0f);
+                p.clearBlockFile ("amp1");
+                const auto first = Access::lastTransition (p);
+                p.loadBlockFile ("amp1", a1);
+                const bool slow = Access::block (p, "amp1")->getFileLoad() > 0.10f;   // máquina lenta: nem a captura leve cabe com folga
+                check ((first == Transition::overlap && Access::lastTransition (p) == (heavy ? Transition::whole : Transition::overlap)) || (slow && ! heavy),
+                       heavy ? "duas trocas seguidas no mesmo Amp: a captura pesada que ainda toca conta"_u : "duas trocas seguidas no mesmo Amp, leves: local"_u);
+            }
+        }
+        {   // orçamento recusado com o áudio rodando, e arquivo que sumiu antes do desfazer
+            TimbrexProcessor p;
+            p.prepareToPlay (sr, block);
+            p.loadPresetJson (preset ("amp"));
+            p.loadBlockFile ("amp1", a2);
+            renderEdit (p, sine, block, -1, {});
+            Access::setLoad (p, "delay1", 0.95f, 0.0f);
+            budget::Check gate;
+            const auto before = Access::publications (p);
+            const auto error = p.loadBlockFile ("amp1", a1, &gate);
+            check (error.isNotEmpty() && gate.level >= budget::Level::confirm && p.getBlockFile ("amp1") == a2 && Access::publications (p) == before, "acima do orçamento, sem confirmar: nada muda"_u);
+
+            const auto copy = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("timbrex_732_copia.nam");
+            a1.copyFileTo (copy);
+            p.loadBlockFile ("amp1", copy);
+            p.loadBlockFile ("amp1", a2);
+            copy.deleteFile();
+            p.undo();
+            const auto y = renderEdit (p, sine, block, -1, {});
+            check (p.getMissingFile ("amp1") == copy && p.getBlockFile ("amp1") == juce::File() && allFinite (y[0]), "desfazer para um arquivo que sumiu: fica marcado como ausente"_u);
+        }
+        {   // o que a interface espera continua igual
+            TimbrexProcessor p;
+            p.prepareToPlay (sr, block);
+            p.loadPresetJson (preset ("amp"));
+            renderEdit (p, sine, block, -1, {});
+            check (p.loadBlockFile ("amp1", a1).isEmpty() && p.getBlockFile ("amp1") == a1, "carregar devolve ok"_u);
+            const auto corrupt = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("timbrex_732.nam");
+            corrupt.replaceWithText ("{");
+            check (p.loadBlockFile ("amp1", corrupt).isNotEmpty() && p.getBlockFile ("amp1") == a1 && Access::block (p, "amp1")->getFileLoad() > 0.0f, "arquivo corrompido: erro, e a captura de antes fica"_u);
+            corrupt.deleteFile();
+            for (int i = 0; i < 10; ++i)   // setas na biblioteca, mais rápido que a transição
+                p.loadBlockFile ("amp1", i % 2 == 0 ? a2 : a1);
+            const auto y = renderEdit (p, sine, block, -1, {});
+            check (allFinite (y[0]) && p.getBlockFile ("amp1") == a1 && Access::heldChains (p) == 1 && Access::retiredTails (p) == 0, "dez trocas seguidas: vale a última e os blocos trocados são apagados"_u);
+            const auto start = juce::Time::getMillisecondCounterHiRes();
+            p.loadBlockFile ("amp1", a2);
+            std::cout << "  info  carregar uma captura com o audio rodando: " << juce::Time::getMillisecondCounterHiRes() - start << " ms" << std::endl;
         }
     }
 
@@ -6166,6 +6343,7 @@ int main (int argc, char** argv)
     testLocalTransitionRisks (wavenet);
     testTails();
     testPresetEchoClick (modelsDir);
+    testCaptureSwapClick (modelsDir);
     testChainApi (wavenet);
     testBypassLatency (wavenet);
     testRemoveWithFile (wavenet);

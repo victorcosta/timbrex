@@ -16,6 +16,7 @@
 #include <functional>
 #include <map>
 #include <mutex>
+#include <optional>
 #include <vector>
 
 /** Parâmetros globais, fora da cadeia. Os dos blocos são "<instância>.<parâmetro>" (ADR-004 §1), ex.: "delay1.time". */
@@ -33,7 +34,7 @@ namespace ParamIDs
     entrada -> ganho -> [mono para estéreo] -> cadeia de blocos (ChainRunner) -> volume de saída -> limitador
 
     Os parâmetros de todas as instâncias de blockTypes() existem desde o construtor; o bloco é criado quando entra na cadeia
-    pela primeira vez e fica no pool até o fim da sessão (ADR-008 §4). A cadeia padrão é gate1, amp1, cab1, delay1, room1 (ADR-004; o reverb virou um bloco por tipo no TBX-415).
+    pela primeira vez e fica no pool até o fim da sessão (ADR-008 §4), menos o delay ou reverb que vira cauda ao sair (ADR-009 §6). A cadeia padrão é gate1, amp1, cab1, delay1, room1 (ADR-004; o reverb virou um bloco por tipo no TBX-415).
 */
 class TimbrexProcessor final : public juce::AudioProcessor,
                                  private juce::Timer
@@ -170,9 +171,35 @@ private:
 
     Block* findBlock (const juce::String& instanceId) const;   // nullptr se ainda não foi criado
     Block* obtainBlock (const juce::String& instanceId);       // com chainMutex; cria e prepara na primeira vez
-    void publishChain();   // com chainMutex
+    void publishChain (Transition = Transition::single);   // com chainMutex
+
+    // --- Caudas (ADR-009 §6), com chainMutex ---
+    /** Um delay ou reverb que saiu da cadeia e ainda soa. O bloco deixou o pool: o id dele está livre. */
+    struct Tail
+    {
+        std::unique_ptr<Block> block;
+        int before;        // quantos blocos vivos vêm antes dela
+        uint64_t serial;   // ordem em que saiu da cadeia
+    };
+    std::vector<Tail> tails;                                     // na ordem do sinal
+    uint64_t tailSerial = 0;
+    struct RetiredTail { std::unique_ptr<Block> block; uint64_t generation; };
+    std::vector<RetiredTail> retiredTails;                       // à espera de a cadeia sem elas ser adotada, para apagar
+    juce::StringArray publishedOrder;                            // model.order da última publishChain
+    /** Atualiza as caudas para a cadeia que vai ser publicada; devolve as que ficam de fora. */
+    std::vector<std::unique_ptr<Block>> updateTails (Transition);
+    /** Caudas demais, ou cadeia e caudas acima de 85 % do prazo: as mais antigas terminam em 0,2 s. */
+    void limitTails();
+    void releaseTails();                                         // timer e prepareToPlay: publica sem as que terminaram e apaga as já trocadas
+    static constexpr float shortTailFade = 0.2f;
+    /** Como trocar um bloco por outro: os dois rodam juntos por ~20 ms se couberem no prazo com folga (pico estimado < 85 %, e < 100 % com as caudas); senão, o fade da cadeia inteira, sem caudas.
+        Em trocas seguidas o áudio pode ainda estar numa cadeia anterior: conta o mais pesado dos blocos que ele pode estar tocando.
+        Com chainMutex, antes de mudar o modelo. */
+    Transition replaceTransition (const juce::String& oldId, const juce::String& newId);
     /** A cadeia montada com os custos medidos, e o fator da máquina (ADR-008 §1). */
     std::vector<budget::Item> budgetItems() const;
+    budget::Item budgetItem (const juce::String& instanceId) const;
+    static budget::Item budgetItem (const Block&, bool isOn);
     float peakOf (const std::vector<budget::Item>& chain, const std::vector<budget::Item>& running) const;
     budget::Check checkEdit (float before, const std::vector<budget::Item>& edited, const std::vector<budget::Item>& running) const;
     budget::Item newBudgetItem (const juce::String& typeId, const std::vector<budget::Item>& running) const;
@@ -193,8 +220,8 @@ private:
     /** Limpa o arquivo dos blocos pendentes: só os de `onlyId` (vazio = todos); `onlyAdopted`: só os cuja cadeia já foi adotada. */
     void flushPendingClears (const juce::String& onlyId, bool onlyAdopted);
     /** Esquece a limpeza pendente do bloco sem limpar (o arquivo novo que vai entrar já substitui o antigo, sem estalo).
-        Devolve true se havia alguma. */
-    bool dropPendingClears (const juce::String& instanceId);
+        Se havia alguma, devolve o arquivo que o bloco ainda tem. */
+    std::optional<juce::File> dropPendingClears (const juce::String& instanceId);
     int chainLatency() const;
 
     preset::Preset capturePreset() const;
@@ -204,13 +231,13 @@ private:
     /** Uma ação desfazível numa transação própria. */
     bool performUndoable (std::function<bool()> doIt, std::function<bool()> undoIt, bool alreadyDone = false);
 
-    std::array<std::unique_ptr<Block>, kPoolSize> pool;   // com chainMutex; vazio até a instância entrar na cadeia; depois vive até o fim
+    std::array<std::unique_ptr<Block>, kPoolSize> pool;   // com chainMutex; vazio até a instância entrar na cadeia, ou depois de ela virar cauda
     ChainModel model;
     ChainRunner runner;
     mutable std::recursive_mutex chainMutex;    // model, runner (lado da interface) e apvts.state; nunca no áudio. Recursiva: o host pode reentrar ao ser avisado de parâmetro
     juce::AudioBuffer<float> scratch;           // seco para as rampas da cadeia
 
-    struct PendingClear { juce::String id; uint64_t generation; };
+    struct PendingClear { juce::String id; uint64_t generation; juce::File file; };
     std::vector<PendingClear> pendingClears;    // com chainMutex
     juce::StringArray excludedFromChain;        // com chainMutex; blocos que a última publishChain deixou de fora (limpeza pendente)
     std::map<juce::String, BlockFile> blockFiles;   // com chainMutex; só blocos com arquivo ou com arquivo ausente

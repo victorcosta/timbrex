@@ -14,7 +14,7 @@
 | Blocos desligados | contam na estimativa, que é conservadora | sim | sim | uso com cenas (TBX-503), ainda não existem |
 | Medidor | barra compacta e painel de detalhes (Revisão §2) | sim: medidor, detalhes e avisos aprovados no uso | sim, com os ajustes pedidos | leitor de tela real; leitura no palco |
 | Medição e estimativa do pico | medir no callback, com tabela para o que não rodou | não, como técnica: depende da validação | sim | outras máquinas, hosts e interfaces de áudio |
-| Troca de cadeia | transição local, em estudo próprio: TBX-727 (Local Block Transition) | sim, o estudo | não: a saída inteira cai por ~20 ms | custo, latência, caudas, estalos e ouvido |
+| Troca de cadeia | transição local, com caudas naturais: ADR-009, TBX-727 (Local Block Transition) | sim | sim | DAW e dispositivo real |
 
 Todas as aprovações são do usuário, em 2026-12-22. O ADR segue `proposed` até a validação em host e o aceite final.
 

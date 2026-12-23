@@ -12,9 +12,33 @@ struct BlockContext
     bool monoOutput = false;   // a saída do plugin é mono: só o canal 0 é ouvido
 };
 
+/** Um parâmetro do bloco: lê o do APVTS até freeze(), que fixa o valor daquele instante (caudas, ADR-009 §6). */
+class BlockParam
+{
+public:
+    BlockParam (std::atomic<float>* p) noexcept : source (p) {}   // implícito: os blocos recebem o ponteiro do APVTS
+
+    float load() const noexcept { return source.load()->load(); }
+    /** Thread da interface; o áudio pode estar lendo. */
+    void freeze() noexcept
+    {
+        if (auto* p = source.load(); p != nullptr && p != &frozen)
+        {
+            frozen.store (p->load());
+            source.store (&frozen);
+        }
+    }
+
+private:
+    std::atomic<std::atomic<float>*> source;   // nullptr: o tipo não tem esse parâmetro
+    std::atomic<float> frozen { 0.0f };
+
+    JUCE_DECLARE_NON_COPYABLE (BlockParam)
+};
+
 /**
-    Um bloco da cadeia (ADR-004 §2). O processor cria a instância quando ela entra na cadeia pela primeira vez, guarda
-    no pool e nunca a apaga durante a sessão; a cadeia só aponta para ela.
+    Um bloco da cadeia (ADR-004 §2). O processor cria a instância quando ela entra na cadeia pela primeira vez e a guarda
+    no pool; a cadeia só aponta para ela. Só um delay ou reverb que saiu e virou cauda é apagado antes do fim da sessão.
 
     - Parâmetros: o bloco lê os seus por `std::atomic<float>*` pegos do APVTS na criação
       (ids "<instância>.<parâmetro>", ex.: "delay1.time").
@@ -43,6 +67,17 @@ public:
     virtual void reset() noexcept = 0;                       // zera caudas; roda na thread de áudio
     virtual bool isMono() const noexcept { return false; }
     virtual int getLatencySamples() const noexcept { return 0; }
+
+    // Cauda (ADR-009 §6): delays e reverbs seguem soando depois de sair da cadeia.
+    /** Maior silêncio possível no meio da cauda, em segundos; 0 = o bloco não tem cauda (ou o Mix está em 0). */
+    virtual double getTailGap() const noexcept { return 0.0; }
+    bool isOn() const noexcept { return bypass.load() < 0.5f; }
+    /** Fixa os parâmetros: o id fica livre para outro bloco. Thread da interface, antes de publicar a cadeia em que ele é cauda. */
+    virtual void freeze() noexcept { bypass.freeze(); }
+    /** Termina a cauda num fade. Qualquer thread. */
+    void endTail (float seconds) noexcept { tailFade.store (seconds); }
+    bool isTailEnding() const noexcept    { return tailFade.load() > 0.0f; }
+    bool isTailDone() const noexcept      { return tailDone.load(); }
 
     // Arquivo do bloco (amp: .nam; gabinete e reverb IR: .wav/.aiff). Thread da interface.
     virtual bool acceptsFile() const { return false; }
@@ -78,8 +113,19 @@ private:
         int samples = 0, callback = 0;                   // amostras da janela e do maior callback
     };
 
-    std::atomic<float>* bypass;
+    BlockParam bypass;
     juce::SmoothedValue<float> wet;   // 0 = desligado, 1 = ligado; rampa de 10 ms
+
+    /** A cauda, só na thread de áudio: `feed` é quanto da entrada ainda chega ao bloco, `gain` o fade do fim. */
+    struct TailState
+    {
+        juce::SmoothedValue<float> feed, gain;
+        float fade = 0.0f;                  // duração do fade em andamento, em segundos; 0 = nenhum
+        juce::int64 age = 0, quiet = 0;     // amostras desde o começo e em silêncio
+    };
+    TailState tail;
+    std::atomic<float> tailFade { 0.0f };
+    std::atomic<bool> tailDone { false };
     LoadWindow window;
     std::atomic<float> meanLoad { -1.0f }, excessLoad { 0.0f };
     std::atomic<bool> loadRestart { false };

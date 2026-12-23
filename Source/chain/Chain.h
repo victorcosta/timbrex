@@ -11,20 +11,42 @@
 /** Máximo de blocos numa cadeia; precisa ser >= a soma de maxInstances de blockTypes() (testParameters confere). */
 inline constexpr int kPoolSize = 116;   // 29 tipos x 4 instâncias
 
+/** Caudas guardadas ao mesmo tempo, contando as que já estão no fade final (as que soam inteiras são até maxTails). */
+inline constexpr int kTailSlots = 16;
+inline constexpr int maxTails = 4;
+
+/** Até onde a troca para uma cadeia pode ser local, só no bloco que muda (ADR-009 §1). Mais de um bloco diferente é sempre `whole`. */
+enum class Transition
+{
+    whole,     // fade da saída inteira
+    single,    // local se um bloco entra ou sai
+    overlap    // local também se um bloco dá lugar a outro: os dois rodam juntos por ~20 ms, então precisam caber no prazo
+};
+
 /** Ordem do sinal publicada para a thread de áudio. Imutável depois de publicada; aponta para o pool. */
 struct Chain
 {
-    std::array<Block*, kPoolSize> blocks {};
+    std::array<Block*, kPoolSize + kTailSlots> blocks {};
+    std::array<bool, kPoolSize + kTailSlots> tail {};   // o bloco já saiu: não recebe mais entrada, e a cauda dele é somada nesta posição
     int size = 0;
     uint64_t generation = 0;
+    Transition transition = Transition::single;
+    uint64_t lastWhole = 0;    // geração da última cadeia `whole` publicada até aqui: se o áudio não a pegou, a troca segue sendo inteira
 };
 
 /**
-    Roda a cadeia e troca a cadeia sem trava (ADR-004 §3).
+    Roda a cadeia e troca a cadeia sem trava (ADR-004 §3, ADR-009).
 
-    - A interface publica uma Chain nova num ponteiro atômico. No começo do process(), a thread de
-      áudio vê o pendente, faz fade-out de 10 ms, pega a cadeia com exchange, dá reset() nos blocos
-      que entraram e faz fade-in de 10 ms.
+    - A interface publica uma Chain nova num ponteiro atômico. No começo do process(), a thread de áudio vê o pendente.
+      Um bloco só de diferença: transição local. Na posição dele, o que sai (ou a passagem direta) e o que entra recebem o
+      mesmo sinal e a saída passa de um ao outro em 10 ms; o resto da cadeia não muda. Antes disso, quem entra roda 10 ms sem se ouvir.
+      Nos outros casos: fade-out de 10 ms da saída inteira, troca, fade-in de 10 ms.
+      Quem entra recebe reset(). Uma publicação durante a transição espera o fim dela; se vierem várias, vale a última.
+    - Um delay ou reverb que sai entra na cadeia nova como cauda (Chain::tail): a entrada dele vai a zero em 10 ms e a saída segue somada
+      na posição em que ele estava, para os blocos seguintes processarem. Virar cauda não conta como diferença entre as cadeias.
+      A cauda termina em silêncio, em 60 s ou por Block::endTail(); aí Block::isTailDone() e a interface publica a cadeia sem ela.
+    - activeGeneration só avança quando a cadeia anterior parou de tocar (no fim da transição local): é ela que libera o GC
+      e a limpeza do arquivo do bloco que saiu.
     - A thread de áudio nunca aloca nem libera: as cadeias são criadas e apagadas pela interface,
       que só apaga as de geração menor que a ativa (collectGarbage).
     - publish() e collectGarbage() não são thread-safe entre si: o processor chama os dois com a mesma trava.
@@ -46,10 +68,18 @@ public:
     size_t getNumHeldChains() const noexcept { return owned.size(); }
     uint64_t getActiveGeneration() const noexcept { return activeGeneration.load(); }
     uint64_t getLastPublishedGeneration() const noexcept { return nextGeneration - 1; }   // thread da interface
+    /** As cadeias que a thread de áudio ainda pode estar tocando (depois de collectGarbage). */
+    const std::vector<std::unique_ptr<Chain>>& getHeldChains() const noexcept { return owned; }
     int getLastPublishedSize() const noexcept { return owned.empty() ? 0 : owned.back()->size; }   // thread da interface
 
 private:
     void adopt() noexcept;
+    bool startLocal() noexcept;   // true = pegou o pendente numa transição local
+    void enter (Block&) noexcept;
+    int rampSamples() const noexcept;
+    void startTails (const Chain& before, float feed) noexcept;   // os blocos de `active` que viraram cauda agora
+    void runTail (Block&, juce::dsp::AudioBlock<float> main, juce::dsp::AudioBlock<float> dry, const BlockContext&) noexcept;
+    void runChange (juce::dsp::AudioBlock<float> main, juce::dsp::AudioBlock<float> dry, const BlockContext&) noexcept;
     void runBlock (Block&, juce::dsp::AudioBlock<float> main, juce::dsp::AudioBlock<float> dry,
                    const BlockContext&) noexcept;
     void addLoad (Block&, juce::int64 ticks, int numSamples) noexcept;   // telemetria por bloco (ADR-008 §1)
@@ -58,7 +88,14 @@ private:
     std::atomic<uint64_t> activeGeneration { 0 };
     Chain* active = nullptr;                          // só a thread de áudio
     std::vector<std::unique_ptr<Chain>> owned;        // só a interface; dona de todas as cadeias
-    uint64_t nextGeneration = 1;                      // só a interface
+    uint64_t nextGeneration = 1, lastWhole = 0;       // só a interface
     juce::SmoothedValue<float> swapGain { 1.0f };     // fade de troca, 10 ms
+
+    // Transição local (só a thread de áudio, e o prepare). Em andamento enquanto `leaving` ou `entering` existir; `active` já é a cadeia nova.
+    Block* leaving = nullptr;                         // não está em `active`; toca na posição changeAt
+    Block* entering = nullptr;                        // active->blocks[changeAt]
+    int changeAt = 0;                                 // posição
+    int changeLead = 0, changeAge = 0;                // amostras de preparo do que entra (10 ms, ou 0) e desde o começo
+    juce::AudioBuffer<float> other;                   // o caminho do que entra, e a entrada das caudas
     double sampleRate = 48000.0;
 };

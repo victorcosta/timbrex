@@ -51,6 +51,8 @@ namespace
     }
     String pname (const String& prefix, const String& param)  { return prefix + ": " + param; }
     int choiceIndex (const std::atomic<float>* p, int last) noexcept { return jlimit (0, last, roundToInt (p->load())); }
+    int choiceIndex (const BlockParam& p, int last) noexcept { return jlimit (0, last, roundToInt (p.load())); }
+    template <typename... P> void freezeAll (P&... params) noexcept { (params.freeze(), ...); }
     std::atomic<float>* raw (AudioProcessorValueTreeState& s, const String& prefix, const char* param)
     {
         auto* p = s.getRawParameterValue (prefix + "." + param);
@@ -388,17 +390,19 @@ namespace
 
         void process (dsp::ProcessContextReplacing<float>& ctx, const BlockContext&) noexcept override
         {
-            delay.setParameters (time->load(), feedback->load(), mix->load());
+            delay.setParameters (time.load(), feedback.load(), mix.load());
             delay.setDivision ((Delay::Division) choiceIndex (division, 6));
-            delay.setFilter (lowpass->load(), highpass->load());
-            delay.setModulation (modRate->load(), modDepth->load());
+            delay.setFilter (lowpass.load(), highpass.load());
+            delay.setModulation (modRate.load(), modDepth.load());
             delay.process (ctx.getOutputBlock());
         }
 
         void reset() noexcept override { delay.reset(); }
+        double getTailGap() const noexcept override { return mix.load() > 0.0f ? 2.1 : 0.0; }
+        void freeze() noexcept override { Block::freeze(); freezeAll (time, feedback, mix, division, lowpass, highpass, modRate, modDepth); }
 
     private:
-        std::atomic<float>*time, *feedback, *mix, *division, *lowpass, *highpass, *modRate, *modDepth;
+        BlockParam time, feedback, mix, division, lowpass, highpass, modRate, modDepth;
         Delay delay;
     };
 
@@ -437,19 +441,21 @@ namespace
 
         void process (dsp::ProcessContextReplacing<float>& ctx, const BlockContext& context) noexcept override
         {
-            const bool host = sync->load() > 0.5f && context.hostBpm > 0.0;   // a mesma regra do painel (BlockPanel::refreshTempo)
-            delay.setTimes (host ? context.hostBpm : (double) tempo->load(), choiceIndex (divisionL, DualDelay::numDivisions - 1), choiceIndex (divisionR, DualDelay::numDivisions - 1));
+            const bool host = sync.load() > 0.5f && context.hostBpm > 0.0;   // a mesma regra do painel (BlockPanel::refreshTempo)
+            delay.setTimes (host ? context.hostBpm : (double) tempo.load(), choiceIndex (divisionL, DualDelay::numDivisions - 1), choiceIndex (divisionR, DualDelay::numDivisions - 1));
             delay.setMode ((DualDelay::Mode) choiceIndex (mode, 1));
-            delay.setFeedback (feedback->load());
-            delay.setMix (mix->load());
-            delay.setFilter (lowpass->load(), highpass->load());
+            delay.setFeedback (feedback.load());
+            delay.setMix (mix.load());
+            delay.setFilter (lowpass.load(), highpass.load());
             delay.process (ctx.getOutputBlock(), context.monoOutput);
         }
 
         void reset() noexcept override { delay.reset(); }
+        double getTailGap() const noexcept override { return mix.load() > 0.0f ? 2.0 * DualDelay::maxEchoSeconds + 0.1 : 0.0; }
+        void freeze() noexcept override { Block::freeze(); freezeAll (mode, sync, tempo, divisionL, divisionR, feedback, mix, lowpass, highpass); }
 
     private:
-        std::atomic<float>*mode, *sync, *tempo, *divisionL, *divisionR, *feedback, *mix, *lowpass, *highpass;
+        BlockParam mode, sync, tempo, divisionL, divisionR, feedback, mix, lowpass, highpass;
         DualDelay delay;
     };
 
@@ -498,27 +504,29 @@ namespace
 
         void process (dsp::ProcessContextReplacing<float>& ctx, const BlockContext&) noexcept override
         {
-            reverb.setSize (size->load());
-            reverb.setDamping (damping->load());
-            reverb.setMix (mix->load());
+            reverb.setSize (size.load());
+            reverb.setDamping (damping.load());
+            reverb.setMix (mix.load());
             if constexpr (spring)
-                reverb.setSpin (spin->load());
+                reverb.setSpin (spin.load());
             else
             {
-                reverb.setLowDamp (lowDamp->load());
+                reverb.setLowDamp (lowDamp.load());
                 reverb.setMod (choiceIndex (mod, 1) == 1);
-                reverb.setPreDelay (preDelay->load());
+                reverb.setPreDelay (preDelay.load());
             }
             if constexpr (cloud)
-                reverb.setDiffusion (diffusion->load());
+                reverb.setDiffusion (diffusion.load());
             reverb.process (ctx);   // com mix 0 a saída é a entrada (e a cauda é limpa)
         }
 
         void reset() noexcept override { reverb.reset(); }
+        double getTailGap() const noexcept override { return mix.load() > 0.0f ? 1.0 : 0.0; }
+        void freeze() noexcept override { Block::freeze(); freezeAll (size, damping, mix, lowDamp, mod, preDelay, spin, diffusion); }
 
     private:
         ::Reverb reverb;   // :: — o juce::Reverb também está no escopo (using namespace juce)
-        std::atomic<float>*size, *damping, *mix, *lowDamp, *mod, *preDelay, *spin, *diffusion;
+        BlockParam size, damping, mix, lowDamp, mod, preDelay, spin, diffusion;
     };
 
     // --- Efeitos do M4 -------------------------------------------------------------------------

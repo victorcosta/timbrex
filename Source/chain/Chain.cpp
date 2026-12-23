@@ -4,10 +4,23 @@
 
 namespace
 {
-    constexpr double rampSeconds = 0.01;   // fade de troca e rampa de ligar/desligar
+    constexpr double rampSeconds = 0.01;   // fade de troca, transição local e rampa de ligar/desligar
     constexpr double loadWindowSeconds = 0.5;   // cada medição de custo por bloco
 
-    bool isOn (const std::atomic<float>* bypass) noexcept { return bypass->load() < 0.5f; }
+    // Fim das caudas (ADR-009 §6). −100 dBFS e não mais: um amp de muito ganho pode vir depois.
+    constexpr float tailSilence = 1.0e-5f;
+    constexpr double tailLimitSeconds = 60.0;   // com o fade
+    constexpr float tailLimitFade = 5.0f;
+
+    const Chain emptyChain;
+
+    int indexOf (const Chain& chain, const Block* block) noexcept
+    {
+        for (int i = 0; i < chain.size; ++i)
+            if (chain.blocks[(size_t) i] == block)
+                return i;
+        return -1;
+    }
 
     bool contains (const Chain* chain, const Block* block) noexcept
     {
@@ -19,6 +32,9 @@ namespace
 void ChainRunner::publish (std::unique_ptr<Chain> chain)
 {
     chain->generation = nextGeneration++;
+    if (chain->transition == Transition::whole)
+        lastWhole = chain->generation;
+    chain->lastWhole = lastWhole;
     owned.push_back (std::move (chain));
     pending.exchange (owned.back().get());   // um pendente anterior que a thread de áudio não pegou fica em owned até o GC
 }
@@ -36,20 +52,107 @@ void ChainRunner::prepare (const juce::dsp::ProcessSpec& spec)
     sampleRate = spec.sampleRate;
     swapGain.reset (sampleRate, rampSeconds);
     swapGain.setCurrentAndTargetValue (1.0f);
+    leaving = entering = nullptr;   // uma transição no meio acaba aqui
+    other.setSize (2, (int) spec.maximumBlockSize);
 
     if (auto* next = pending.exchange (nullptr))
-    {
         active = next;
-        activeGeneration.store (next->generation);
-    }
 
     if (active != nullptr)
+    {
+        activeGeneration.store (active->generation);
         for (int i = 0; i < active->size; ++i)
         {
             auto& b = *active->blocks[(size_t) i];
+            if (active->tail[(size_t) i])
+                b.tailDone.store (true);   // a configuração mudou: as caudas param
             b.wet.reset (sampleRate, rampSeconds);
-            b.wet.setCurrentAndTargetValue (isOn (b.bypass) ? 1.0f : 0.0f);
+            b.wet.setCurrentAndTargetValue (b.isOn() ? 1.0f : 0.0f);
         }
+    }
+}
+
+int ChainRunner::rampSamples() const noexcept { return juce::jmax (1, (int) (sampleRate * rampSeconds)); }
+
+void ChainRunner::enter (Block& b) noexcept
+{
+    b.reset();   // sem cauda de quando esteve na cadeia antes
+    b.restartLoad();
+    b.wet.reset (sampleRate, rampSeconds);
+    b.wet.setCurrentAndTargetValue (b.isOn() ? 1.0f : 0.0f);
+}
+
+void ChainRunner::startTails (const Chain& before, float feed) noexcept
+{
+    for (int i = 0; i < active->size; ++i)
+    {
+        if (! active->tail[(size_t) i])
+            continue;
+        auto& b = *active->blocks[(size_t) i];
+        const int was = indexOf (before, &b);
+        if (was < 0)
+            b.tailDone.store (true);   // saiu antes de chegar a tocar
+        else if (! before.tail[(size_t) was])
+        {
+            b.tail = {};
+            b.tail.feed.reset (sampleRate, rampSeconds);
+            b.tail.feed.setCurrentAndTargetValue (feed);
+            b.tail.feed.setTargetValue (0.0f);
+            b.tail.gain.setCurrentAndTargetValue (1.0f);
+        }
+    }
+}
+
+bool ChainRunner::startLocal() noexcept
+{
+    // O pendente pode ser lido antes de ser pego: o GC só apaga cadeias mais velhas que a ativa.
+    auto* next = pending.load();
+    if (active == nullptr || next->lastWhole > active->generation || other.getNumSamples() == 0)
+        return false;
+
+    // Os blocos vivos de cada cadeia, sem os que só viram cauda; o que há entre o começo igual e o fim igual é a diferença.
+    std::array<int, kPoolSize + kTailSlots> a, n;
+    int numA = 0, numN = 0;
+    for (int i = 0; i < active->size; ++i)
+        if (const int at = indexOf (*next, active->blocks[(size_t) i]); ! active->tail[(size_t) i] && (at < 0 || ! next->tail[(size_t) at]))
+            a[(size_t) numA++] = i;
+    for (int i = 0; i < next->size; ++i)
+        if (! next->tail[(size_t) i])
+            n[(size_t) numN++] = i;
+    const auto blockA = [&] (int i) { return active->blocks[(size_t) a[(size_t) i]]; };
+    const auto blockN = [&] (int i) { return next->blocks[(size_t) n[(size_t) i]]; };
+    const int shorter = juce::jmin (numA, numN);
+    int head = 0, tail = 0;
+    while (head < shorter && blockA (head) == blockN (head))
+        ++head;
+    while (tail < shorter - head && blockA (numA - 1 - tail) == blockN (numN - 1 - tail))
+        ++tail;
+    const int out = numA - head - tail, in = numN - head - tail;
+    if (out > 1 || in > 1 || (out + in == 2 && next->transition != Transition::overlap))
+        return false;
+    if (! pending.compare_exchange_strong (next, nullptr))   // publicaram outra agora: fica para o próximo process()
+        return true;
+
+    leaving = out == 1 ? blockA (head) : nullptr;
+    entering = in == 1 ? blockN (head) : nullptr;
+    changeAt = 0;
+    if (entering != nullptr)
+        changeAt = n[(size_t) head];
+    else if (leaving != nullptr)   // logo depois do que já vinha antes dele e continua, caudas inclusive
+        for (int i = a[(size_t) head] - 1; i >= 0 && changeAt == 0; --i)
+            changeAt = indexOf (*next, active->blocks[(size_t) i]) + 1;
+
+    const auto& before = *active;
+    active = next;
+    startTails (before, 1.0f);
+    if (entering != nullptr)
+        enter (*entering);
+    if (leaving == nullptr && entering == nullptr)   // nenhum bloco vivo entrou ou saiu
+        activeGeneration.store (next->generation);
+
+    changeAge = 0;
+    changeLead = entering != nullptr ? rampSamples() : 0;
+    return true;
 }
 
 void ChainRunner::adopt() noexcept
@@ -61,22 +164,21 @@ void ChainRunner::adopt() noexcept
     for (int i = 0; i < next->size; ++i)
     {
         auto& b = *next->blocks[(size_t) i];
-        if (contains (active, &b))
-            continue;
-        b.reset();   // entrou agora: sem cauda de quando esteve na cadeia antes
-        b.restartLoad();
-        b.wet.reset (sampleRate, rampSeconds);
-        b.wet.setCurrentAndTargetValue (isOn (b.bypass) ? 1.0f : 0.0f);
+        if (! next->tail[(size_t) i] && ! contains (active, &b))
+            enter (b);
     }
 
+    const auto& before = active != nullptr ? *active : emptyChain;
     active = next;
+    startTails (before, 0.0f);   // a saída está em silêncio: sem rampa na entrada
     activeGeneration.store (next->generation);
     swapGain.setTargetValue (1.0f);
 }
 
 void ChainRunner::process (juce::AudioBuffer<float>& buffer, juce::AudioBuffer<float>& scratch, const BlockContext& context) noexcept
 {
-    if (pending.load() != nullptr)
+    if (pending.load() != nullptr && leaving == nullptr && entering == nullptr
+        && ! (swapGain.getTargetValue() == 1.0f && startLocal()))
     {
         if (swapGain.getCurrentValue() == 0.0f && ! swapGain.isSmoothing())
             adopt();
@@ -86,7 +188,9 @@ void ChainRunner::process (juce::AudioBuffer<float>& buffer, juce::AudioBuffer<f
 
     const int total = buffer.getNumSamples();
     const auto numChannels = (size_t) juce::jmin (2, buffer.getNumChannels(), scratch.getNumChannels());
-    const int maxChunk = scratch.getNumSamples();
+    const bool changing = leaving != nullptr || entering != nullptr;
+    const bool tails = active != nullptr && std::find (active->tail.begin(), active->tail.begin() + active->size, true) != active->tail.begin() + active->size;
+    const int maxChunk = changing || tails ? juce::jmin (scratch.getNumSamples(), other.getNumSamples()) : scratch.getNumSamples();
 
     if (active != nullptr && maxChunk > 0)
     {
@@ -98,19 +202,121 @@ void ChainRunner::process (juce::AudioBuffer<float>& buffer, juce::AudioBuffer<f
             const auto n = (size_t) juce::jmin (maxChunk, total - start);
             const auto main = whole.getSubBlock ((size_t) start, n);
             const auto dry = dryWhole.getSubBlock (0, n);
-            for (int i = 0; i < active->size; ++i)
-                runBlock (*active->blocks[(size_t) i], main, dry, context);
+            for (int i = 0; i <= active->size; ++i)
+            {
+                const bool here = changing && i == changeAt;
+                if (here)
+                    runChange (main, dry, context);
+                if (i == active->size || (here && entering != nullptr))   // o que entra já tocou no runChange
+                    continue;
+                if (active->tail[(size_t) i])
+                    runTail (*active->blocks[(size_t) i], main, dry, context);
+                else
+                    runBlock (*active->blocks[(size_t) i], main, dry, context);
+            }
         }
+    }
+
+    if (changing && changeAge >= changeLead + rampSamples())   // o que saiu parou de tocar
+    {
+        leaving = entering = nullptr;
+        activeGeneration.store (active->generation);
     }
 
     if (swapGain.isSmoothing() || swapGain.getCurrentValue() != 1.0f)
         swapGain.applyGain (buffer, total);
 }
 
+void ChainRunner::runChange (juce::dsp::AudioBlock<float> main, juce::dsp::AudioBlock<float> dry, const BlockContext& context) noexcept
+{
+    const auto n = main.getNumSamples();
+    auto in = juce::dsp::AudioBlock<float> (other).getSubsetChannelBlock (0, main.getNumChannels()).getSubBlock (0, n);
+    in.copyFrom (main);
+    if (leaving != nullptr)
+        runBlock (*leaving, main, dry, context);
+
+    const auto ramp = (float) rampSamples();
+    if (entering != nullptr)
+    {
+        // Preparo, sem se ouvir: a entrada dele sobe em rampa. Um delay ou pitch guardaria um começo brusco e o soltaria depois da
+        // transição; uma captura ou um pedal com latência começaria no meio do sinal.
+        for (size_t i = 0; i < n && changeAge + (int) i < changeLead; ++i)
+            for (size_t ch = 0; ch < in.getNumChannels(); ++ch)
+                in.getChannelPointer (ch)[i] *= (float) (changeAge + (int) i) / ramp;
+        runBlock (*entering, in, dry, context);
+    }
+
+    for (size_t i = 0; i < n; ++i)
+    {
+        const float g = juce::jlimit (0.0f, 1.0f, (float) (changeAge++ - changeLead) / ramp);
+        for (size_t ch = 0; ch < main.getNumChannels(); ++ch)
+        {
+            float& out = main.getChannelPointer (ch)[i];
+            out += g * (in.getChannelPointer (ch)[i] - out);
+        }
+    }
+}
+
+void ChainRunner::runTail (Block& b, juce::dsp::AudioBlock<float> main, juce::dsp::AudioBlock<float> dry, const BlockContext& context) noexcept
+{
+    if (b.tailDone.load())
+        return;
+
+    auto& t = b.tail;
+    const auto n = (int) main.getNumSamples();
+    const auto numChannels = main.getNumChannels();
+    auto in = juce::dsp::AudioBlock<float> (other).getSubsetChannelBlock (0, numChannels).getSubBlock (0, (size_t) n);
+    const bool feeding = t.feed.isSmoothing();
+    if (feeding)   // a entrada passa do bloco para o caminho direto em 10 ms
+        for (int i = 0; i < n; ++i)
+        {
+            const float f = t.feed.getNextValue();
+            for (size_t ch = 0; ch < numChannels; ++ch)
+            {
+                float& x = main.getChannelPointer (ch)[i];
+                in.getChannelPointer (ch)[i] = f * x;
+                x -= f * x;
+            }
+        }
+    else
+        in.clear();
+
+    runBlock (b, in, dry, context);
+
+    if (! feeding)
+    {
+        float peak = 0.0f;
+        for (size_t ch = 0; ch < numChannels; ++ch)
+        {
+            const auto range = juce::FloatVectorOperations::findMinAndMax (in.getChannelPointer (ch), n);
+            peak = juce::jmax (peak, -range.getStart(), range.getEnd());
+        }
+        t.quiet = peak < tailSilence ? t.quiet + n : 0;
+        t.age += n;
+
+        float fade = b.tailFade.load();
+        if (fade <= 0.0f && (double) t.age > (tailLimitSeconds - tailLimitFade) * sampleRate)
+            fade = tailLimitFade;
+        if (fade > 0.0f && (t.fade <= 0.0f || fade < t.fade))   // um fim mais rápido encurta o que já estava em andamento
+        {
+            const float now = t.gain.getCurrentValue();
+            t.gain.reset (sampleRate, fade);
+            t.gain.setCurrentAndTargetValue (now);
+            t.gain.setTargetValue (0.0f);
+            t.fade = fade;
+        }
+        if (t.fade > 0.0f)
+            in.multiplyBy (t.gain);
+        if ((t.fade > 0.0f && ! t.gain.isSmoothing()) || (double) t.quiet > b.getTailGap() * sampleRate)
+            b.tailDone.store (true);
+    }
+    main.add (in);
+}
+
 void ChainRunner::runBlock (Block& b, juce::dsp::AudioBlock<float> main, juce::dsp::AudioBlock<float> dry,
                             const BlockContext& context) noexcept
 {
-    const bool on = isOn (b.bypass);
+    const bool on = b.isOn();
     if (on && b.wet.getCurrentValue() == 0.0f && ! b.wet.isSmoothing())
         b.reset();   // religando um bloco parado: sem cauda velha
     b.wet.setTargetValue (on ? 1.0f : 0.0f);

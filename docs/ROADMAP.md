@@ -8,9 +8,11 @@ Plano mestre do projeto. Os agentes pegam daqui a próxima tarefa aberta, na ord
 
 **Aprovadas pelo usuário em 2026-12-22:** TBX-721 (Block Context Menu), TBX-722 (Block Selector; falta o leitor de tela), TBX-723 (UI Language), TBX-724 (Compact Chain), TBX-712 (drives clássicos), TBX-714 (chave 808/TS9), TBX-715 (excluir o Drive genérico), TBX-716 (Yellow Distortion), TBX-717 (Rato), TBX-718 (Cruncher), TBX-719 (Big Fuzz), TBX-720 (Boost), TBX-725 (New Preset) e TBX-728 (Drive Review).
 
+**Aprovadas pelo usuário em 2026-12-23:** TBX-726 (Delete Presets), TBX-703 (Dual Delay) e TBX-727 (Local Block Transition, com as caudas naturais e o ADR-009).
+
 **TBX-417 concluído** (EQ e Gain no Amp; cortes e Volume no Gabinete; aprovado no ouvido em 2026-12-21).
 
-**Próximas, nesta ordem** (decisão do usuário, 2026-12-21 e 2026-12-22): TBX-726 (Delete Presets) → TBX-727 (Local Block Transition) → TBX-729 (Delay Echo Click) → TBX-703 (delay duplo estéreo) → TBX-708 (cadeia com caminhos paralelos) → TBX-709 (acoplamento da UI; atualizar o graphify antes de iniciar) → TBX-713 (amps modelados) → TBX-705 (oitavador polifônico) → TBX-706 (pitch bend). O TBX-704 (Cloud) já foi feito dentro do TBX-415 (reverbs de referência).
+**Próximas, nesta ordem** (decisão do usuário, 2026-12-21 e 2026-12-22): TBX-729 (Delay Echo Click) → TBX-708 (cadeia com caminhos paralelos) → TBX-709 (acoplamento da UI; atualizar o graphify antes de iniciar) → TBX-713 (amps modelados) → TBX-705 (oitavador polifônico) → TBX-706 (pitch bend). O TBX-704 (Cloud) já foi feito dentro do TBX-415 (reverbs de referência).
 
 Legenda de modelos: **Opus** (arquitetura, decisões difíceis) · **Sonnet** (DSP, UI, planejamento, revisão) · **Haiku** (código de tarefa bem definida, testes, CI). Modelo é preferência: se o Haiku travar duas vezes, suba para o Sonnet.
 
@@ -1444,17 +1446,33 @@ Comum aos pedais novos (TBX-716 a TBX-720): pedido do usuário (2026-12-21). Cad
 - **Objetivo:** estudar e implementar uma transição só no bloco que muda, sem a queda da cadeia inteira. A solução só se define depois das validações.
 - **Ponto de partida:** a rampa `wet` de 10 ms que já liga e desliga blocos. Na troca, o bloco velho sai enquanto o novo entra.
 - **Validar antes de decidir:**
-  - [ ] **custo temporário:** os dois blocos rodando juntos, com o pior callback medido em 48k/32, 48k/128, 96k/64 e 192k/32, e somado à estimativa do ADR-008
-  - [ ] **latência:** bloco que entra ou sai com latência própria (captura reamostrada, Pitch); alinhamento do seco e aviso ao host
-  - [ ] **caudas:** remover ou trocar Delay e reverbs corta a cauda, deixa terminar ou faz fade; medir o custo de cada opção
-  - [ ] **estalos:** nenhum salto acima do regime, com seno, acorde e sinal quente, inclusive com trocas seguidas mais rápidas que a rampa
-  - [ ] **mono e estéreo:** trocar um bloco mono por um estéreo antes de outros blocos
+  - [x] **custo temporário:** os dois blocos rodando juntos, com o pior callback medido em 48k/32, 48k/128, 96k/64 e 192k/32, e somado à estimativa do ADR-008
+  - [x] **latência:** bloco que entra ou sai com latência própria (captura reamostrada, Pitch); alinhamento do seco e aviso ao host
+  - [x] **caudas:** remover ou trocar Delay e reverbs corta a cauda, deixa terminar ou faz fade; medir o custo de cada opção
+  - [x] **estalos:** nenhum salto acima do regime, com seno, acorde e sinal quente, inclusive com trocas seguidas mais rápidas que a rampa
+  - [x] **mono e estéreo:** trocar um bloco mono por um estéreo antes de outros blocos
 - **Aceite:**
-  - [ ] ADR com a solução escolhida e os casos em que a transição local **não** é adequada (candidatos: preset inteiro, reordenar, mudança de latência)
-  - [ ] a saída fora do bloco trocado não cai mais que 1 dB durante a troca, medido em teste
-  - [ ] nenhuma alocação nem trava na thread de áudio; `ctest` verde
-  - [ ] aprovado de ouvido pelo usuário, com nota sustentada e com cauda de reverb
-- **Evidências:**
+  - [x] ADR com a solução escolhida e os casos em que a transição local **não** é adequada (candidatos: preset inteiro, reordenar, mudança de latência)
+  - [x] a saída fora do bloco trocado não cai mais que 1 dB durante a troca, medido em teste
+  - [x] nenhuma alocação nem trava na thread de áudio; `ctest` verde
+  - [x] aprovado de ouvido pelo usuário, com nota sustentada e com cauda de reverb
+- **Evidências (integrado em 2026-12-23; ADR-009 aceito, transição e caudas aprovadas pelo usuário):**
+  - **Solução:** na posição do bloco que muda, o velho e o novo recebem o mesmo sinal. O novo roda 10 ms sem se ouvir, com a entrada em rampa, e a saída passa de um ao outro em 10 ms. A rampa `wet` em série foi descartada: estala com pedais, pela latência deles.
+  - **Estalos:** 0 de 66 casos acima de 1,2x o regime (o fade atual: 47, pior 24,6x). Trocas seguidas a cada 2,7 a 27 ms: pior 0,95x.
+  - **Queda do resto da cadeia:** até 0,74 dB; antes, silêncio.
+  - **Custo, máquina livre, pior par (amp com amp):** 15 % do prazo em 48k/32, 13 % em 48k/128, 27 % em 96k/64 e 63 % em 192k/32. Só trocar um bloco por outro soma os dois, por cerca de 20 ms. Se a estimativa chega a 85 %, usa o fade atual.
+  - **Latência:** muda sem estalo. O som muda primeiro e o host é avisado em até 100 ms, como hoje; até ele compensar, a faixa fica deslocada pela diferença (6 amostras num pedal, 0,125 ms a 48 kHz). **Validação em DAW pendente.** Durante a passagem há um filtro pente por menos de 10 ms.
+  - **Caudas naturais (estratégia aprovada em 2026-12-22; ADR-009 §6):** ao remover ou trocar Delay, Dual Delay ou reverb, a cauda segue na mesma posição da cadeia, com os ajustes de antes. Até 60 s (fade nos últimos 5) e 4 ao mesmo tempo; passando disso, ou de 85 % do prazo, a mais antiga some em 0,2 s.
+    - **Medido:** a saída é o som direto mais a cauda que o bloco faria sozinho, sem erro mensurável (Cloud: comparado pelo nível, porque é aleatório). Volume nos 300 ms depois de remover um Delay com Mix de 30 a 100 %: −0,5 a +0,4 dB. A posição da cauda foi conferida em 12 edições.
+    - **Fim da cauda:** abaixo de −100 dBFS (a proposta dizia −80; um amp de muito ganho pode vir depois). O bloco é apagado depois.
+    - **Sem cauda:** preset, New, A/B e sessão (fade atual), troca de taxa ou de buffer, troca que não cabe no prazo, bloco desligado ou com Mix em 0. Desligar sem remover continua cortando em 10 ms.
+    - **Verificado:** `ctest` 7/7; ThreadSanitizer e AddressSanitizer sem avisos no `TimbrexTests`, com 600 edições ao acaso e o áudio rodando. Revisão independente: um defeito de posição da cauda e três de carga e publicação, corrigidos.
+    - **Preset:** a cauda na troca de preset ficou para a TBX-730 (Preset Tails).
+  - **Continua com o fade atual:** preset, New, estado do host, reordenar e mais de um bloco de uma vez.
+  - **TBX-729 (Delay Echo Click):** resolvido só na mudança de um bloco; ao carregar preset continua igual.
+  - **Revisão independente:** sem bloqueante. Corrigidos a conta do prazo em trocas seguidas, um preset seguido de edição e os testes dessas regras, que falham quando a lógica é quebrada de propósito.
+  - **Testes:** `ctest` 7/7 com as três tarefas juntas; ThreadSanitizer sem corridas; nenhuma alocação na thread de áudio.
+  - **Falta:** DAW (inclusive a compensação de latência) e estalos a 96 e 192 kHz.
 
 ### TBX-728: Drive Review
 - **Papel:** dsp-engineer · **Relacionado a:** TBX-712 (Drives clássicos), TBX-716 (Yellow Distortion), TBX-718 (Cruncher), TBX-725 (New Preset; esta tarefa veio antes)
@@ -1497,6 +1515,17 @@ Comum aos pedais novos (TBX-716 a TBX-720): pedido do usuário (2026-12-21). Cad
   - [ ] teste que falha antes: com o Delay a 0,7, carregar um preset e desfazer não passam de 1,2x o regime, inclusive nos ecos
   - [ ] nenhuma alocação nem trava na thread de áudio; `ctest` verde
   - [ ] aprovado de ouvido pelo usuário
+- **Evidências:**
+
+### TBX-730: Preset Tails
+- **Papel:** dsp-engineer + software-architect · **Depende de:** TBX-727 (Local Block Transition) · **Relacionado a:** TBX-729 (Delay Echo Click)
+- **Origem:** segunda etapa das caudas naturais, aprovada pelo usuário (2026-12-22). Hoje trocar de preset usa o fade da cadeia inteira e corta as caudas.
+- **Proposta (ADR-009 §6):** a cauda passa para o preset novo só quando depois do bloco há apenas delays e reverbs, que vão juntos; é somada na saída, fora do fade. Com amp, drive, EQ ou outro bloco depois, continua o fade.
+- **Posição:** a definir com o usuário.
+- **Aceite:**
+  - [ ] a cauda continua ao trocar entre presets que terminam em delays e reverbs, sem estalo nem salto de nível; nos outros casos, o comportamento de hoje
+  - [ ] A/B e abertura de sessão continuam sem cauda; limites de 60 s, 4 caudas e 85 % respeitados
+  - [ ] nenhuma alocação nem trava na thread de áudio; aprovado de ouvido pelo usuário
 - **Evidências:**
 
 ### TBX-713: Estudar a viabilidade de amps modelados (Fender, Vox e Dumble)

@@ -53,6 +53,19 @@ struct TimbrexProcessorTestAccess
     static size_t heldChains (TimbrexProcessor& p) { return p.runner.getNumHeldChains(); }
     static int publishedSize (TimbrexProcessor& p) { return p.runner.getLastPublishedSize(); }
     static bool lastChainAdopted (TimbrexProcessor& p) { return p.runner.getActiveGeneration() == p.runner.getLastPublishedGeneration(); }
+    static int tails (TimbrexProcessor& p) { return (int) p.tails.size(); }
+    static int soundingTails (TimbrexProcessor& p) { return (int) std::count_if (p.tails.begin(), p.tails.end(), [] (const auto& t) { return ! t.block->isTailEnding(); }); }
+    /** A cadeia publicada, com as caudas entre parênteses: "greendrive1 (delay1) eq1". */
+    static juce::String layout (TimbrexProcessor& p)
+    {
+        juce::StringArray out;
+        const auto& chain = *p.runner.getHeldChains().back();
+        for (int i = 0; i < chain.size; ++i)
+            out.add (chain.tail[(size_t) i] ? "(" + chain.blocks[(size_t) i]->id + ")" : chain.blocks[(size_t) i]->id);
+        return out.joinIntoString (" ");
+    }
+    static void setTailLoads (TimbrexProcessor& p, float mean) { for (auto& t : p.tails) { t.block->meanLoad.store (mean); t.block->excessLoad.store (0.0f); } }
+    static int retiredTails (TimbrexProcessor& p) { return (int) p.retiredTails.size(); }
     static Block* block (TimbrexProcessor& p, const juce::String& id) { return p.findBlock (id); }   // nullptr = ainda não foi criado
     static int createdBlocks (TimbrexProcessor& p) { return (int) std::count_if (p.pool.begin(), p.pool.end(), [] (const auto& b) { return b != nullptr; }); }
     static void shrinkDeadline (TimbrexProcessor& p) { p.currentSampleRate.store (1.0e12); }   // até o próximo prepareToPlay
@@ -1343,6 +1356,338 @@ namespace
         }
     }
 
+    // TBX-727: acrescentar, tirar ou trocar um bloco só mexe nele. ------------------------------------------------
+    using Edit = std::function<void (TimbrexProcessor&)>;
+
+    juce::String chainPreset (const juce::String& blocks) { return R"({ "format": "timbrex", "version": 3, "chain": [ )" + blocks + " ] }"; }
+
+    // Toca `input` com a edição no começo do bloco `at`; o timer da interface roda a cada bloco (o pior caso para a limpeza de arquivos).
+    Stereo renderEdit (TimbrexProcessor& p, const std::vector<float>& input, int block, int at, const Edit& edit)
+    {
+        Stereo out { std::vector<float> (input.size()), std::vector<float> (input.size()) };
+        juce::AudioBuffer<float> buffer (2, block);
+        juce::MidiBuffer midi;
+        for (int b = 0; (b + 1) * block <= (int) input.size(); ++b)
+        {
+            if (b == at && edit)
+            {
+                for (const auto& id : p.getChain())   // custo fixo: com a máquina ocupada, o medido mandaria a troca para o fade da cadeia
+                    TimbrexProcessorTestAccess::setLoad (p, id, 0.001f, 0.0f);
+                edit (p);
+            }
+            for (int ch = 0; ch < 2; ++ch)
+                buffer.copyFrom (ch, 0, input.data() + b * block, block);
+            p.processBlock (buffer, midi);
+            TimbrexProcessorTestAccess::tick (p);
+            for (int ch = 0; ch < 2; ++ch)
+                std::copy (buffer.getReadPointer (ch), buffer.getReadPointer (ch) + block, out[(size_t) ch].begin() + b * block);
+        }
+        return out;
+    }
+
+    // Maior queda de nível de `x` contra `ref`, em dB (RMS em janelas de 1 ms a 48 kHz), nos dois canais.
+    float maxDropDb (const Stereo& x, const Stereo& ref, int from, int to)
+    {
+        constexpr int w = 48;
+        float drop = 0.0f;
+        for (size_t ch = 0; ch < 2; ++ch)
+            for (int i = from; i + w <= to; i += w)
+            {
+                double a = 0.0, b = 0.0;
+                for (int k = i; k < i + w; ++k)
+                {
+                    a += juce::square ((double) x[ch][(size_t) k]);
+                    b += juce::square ((double) ref[ch][(size_t) k]);
+                }
+                if (b > 1.0e-10 * w)
+                    drop = juce::jmax (drop, (float) (10.0 * std::log10 (b / juce::jmax (a, 1.0e-20))));
+            }
+        return drop;
+    }
+
+    void testLocalTransitionLevel()
+    {
+        std::cout << "Transicao local (TBX-727): o resto da cadeia nao cai" << std::endl;
+        constexpr double sr = 48000.0;
+        const juce::String tail = R"({ "id": "delay1", "type": "delay", "params": { "mix": 0.5, "feedback": 0.6, "time": 150 } }, { "id": "hall1", "type": "hall", "params": { "mix": 0.5 } })";
+        const juce::String eq = R"({ "id": "eq1", "type": "eq" }, )";   // neutro: a saída certa é a da mesma cadeia sem a edição
+        const std::pair<const char*, Edit> edits[] {
+            { "acrescentar no começo", [] (auto& p) { p.addBlock ("eq", 0); } },
+            { "acrescentar no meio",   [] (auto& p) { p.addBlock ("eq", 2); } },
+            { "acrescentar no fim",    [] (auto& p) { p.addBlock ("eq"); } },
+            { "tirar",                 [] (auto& p) { p.removeBlock ("eq1"); } },
+            { "trocar",                [] (auto& p) { p.replaceBlock ("eq1", "amp"); } },   // amp sem captura: passa o sinal
+            { "tirar e desfazer",      [] (auto& p) { p.removeBlock ("eq1"); p.undo(); } },
+        };
+        for (const bool held : { true, false })   // nota sustentada; nota que para antes da edição e deixa só as caudas
+            for (const int block : { 32, 128, 1024 })
+            {
+                const int at = 48000 / block, total = 72000 / block * block;
+                auto x = makeSine (total, sr, 2000.0);
+                if (! held)
+                    std::fill (x.begin() + 40000, x.end(), 0.0f);
+                const auto play = [&] (const Edit& e)
+                {
+                    TimbrexProcessor p;
+                    p.prepareToPlay (sr, block);
+                    p.loadPresetJson (chainPreset (eq + tail));
+                    return renderEdit (p, x, block, at, e);
+                };
+                const auto ref = play ({});
+                for (const auto& [name, edit] : edits)
+                {
+                    const float drop = maxDropDb (play (edit), ref, at * block, total);
+                    check (drop <= 1.0f, juce::String (held ? "nota, " : "caudas, ") + juce::String (block) + ": " + juce::String::fromUTF8 (name)
+                                             + ": queda máx "_u + juce::String (drop, 2) + " dB");
+                }
+            }
+    }
+
+    // Acorde de Lá menor (5 notas), seno e acorde quente (4x mais forte), contínuos.
+    std::vector<float> makeChord (int n, double sr, float amp)
+    {
+        std::vector<float> x ((size_t) n);
+        for (int i = 0; i < n; ++i)
+            for (const double hz : { 110.0, 164.81, 220.0, 261.63, 329.63 })
+                x[(size_t) i] += amp * 0.2f * (float) std::sin (juce::MathConstants<double>::twoPi * hz * i / sr);
+        return x;
+    }
+
+    // Maior salto entre amostras nas `event` amostras desde a edição, sobre o maior do regime antes e depois (os dois canais). O regime
+    // acompanha o nível: o eco que ainda não chegou muda a soma, e um som mais alto anda mais por amostra sem estalar. ~1 = sem estalo.
+    float stepOverRegime (const Stereo& y, int at, int event, int regime)
+    {
+        float worst = 0.0f;
+        const int n = (int) y[0].size();
+        for (const auto& c : y)
+        {
+            const auto peak = [&c] (int from, int to) { return juce::jmax (1.0e-6f, juce::FloatVectorOperations::findMaximum (c.data() + from, to - from),
+                                                                           -juce::FloatVectorOperations::findMinimum (c.data() + from, to - from)); };
+            const float before = maxStep (c, at - regime, at - 4), after = maxStep (c, n - regime, n);
+            const float slope = juce::jmax (before / peak (at - regime, at - 4), after / peak (n - regime, n));
+            worst = juce::jmax (worst, maxStep (c, at - 4, at + event) / juce::jmax (1.0e-6f, before, after, slope * peak (at, at + event)));
+        }
+        return worst;
+    }
+
+    void testLocalTransitionClicks (const juce::File& nam)
+    {
+        std::cout << "Transicao local (TBX-727): sem estalo" << std::endl;
+        constexpr double sr = 48000.0;
+        constexpr int block = 128, at = 48000 / block, total = 144000 / block * block;
+        const juce::String after = R"(, { "id": "delay4", "type": "delay", "params": { "mix": 0.4, "time": 100 } }, { "id": "room4", "type": "room", "params": { "mix": 0.3 } })";
+        const std::pair<const char*, std::vector<float>> signals[] {
+            { "seno", makeSine (total, sr, 220.0) }, { "acorde", makeChord (total, sr, 0.2f) }, { "acorde quente", makeChord (total, sr, 0.8f) } };
+        const std::pair<const char*, const char*> pairs[] {   // sai (vazio = só entra), entra (vazio = só sai)
+            { "greendrive", "rato" }, { "yellowdist", "odc" }, { "amp", "yellowdist" }, { "greendrive", "amp" }, { "room", "hall" }, { "cloud", "plate" },
+            { "delay", "pitch" }, { "pitch", "octaver" }, { "compressor", "rotary" }, { "chorus", "delay" }, { "delay", "dualdelay" },
+            { "", "greendrive" }, { "", "amp" }, { "", "cloud" }, { "", "delay" }, { "", "dualdelay" }, { "", "rotary" }, { "", "harmonizer" },
+            { "greendrive", "" }, { "amp", "" }, { "hall", "" }, { "delay", "" }, { "dualdelay", "" }, { "pitch", "" }, { "rotary", "" } };
+        for (const auto& [signal, x] : signals)
+            for (const auto& [from, to] : pairs)
+            {
+                const auto params = [] (TimbrexProcessor& p, const juce::String& id)
+                {
+                    for (const auto* name : { ".mix", ".drive", ".depth" })
+                        if (p.apvts.getParameter (id + name) != nullptr)
+                            setParam (p, id + name, 0.6f);
+                };
+                const juce::String out (from), in (to), outId = out + "1", inId = in + "1";
+                TimbrexProcessor p;
+                p.prepareToPlay (sr, block);
+                p.loadPresetJson (chainPreset ((out.isEmpty() ? juce::String (R"({ "id": "eq1", "type": "eq" })") : R"({ "id": ")" + outId + R"(", "type": ")" + out + "\" }") + after));
+                if (out.isNotEmpty()) params (p, outId);
+                if (out == "amp") p.loadBlockFile (outId, nam);
+                const auto y = renderEdit (p, x, block, at, [&, out = out, in = in] (TimbrexProcessor& q)
+                {
+                    if (out.isEmpty())     q.addBlock (in, 1);
+                    else if (in.isEmpty()) q.removeBlock (outId);
+                    else                   q.replaceBlock (outId, in);
+                    if (in.isNotEmpty())   params (q, inId);
+                    if (in == "amp")       q.loadBlockFile (inId, nam);
+                });
+                const float ratio = stepOverRegime (y, at * block, 24000, 24000);
+                check (allFinite (y[0]) && allFinite (y[1]) && ratio <= 1.2f, juce::String (signal) + ": " + (out.isEmpty() ? "-" : out) + " -> " + (in.isEmpty() ? "-" : in)
+                                                                                  + ": maior salto "_u + juce::String (ratio, 2) + "x o regime");
+            }
+    }
+
+    void testLocalTransitionRisks (const juce::File& nam)
+    {
+        std::cout << "Transicao local (TBX-727): trocas seguidas, arquivo, desfazer, prepare, latencia e quando nao cabe" << std::endl;
+        using Access = TimbrexProcessorTestAccess;
+        constexpr double sr = 48000.0;
+        constexpr int block = 128, at = 48000 / block, total = 144000 / block * block;
+        const juce::String after = R"({ "id": "delay4", "type": "delay", "params": { "mix": 0.4, "time": 100 } }, { "id": "room4", "type": "room", "params": { "mix": 0.3 } })";
+        const auto chord = makeChord (total, sr, 0.2f);
+        const auto sine = makeSine (total, sr, 2000.0), low = makeSine (total, sr, 500.0);
+        const auto make = [&] (const juce::String& blocks, double rate = sr, int size = block)
+        {
+            auto p = std::make_unique<TimbrexProcessor>();
+            p->prepareToPlay (rate, size);
+            p->loadPresetJson (chainPreset (blocks));
+            return p;
+        };
+
+        for (const int every : { 1, 2, 5, 10 })   // a cada 2,7 a 27 ms: mais rápido que a transição, durante ela e logo depois
+        {
+            const juce::StringArray models { "greendrive", "chorus", "hall", "delay" };
+            float regime = 0.0f;
+            for (const auto& m : models)
+            {
+                auto p = make (R"({ "id": ")" + m + R"(1", "type": ")" + m + "\" }, " + after);
+                const auto y = renderEdit (*p, chord, block, -1, {});
+                regime = juce::jmax (regime, maxStep (y[0], total / 2, total), maxStep (y[1], total / 2, total));
+            }
+            auto p = make (R"({ "id": "greendrive1", "type": "greendrive" }, )" + after);
+            renderEdit (*p, chord, block, -1, {});
+            float event = 0.0f;
+            juce::Random rng (every);
+            std::array<std::vector<float>, 2> y;
+            const std::vector<float> slice (chord.begin(), chord.begin() + every * block);
+            size_t pos = 0;
+            for (int i = 0; i < 60; ++i)
+            {
+                const auto part = std::vector<float> (chord.begin() + (long) pos, chord.begin() + (long) (pos + slice.size()));
+                pos += slice.size();
+                const auto r = renderEdit (*p, part, block, 0, [&] (TimbrexProcessor& q)
+                {
+                    if (rng.nextInt (4) == 0) { q.undo(); if (rng.nextBool()) q.redo(); }
+                    else q.replaceBlock (q.getChain()[0], models[rng.nextInt (models.size())]);
+                });
+                for (size_t ch = 0; ch < 2; ++ch) y[ch].insert (y[ch].end(), r[ch].begin(), r[ch].end());
+            }
+            const auto r = renderEdit (*p, std::vector<float> (chord.begin() + (long) pos, chord.begin() + (long) pos + 24000), block, -1, {});
+            for (size_t ch = 0; ch < 2; ++ch)
+            {
+                y[ch].insert (y[ch].end(), r[ch].begin(), r[ch].begin() + 23900);
+                event = juce::jmax (event, maxStep (y[ch], 0, (int) y[ch].size()));
+            }
+            check (allFinite (y[0]) && event <= 1.2f * regime && Access::lastChainAdopted (*p) && Access::heldChains (*p) == 1,
+                   "60 trocas, uma a cada "_u + juce::String (every) + " blocos: maior salto " + juce::String (event / regime, 2) + "x o regime, última cadeia adotada"_u);
+        }
+
+        {   // o arquivo e a cadeia velha ficam até o bloco parar de tocar
+            auto p = make (R"({ "id": "amp1", "type": "amp" }, )" + after);
+            check (p->loadBlockFile ("amp1", nam).isEmpty(), "(captura carregada)");
+            renderEdit (*p, chord, block, -1, {});
+            const std::vector<float> one (chord.begin(), chord.begin() + block);
+            auto* amp = Access::block (*p, "amp1");
+            p->removeBlock ("amp1");
+            renderEdit (*p, one, block, -1, {});   // com o timer depois
+            check (! Access::lastChainAdopted (*p) && Access::heldChains (*p) == 2 && amp->getFileLoad() > 0.0f && p->getBlockFile ("amp1") == juce::File(),
+                   "no meio da saída: a cadeia velha e a captura continuam vivas; o estado já não tem o arquivo"_u);
+            for (int i = 0; i < 8; ++i)
+                renderEdit (*p, one, block, -1, {});
+            check (Access::lastChainAdopted (*p) && Access::heldChains (*p) == 1 && amp->getFileLoad() <= 0.0f, "depois da saída: captura solta e só a cadeia nova guardada"_u);
+        }
+
+        for (const bool capture : { false, true })   // desfazer a troca de um amp: com a mesma carga na cadeia, só a captura faz passar de 85 %
+        {
+            auto p = make (R"({ "id": "amp1", "type": "amp" }, )" + after);
+            if (capture)
+                p->loadBlockFile ("amp1", nam);
+            renderEdit (*p, chord, block, 0, [] (auto& q) { q.replaceBlock ("amp1", "eq"); });
+            const auto y = renderEdit (*p, sine, block, at, [&] (auto& q) { Access::setLoad (q, "delay4", 0.785f, 0.0f); q.undo(); })[0];
+            const auto silent = std::count_if (y.begin() + at * block, y.begin() + 72000, [] (float v) { return std::abs (v) < 1.0e-6f; });
+            check ((silent > 10) == capture, capture ? "desfazer a troca de um amp com captura que não cabe: fade"_u : "o mesmo amp sem captura cabe: local"_u);
+        }
+
+        for (const int later : { 0, 1, 2, 3, 6 })   // desfazer e refazer antes, durante e depois da saída do amp com captura
+        {
+            auto p = make (R"({ "id": "amp1", "type": "amp" }, )" + after);
+            p->loadBlockFile ("amp1", nam);
+            const auto y = [&]
+            {
+                auto first = renderEdit (*p, std::vector<float> (chord.begin(), chord.begin() + (at + later) * block), block, at, [] (auto& q) { q.removeBlock ("amp1"); });
+                const auto second = renderEdit (*p, std::vector<float> (chord.begin() + (at + later) * block, chord.end()), block, 0, [&] (auto& q) { if (later == 0) q.removeBlock ("amp1"); q.undo(); });
+                for (size_t ch = 0; ch < 2; ++ch) first[ch].insert (first[ch].end(), second[ch].begin(), second[ch].end());
+                return first;
+            }();
+            const float ratio = stepOverRegime (y, at * block, 24000, 24000);
+            check (ratio <= 1.2f && p->getChain()[0] == "amp1" && p->getBlockFile ("amp1") == nam && Access::block (*p, "amp1")->getFileLoad() > 0.0f && Access::lastChainAdopted (*p),
+                   "tirar o amp e desfazer "_u + juce::String (later) + " blocos depois: captura de volta, maior salto " + juce::String (ratio, 2) + "x o regime");
+        }
+
+        {   // prepareToPlay no meio: a cadeia nova vale já, e o som é o de uma cadeia recém-preparada
+            const juce::String eqs = R"({ "id": "eq1", "type": "eq" })";
+            const std::vector<float> start (chord.begin(), chord.begin() + 100 * block);
+            auto p = make (R"({ "id": "greendrive1", "type": "greendrive" }, )" + eqs), fresh = make (eqs);
+            renderEdit (*p, start, block, 98, [] (auto& q) { q.removeBlock ("greendrive1"); });
+            renderEdit (*fresh, start, block, -1, {});
+            check (! Access::lastChainAdopted (*p), "(transição no meio)"_u);
+            p->prepareToPlay (sr, block);
+            fresh->prepareToPlay (sr, block);
+            check (Access::lastChainAdopted (*p), "prepareToPlay no meio da transição: cadeia nova adotada"_u);
+            check (renderEdit (*p, chord, block, -1, {}) == renderEdit (*fresh, chord, block, -1, {}), "e o som é o da cadeia nova, bit a bit"_u);
+        }
+
+        const auto drop = [&] (const juce::String& blocks, const Edit& edit, int size = block, const std::vector<float>* signal = nullptr)
+        {
+            auto a = make (blocks), b = make (blocks);
+            const auto& x = signal != nullptr ? *signal : sine;
+            return maxDropDb (renderEdit (*a, x, size, 48000 / size, edit), renderEdit (*b, x, size, 48000 / size, {}), 48000 / size * size, 96000);
+        };
+        const auto load = [] (TimbrexProcessor& p, float delayPeak) { Access::setLoad (p, "delay4", delayPeak, 0.0f); };   // o resto já tem custo fixo (renderEdit)
+        const juce::String eq = R"({ "id": "eq1", "type": "eq" })", offDrive = R"({ "id": "greendrive1", "type": "greendrive", "bypass": true })", offEq = R"({ "id": "eq1", "type": "eq", "bypass": true })";
+        const std::tuple<const char*, float, bool> levels[] {   // caso, queda, local
+            { "cadeia vazia, entra um bloco", drop ("", [] (auto& p) { p.addBlock ("eq"); }), true },
+            { "sai o único bloco", drop (eq, [] (auto& p) { p.removeBlock ("eq1"); }), true },
+            { "sai um bloco desligado", drop (offDrive + ", " + after, [] (auto& p) { p.removeBlock ("greendrive1"); }, block, &low), true },   // 500 Hz: o pedal desligado atrasa 6 amostras
+            { "troca com o bloco desligado (o novo também entra desligado)", drop (offDrive + ", " + after, [] (auto& p) { p.replaceBlock ("greendrive1", "rato"); }), true },
+            { "buffer 4x maior que o preparado", drop (eq + ", " + after, [] (auto& p) { p.removeBlock ("eq1"); }, 512), true },
+            { "troca que cabe no prazo", drop (eq + ", " + after, [&] (auto& p) { load (p, 0.7f); p.replaceBlock ("eq1", "amp"); }), true },
+            { "troca que não cabe no prazo", drop (eq + ", " + after, [&] (auto& p) { load (p, 0.9f); p.replaceBlock ("eq1", "amp"); }), false },
+            { "com a mesma carga, um bloco leve entra", drop (offEq + ", " + after, [&] (auto& p) { load (p, 0.75f); p.replaceBlock ("eq1", "compressor"); }), true },
+            { "e o Yellow Distortion não cabe", drop (offEq + ", " + after, [&] (auto& p) { load (p, 0.75f); p.replaceBlock ("eq1", "yellowdist"); }), false },
+            { "tirar um bloco acima do prazo", drop (eq + ", " + after, [&] (auto& p) { load (p, 1.1f); p.removeBlock ("eq1"); }), true },
+            { "reordenar", drop (eq + ", " + after, [] (auto& p) { p.moveBlock ("eq1", 1); }), false },
+            { "dois blocos de uma vez", drop (eq + ", " + after, [] (auto& p) { p.removeBlock ("eq1"); p.addBlock ("eq"); }), false },
+            { "preset", drop (eq + ", " + after, [&] (auto& p) { p.loadPresetJson (chainPreset (after)); }), false } };
+        for (const bool heavy : { false, true })   // duas trocas no meio de outra: o áudio junta o último com o que ainda toca, não com o do meio
+        {
+            const auto first = heavy ? "yellowdist" : "compressor";   // o que está tocando quando as outras duas chegam
+            const auto split = [&] (bool edit)
+            {
+                auto p = make (offEq + ", " + after);
+                const auto cut = low.begin() + (at + 1) * block;
+                auto y = renderEdit (*p, std::vector<float> (low.begin(), cut), block, at, [&] (auto& q) { if (edit) q.replaceBlock ("eq1", first); });
+                const auto rest = renderEdit (*p, std::vector<float> (cut, low.end()), block, 0, [&] (auto& q)
+                {
+                    load (q, 0.75f);
+                    if (edit) { q.replaceBlock (juce::String (first) + "1", "eq"); q.replaceBlock ("eq1", "tremolo"); }
+                });
+                check (! edit || (p->getChain()[0] == "tremolo1" && Access::lastChainAdopted (*p)), "(a última troca vale)"_u);
+                for (size_t ch = 0; ch < 2; ++ch) y[ch].insert (y[ch].end(), rest[ch].begin(), rest[ch].end());
+                return y;
+            };
+            const float db = maxDropDb (split (true), split (false), at * block, 96000);
+            check (heavy ? db > 10.0f : db <= 1.0f, juce::String ("duas trocas no meio de outra, ") + (heavy ? "com um bloco pesado ainda tocando: fade"_u : "com um leve: local"_u) + ", queda " + juce::String (db, 2) + " dB");
+        }
+        {   // preset seguido de uma edição antes de o áudio pegar: os valores de todos os blocos mudaram, continua inteiro
+            const float db = drop (eq + ", " + after, [&] (auto& p) { p.loadPresetJson (chainPreset (after + R"(, { "id": "eq2", "type": "eq" })")); p.removeBlock ("eq2"); });
+            check (db > 10.0f, "preset e, logo depois, uma edição: fade da cadeia inteira, queda "_u + juce::String (db, 1) + " dB");
+        }
+        for (const auto& [name, db, local] : levels)
+            check (local ? db <= 1.0f : db > 10.0f, juce::String::fromUTF8 (name) + (local ? ": local, queda máx "_u : ": fade da cadeia inteira, queda máx "_u) + juce::String (db, 2) + " dB");
+
+        for (const auto* what : { "sai o amp reamostrado", "entra o amp reamostrado", "entra um pedal" })   // latência que muda, a 44,1 kHz (captura de 48 kHz)
+        {
+            const bool leaves = what[0] == 's', pedal = juce::String (what).contains ("pedal");
+            auto p = make ((leaves ? juce::String (R"({ "id": "amp1", "type": "amp" }, )") : juce::String()) + after, 44100.0);
+            p->loadBlockFile ("amp1", nam);
+            const auto y = renderEdit (*p, chord, block, at, [&] (auto& q)
+            {
+                if (leaves) q.removeBlock ("amp1");
+                else if (pedal) q.addBlock ("greendrive", 0);
+                else { q.addBlock ("amp", 0); q.loadBlockFile ("amp1", nam); }
+            });
+            const float ratio = stepOverRegime (y, at * block, 24000, 24000);
+            const int latency = p->getLatencySamples();
+            check (ratio <= 1.2f && (leaves ? latency == 0 : latency > 0), juce::String (what) + ": maior salto " + juce::String (ratio, 2) + "x o regime, host avisado (latência "_u + juce::String (latency) + ")");
+        }
+    }
+
     // TBX-205 -----------------------------------------------------------------------------
     void testChainApi (const juce::File& nam)
     {
@@ -2353,7 +2698,7 @@ namespace
         };
         check (maxDiff (fast, slow) > 0.05f, "o sinal de teste distingue Fast de Slow ("_u + juce::String (maxDiff (fast, slow), 3) + ")");
 
-        const auto& type = *std::find_if (blockTypes().begin(), blockTypes().end(), [] (const auto& t) { return t.id == "rotary"; });
+        const auto& type = *std::find_if (blockTypes().begin(), blockTypes().end(), [] (const auto& t) { return juce::String (t.id) == "rotary"; });
         TimbrexProcessor proc;
         setParam (proc, "rotary1.speed", 1.0f);   // preset aberto com Fast: o parâmetro já vale antes do prepare
         {
@@ -2534,6 +2879,313 @@ namespace
             const auto real = [&] (const char* p) { auto* q = dynamic_cast<juce::RangedAudioParameter*> (findParam (proc, p)); return q->convertFrom0to1 (q->getValue()); };
             check (id == "dualdelay1" && std::abs (real ("dualdelay1.mix") - 0.4f) < 0.011f && std::abs (real ("dualdelay1.feedback") - 0.6f) < 0.011f && std::abs (real ("dualdelay1.lowpass") - 4000.0f) < 5.0f,
                    "Change Model de Delay para Dual Delay leva Mix, Feedback e filtros");
+        }
+    }
+
+    // ADR-009 §6: um delay ou reverb que sai segue soando até o fim
+    void testTails()
+    {
+        std::cout << "Caudas de delay e reverb ao remover ou trocar (TBX-727)" << std::endl;
+        using Access = TimbrexProcessorTestAccess;
+        constexpr double sr = 48000.0;
+        constexpr int block = 128, at = 48000 / block, total = 192000 / block * block;
+        const auto make = [&] (const juce::String& blocks, int size = block)
+        {
+            auto p = std::make_unique<TimbrexProcessor>();
+            p->prepareToPlay (sr, size);
+            p->loadPresetJson (chainPreset (blocks));
+            setParam (*p, ParamIDs::outputGain, 0.0f);
+            return p;
+        };
+        const auto chord = makeChord (total, sr, 0.2f);
+        // o que o bloco faria sozinho se a entrada dele acabasse na rampa de 10 ms da saída, e o resto do som direto
+        std::vector<float> feed (chord), direct (chord);
+        {
+            juce::SmoothedValue<float> ramp;
+            ramp.reset (sr, 0.01);
+            ramp.setCurrentAndTargetValue (1.0f);
+            ramp.setTargetValue (0.0f);
+            for (int i = 0; i < total; ++i)
+            {
+                const float f = i < at * block ? 1.0f : ramp.getNextValue();
+                feed[(size_t) i] = f * chord[(size_t) i];
+                direct[(size_t) i] = chord[(size_t) i] - feed[(size_t) i];
+            }
+        }
+        const auto worst = [&] (const Stereo& x, const Stereo& y, int from = 0, int to = total)
+        {
+            float w = 0.0f;
+            for (size_t ch = 0; ch < 2; ++ch)
+                for (int i = from; i < to; ++i)
+                    w = juce::jmax (w, std::abs (x[ch][(size_t) i] - y[ch][(size_t) i]));
+            return w;
+        };
+        const auto plus = [] (Stereo x, const std::vector<float>& d) { for (auto& ch : x) for (size_t i = 0; i < ch.size(); ++i) ch[i] += d[i]; return x; };
+        const std::pair<const char*, juce::String> effects[] {
+            { "delay", R"({ "id": "delay1", "type": "delay", "params": { "mix": 0.4, "time": 230, "feedback": 0.7 } })" },
+            { "dualdelay", R"({ "id": "dualdelay1", "type": "dualdelay", "params": { "mix": 0.4, "tempo": 200, "feedback": 0.7 } })" },
+            { "room", R"({ "id": "room1", "type": "room", "params": { "mix": 0.4 } })" },
+            { "hall", R"({ "id": "hall1", "type": "hall", "params": { "mix": 0.4, "size": 0.8 } })" },
+            { "plate", R"({ "id": "plate1", "type": "plate", "params": { "mix": 0.4 } })" },
+            { "spring", R"({ "id": "spring1", "type": "spring", "params": { "mix": 0.4 } })" },
+            { "cloud", R"({ "id": "cloud1", "type": "cloud", "params": { "mix": 0.4 } })" } };
+
+        for (const auto& [type, json] : effects)
+        {
+            const juce::String id = juce::String (type) + "1";
+            auto alone = make (json), removed = make (json), readded = make (json);
+            const auto tail = renderEdit (*alone, feed, block, -1, {});
+            const auto expected = plus (tail, direct);
+            const float level = rms (std::vector<float> (tail[0].begin() + 60000, tail[0].begin() + 70000));
+            const auto y = renderEdit (*removed, chord, block, at, [&] (auto& p) { p.removeBlock (id); });
+            if (juce::String (type) == "cloud")   // tem fases ao acaso: dois Clouds iguais não saem iguais, só com o mesmo nível
+            {
+                float apart = 0.0f;   // média, em dB, das diferenças de cada janela: cada uma varia vários dB de um Cloud para outro
+                int windows = 0;
+                for (int i = at * block + 4800; i + 9600 < total; i += 9600)
+                {
+                    const auto window = [&] (const std::vector<float>& x, bool minusDirect)
+                    {
+                        std::vector<float> w (x.begin() + i, x.begin() + i + 9600);
+                        for (int k = 0; minusDirect && k < 9600; ++k) w[(size_t) k] -= direct[(size_t) (i + k)];
+                        return rms (w);
+                    };
+                    apart += juce::Decibels::gainToDecibels (window (y[0], true) / window (tail[0], false));
+                    ++windows;
+                }
+                apart = std::abs (apart / (float) windows);
+                check (apart < 5.0f && stepOverRegime (y, at * block, 24000, 24000) <= 1.2f && Access::tails (*removed) == 1, "cloud1 removido: a cauda cai como a de um Cloud sozinho (média de "_u + juce::String (apart, 1) + " dB em 2,8 s), sem estalo");
+                continue;
+            }
+            check (worst (y, expected) < 1.0e-5f && level > 1.0e-4f, id + " removido: som direto + a cauda inteira (erro "_u + juce::String (worst (y, expected), 7) + ", cauda " + juce::String (level, 4) + ")");
+            // o mesmo id volta à cadeia, no padrão (Mix 0): a cauda não muda, e os dois não se misturam
+            const auto z = renderEdit (*readded, chord, block, at, [&] (auto& p) { p.removeBlock (id); p.addBlock (type); });
+            check (worst (z, expected) < 1.0e-5f && Access::tails (*readded) <= 1 && readded->getChain().contains (id), id + " removido e posto de volta: a cauda segue com os ajustes de antes (erro "_u + juce::String (worst (z, expected), 7) + ")");
+        }
+
+        const auto& delay = effects[0].second;
+        const auto& hall = effects[3].second;
+        auto alone = make (delay);
+        const auto delayTail = renderEdit (*alone, feed, block, -1, {});
+        {   // os blocos seguintes processam a cauda
+            auto drive = make (R"({ "id": "greendrive1", "type": "greendrive" })"), p = make (delay + R"(, { "id": "greendrive1", "type": "greendrive" })");
+            const auto expected = renderEdit (*drive, plus (delayTail, direct)[0], block, -1, {});
+            const auto y = renderEdit (*p, chord, block, at, [] (auto& q) { q.removeBlock ("delay1"); });
+            check (worst (y, expected, 24000) < 1.0e-4f, "Delay -> Green Drive: a cauda passa pelo drive (erro "_u + juce::String (worst (y, expected, 24000), 6) + ")");   // depois do fade do começo
+        }
+        {   // quem entra no lugar dele não a processa; o que já vinha depois, sim
+            std::vector<float> burst (feed);   // toca até a troca e para: depois só há a cauda
+            auto p = make (delay);
+            const auto y = renderEdit (*p, burst, block, at + 4, [] (auto& q) { q.replaceBlock ("delay1", "yellowdist"); });
+            auto same = make (delay);
+            const auto expected = renderEdit (*same, burst, block, -1, {});
+            check (worst (y, expected, at * block + 4800) < 1.0e-4f && Access::tails (*p) == 1, "Delay -> Yellow Distortion: a cauda não passa pelo pedal novo (erro "_u + juce::String (worst (y, expected, at * block + 4800), 6) + ")");
+        }
+        {   // desfazer e refazer enquanto soa; vários em sequência
+            auto p = make (delay + ", " + hall);
+            const auto y = renderEdit (*p, chord, block, at, [] (auto& q) { q.removeBlock ("hall1"); q.removeBlock ("delay1"); });
+            check (Access::tails (*p) == 2 && stepOverRegime (y, at * block, 24000, 24000) <= 1.2f, "dois removidos juntos: duas caudas, maior salto "_u + juce::String (stepOverRegime (y, at * block, 24000, 24000), 2) + "x o regime");
+            const auto undone = renderEdit (*p, std::vector<float> (chord.begin(), chord.begin() + 40 * block), block, 4, [] (auto& q) { q.undo(); q.undo(); });
+            check (p->getChain() == juce::StringArray { "delay1", "hall1" } && allFinite (undone[0]) && Access::soundingTails (*p) == 2, "desfazer com as caudas soando devolve os dois blocos"_u);
+        }
+        {   // no máximo quatro inteiras; as outras terminam em 0,2 s
+            juce::String all;
+            for (const auto& [type, json] : effects) all << (all.isEmpty() ? "" : ", ") << json;
+            auto p = make (all);
+            int most = 0, sounding = 0;
+            const auto y = renderEdit (*p, chord, block, at, [&] (auto& q)
+            {
+                for (const auto& id : q.getChain()) q.removeBlock (id);
+                most = Access::tails (q);
+                sounding = Access::soundingTails (q);
+            });
+            check (most == 7 && sounding == maxTails && Access::tails (*p) <= maxTails && allFinite (y[0]) && allFinite (y[1]), "sete removidos de uma vez: "_u + juce::String (sounding) + " caudas seguem inteiras, as mais antigas terminam");
+            check (stepOverRegime (y, at * block, 24000, 24000) <= 1.2f, "e sem estalo: maior salto "_u + juce::String (stepOverRegime (y, at * block, 24000, 24000), 2) + "x o regime");
+        }
+        {   // fim em silêncio: o bloco é apagado, e a saída fica igual ao som direto
+            auto p = make (R"({ "id": "delay1", "type": "delay", "params": { "mix": 0.4, "time": 100, "feedback": 0 } })");
+            const auto y = renderEdit (*p, chord, block, at, [] (auto& q) { q.removeBlock ("delay1"); });
+            check (Access::tails (*p) == 0 && Access::retiredTails (*p) == 0 && Access::heldChains (*p) == 1 && Access::block (*p, "delay1") == nullptr, "a cauda que acabou sai da cadeia e o bloco é apagado"_u);
+            check (stepOverRegime (y, at * block, 24000, 24000) <= 1.2f, "sem estalo ao sair");
+        }
+        {   // limite de 60 s, com fade de 5 s
+            constexpr int big = 1024, seconds = 70, blocks = seconds * 48000 / big;
+            auto p = make (R"({ "id": "delay1", "type": "delay", "params": { "mix": 0.5, "time": 1500, "feedback": 0.9 } })", big);
+            std::vector<float> x (makeChord (3 * 48000 / big * big, sr, 0.3f));
+            renderEdit (*p, x, big, -1, {});
+            const std::vector<float> silence ((size_t) (blocks * big), 0.0f);
+            const auto y = renderEdit (*p, silence, big, 0, [] (auto& q) { q.removeBlock ("delay1"); })[0];
+            const auto levelAt = [&] (double s) { return rms (std::vector<float> (y.begin() + (long) (s * sr), y.begin() + (long) ((s + 1.5) * sr))); };
+            check (levelAt (57.0) > 1.0e-4f && levelAt (60.5) < 1.0e-9f && Access::tails (*p) == 0, "Feedback 90 %, eco de 1,5 s: soa até 60 s ("_u + juce::String (juce::Decibels::gainToDecibels (levelAt (57.0) / levelAt (0.0)), 1) + " dB aos 57 s, já no fade) e some");
+        }
+        const auto endsAfter = [&] (const char* what, const Edit& edit, bool natural)
+        {
+            auto p = make (hall);
+            p->prepareToPlay (sr, block);
+            const auto y = renderEdit (*p, std::vector<float> (chord.begin(), chord.begin() + 60 * block * 10), block, 300, [] (auto& q) { q.removeBlock ("hall1"); });
+            const bool had = Access::tails (*p) == 1;
+            const auto z = renderEdit (*p, std::vector<float> ((size_t) (24000 / block * block), 0.0f), block, 0, edit)[0];
+            const float later = rms (std::vector<float> (z.begin() + 14400, z.end()));
+            check (had && (later > 1.0e-4f) == natural, juce::String::fromUTF8 (what) + (natural ? ": a cauda continua ("_u : ": a cauda termina ("_u) + juce::String (later, 6) + ")");
+        };
+        endsAfter ("acrescentar um bloco", [] (auto& p) { p.addBlock ("chorus"); }, true);
+        endsAfter ("carregar um preset", [&] (auto& p) { p.loadPresetJson (chainPreset (R"({ "id": "eq1", "type": "eq" })")); }, false);
+        endsAfter ("preset com a mesma cadeia", [&] (auto& p) { p.loadPresetJson (chainPreset ("")); }, false);
+        endsAfter ("New Preset", [] (auto& p) { p.addBlock ("eq"); p.newPreset(); }, false);
+        endsAfter ("carga acima de 85 %", [] (auto& p) { p.addBlock ("eq"); Access::setLoad (p, "eq1", 0.95f, 0.0f); p.addBlock ("chorus"); }, false);
+        endsAfter ("prepareToPlay", [&] (auto& p) { p.prepareToPlay (sr, block); }, false);
+        {
+            auto p = make (hall + R"(, { "id": "eq1", "type": "eq" }, { "id": "chorus1", "type": "chorus" })");
+            renderEdit (*p, chord, block, at, [] (auto& q) { q.removeBlock ("hall1"); });
+            const auto z = renderEdit (*p, std::vector<float> ((size_t) (24000 / block * block), 0.0f), block, 0, [] (auto& q) { q.moveBlock ("chorus1", 0); })[0];
+            check (rms (std::vector<float> (z.begin() + 14400, z.end())) > 1.0e-5f && Access::layout (*p) == "(hall1) chorus1 eq1", "reordenar: a cauda continua depois do fade"_u);
+        }
+        {   // o lugar das caudas quando o resto da cadeia muda
+            const juce::String eq = R"({ "id": "eq1", "type": "eq" })", chorus = R"({ "id": "chorus1", "type": "chorus" })", comp = R"({ "id": "compressor1", "type": "compressor" })";
+            struct Case { const char* what; juce::String chain; Edit edit; const char* expected; };
+            const std::vector<Case> cases {
+                { "trocar o bloco seguinte: o novo processa a cauda", hall + ", " + chorus + ", " + eq, [] (auto& p) { p.removeBlock ("hall1"); p.replaceBlock ("chorus1", "phaser"); }, "(hall1) phaser1 eq1" },
+                { "o seguinte é o último", hall + ", " + chorus, [] (auto& p) { p.removeBlock ("hall1"); p.replaceBlock ("chorus1", "phaser"); }, "(hall1) phaser1" },
+                { "desfazer essa troca", hall + ", " + chorus, [] (auto& p) { p.removeBlock ("hall1"); p.replaceBlock ("chorus1", "phaser"); p.undo(); }, "(hall1) chorus1" },
+                { "trocar o bloco anterior", eq + ", " + hall + ", " + chorus, [] (auto& p) { p.removeBlock ("hall1"); p.replaceBlock ("eq1", "phaser"); }, "phaser1 (hall1) chorus1" },
+                { "trocar o próprio bloco", eq + ", " + hall + ", " + chorus, [] (auto& p) { p.replaceBlock ("hall1", "phaser"); }, "eq1 phaser1 (hall1) chorus1" },
+                { "remover e desfazer", eq + ", " + hall + ", " + chorus, [] (auto& p) { p.removeBlock ("hall1"); p.undo(); }, "eq1 hall1 (hall1) chorus1" },
+                { "remover o seguinte", eq + ", " + hall + ", " + chorus, [] (auto& p) { p.removeBlock ("hall1"); p.removeBlock ("chorus1"); }, "eq1 (hall1)" },
+                { "remover o anterior", eq + ", " + hall + ", " + chorus, [] (auto& p) { p.removeBlock ("hall1"); p.removeBlock ("eq1"); }, "(hall1) chorus1" },
+                { "acrescentar no fim", eq + ", " + hall + ", " + chorus, [] (auto& p) { p.removeBlock ("hall1"); p.addBlock ("phaser"); }, "eq1 (hall1) chorus1 phaser1" },
+                { "mover o último para o começo", comp + ", " + hall + ", " + eq + ", " + chorus, [] (auto& p) { p.removeBlock ("hall1"); p.moveBlock ("chorus1", 0); }, "chorus1 compressor1 (hall1) eq1" },
+                { "mover o primeiro para o fim", comp + ", " + hall + ", " + eq + ", " + chorus, [] (auto& p) { p.removeBlock ("hall1"); p.moveBlock ("compressor1", 2); }, "(hall1) eq1 chorus1 compressor1" },
+                { "dois, do fim para o começo", eq + ", " + delay + ", " + hall, [] (auto& p) { p.removeBlock ("hall1"); p.removeBlock ("delay1"); }, "eq1 (delay1) (hall1)" } };
+            for (const auto& c : cases)
+            {
+                auto p = make (c.chain);
+                juce::String got;
+                renderEdit (*p, std::vector<float> (chord.begin(), chord.begin() + 220 * block), block, 200, [&] (auto& q) { c.edit (q); got = Access::layout (q); });
+                check (got == c.expected, juce::String::fromUTF8 (c.what) + ": " + got);
+            }
+        }
+        {   // e no som: trocar o pedal depois da cauda não estala nem muda o caminho dela
+            auto p = make (delay + R"(, { "id": "greendrive1", "type": "greendrive" }, { "id": "eq1", "type": "eq" })");
+            renderEdit (*p, chord, block, at, [] (auto& q) { q.removeBlock ("delay1"); });
+            const auto y = renderEdit (*p, chord, block, at, [] (auto& q) { q.replaceBlock ("greendrive1", "rato"); });
+            check (stepOverRegime (y, at * block, 24000, 24000) <= 1.2f, "trocar o pedal depois da cauda: maior salto "_u + juce::String (stepOverRegime (y, at * block, 24000, 24000), 2) + "x o regime");
+        }
+        for (const auto& [type, json] : effects)   // toda cauda chega ao fim sozinha e o bloco é apagado
+        {
+            auto p = make (json, 1024);
+            renderEdit (*p, chord, 1024, -1, {});
+            const std::vector<float> second (48128, 0.0f);
+            renderEdit (*p, second, 1024, 0, [&] (auto& q) { q.removeBlock (juce::String (type) + "1"); });
+            const bool had = Access::tails (*p) == 1;
+            int seconds = 1;
+            while (Access::tails (*p) > 0 && ++seconds < 70)
+                renderEdit (*p, second, 1024, -1, {});
+            check (had && seconds < 58 && Access::retiredTails (*p) == 0, juce::String (type) + ": a cauda acaba sozinha em "_u + juce::String (seconds) + " s e o bloco é apagado");
+        }
+        {   // o silêncio entre dois ecos não é o fim: Dual Delay em 1/1 a 40 BPM, Ping-Pong, R só soa aos 12 s
+            auto p = make (R"({ "id": "dualdelay1", "type": "dualdelay", "params": { "mix": 0.5, "tempo": 40, "feedback": 0, "mode": 1, "divl": 0, "divr": 0 } })", 1024);
+            std::vector<float> x (14 * 48000 / 1024 * 1024, 0.0f);
+            std::copy (chord.begin(), chord.begin() + 9600, x.begin() + 4800);
+            const auto y = renderEdit (*p, x, 1024, 20, [] (auto& q) { q.removeBlock ("dualdelay1"); });
+            const auto part = [&] (size_t ch, double s) { return rms (std::vector<float> (y[ch].begin() + (long) (s * sr), y[ch].begin() + (long) ((s + 0.2) * sr))); };
+            check (part (0, 6.1) > 0.01f && part (1, 12.1) > 0.01f, "Dual Delay a 40 BPM removido: os ecos aos 6 s (L) e aos 12 s (R) ainda soam"_u);
+        }
+        {   // carga: a troca que só com as caudas passa de 85 % continua local; arquivo carregado conta
+            auto p = make (hall + R"(, { "id": "eq1", "type": "eq" })");
+            juce::String got;
+            renderEdit (*p, chord, block, at, [] (auto& q) { q.removeBlock ("hall1"); });
+            const auto y = renderEdit (*p, std::vector<float> (chord.begin(), chord.begin() + 60 * block), block, 20, [&] (auto& q)
+            {
+                Access::setLoad (q, "eq1", 0.80f, 0.0f);
+                Access::setTailLoads (q, 0.02f);   // fixa: numa máquina lenta a medida mandaria a troca para o fade da cadeia
+                q.replaceBlock ("eq1", "chorus");
+                got = Access::layout (q);
+            });
+            check (got == "chorus1 (hall1)" || got == "(hall1) chorus1", "troca com uma cauda soando e carga alta: local, a cauda fica na cadeia ("_u + got + ")");
+        }
+        {   // sem áudio não há cauda
+            auto p = make (hall);
+            Access::tick (*p);
+            Access::tick (*p);
+            p->removeBlock ("hall1");
+            check (Access::tails (*p) == 0, "removido com o áudio parado: sem cauda"_u);
+        }
+        {   // buffer maior que o preparado, e saída mono
+            auto p = make (hall);
+            renderEdit (*p, chord, 512, total / 512 - 20, [] (auto& r) { r.removeBlock ("hall1"); });
+            const auto z = renderEdit (*p, std::vector<float> (4096, 0.0f), 512, -1, {});
+            check (rms (z[0]) > 1.0e-4f && rms (z[1]) > 1.0e-4f, "buffer 4x maior que o preparado: a cauda soa"_u);
+        }
+        for (const char* setup : { "mix", "bypass" })   // sem cauda: Mix em 0 ou desligado
+        {
+            auto p = make (hall);
+            setParam (*p, juce::String ("hall1.") + setup, juce::String (setup) == "mix" ? 0.0f : 1.0f);
+            renderEdit (*p, chord, block, at, [] (auto& q) { q.removeBlock ("hall1"); });
+            check (Access::tails (*p) == 0, juce::String ("Hall com ") + setup + ": sai sem cauda");
+        }
+        {   // volume ao tirar um efeito com Mix alto: o som direto volta com a cauda ainda inteira
+            for (const float mix : { 0.3f, 0.5f, 0.8f, 1.0f })
+            {
+                auto p = make (R"({ "id": "delay1", "type": "delay", "params": { "mix": )" + juce::String (mix) + R"(, "time": 380, "feedback": 0.35 } })");
+                const auto y = renderEdit (*p, chord, block, at, [] (auto& q) { q.removeBlock ("delay1"); })[0];
+                const auto level = [&] (int from) { return juce::Decibels::gainToDecibels (rms (std::vector<float> (y.begin() + from, y.begin() + from + 14400))); };
+                const float rise = level (at * block + 480) - level (at * block - 14400);
+                check (rise < 1.0f, "Delay com Mix "_u + juce::String (mix, 1) + " removido: nível nos 300 ms seguintes " + juce::String (rise, 1) + " dB");
+            }
+        }
+        {   // interface e áudio ao mesmo tempo, sem alocar no áudio
+            auto p = make (delay + ", " + hall);
+            std::atomic<bool> stop { false };
+            std::atomic<bool> finite { true }, prepareNow { false };
+            int mostTails = 0;
+            AllocCounter::allocs.store (0);
+            AllocCounter::frees.store (0);
+            std::thread audio ([&]
+            {
+                juce::AudioBuffer<float> buffer (2, block);
+                juce::MidiBuffer midi;
+                size_t pos = 0;
+                while (! stop.load())
+                {
+                    for (int ch = 0; ch < 2; ++ch)
+                        buffer.copyFrom (ch, 0, chord.data() + pos, block);
+                    pos = (pos + block) % (size_t) total;
+                    if (prepareNow.exchange (false))
+                        p->prepareToPlay (sr, block);
+                    AllocCounter::active = true;
+                    p->processBlock (buffer, midi);
+                    AllocCounter::active = false;
+                    if (! std::isfinite (buffer.getRMSLevel (0, 0, block)))
+                        finite.store (false);
+                    std::this_thread::sleep_for (std::chrono::microseconds (100));
+                }
+            });
+            juce::Random rng (9);
+            const juce::StringArray types { "delay", "dualdelay", "room", "hall", "plate", "spring", "cloud", "eq", "greendrive" };
+            for (int i = 0; i < 600; ++i)
+            {
+                const auto chain = p->getChain();
+                const auto pick = [&] { return chain[rng.nextInt (chain.size())]; };
+                switch (rng.nextInt (6))
+                {
+                    case 0: case 1: if (chain.size() < 6) { const auto id = p->addBlock (types[rng.nextInt (types.size())]); if (id.isNotEmpty()) if (auto* mix = p->apvts.getParameter (id + ".mix")) mix->setValueNotifyingHost (0.5f); } break;
+                    case 2: if (! chain.isEmpty()) p->removeBlock (pick()); break;
+                    case 3: if (! chain.isEmpty()) p->replaceBlock (pick(), types[rng.nextInt (types.size())]); break;
+                    case 4: if (rng.nextBool()) p->undo(); else p->redo(); break;
+                    case 5: if (rng.nextInt (8) == 0) p->loadPresetJson (chainPreset (delay + ", " + hall)); break;
+                    default: break;
+                }
+                if (i % 3 == 0)
+                    Access::tick (*p);
+                mostTails = juce::jmax (mostTails, Access::tails (*p));
+                prepareNow.store (i % 97 == 96);   // o host troca de buffer entre dois callbacks
+                juce::Thread::sleep (rng.nextInt (4));
+            }
+            for (int i = 0; i < 100; ++i) { Access::tick (*p); juce::Thread::sleep (5); }
+            stop.store (true);
+            audio.join();
+            check (finite.load() && mostTails >= 3 && Access::soundingTails (*p) <= maxTails && Access::lastChainAdopted (*p) && Access::heldChains (*p) == 1 && Access::retiredTails (*p) == 0, "600 edições ao acaso com o áudio rodando: finito, limite respeitado, nada preso (até "_u + juce::String (mostTails) + " caudas)");
+            check (AllocCounter::allocs.load() == 0 && AllocCounter::frees.load() == 0, "nenhuma alocação na thread de áudio"_u);
         }
     }
 
@@ -4583,7 +5235,7 @@ namespace
         }
     };
 
-    // sections: "1234" = todas (1 custo por bloco e cadeia, 2 ritmo e CoreAudio, 3 troca de cadeia, 4 memória)
+    // sections: "12345" = todas (1 custo por bloco e cadeia, 2 ritmo e CoreAudio, 3 troca de cadeia, 4 memória, 5 transição local)
     bool benchBudget (const juce::File& nam, const juce::File& namA2, const juce::String& sections)
     {
        #if JUCE_MAC
@@ -4852,6 +5504,142 @@ namespace
             }
         }
 
+        // 5) Transição local (TBX-727, ADR-009): o callback mais caro nos 25 ms depois da troca, com o fade da cadeia inteira e com os
+        //    dois blocos juntos, alternados na mesma rodada, contra 25 ms de regime logo antes. Vai direto no ChainRunner, para medir
+        //    também o par que o processor mandaria para o fade por não caber (`estimado` >= 85 %). `base`: 0 = gate, X, cab, delay,
+        //    room; 1 = com o Rotary antes (pedais em estéreo); 2 = com mais um amp e um hall.
+        if (sections.contains ("5"))
+        {
+            constexpr int rounds = 24;   // de cada modo; metade em cada sentido
+            const auto median = [] (std::vector<double> v) { std::nth_element (v.begin(), v.begin() + (long) v.size() / 2, v.end()); return v[v.size() / 2]; };
+            const auto top = [] (const std::vector<double>& v) { return *std::max_element (v.begin(), v.end()); };
+            const auto f = [] (double v) { return ";" + juce::String (v, 1); };
+            struct Pair { const char *a, *b; int base; };
+            const Pair pairs[] { { "amp1", "amp2", 0 }, { "amp1", "yellowdist1", 0 }, { "cloud1", "hall1", 0 }, { "cloud1", "cloud2", 0 },
+                                 { "yellowdist1", "odc1", 1 }, { "octaver1", "pitch1", 0 }, { "amp1", "amp2", 2 } };
+            std::cout << "# sobreposicao;par;base;taxa;buffer;prazo;regime_mediana;fade_mediana;local_mediana;regime_pior;fade_pior;local_pior;estouros_regime;estouros_fade;estouros_local;trocas;estimado_%" << std::endl;
+            for (const auto& [sr, n] : { std::pair { 48000.0, 32 }, std::pair { 48000.0, 128 }, std::pair { 96000.0, 64 }, std::pair { 192000.0, 32 } })
+                for (const auto& [a, b, base] : pairs)
+                {
+                    TimbrexProcessor params;   // só pelos parâmetros
+                    std::map<juce::String, std::unique_ptr<Block>> blocks;
+                    const juce::dsp::ProcessSpec spec { sr, (juce::uint32) n, 2 };
+                    juce::StringArray ids { "gate1", a, "cab1", "delay1", "room1" };
+                    if (base == 1) ids.insert (0, "rotary1");
+                    if (base == 2) ids.addArray ({ "amp3", "hall1" });
+                    auto needed = ids;
+                    needed.add (b);
+                    for (const auto& id : needed)
+                    {
+                        for (auto* p : params.getParameters())
+                            if (auto* k = dynamic_cast<juce::AudioParameterFloat*> (p); k != nullptr && k->paramID.startsWith (id + "."))
+                                k->setValueNotifyingHost (0.6f);
+                        auto& block = blocks[id] = findBlockType (preset::typeOf (id))->create (params.apvts, id);
+                        block->prepare (spec);
+                        if (files.count (preset::typeOf (id)) > 0)
+                            block->loadFile (files.at (preset::typeOf (id)));
+                    }
+                    juce::Thread::sleep (300);   // a IR é montada numa thread do JUCE
+                    ChainRunner runner;
+                    const auto publish = [&] (const char* x, Transition t)
+                    {
+                        auto chain = std::make_unique<Chain>();
+                        for (const auto& id : ids)
+                            chain->blocks[(size_t) chain->size++] = blocks[id == a ? juce::String (x) : id].get();
+                        chain->transition = t;
+                        runner.collectGarbage();
+                        runner.publish (std::move (chain));
+                    };
+                    publish (a, Transition::whole);
+                    runner.prepare (spec);
+                    const auto input = makeRichSignal ((int) sr, sr, 0.3, 0.0);
+                    size_t pos = 0;
+                    juce::AudioBuffer<float> buffer (2, n), scratch (2, n);
+                    const auto worst = [&] (double seconds)
+                    {
+                        const juce::ScopedNoDenormals noDenormals;
+                        double w = 0.0;
+                        for (int c = 0, count = juce::jmax (1, (int) std::ceil (seconds * sr / n)); c < count; ++c)
+                        {
+                            for (int i = 0; i < n; ++i, pos = (pos + 1) % input.size())
+                                for (int ch = 0; ch < 2; ++ch)
+                                    buffer.setSample (ch, i, input[pos]);
+                            const auto t0 = std::chrono::steady_clock::now();
+                            runner.process (buffer, scratch, {});
+                            w = juce::jmax (w, std::chrono::duration<double, std::micro> (std::chrono::steady_clock::now() - t0).count());
+                        }
+                        return w;
+                    };
+                    worst (1.2);   // duas janelas de medição por bloco
+                    std::vector<budget::Item> running;
+                    for (const auto& id : ids)
+                        running.push_back ({ preset::typeOf (id), true, blocks[id]->getMeanLoad(), blocks[id]->getExcessLoad(), blocks[id]->getFileLoad() });
+                    budget::setMeasuredStereo (running, sr);
+                    auto together = running;   // o que entra ainda não foi medido, como no processor
+                    together.insert (together.begin() + ids.indexOf (a) + 1, { preset::typeOf (b), true, -1.0f, 0.0f, blocks[b]->getFileLoad() });
+                    const float estimate = budget::peak (together, sr, n, budget::scale (running, sr, budget::defaultScale));
+
+                    const double deadline = 1.0e6 * n / sr;
+                    std::vector<double> steady, times[2];   // fade, local
+                    bool onA = true;
+                    for (int r = 0; r < 4 * (rounds / 2); ++r)   // A->B e B->A em cada modo: fade, fade, local, local
+                    {
+                        const int mode = (r / 2) % 2;
+                        worst (0.15);
+                        steady.push_back (worst (0.025));
+                        publish (onA ? b : a, mode == 0 ? Transition::whole : Transition::overlap);
+                        times[mode].push_back (worst (0.025));
+                        onA = ! onA;
+                    }
+                    const auto late = [deadline] (const std::vector<double>& v) { return std::count_if (v.begin(), v.end(), [deadline] (double t) { return t > deadline; }); };
+                    std::cout << "sobreposicao;" << a << "<->" << b << ";" << base << ";" << juce::String (sr, 0) << ";" << n << f (deadline)
+                              << f (median (steady)) << f (median (times[0])) << f (median (times[1])) << f (top (steady)) << f (top (times[0])) << f (top (times[1]))
+                              << ";" << late (steady) << "/" << steady.size() << ";" << late (times[0]) << ";" << late (times[1]) << ";" << rounds << f (100.0 * estimate) << std::endl;
+                }
+
+            // Deixar a cauda terminar: quanto tempo o bloco que saiu ainda teria de rodar até -60 dB depois da última nota, e a que custo
+            std::cout << "# cauda;bloco;ajuste;segundos_ate_-60dB;media_%_do_prazo_48k/128" << std::endl;
+            const std::tuple<const char*, const char*, float> tails[] {
+                { "delay", "feedback", 0.35f }, { "delay", "feedback", 0.9f }, { "spring", "size", 0.5f }, { "spring", "size", 1.0f }, { "plate", "size", 0.5f }, { "plate", "size", 1.0f },
+                { "room", "size", 0.5f }, { "room", "size", 1.0f }, { "hall", "size", 0.5f }, { "hall", "size", 1.0f }, { "cloud", "size", 0.5f }, { "cloud", "size", 1.0f } };
+            for (const auto& [type, param, value] : tails)
+            {
+                constexpr double sr = 48000.0, limit = 120.0;
+                constexpr int n = 128;
+                TimbrexProcessor params;
+                const auto id = juce::String (type) + "1";
+                setParam (params, id + ".mix", 1.0f);   // só o efeito
+                setParam (params, id + "." + param, value);
+                auto block = findBlockType (type)->create (params.apvts, id);
+                block->prepare ({ sr, (juce::uint32) n, 2 });
+                const auto input = makeRichSignal ((int) sr, sr, 0.3, 0.0);
+                juce::AudioBuffer<float> buffer (2, n);
+                float full = 0.0f;
+                double busy = 0.0, last = 0.0;
+                int callbacks = 0;
+                const juce::ScopedNoDenormals noDenormals;
+                for (int c = 0; c * n < (int) ((4.0 + limit) * sr); ++c)
+                {
+                    const double t = c * n / sr - 4.0;   // 4 s de som, depois silêncio
+                    buffer.clear();
+                    if (t < 0.0)
+                        for (int ch = 0; ch < 2; ++ch)
+                            buffer.copyFrom (ch, 0, input.data() + (c % 375) * n, n);
+                    juce::dsp::AudioBlock<float> audio (buffer);
+                    juce::dsp::ProcessContextReplacing<float> ctx (audio);
+                    const auto t0 = std::chrono::steady_clock::now();
+                    block->process (ctx, {});
+                    if (t >= 0.0) { busy += std::chrono::duration<double> (std::chrono::steady_clock::now() - t0).count(); ++callbacks; }
+                    const float level = buffer.getMagnitude (0, n);
+                    if (t < 0.0) full = juce::jmax (full, level);
+                    else if (level > 0.001f * full) last = t;
+                    else if (t - last > 3.0) break;
+                }
+                std::cout << "cauda;" << type << ";" << param << " " << juce::String (value, 2) << ";" << juce::String (last, 1) << (last > limit - 1.0 ? "+" : "")
+                          << ";" << juce::String (100.0 * busy * sr / (n * callbacks), 2) << std::endl;
+            }
+        }
+
         ir.deleteFile();
         longIr.deleteFile();
         return ok;
@@ -5109,11 +5897,11 @@ int main (int argc, char** argv)
     testPrefs.deleteFile();
     ui::Preferences::useFile (testPrefs);
 
-    // --bench [seções] [captura.nam]: seções do TBX-701 ("1234" = todas, ver benchBudget); a captura (padrão: wavenet_a1_standard,
+    // --bench [seções] [captura.nam]: seções do TBX-701 ("12345" = todas, ver benchBudget); a captura (padrão: wavenet_a1_standard,
     // a arquitetura WaveNet padrão) é a do amp.
     if (argc > 1 && juce::String (argv[1]) == "--bench")
     {
-        juce::String sections = "1234";
+        juce::String sections = "12345";
         auto nam = modelsDir.getChildFile ("wavenet_a1_standard.nam");
         for (int i = 2; i < argc; ++i)
         {
@@ -5168,6 +5956,10 @@ int main (int argc, char** argv)
     testCruncherRevisedPresets();
     testBigFuzzVersionParameter();
     testReplaceBlock (wavenet);
+    testLocalTransitionLevel();
+    testLocalTransitionClicks (wavenet);
+    testLocalTransitionRisks (wavenet);
+    testTails();
     testChainApi (wavenet);
     testBypassLatency (wavenet);
     testRemoveWithFile (wavenet);

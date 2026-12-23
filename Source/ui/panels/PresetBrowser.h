@@ -87,6 +87,7 @@ private:
     PresetSession& session;
     std::vector<Row> rows;
     std::optional<PresetSession::Entry> pending;
+    juce::Point<int> lastPointer;   // na tela: a lista mudar embaixo do ponteiro parado também gera mouseMove
     int lastSelected = -1;
 
     juce::TextEditor search, nameField;

@@ -1527,6 +1527,19 @@ Comum aos pedais novos (TBX-716 a TBX-720): pedido do usuário (2026-12-21). Cad
   - [ ] nenhuma alocação nem trava na thread de áudio; aprovado de ouvido pelo usuário
 - **Evidências:**
 
+### TBX-731: Linux de volta ao CI
+- **Papel:** devops-engineer + dsp-engineer · **Relacionado a:** TBX-102 (CI no GitHub Actions), TBX-415 (reverbs de referência)
+- **Origem:** o CI do Linux nunca passou. Saiu da matriz por decisão do usuário (2026-12-23), para o macOS e o Windows voltarem a gerar artefatos.
+- **Já resolvido:** a galeria caía (BadAtom) por falta de gerenciador de janelas; com o openbox ela roda. Os passos continuam no `ci.yml`.
+- **Falta** (run 51349610002, GCC 15):
+  - **Spring com saída NaN**, só no `TimbrexTests`; no `TimbrexEffectsTestsC`, com o mesmo motor, passa. Pode ser defeito real para quem compilar no Linux. Um NaN parecido foi contornado no commit 79164b0, sem causa conhecida. No Mac não se reproduz, nem com toda a memória nova preenchida com NaN, então não parece memória não inicializada.
+  - 3 checagens de foco do teclado na galeria.
+  - `callbacks acima do prazo são contados`: 349 de 400, porque o relógio do Linux conta em µs e um callback vazio dá 0.
+- **Aceite:**
+  - [ ] causa do NaN encontrada e corrigida, com teste
+  - [ ] Linux na matriz, verde e com artefatos
+- **Evidências:**
+
 ### TBX-713: Estudar a viabilidade de amps modelados (Fender, Vox e Dumble)
 - **Papel:** software-architect + dsp-engineer · **Relacionado a:** amp NAM (M1), TBX-712 (Drives clássicos)
 - **Origem:** pedido do usuário (2026-12-18). Ter amps com knobs que se comportam como os do amp real, como os da UAD: **Fender** Deluxe Reverb (referência: Dream '65), **Vox** AC30 Top Boost (Ruby '63) e **Dumble** Overdrive Special (Enigmatic '82). Hoje o amp é uma captura NAM: um único ajuste de knobs congelado.

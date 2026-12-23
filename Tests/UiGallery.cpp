@@ -55,6 +55,13 @@ namespace
 
     void check (bool ok, const char* what) { check (ok, juce::String::fromUTF8 (what)); }   // rótulo literal com acento
 
+    /** Roda a interface até `done`, por no máximo 5 s: no CI um tempo fixo não basta. */
+    void waitFor (const std::function<bool()>& done)
+    {
+        for (int i = 0; i < 100 && ! done(); ++i)
+            juce::MessageManager::getInstance()->runDispatchLoopUntil (50);
+    }
+
     juce::MouseEvent makeEvent (juce::Component& c, juce::Point<float> pos, juce::ModifierKeys mods = {},
                                 juce::Point<float> downPos = {}, bool dragged = false)
     {
@@ -805,11 +812,13 @@ namespace
             auto* mode = proc.apvts.getParameter (id + ".mode");
             mode->setValueNotifyingHost (1.0f);
             run();
+            waitFor ([&] { return label().startsWith ("Host tempo") && ! button()->isEnabled(); });
             check (label() == "Host tempo: 100 BPM\nL 450 ms, then R +600 ms" && ! button()->isEnabled() && ! knobNamed (editor, "Tempo")->isEnabled() && button()->getTooltip().contains ("Sync"),
                    "com host: diz o BPM dele e desativa Tap e Tempo, com o motivo na dica ('"_u + label() + "')");
             shot ("host");
             host.bpm = 0.0;
             run();
+            waitFor ([&] { return label().contains ("last received"); });
             check (label().startsWith ("Host tempo: 100 BPM (last received)") && ! button()->isEnabled(), "host parou de informar: avisa que é o último recebido ('"_u + label() + "')");
             auto* longest = proc.apvts.getParameter (id + ".divl");
             longest->setValueNotifyingHost (longest->convertTo0to1 (10.0f));   // "1/16 dotted", o nome mais comprido
@@ -1592,6 +1601,21 @@ namespace
             editor->getPeer()->handleKeyPress (juce::KeyPress::downKey, 0);
             settle();
             check (list->getSelectedRow() == rowOf ("Lyrical Solo") && list->hasKeyboardFocus (true), "seta com o foco na lixeira: seleção anda e o foco não se perde"_u);
+        }
+
+        {   // o ponteiro parado sobre a lista não desfaz a seleção do teclado; ao andar, volta a escolher
+            select ("Ambient");
+            const auto spot = list->getRowPosition (rowOf ("British Crunch"), true).getCentre().toFloat();
+            browser().mouseMove (makeEvent (*list, spot));
+            const bool hovers = list->getSelectedRow() == rowOf ("British Crunch");
+            select ("Ambient");
+            browser().mouseMove (makeEvent (*list, spot));
+            const bool stays = list->getSelectedRow() == rowOf ("Ambient");
+            browser().mouseMove (makeEvent (*list, spot.translated (4.0f, 0.0f)));
+            check (hovers && stays && list->getSelectedRow() == rowOf ("British Crunch"), "ponteiro parado sobre a lista não rouba a seleção; andando, seleciona"_u);
+            browser().close();   // reabrir volta a valer a posição real do ponteiro, e não a deste teste
+            editor->openPresetBrowser (false);
+            settle();
         }
 
         // lixeira -> pergunta -> Cancel
@@ -2874,7 +2898,7 @@ namespace
                "status: média, pico e estimativa para o leitor de tela ('"_u + bar->getDescription() + "')");
         check (meter.getText() == "CPU 0%"_u + " · Calibrating…"_u, "com folga e um bloco sem medida: só a média e a calibração ('"_u + meter.getText() + "')");
         Access::setLoad (proc, "delay1", 0.003f, 0.0f);
-        settle();
+        waitFor ([&] { return meter.getText() == "CPU 0%"; });
         check (meter.getText() == "CPU 0%", "tudo medido e com folga: só a média ('"_u + meter.getText() + "')");
         savePng (*bar, dir.getChildFile ("status-folga.png"), 2.0f);
 

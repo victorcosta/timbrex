@@ -25,7 +25,8 @@ jobs:
           # Linux morria por falta de memória e o macOS (7 GB) ficava horas em swap.
           - { name: macOS,   os: macos-latest,   jobs: 2, configure: "-DCMAKE_OSX_ARCHITECTURES=arm64" }
           - { name: Windows, os: windows-latest, jobs: 3, configure: "" }
-          - { name: Linux,   os: ubuntu-latest,  jobs: 3, configure: "" }
+          # Linux fora por enquanto: o Spring dá NaN compilado com o GCC (TBX-731). Os passos dele, abaixo, já servem para a volta.
+          # - { name: Linux,   os: ubuntu-latest,  jobs: 3, configure: "" }
 
     steps:
       - uses: actions/checkout@v4

@@ -95,6 +95,7 @@ PresetBrowser::PresetBrowser (PresetSession& s) : session (s), list ("presets", 
 // ---------------------------------------------------------------------------
 void PresetBrowser::open (juce::Rectangle<int> anchor, bool saveMode)
 {
+    lastPointer = juce::Desktop::getMousePosition();
     session.scan();
     search.setText ({}, false);
     pending.reset();
@@ -471,6 +472,9 @@ void PresetBrowser::mouseDown (const juce::MouseEvent& e)
 
 void PresetBrowser::mouseMove (const juce::MouseEvent& e)
 {
+    if (e.getScreenPosition() == lastPointer)   // só o ponteiro que anda escolhe: parado, desfaria a seleção do teclado
+        return;
+    lastPointer = e.getScreenPosition();
     const auto p = e.getEventRelativeTo (&list).getPosition();
     const int row = list.getRowContainingPosition (p.x, p.y);
     if (isSelectable (row) && row != list.getSelectedRow())

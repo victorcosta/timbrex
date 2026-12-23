@@ -1992,7 +1992,7 @@ namespace
         std::cout << "Cruncher (Crunch Box / JHS AT, chave Headroom)" << std::endl;
         using H = Cruncher::Headroom;
         Cruncher p;
-        auto setup = [&] (float drive, float eq, float air, float volume = 1.0f, H h = H::w50)
+        auto setup = [&] (float drive, float eq, float air, float volume = 1.0f, H h = Cruncher::Headroom::w50)
         {
             p.setDrive (drive); p.setEq (eq); p.setAir (air); p.setVolume (volume); p.setHeadroom (h);
             p.prepare ({ sr, (juce::uint32) blockSize, 2 });
@@ -2386,7 +2386,7 @@ namespace
         std::cout << "Big Fuzz (Big Muff Pi: Triangle, Ram's Head e Russian)" << std::endl;
         using V = BigFuzz::Version;
         BigFuzz p;
-        auto setup = [&] (float sustain, float tone, float volume, V v = V::russian)
+        auto setup = [&] (float sustain, float tone, float volume, V v = BigFuzz::Version::russian)
         {
             p.setSustain (sustain); p.setTone (tone); p.setVolume (volume); p.setVersion (v);
             p.prepare ({ sr, (juce::uint32) blockSize, 2 });

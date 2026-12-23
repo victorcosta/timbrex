@@ -1521,7 +1521,7 @@ namespace
         const juce::String after = R"({ "id": "delay4", "type": "delay", "params": { "mix": 0.4, "time": 100 } }, { "id": "room4", "type": "room", "params": { "mix": 0.3 } })";
         const auto chord = makeChord (total, sr, 0.2f);
         const auto sine = makeSine (total, sr, 2000.0), low = makeSine (total, sr, 500.0);
-        const auto make = [&] (const juce::String& blocks, double rate = sr, int size = block)
+        const auto make = [&] (const juce::String& blocks, double rate = 48000.0, int size = 128)   // sr e block: um padrão não pode usar variável local
         {
             auto p = std::make_unique<TimbrexProcessor>();
             p->prepareToPlay (rate, size);
@@ -1622,7 +1622,7 @@ namespace
             check (renderEdit (*p, chord, block, -1, {}) == renderEdit (*fresh, chord, block, -1, {}), "e o som é o da cadeia nova, bit a bit"_u);
         }
 
-        const auto drop = [&] (const juce::String& blocks, const Edit& edit, int size = block, const std::vector<float>* signal = nullptr)
+        const auto drop = [&] (const juce::String& blocks, const Edit& edit, int size = 128, const std::vector<float>* signal = nullptr)
         {
             auto a = make (blocks), b = make (blocks);
             const auto& x = signal != nullptr ? *signal : sine;
@@ -2889,7 +2889,7 @@ namespace
         using Access = TimbrexProcessorTestAccess;
         constexpr double sr = 48000.0;
         constexpr int block = 128, at = 48000 / block, total = 192000 / block * block;
-        const auto make = [&] (const juce::String& blocks, int size = block)
+        const auto make = [&] (const juce::String& blocks, int size = 128)   // block
         {
             auto p = std::make_unique<TimbrexProcessor>();
             p->prepareToPlay (sr, size);
@@ -2912,11 +2912,11 @@ namespace
                 direct[(size_t) i] = chord[(size_t) i] - feed[(size_t) i];
             }
         }
-        const auto worst = [&] (const Stereo& x, const Stereo& y, int from = 0, int to = total)
+        const auto worst = [&] (const Stereo& x, const Stereo& y, int from = 0)
         {
             float w = 0.0f;
             for (size_t ch = 0; ch < 2; ++ch)
-                for (int i = from; i < to; ++i)
+                for (int i = from; i < total; ++i)
                     w = juce::jmax (w, std::abs (x[ch][(size_t) i] - y[ch][(size_t) i]));
             return w;
         };

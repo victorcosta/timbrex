@@ -62,6 +62,22 @@ namespace
             juce::MessageManager::getInstance()->runDispatchLoopUntil (50);
     }
 
+    /** Deixa a interface assentar: 250 ms e pelo menos 7 voltas de um timer igual ao do editor (30 Hz; ele relê a cadeia a cada 3).
+        Numa máquina lenta só o tempo não basta: desenhar gasta os 250 ms antes de o editor reagir. */
+    void settleUi()
+    {
+        struct Ticks final : juce::Timer
+        {
+            Ticks() { startTimerHz (30); }
+            void timerCallback() override { ++count; }
+            int count = 0;
+        } ticks;
+        const auto start = juce::Time::getMillisecondCounterHiRes();
+        const auto elapsed = [start] { return juce::Time::getMillisecondCounterHiRes() - start; };
+        while (elapsed() < 250.0 || (ticks.count < 7 && elapsed() < 5000.0))
+            juce::MessageManager::getInstance()->runDispatchLoopUntil (20);
+    }
+
     juce::MouseEvent makeEvent (juce::Component& c, juce::Point<float> pos, juce::ModifierKeys mods = {},
                                 juce::Point<float> downPos = {}, bool dragged = false)
     {
@@ -661,7 +677,7 @@ namespace
     void buildEditorShots (const juce::File& dir)
     {
         std::cout << "Editor\n";
-        const auto settle = [] { juce::MessageManager::getInstance()->runDispatchLoopUntil (250); };   // timer do editor: 10 Hz
+        const auto settle = [] { settleUi(); };   // timer do editor: 10 Hz
         TimbrexProcessor proc;
         proc.prepareToPlay (48000.0, 128);
         const auto model = juce::File (TIMBREX_EXAMPLE_MODELS).getChildFile ("wavenet_a1_standard.nam");
@@ -901,7 +917,7 @@ namespace
     void testInteractions (const juce::File& dir)
     {
         std::cout << "Arrastar e soltar, chorus e menu do +\n";
-        const auto settle = [] { juce::MessageManager::getInstance()->runDispatchLoopUntil (250); };
+        const auto settle = [] { settleUi(); };
         const auto models = juce::File (TIMBREX_EXAMPLE_MODELS);
 
         TimbrexProcessor proc;
@@ -1251,7 +1267,7 @@ namespace
     void testScale (const juce::File& dir)
     {
         std::cout << "Escala e redimensionamento (TBX-310)\n";
-        const auto settle = [] { juce::MessageManager::getInstance()->runDispatchLoopUntil (250); };
+        const auto settle = [] { settleUi(); };
         resetPrefs (true);
         Rig rig;
         rig.play (0.3f, 0.2);
@@ -1337,7 +1353,7 @@ namespace
     void testShortcuts()
     {
         std::cout << "Atalhos (DESIGN.md §5)\n";
-        const auto settle = [] { juce::MessageManager::getInstance()->runDispatchLoopUntil (250); };
+        const auto settle = [] { settleUi(); };
         resetPrefs (true);
         Rig rig;
         auto editor = makeEditor (rig.proc);
@@ -1417,7 +1433,7 @@ namespace
     void testNewPreset (const juce::File& dir)
     {
         std::cout << "Preset novo na interface (TBX-725)\n";
-        const auto settle = [] { juce::MessageManager::getInstance()->runDispatchLoopUntil (250); };
+        const auto settle = [] { settleUi(); };
         const juce::ModifierKeys cmd (juce::ModifierKeys::commandModifier);
         libraryDir.deleteRecursively();
         resetPrefs (true);
@@ -1517,7 +1533,7 @@ namespace
     void testDeletePresets (const juce::File& dir)
     {
         std::cout << "Excluir presets na interface (TBX-726)\n";
-        const auto settle = [] { juce::MessageManager::getInstance()->runDispatchLoopUntil (250); };
+        const auto settle = [] { settleUi(); };
         const juce::ModifierKeys cmd (juce::ModifierKeys::commandModifier);
         libraryDir.deleteRecursively();
         resetPrefs (true);
@@ -1832,7 +1848,7 @@ namespace
     void testPresets (const juce::File& dir)
     {
         std::cout << "Presets, A/B, desfazer e arquivo não encontrado (TBX-307)\n";
-        const auto settle = [] { juce::MessageManager::getInstance()->runDispatchLoopUntil (250); };
+        const auto settle = [] { settleUi(); };
         const juce::ModifierKeys cmd (juce::ModifierKeys::commandModifier), cmdShift (juce::ModifierKeys::commandModifier | juce::ModifierKeys::shiftModifier);
         libraryDir.deleteRecursively();
         resetPrefs (true);
@@ -2210,7 +2226,7 @@ namespace
     void testFocusAndAccessibility (const juce::File& dir)
     {
         std::cout << "Ordem de Tab e acessibilidade (TBX-309)\n";
-        const auto settle = [] { juce::MessageManager::getInstance()->runDispatchLoopUntil (250); };
+        const auto settle = [] { settleUi(); };
         resetPrefs (true);
         Rig rig;
         rig.play (0.2f, 0.2);
@@ -2331,7 +2347,7 @@ namespace
     void testOnboarding (const juce::File& dir)
     {
         std::cout << "Primeira abertura e calibração (TBX-308)\n";
-        const auto settle = [] { juce::MessageManager::getInstance()->runDispatchLoopUntil (250); };
+        const auto settle = [] { settleUi(); };
         const auto overlayOf = [] (TimbrexEditor& e) { auto all = findAll<ui::OnboardingOverlay> (e); return all.empty() ? nullptr : all[0]; };
         const auto findButton = [] (juce::Component& root, const juce::String& text) -> juce::TextButton*
         {
@@ -2489,7 +2505,7 @@ namespace
     void testBlockSelector (const juce::File& dir)
     {
         std::cout << "Seletor de blocos (TBX-722)\n";
-        const auto settle = [] { juce::MessageManager::getInstance()->runDispatchLoopUntil (250); };
+        const auto settle = [] { settleUi(); };
         Rig rig;
         auto& proc = rig.proc;
         auto editor = makeEditor (proc);
@@ -2686,7 +2702,7 @@ namespace
     void testCpuMeter (const juce::File& dir)
     {
         std::cout << "Medidor de CPU: barra, painel e janela minima (TBX-702)\n";
-        const auto settle = [] { juce::MessageManager::getInstance()->runDispatchLoopUntil (250); };
+        const auto settle = [] { settleUi(); };
 
         // leitura: cores e marcador
         using namespace Theme::Colours;
@@ -2822,7 +2838,7 @@ namespace
     {
         std::cout << "Confirmacao de CPU por lado do A/B (TBX-702)\n";
         using Access = TimbrexProcessorTestAccess;
-        const auto settle = [] { juce::MessageManager::getInstance()->runDispatchLoopUntil (250); };
+        const auto settle = [] { settleUi(); };
         Rig rig;
         auto& proc = rig.proc;
         proc.prepareToPlay (48000.0, 128);
@@ -2876,7 +2892,7 @@ namespace
     {
         std::cout << "Orcamento de CPU na interface (TBX-702)\n";
         using Access = TimbrexProcessorTestAccess;
-        const auto settle = [] { juce::MessageManager::getInstance()->runDispatchLoopUntil (250); };
+        const auto settle = [] { settleUi(); };
         Rig rig;
         auto& proc = rig.proc;
         proc.prepareToPlay (48000.0, 128);
@@ -3088,7 +3104,7 @@ namespace
     void testCompactChain (const juce::File& dir)
     {
         std::cout << "Cadeia compacta (TBX-724)\n";
-        const auto settle = [] { juce::MessageManager::getInstance()->runDispatchLoopUntil (250); };
+        const auto settle = [] { settleUi(); };
         Rig rig;
         auto& proc = rig.proc;
         auto editor = makeEditor (proc);
@@ -3141,7 +3157,7 @@ namespace
     void testDensePanels (const juce::File& dir)
     {
         std::cout << "Painéis com muitos knobs (TBX-311)\n"_u;
-        const auto settle = [] { juce::MessageManager::getInstance()->runDispatchLoopUntil (250); };
+        const auto settle = [] { settleUi(); };
         Rig rig;
         auto& proc = rig.proc;
         const auto eq = proc.addBlock ("eq");
@@ -3248,7 +3264,7 @@ namespace
     void testLibrary (const juce::File& dir)
     {
         std::cout << "Biblioteca de capturas e IRs (TBX-306)\n";
-        const auto settle = [] { juce::MessageManager::getInstance()->runDispatchLoopUntil (250); };
+        const auto settle = [] { settleUi(); };
         libraryDir.deleteRecursively();
         resetPrefs (true);
         const juce::File models (TIMBREX_EXAMPLE_MODELS);

@@ -8,7 +8,8 @@
 /** Dados da sessão que um bloco pode usar no process(). Cresce só quando um bloco precisar (ADR-004 §2). */
 struct BlockContext
 {
-    double bpm = 120.0;   // andamento do host; nenhum bloco lê hoje, o tempo global (TBX-506) volta a usar
+    double hostBpm = 0.0;      // último BPM válido informado pelo host; 0 = nunca informou (standalone)
+    bool monoOutput = false;   // a saída do plugin é mono: só o canal 0 é ouvido
 };
 
 /**

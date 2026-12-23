@@ -12,7 +12,7 @@
 
 - Capturas `.nam` (WaveNet, LSTM, A2/SlimmableContainer, inclusive do TONE3000), com reamostragem para a taxa da interface e volume equilibrado entre capturas
 - IRs de gabinete (`.wav`/`.aiff`)
-- Cadeia de blocos para montar, reordenar (arrastando) e ligar/desligar: gate, drive, compressor, EQ paramétrico, chorus/flanger, phaser, tremolo, wah, delay e reverb
+- Cadeia de blocos para montar, reordenar (arrastando) e ligar/desligar: gate, drive, compressor, EQ paramétrico, chorus/flanger, phaser, tremolo, wah, delay, delay duplo com uma figura rítmica por lado e reverb
 - Presets `.timbrex` com navegador, busca, A/B e 5 presets de fábrica; desfazer e refazer
 - Afinador cromático, calibração de entrada na primeira abertura e CPU/latência na barra de status
 - App standalone e plugin VST3 / AU, com o estado salvo no projeto do seu DAW

@@ -36,6 +36,7 @@
 #include <map>
 #include <new>
 #include <thread>
+#include <set>
 #include <vector>
 
 #if JUCE_MAC
@@ -1064,12 +1065,12 @@ namespace
         for (auto* p : proc.getParameters())
             if (auto* r = dynamic_cast<juce::RangedAudioParameter*> (p))
                 ids.addIfNotAlreadyThere (r->paramID);
-        check (ids.size() == proc.getParameters().size() && ids.size() == 665,   // 335 com 2 instâncias por tipo + 330 das instâncias 3 e 4 (TBX-702). As 335: - 10 do Drive genérico (TBX-715: 2 x (bypass + Mode, Gain, Tone, Level)) + 4 do Boost (TBX-720: 2 x (bypass + Gain)) + 10 do Big Fuzz (TBX-719: 2 x (bypass + Sustain, Tone, Volume + Version)) + 8 do Rotary (TBX-414: 2 x (bypass + Speed, Balance, Mix)) + 12 do Cruncher (TBX-718: 2 x (bypass + Volume, Drive, EQ, Air + Headroom)) + 10 do Yellow Distortion (TBX-716: 2 x (bypass + Distortion, Tone, Level + Mode)) + 10 do Rato (TBX-717: 2 x (bypass + Distortion, Filter, Volume + Mode)) + 2 da chave TS9/TS808 do Green Drive (TBX-714: 2 x 1) + 26 de BB Drive, Centauro e ODC (TBX-712: 2 x (4 + 4 + 5)) + 14 do TBX-417 (2 x (5 do Amp + 2 do Gabinete)) + 8 do Green Drive (TBX-712) + 2 globais do limitador de saída + 141 + 14 do delay (TBX-407) + 4 do reverb (TBX-408) + 4 do ganho de Amp e Gabinete - 4 (delay: Sync e ping-pong) - 4 (tremolo: Sync e Division), TBX-412 + 4 do reverb (Low Damp e Mod, TBX-413) + 28 de Pitch, Harmonizer e Octaver (TBX-409) + 52 do reverb virando um bloco por tipo (TBX-415: 2 x (7 + 7 + 7 + 5 + 8) - 16)
-               juce::String (ids.size()) + " parâmetros com id único (5 globais + 4 instâncias de 28 tipos)"_u);
+        check (ids.size() == proc.getParameters().size() && ids.size() == 705,   // 665 até o TBX-702 + 40 do Dual Delay (TBX-703: 4 x (bypass + 9)). As 665: 335 com 2 instâncias por tipo + 330 das instâncias 3 e 4 (TBX-702). As 335: - 10 do Drive genérico (TBX-715: 2 x (bypass + Mode, Gain, Tone, Level)) + 4 do Boost (TBX-720: 2 x (bypass + Gain)) + 10 do Big Fuzz (TBX-719: 2 x (bypass + Sustain, Tone, Volume + Version)) + 8 do Rotary (TBX-414: 2 x (bypass + Speed, Balance, Mix)) + 12 do Cruncher (TBX-718: 2 x (bypass + Volume, Drive, EQ, Air + Headroom)) + 10 do Yellow Distortion (TBX-716: 2 x (bypass + Distortion, Tone, Level + Mode)) + 10 do Rato (TBX-717: 2 x (bypass + Distortion, Filter, Volume + Mode)) + 2 da chave TS9/TS808 do Green Drive (TBX-714: 2 x 1) + 26 de BB Drive, Centauro e ODC (TBX-712: 2 x (4 + 4 + 5)) + 14 do TBX-417 (2 x (5 do Amp + 2 do Gabinete)) + 8 do Green Drive (TBX-712) + 2 globais do limitador de saída + 141 + 14 do delay (TBX-407) + 4 do reverb (TBX-408) + 4 do ganho de Amp e Gabinete - 4 (delay: Sync e ping-pong) - 4 (tremolo: Sync e Division), TBX-412 + 4 do reverb (Low Damp e Mod, TBX-413) + 28 de Pitch, Harmonizer e Octaver (TBX-409) + 52 do reverb virando um bloco por tipo (TBX-415: 2 x (7 + 7 + 7 + 5 + 8) - 16)
+               juce::String (ids.size()) + " parâmetros com id único (5 globais + 4 instâncias de 29 tipos)"_u);
 
         // TBX-702: as instâncias 3 e 4 entram depois de tudo o que já existia (o índice dos antigos não muda) e com versionHint 3 (ordem do AU)
         bool order = true;
-        for (int i = 0; i < proc.getParameters().size(); ++i)
+        for (int i = 0; i < 665; ++i)
         {
             auto* p = proc.getParameters()[i];
             const bool added = preset::typeOf (ids[i].upToFirstOccurrenceOf (".", false, false)) != ids[i] && ids[i].contains (".")
@@ -1078,6 +1079,15 @@ namespace
         }
         check (order && ids[333] == ParamIDs::limiter && ids[334] == ParamIDs::limiterMode && ids[335] == "gate3.bypass" && ids[664] == "boost4.gain",
                "instâncias 3 e 4 no fim da lista, versionHint 3; os 335 de antes no mesmo índice"_u);
+        bool later = ids[665] == "dualdelay1.bypass" && ids[704] == "dualdelay4.highpass";   // TBX-703: um tipo novo entra depois de tudo
+        std::set<int> hashes;
+        for (int i = 0; i < ids.size(); ++i)
+        {
+            later = later && (i < 665 ? proc.getParameters()[i]->getVersionHint() < 4 : ids[i].startsWith ("dualdelay") && proc.getParameters()[i]->getVersionHint() == 4);
+            hashes.insert (ids[i].hashCode() & 0x7fffffff);
+        }
+        check (later, "Dual Delay depois dos 665 de antes, com versionHint 4 (a lista do AU também só cresce no fim)"_u);
+        check ((int) hashes.size() == ids.size(), "nenhuma colisão no hash do id, que é o número do parâmetro no AU e no VST3"_u);
 
         const auto* group = proc.getParameterTree().getGroupsForParameter (findParam (proc, "delay1.time")).getFirst();
         check (group != nullptr && group->getName() == "Delay 1", "pasta \"Delay 1\" no host"_u);
@@ -2054,6 +2064,7 @@ namespace
             { "phaser",     "phaser1.centre",      "Phaser 1: Center", {} },
             { "tremolo",    "tremolo1.depth",      "Tremolo 1: Depth",     {} },
             { "delay",      "delay1.division",     "Delay 1: Division",    { { "delay1.mix", 0.5f } } },
+            { "dualdelay",  "dualdelay1.divl",     "Dual Delay 1: Division L", { { "dualdelay1.mix", 0.5f }, { "dualdelay1.tempo", 240.0f }, { "dualdelay1.divl", 11.0f } } },
             { "wah",        "wah1.pedal",          "Wah 1: Pedal",                {} },
             { "pitch",      "pitch1.shift",        "Pitch 1: Shift",              {} },
             { "harmonizer", "harmonizer1.voice2",  "Harmonizer 1: Voice 2",       {} },
@@ -2215,13 +2226,20 @@ namespace
     }
 
     // TBX-206 / TBX-207: presets .timbrex e desfazer ----------------------------------------
+    /** Preferências de teste, um arquivo por execução: com nome fixo, outra execução junto o apagaria e a biblioteca viraria a do usuário. */
+    juce::File testPreferences()
+    {
+        static const auto file = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("timbrex-tests-" + juce::Uuid().toString() + ".ui.settings");
+        return file;
+    }
+
     struct TempDir
     {
         juce::File dir;
         TempDir()  { dir = juce::File::getSpecialLocation (juce::File::tempDirectory).getNonexistentChildFile ("timbrex-presets", ""); dir.createDirectory(); }
         ~TempDir()
         {
-            ui::Preferences::useFile (juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("timbrex-tests.ui.settings"));
+            ui::Preferences::useFile (testPreferences());
             dir.deleteRecursively();
         }
     };
@@ -2353,6 +2371,169 @@ namespace
             b->reset();
             const float d = maxDiff (runBlock (*b), fast);
             check (d < 1.0e-5f, "Speed mudado com o bloco desligado: ao religar parte da velocidade nova (diferença "_u + juce::String (d, 6) + ")");
+        }
+    }
+
+    struct FakePlayHead final : juce::AudioPlayHead
+    {
+        std::optional<double> bpm;
+        bool hasPosition = true;
+        juce::Optional<PositionInfo> getPosition() const override
+        {
+            if (! hasPosition)
+                return {};
+            PositionInfo info;
+            if (bpm)
+                info.setBpm (*bpm);
+            return info;
+        }
+    };
+
+    void testDualDelayBlock()
+    {
+        std::cout << "Dual Delay no processor: Sync, host, mono, preset e automação (TBX-703)"_u << std::endl;
+        constexpr double sr = 48000.0;
+        constexpr int block = 128;
+
+        const auto setUp = [&] (TimbrexProcessor& proc, float mode = 0.0f)
+        {
+            for (const auto& old : proc.getChain())
+                proc.removeBlock (old);
+            proc.addBlock ("dualdelay");
+            setParam (proc, ParamIDs::outputGain, 0.0f);
+            for (const auto& [id, v] : std::initializer_list<std::pair<const char*, float>> { { "dualdelay1.mix", 1.0f }, { "dualdelay1.feedback", 0.0f }, { "dualdelay1.mode", mode }, { "dualdelay1.tempo", 150.0f } })
+                setParam (proc, id, v);
+        };
+        // eco de um impulso, em ms, nos dois lados; dá tempo antes para a cadeia entrar e para um crossfade
+        const auto echoMs = [&] (TimbrexProcessor& proc)
+        {
+            std::vector<float> in ((size_t) (3.0 * sr), 0.0f);
+            const int at = (int) (0.3 * sr);
+            in[(size_t) at] = 0.5f;
+            const auto y = renderProcessor (proc, in, block);
+            std::array<int, 2> out {};
+            for (size_t ch = 0; ch < 2; ++ch)
+                out[ch] = juce::roundToInt (1000.0 * (double) (std::max_element (y[ch].begin() + at + 100, y[ch].end()) - y[ch].begin() - at) / sr);
+            return out;
+        };
+        const auto is = [] (std::array<int, 2> got, int l, int r) { return std::abs (got[0] - l) <= 1 && std::abs (got[1] - r) <= 1; };
+
+        {
+            FakePlayHead host;
+            TimbrexProcessor proc;
+            setUp (proc);
+            proc.setPlayHead (&host);
+            proc.prepareToPlay (sr, block);
+            check (proc.getTailLengthSeconds() > 40.0 && TimbrexProcessor().getTailLengthSeconds() == 4.0, "cauda informada ao host: longa só com o Dual Delay na cadeia"_u);
+            check (is (echoMs (proc), 300, 400) && proc.getHostTempo().bpm == 0.0, "Sync ligado, host sem BPM desde o começo: vale o Tempo (150 BPM = 300 e 400 ms)"_u);
+            for (const double bad : { 0.0, -3.0, std::nan (""), std::numeric_limits<double>::infinity() })
+            {
+                host.bpm = bad;
+                check (is (echoMs (proc), 300, 400), "BPM inválido ("_u + juce::String (bad) + "): vale o Tempo");
+            }
+            host.bpm = 120.0;
+            check (is (echoMs (proc), 375, 500) && proc.getHostTempo().live, "host a 120 BPM: 375 e 500 ms");
+            host.bpm = 60.0;
+            check (is (echoMs (proc), 750, 1000), "host muda para 60 BPM: 750 e 1000 ms");
+            host.bpm.reset();
+            check (is (echoMs (proc), 750, 1000) && ! proc.getHostTempo().live && proc.getHostTempo().bpm == 60.0, "host para de informar: fica o último (60 BPM), marcado como não atual"_u);
+            host.hasPosition = false;
+            proc.prepareToPlay (sr, block);
+            check (is (echoMs (proc), 750, 1000), "sem posição e depois de um prepareToPlay: continua o último"_u);
+            setParam (proc, "dualdelay1.sync", 0.0f);
+            check (is (echoMs (proc), 300, 400), "Sync desligado: vale o Tempo mesmo com host");
+            host.hasPosition = true;
+            host.bpm = 120.0;
+            setParam (proc, "dualdelay1.sync", 1.0f);
+            check (is (echoMs (proc), 375, 500) && proc.getHostTempo().live, "host volta a informar: segue o host");
+            setParam (proc, "dualdelay1.mode", 1.0f);
+            check (is (echoMs (proc), 375, 875), "Ping-Pong pelo parâmetro: 375 e 875 ms"_u);
+
+            // preset e estado do host
+            for (const auto& [id, v] : std::initializer_list<std::pair<const char*, float>> { { "dualdelay1.divl", 3.0f }, { "dualdelay1.divr", 12.0f }, { "dualdelay1.sync", 0.0f }, { "dualdelay1.lowpass", 3000.0f } })
+                setParam (proc, id, v);
+            TimbrexProcessor other;
+            const auto loaded = other.loadPresetJson (proc.getPresetJson());
+            bool same = loaded.ok && loaded.warnings.isEmpty() && other.getChain() == proc.getChain();
+            juce::MemoryBlock state;
+            proc.getStateInformation (state);
+            TimbrexProcessor third;
+            third.setStateInformation (state.getData(), (int) state.getSize());
+            for (auto* p : proc.getParameters())
+                if (auto* q = dynamic_cast<juce::RangedAudioParameter*> (p); q->paramID.startsWith ("dualdelay1."))
+                    same = same && std::abs (findParam (other, q->paramID)->getValue() - q->getValue()) < 1.0e-4f && std::abs (findParam (third, q->paramID)->getValue() - q->getValue()) < 1.0e-4f;
+            check (same, "preset e estado do host: os 10 parâmetros voltam iguais"_u);
+            check (proc.getPresetJson().contains ("\"version\": 3"), "o formato do preset não mudou"_u);
+        }
+        {   // saída mono: com entrada mono e com entrada estéreo o lado R também é ouvido
+            for (const bool stereoIn : { false, true })
+            {
+                TimbrexProcessor proc;
+                juce::AudioProcessor::BusesLayout layout;
+                layout.inputBuses.add (stereoIn ? juce::AudioChannelSet::stereo() : juce::AudioChannelSet::mono());
+                layout.outputBuses.add (juce::AudioChannelSet::mono());
+                const bool accepted = proc.setBusesLayout (layout);
+                setUp (proc);
+                proc.prepareToPlay (sr, block);
+                juce::AudioBuffer<float> buffer (stereoIn ? 2 : 1, block);
+                juce::MidiBuffer midi;
+                std::vector<float> y;
+                for (int b = 0; b < 500; ++b)
+                {
+                    buffer.clear();
+                    if (b == 100)
+                        buffer.setSample (0, 0, 0.5f);
+                    proc.processBlock (buffer, midi);
+                    y.insert (y.end(), buffer.getReadPointer (0), buffer.getReadPointer (0) + block);
+                }
+                const auto at = [&] (double ms) { return y[(size_t) (100 * block + juce::roundToInt (ms * 0.001 * sr))]; };
+                check (accepted && std::abs (at (300.0) - 0.25f) < 1.0e-3f && std::abs (at (400.0) - 0.25f) < 1.0e-3f,
+                       juce::String (stereoIn ? "estéreo"_u : "mono") + " -> mono: os ecos de L e de R saem, cada um a -6 dB ("_u + juce::String (at (300.0), 3) + ", " + juce::String (at (400.0), 3) + ")");
+            }
+        }
+        {   // automação de host em todos os parâmetros, com o host mudando de BPM: sem alocar e finito
+            FakePlayHead host;
+            TimbrexProcessor proc;
+            setUp (proc);
+            proc.setPlayHead (&host);
+            proc.prepareToPlay (sr, block);
+            setParam (proc, ParamIDs::limiter, 0.0f);   // o pico medido é o do bloco
+            const auto input = makeRichSignal (block, sr, 0.5, 0.0);
+            juce::AudioBuffer<float> buffer (2, block);
+            juce::MidiBuffer midi;
+            juce::Random rnd (5);
+            juce::Array<juce::AudioProcessorParameter*> automated;
+            for (auto* p : proc.getParameters())
+                if (auto* q = dynamic_cast<juce::RangedAudioParameter*> (p); q->paramID.startsWith ("dualdelay1.") && ! q->paramID.endsWith (".bypass"))
+                    automated.add (p);
+            bool finite = true;
+            float peak = 0.0f;
+            AllocCounter::allocs.store (0);
+            AllocCounter::frees.store (0);
+            for (int b = 0; b < 4000; ++b)
+            {
+                automated[rnd.nextInt (automated.size())]->setValueNotifyingHost (rnd.nextFloat());   // setValue sozinho não chega ao APVTS
+                host.bpm = 40.0 + rnd.nextFloat() * 200.0;
+                for (int ch = 0; ch < 2; ++ch)
+                    buffer.copyFrom (ch, 0, input.data(), block);
+                AllocCounter::active = true;
+                proc.processBlock (buffer, midi);
+                AllocCounter::active = false;
+                peak = juce::jmax (peak, buffer.getMagnitude (0, block));
+                finite = finite && std::isfinite (buffer.getRMSLevel (0, 0, block)) && std::isfinite (buffer.getRMSLevel (1, 0, block));
+            }
+            check (finite && peak < 12.0f, "automação ao acaso dos 9 parâmetros e do BPM do host: finito, pico "_u + juce::String (peak, 2));
+            check (AllocCounter::allocs.load() == 0 && AllocCounter::frees.load() == 0, "nenhuma alocação na thread de áudio"_u);
+        }
+        {   // trocar Delay por Dual Delay leva o que tem o mesmo papel
+            TimbrexProcessor proc;
+            setParam (proc, "delay1.mix", 0.4f);
+            setParam (proc, "delay1.feedback", 0.6f);
+            setParam (proc, "delay1.lowpass", 4000.0f);
+            const auto id = proc.replaceBlock ("delay1", "dualdelay");
+            const auto real = [&] (const char* p) { auto* q = dynamic_cast<juce::RangedAudioParameter*> (findParam (proc, p)); return q->convertFrom0to1 (q->getValue()); };
+            check (id == "dualdelay1" && std::abs (real ("dualdelay1.mix") - 0.4f) < 0.011f && std::abs (real ("dualdelay1.feedback") - 0.6f) < 0.011f && std::abs (real ("dualdelay1.lowpass") - 4000.0f) < 5.0f,
+                   "Change Model de Delay para Dual Delay leva Mix, Feedback e filtros");
         }
     }
 
@@ -4924,7 +5105,7 @@ int main (int argc, char** argv)
     const juce::File modelsDir (TIMBREX_EXAMPLE_MODELS);
 
     // Preferências num arquivo temporário desde o início: o processor lê e grava o limitador nelas (o bench não mexe nas do usuário).
-    const auto testPrefs = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("timbrex-tests.ui.settings");
+    const auto testPrefs = testPreferences();
     testPrefs.deleteFile();
     ui::Preferences::useFile (testPrefs);
 
@@ -4979,6 +5160,7 @@ int main (int argc, char** argv)
     testOutputGain (wavenet);
     testAmpCabTone (wavenet);
     testRotaryBlockSpeed();
+    testDualDelayBlock();
     testGreenDriveModeParameter();
     testRatoModeParameter();
     testYellowModeParameter();
@@ -5009,6 +5191,7 @@ int main (int argc, char** argv)
     testReviewFixes (wavenet);
     testOutputLimiter();
 
+    testPrefs.deleteFile();
     std::cout << (failures == 0 ? "\nTodos os testes passaram." : "\nHá testes falhando.") << std::endl;
     return failures == 0 ? 0 : 1;
 }

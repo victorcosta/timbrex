@@ -55,7 +55,7 @@ public:
     bool acceptsMidi() const override { return false; }
     bool producesMidi() const override { return false; }
     bool isMidiEffect() const override { return false; }
-    double getTailLengthSeconds() const override { return 4.0; }
+    double getTailLengthSeconds() const override { return tailSeconds.load(); }
 
     int getNumPrograms() override { return 1; }
     int getCurrentProgram() override { return 0; }
@@ -139,6 +139,10 @@ public:
     bool redo() { return undoManager.redo(); }
 
     double getCurrentSampleRate() const { return currentSampleRate.load(); }
+
+    /** Andamento do host: o último BPM válido (0 = nunca informou) e se ele informou no último callback. */
+    struct HostTempo { double bpm; bool live; };
+    HostTempo getHostTempo() const noexcept { return { hostBpm.load(), hostBpmLive.load() }; }
 
     // --- Medidores (lidos pela interface) ----------------------------------
     float getInputPeak() noexcept  { return inputPeak.exchange (0.0f); }
@@ -226,6 +230,9 @@ private:
     uint64_t lastBlocksProcessed = 0;              // só o timer
     std::atomic<bool> audioRunning { false };
     std::atomic<double> currentSampleRate { 0.0 };
+    std::atomic<double> hostBpm { 0.0 };
+    std::atomic<double> tailSeconds { 4.0 };   // publishChain escreve; o host pode ler de qualquer thread
+    std::atomic<bool> hostBpmLive { false };
     std::atomic<int> blockSize { 0 };
     std::atomic<float> cpuLoad { 0.0f };
     std::atomic<float> cpuPeak { 0.0f };       // o callback guarda o maior; o timer lê e zera

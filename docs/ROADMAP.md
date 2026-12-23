@@ -941,9 +941,37 @@ Itens planejados para versões posteriores. A numeração identifica as tarefas.
 ### TBX-703: Delay duplo estéreo com divisões rítmicas independentes
 - **Papel:** dsp-engineer + designer-ui · **Relacionado a:** TBX-407 (Delay completo)
 - **Aceite:**
-  - [ ] configurar uma figura rítmica para cada lado com o mesmo BPM, incluindo divisões comuns, pontuadas e tercinas. Oferecer modos dual estéreo e ping-pong
-  - [ ] verificar com impulsos o tempo das repetições de cada lado, a alternância do ping-pong e a resposta a mudanças de BPM
-- **Evidências:**
+  - [x] configurar uma figura rítmica para cada lado com o mesmo BPM, incluindo divisões comuns, pontuadas e tercinas. Oferecer modos dual estéreo e ping-pong
+  - [x] verificar com impulsos o tempo das repetições de cada lado, a alternância do ping-pong e a resposta a mudanças de BPM
+  - [x] testar mudança de BPM e de divisão tocando, entradas mono e estéreo, presets, automação e sync com o host; medir CPU; conferir a interface na janela mínima (usuário, 2026-12-22)
+  - [x] aprovado de ouvido pelo usuário (2026-12-23)
+- **Aprovado pelo usuário (2026-12-22):** bloco independente **Dual Delay** (`dualdelay`), com o Delay do TBX-407 (Delay completo) intacto. Definições:
+  - **Referências:** [manual da Timeline, RevH, p. 7 e 9](https://www.strymon.net/manuals/TimeLine_UserManual_RevH.pdf); [manual do DIG v2, p. 10 e 11](https://www.strymon.net/manuals/DIG_v2_UserManual_RevC.pdf), porque o Dual da Timeline não tem ping-pong; [qdelay](https://github.com/tiagolr/qdelay) (commit 3130de7), GPL-3.0, compatível com a nossa AGPL-3.0 (seção 13 das duas). Só ideias; nenhum código copiado.
+  - **Compartilhados:** Sync, Tempo (40 a 240 BPM, com Tap), Mode (Dual, Ping-Pong), Feedback, Mix, High Cut e Low Cut. **Independentes:** Division L e Division R, cada uma com 1/1 e com 1/2, 1/4, 1/8 e 1/16 nas formas comum, pontuada e tercina.
+  - **Dual:** L entra na linha L e R na linha R; ecos em n·TL e n·TR. Guitarra mono chega igual nos dois lados.
+  - **Ping-Pong:** a entrada é a média (L+R)/2 e entra só na linha L. O tempo de cada lado conta a partir do eco anterior: com L em 375 ms e R em 500 ms, L em 375, R em 875, L em 1250, R em 1750. O que estiver em fase oposta entre L e R some dos ecos; o som original continua estéreo.
+  - **Feedback em zero:** um eco por lado nos dois modos. No Ping-Pong a passagem de L para R é sempre inteira, e o Feedback age só na volta de R para L; assim R também soa em zero e os dois lados têm o mesmo nível.
+  - **Compensação do Feedback:** o knob `f` é o ganho por repetição do lado mais **curto**. O mais longo usa `f^(Tlongo/Tcurto)`, e a volta do Ping-Pong usa `f^((TL+TR)/Tcurto)`. Todos caem o mesmo tanto de dB por segundo. Nenhum ganho passa de `f` (máximo 0,9, como no Delay), então o laço é estável em qualquer divisão. A referência no lado longo foi descartada: em 1/1 contra 1/16T o curto iria a 0,996 e acumularia nível.
+  - **Filtros:** High Cut e Low Cut agem em cada passagem pelo laço; o primeiro eco sai limpo.
+  - **Saída mono:** só os ecos são somados. **Dual:** (L+R)/2. Com divisões iguais, o nível é o do Delay; com diferentes, cada eco sai 6 dB abaixo do estéreo e o total 3 dB abaixo do Delay. **Ping-Pong:** L+R, porque os ecos nunca coincidem: cada eco no nível do Delay e o total até 3 dB acima dele (dois ecos por ciclo). Sons em fase oposta entre L e R se cancelam nos ecos.
+  - **BPM:** com Sync ligado (padrão), o do host; sem nenhum BPM válido recebido (e no standalone), o Tempo do bloco. Se o host parar de informar, fica o último recebido até ele voltar ou o Sync ser desligado. O painel diz qual vale: `Host`, `Host (last received)` ou `Manual`. Com o host no comando, Tap e Tempo ficam desativados, com o motivo na dica.
+  - **Tempo máximo:** 6 s por lado (1/1 a 40 BPM). Só um host abaixo de 40 BPM pode passar disso; aí o tempo é dividido por 2 até caber, e o painel mostra o real.
+  - **Mudança de tempo:** crossfade entre a leitura velha e a nova, sem deslizar a afinação (40 ms). O que já está gravado não some: volta no tempo novo. Mudança durante o crossfade espera o fim dele e usa o valor mais novo.
+- **Evidências (2026-12-22):**
+  - **Implementado:** `Source/dsp/DualDelay.*`, bloco `dualdelay` (4 instâncias, 40 parâmetros), `BlockContext::hostBpm` e `monoOutput`, painel com a origem do BPM e o tempo real dos ecos. Change Model entre Delay e Dual Delay leva Mix, Feedback e filtros. Com o bloco na cadeia, a cauda informada ao host sobe de 4 para 60 s: o primeiro eco pode sair em 6 s (12 s em R, no Ping-Pong).
+  - **Impulso, 120 BPM, L 1/8 pontuada e R 1/4:** Dual L 375/750/1125/1500 ms e R 500/1000/1500; Ping-Pong L 375/1250 e R 875/1750. As 13 figuras no tempo exato a 40, 97,3, 120 e 240 BPM; o Ping-Pong alterna nas 169 combinações.
+  - **Feedback:** mesma queda em dB por segundo nos dois lados e nos dois modos, nas 169 combinações. No máximo (0,9), 20 s de onda quadrada a 0 dBFS: pico 8,65 (limite teórico 10, ou +20 dB, como no Delay). Sem entrada a cauda sempre some, em cerca de 66 repetições do lado curto até −60 dB; em 1/1 a 40 BPM isso passa de 6 minutos.
+  - **Mudanças tocando:** BPM, figuras, modo e automação contínua sem estalo (maior passo até 1,6x o do regime). Nível durante a troca, com ruído: −1,3 a +0,4 dB. Numa troca de 500 para 507 ms, 100 Hz fica entre 99,8 e 113,7 Hz; no Delay a mesma troca desce a 85,9 Hz.
+  - **Saída mono, contra o Delay:** Dual −0,01 dB (1/4 + 1/4) e −3,1 dB (1/8 pontuada + 1/4); Ping-Pong +1,9 dB com Feedback 0,5.
+  - **Host:** VST3 e AU compilados, num host mínimo: 375/500 ms a 120 BPM, 750/1000 a 60, 375/875 no Ping-Pong. No VST3, sem BPM fica o último. Um host pode informar 120 por conta própria quando não tem andamento (o AU do JUCE faz isso), e o Timbrex não tem como distinguir.
+  - **Compatibilidade:** os 665 parâmetros antigos com o mesmo ID, nome, padrão e ordem no VST3 e no AU, comparados com o build anterior; os 40 novos no fim. No VST3, o Bypass do próprio invólucro do JUCE continua o último da lista (índice 665 -> 705), com o mesmo ID. Formato do preset sem mudança.
+  - **Limitação a validar num host:** automação ou controlador que endereçasse o Bypass geral do VST3 pela posição, e não pelo ID, passaria a apontar para `Dual Delay 1: Bypass`. O padrão VST3 usa o ID, e o AU não expõe esse parâmetro. Não há VST3 do Timbrex instalado no Mac do usuário (2026-12-22).
+  - **Memória das linhas:** 2,12 MB a 44,1 kHz, 2,30 a 48, 4,61 a 96 e 9,22 a 192 kHz, por bloco. O `reset` não zera a linha na thread de áudio.
+  - **CPU:** média por callback, na cadeia real (Apple M5, laço contínuo, carga 2 a 4): 1,3 µs a 48k/128 (0,05 % do prazo; o Delay, 6,7 µs na mesma rodada), 0,4 a 48k/32, 0,7 a 96k/64 e 0,4 a 192k/32 (0,24 %). Em crossfade contínuo o custo não muda de forma mensurável. Nenhum callback acima do prazo.
+  - **Interface:** conferida na galeria a 1280×800 e a 960×600 (host, manual e último recebido).
+  - **Revisão independente:** sem defeito no DSP nem na thread de áudio; o teste de automação não chegava ao bloco e foi corrigido.
+  - **Filtros no Ping-Pong:** com High Cut ou Low Cut, no Ping-Pong o primeiro eco de R já sai filtrado uma vez, porque é a segunda passagem.
+  - **Falta:** Logic e outras DAWs; Windows e Linux; leitor de tela.
 
 ### TBX-704: Reverb ambiente Cloud (concluído dentro do TBX-415)
 - **Concluído em 2026-12-21:** o bloco Cloud existe (Mix, Decay, Pre-Delay e Diffusion, sobre o CloudSeedCore), com cauda e estabilidade testadas no `TimbrexEffectsTestsC`. A aprovação de ouvido segue no aceite do TBX-415.
@@ -996,7 +1024,7 @@ Itens planejados para versões posteriores. A numeração identifica as tarefas.
 ### TBX-710: Trazer de volta o ping-pong do delay
 - **Papel:** dsp-engineer · **Depende de:** TBX-412 (Delay: figura rítmica)
 - **Origem:** o ping-pong saiu no TBX-412 porque, no app, ligado ele soava alto demais e estourava, embora os testes automáticos mostrassem L e R equilibrados (pares L/R do mesmo nível).
-- **Causa provável (2026-12-21):** o fone P3 (TRRS) na saída P2 (TRS) da interface, achado no TBX-415. Com o terra trocado o fone toca a diferença entre L e R, então um sinal que alterna entre os lados (o ping-pong) fica bem mais alto que o resto. Testar de novo com o fone certo antes de mexer no DSP: o ping-pong pode só precisar voltar.
+- **Hipótese, ainda não confirmada (2026-12-21):** o fone P3 (TRRS) na saída P2 (TRS) da interface, achado no TBX-415. Com o terra trocado o fone toca a diferença entre L e R, então um sinal que alterna entre os lados (o ping-pong) fica bem mais alto que o resto. Testar de novo com o fone certo antes de mexer no DSP: o ping-pong pode só precisar voltar.
 - **Aceite:**
   - [ ] reproduzir o problema no app com guitarra (entrada mono, cadeia do usuário, Mix e Feedback usados) e achar a causa antes de mudar o DSP
   - [ ] ping-pong com volume igual ao do delay normal e alternância L/R clara de ouvido, validado pelo usuário

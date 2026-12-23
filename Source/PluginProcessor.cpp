@@ -144,18 +144,19 @@ juce::AudioProcessorValueTreeState::ParameterLayout TimbrexProcessor::createLayo
 
     // Uma pasta por instância ("Delay 1"), com "<id>.bypass" e os parâmetros do tipo (ADR-004 §1).
     constexpr int firstInstances = 2;   // as que existem desde o começo; as outras entram no fim da lista
-    const auto addInstance = [&layout] (const BlockTypeInfo& type, int n)
+    const auto firstTypes = blockTypes().first (numFirstTypes), laterTypes = blockTypes().subspan (numFirstTypes);
+    const auto addInstance = [&layout] (const BlockTypeInfo& type, int n, int bypassVersion)
     {
         const auto id = type.id + String (n);
         const auto name = instanceName (type, n);
         auto group = std::make_unique<AudioProcessorParameterGroup> (id, name, " | ");
-        group->addChild (std::make_unique<AudioParameterBool> (ParameterID { id + ".bypass", n <= firstInstances ? 2 : 3 }, name + ": Bypass", false));
+        group->addChild (std::make_unique<AudioParameterBool> (ParameterID { id + ".bypass", bypassVersion }, name + ": Bypass", false));
         type.addParameters (*group, id, name);
         layout.add (std::move (group));
     };
-    for (const auto& type : blockTypes())
+    for (const auto& type : firstTypes)
         for (int n = 1; n <= firstInstances; ++n)
-            addInstance (type, n);
+            addInstance (type, n, 2);
 
     // Limitador de saída: no fim, para não mudar o índice dos parâmetros que já existiam (hosts que ligam por índice).
     // Não automatizável: é ajuste do app (preferências), e a automação do host sobrescreveria a escolha do usuário.
@@ -166,9 +167,14 @@ juce::AudioProcessorValueTreeState::ParameterLayout TimbrexProcessor::createLayo
                                                         AudioParameterChoiceAttributes().withAutomatable (false)));
 
     // Instâncias 3 e 4 (TBX-702): depois de tudo, pelo mesmo motivo.
-    for (const auto& type : blockTypes())
+    for (const auto& type : firstTypes)
         for (int n = firstInstances + 1; n <= type.maxInstances; ++n)
-            addInstance (type, n);
+            addInstance (type, n, 3);
+
+    // Tipos novos: sempre no fim, na ordem da tabela, com versionHint maior que o dos anteriores (o AU ordena por ele).
+    for (const auto& type : laterTypes)
+        for (int n = 1; n <= type.maxInstances; ++n)
+            addInstance (type, n, 4);
     return layout;
 }
 
@@ -251,12 +257,17 @@ void TimbrexProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
     for (int ch = 1; ch < buffer.getNumChannels(); ++ch)
         buffer.copyFrom (ch, 0, buffer, 0, 0, numSamples);
 
-    // Andamento do host (sem alocar); 120 bpm quando ele não informa.
-    BlockContext context;
+    // Andamento do host (sem alocar). Quando ele deixa de informar, fica o último válido.
+    bool live = false;
     if (auto* playHead = getPlayHead())
         if (const auto position = playHead->getPosition())
             if (const auto bpm = position->getBpm(); bpm.hasValue() && std::isfinite (*bpm) && *bpm > 0.0)
-                context.bpm = *bpm;
+            {
+                hostBpm.store (*bpm);
+                live = true;
+            }
+    hostBpmLive.store (live);
+    const BlockContext context { hostBpm.load(), numOut == 1 };
 
     runner.process (buffer, scratch, context);
 
@@ -329,6 +340,11 @@ void TimbrexProcessor::publishChain()
         if (auto* b = obtainBlock (id); b != nullptr && chain->size < kPoolSize)
             chain->blocks[(size_t) chain->size++] = b;
     }
+
+    // O primeiro eco do Dual Delay pode sair em 6 s (12 s em R, no Ping-Pong): com 4 s o host cortaria o fim num bounce.
+    // shortcut: valor fixo, cobre o Feedback padrão no tempo mais longo; calcular pelos parâmetros se algum host exigir.
+    const bool longEchoes = std::any_of (model.order.begin(), model.order.end(), [] (const auto& id) { return preset::typeOf (id) == "dualdelay"; });
+    tailSeconds.store (longEchoes ? 60.0 : 4.0);
 
     runner.collectGarbage();
     runner.publish (std::move (chain));

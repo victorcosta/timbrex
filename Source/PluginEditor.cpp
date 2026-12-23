@@ -354,7 +354,10 @@ void TimbrexEditor::syncChain()
     if (selected.isEmpty() ? ! ids.isEmpty() : ! ids.contains (selected))   // bloco removido (aqui, pelo host ou por preset)
         selectBlock (ids.isEmpty() ? juce::String() : defaultSelection (ids));
     if (panel != nullptr)
+    {
         panel->refreshFile();
+        panel->refreshTempo();
+    }
 }
 
 // ---------------------------------------------------------------------------

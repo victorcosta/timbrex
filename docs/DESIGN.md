@@ -128,6 +128,10 @@ Fonte **Inter** (licença OFL), embutida no binário via `juce_add_binary_data`.
 - Aceita arquivo arrastado: `.nam` no amp, `.wav`/`.aiff` no gabinete. Ao passar com o arquivo, a borda fica tracejada em `accent` (vale mais que a seleção); sobre um cartão que não aceita aquele arquivo não há borda, e ao soltar o status explica a recusa.
 - Reordenar: o cartão arrastado segue o mouse na horizontal e uma linha âmbar, desenhada por cima, marca o vão de destino; soltar chama `moveBlock`. Sem linha = mesmo lugar. A cadeia rola sozinha perto das bordas.
 
+### Painel do Dual Delay
+- No cabeçalho, à esquerda do liga/desliga, duas linhas em `text.secondary`: de onde vem o andamento (`Manual tempo`, `Host tempo` ou `Host tempo … (last received)`) e o tempo real dos ecos. No Ping-Pong, `L 375 ms, then R +500 ms`, porque R conta a partir de L.
+- Com o host no comando, Tap e Tempo ficam desativados, e a dica diz para desligar o Sync.
+
 ### Medidor
 - Vertical, 10 px de largura, em `bg.sunken`. Pico e RMS (RMS mais opaco). Verde-âmbar até -6 dBFS, âmbar até -1 e `danger` a partir daí, com retenção de clip de 2 s (clique zera).
 - Marcas em 0, -6, -12, -24 e -48 dB.

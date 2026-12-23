@@ -31,6 +31,7 @@ public:
 
     const juce::String& getInstanceId() const { return id; }
     void refreshFile();   // timer do editor e depois de carregar/remover
+    void refreshTempo();   // timer do editor: o andamento que vale no Dual Delay (host ou manual) e os tempos dos ecos
     /** "Localizar…": usa `file` no lugar do arquivo que o preset aponta e não existe mais. */
     void locate (const juce::File& file);
 
@@ -81,9 +82,10 @@ private:
     Knob* feedbackKnob = nullptr;
     std::unique_ptr<juce::ParameterAttachment> modeAttachment;
     double delayLo = 0.0, delayHi = 0.0;
-    juce::TextButton tapButton { "Tap" };   // só no delay: escreve o tempo nos parâmetros (desfazer inclui)
+    juce::TextButton tapButton { "Tap" };   // só nos delays: escreve o Time ou o Tempo (desfazer inclui)
     TapTempo tap;
-    juce::Label echoLabel;   // só no delay: "Eco: 375 ms" (Time x Division)
+    juce::Label echoLabel;   // Delay: "Echo: 375 ms" no rodapé (Time x Division); Dual Delay: refreshTempo, no cabeçalho
+    Knob* tempoKnob = nullptr;   // só no Dual Delay: desativado enquanto o host manda no andamento
     juce::OwnedArray<juce::ParameterAttachment> echoAttachments;
     juce::OwnedArray<juce::ToggleButton> toggles;
     juce::OwnedArray<juce::ComboBox> combos;

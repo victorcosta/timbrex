@@ -756,6 +756,74 @@ namespace
         }
         savePng (editor, dir.getChildFile ("editor-delay.png"), 1.0f);
 
+        {   // TBX-703: Dual Delay. O painel diz de onde vem o BPM, e o Tap só funciona quando o Tempo vale
+            struct Host final : juce::AudioPlayHead
+            {
+                double bpm = 0.0;
+                juce::Optional<PositionInfo> getPosition() const override { PositionInfo p; if (bpm > 0.0) p.setBpm (bpm); return p; }
+            } host;
+            const auto run = [&] { juce::AudioBuffer<float> b (2, 128); b.clear(); juce::MidiBuffer m; proc.setPlayHead (&host); proc.processBlock (b, m); proc.setPlayHead (nullptr); settle(); };
+            const auto label = [&] { for (auto* l : findAll<juce::Label> (editor)) if (l->getText().contains ("tempo:")) return l->getText(); return juce::String(); };
+            const auto shot = [&] (const char* name)
+            {
+                savePng (editor, dir.getChildFile (juce::String ("editor-dualdelay-") + name + ".png"), 1.0f);
+                editor.setSize (960, 600);
+                settle();
+                savePng (editor, dir.getChildFile (juce::String ("editor-dualdelay-") + name + "-960.png"), 1.0f);
+                bool inside = true;   // nada cortado nem sobreposto no rodapé e no cabeçalho
+                juce::Array<juce::Rectangle<int>> used;
+                for (auto* c : findAll<juce::Component> (editor))
+                    if (c->isVisible() && (dynamic_cast<juce::ComboBox*> (c) != nullptr || dynamic_cast<juce::ToggleButton*> (c) != nullptr || c->getName() == "Tap"))
+                        if (auto* panel = c->findParentComponentOfClass<ui::BlockPanel>())
+                        {
+                            const auto r = panel->getLocalArea (c, c->getLocalBounds());
+                            inside = inside && panel->getLocalBounds().reduced (Theme::Space::l).contains (r);
+                            for (const auto& u : used)
+                                inside = inside && ! u.intersects (r);
+                            used.add (r);
+                        }
+                check (inside && used.size() >= 5, juce::String ("Dual Delay (") + name + ") a 960x600: Tap, Sync, Mode, Division L e Division R inteiros, sem sobreposição"_u);
+                editor.setSize (1280, 800);
+                settle();
+            };
+            proc.prepareToPlay (48000.0, 128);
+            const auto id = proc.addBlock ("dualdelay");
+            editor.selectBlock (id);
+            settle();
+            const auto button = [&] { for (auto* b : findAll<juce::TextButton> (editor)) if (b->getButtonText() == "Tap") return b; return (juce::TextButton*) nullptr; };
+            check (findAll<ui::Knob> (editor).size() == 6 && knobNamed (editor, "Tempo") != nullptr, "Dual Delay: 5 knobs (e o Volume da cadeia)");
+            check (label() == "Manual tempo: 120 BPM\nL 375 ms"_u + " · "_u + "R 500 ms" && button() != nullptr && button()->isEnabled(), "sem host: Tempo manual, Tap ativo ('"_u + label() + "')");
+            shot ("manual");
+            for (int i = 0; i < 3; ++i)
+            {
+                button()->onClick();
+                juce::Thread::sleep (300);
+            }
+            const float bpm = proc.apvts.getRawParameterValue (id + ".tempo")->load();
+            check (bpm > 125.0f && bpm < 215.0f, "Tap a ~300 ms escreve o Tempo ("_u + juce::String (bpm, 1) + " BPM)");
+            host.bpm = 100.0;
+            auto* mode = proc.apvts.getParameter (id + ".mode");
+            mode->setValueNotifyingHost (1.0f);
+            run();
+            check (label() == "Host tempo: 100 BPM\nL 450 ms, then R +600 ms" && ! button()->isEnabled() && ! knobNamed (editor, "Tempo")->isEnabled() && button()->getTooltip().contains ("Sync"),
+                   "com host: diz o BPM dele e desativa Tap e Tempo, com o motivo na dica ('"_u + label() + "')");
+            shot ("host");
+            host.bpm = 0.0;
+            run();
+            check (label().startsWith ("Host tempo: 100 BPM (last received)") && ! button()->isEnabled(), "host parou de informar: avisa que é o último recebido ('"_u + label() + "')");
+            auto* longest = proc.apvts.getParameter (id + ".divl");
+            longest->setValueNotifyingHost (longest->convertTo0to1 (10.0f));   // "1/16 dotted", o nome mais comprido
+            settle();
+            shot ("held");
+            auto* sync = proc.apvts.getParameter (id + ".sync");
+            sync->setValueNotifyingHost (0.0f);
+            settle();
+            check (label().startsWith ("Manual tempo: ") && button()->isEnabled() && knobNamed (editor, "Tempo")->isEnabled(), "Sync desligado: volta ao Tempo manual e ao Tap"_u);
+            proc.removeBlock (id);
+            editor.selectBlock ("delay1");
+            settle();
+        }
+
         proc.setBlockEnabled ("room1", true);
         {   // TBX-415: um bloco por tipo de reverb, cada um só com os controles que usa (Room: Decay, Pre-Delay, Mix, Low Damp,
             // High Damp e Mod no rodapé; Spring: sem Pre-Delay, Low Damp e Mod, com Spin; Cloud: com Diffusion), a 1280 e a 960

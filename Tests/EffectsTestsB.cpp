@@ -10,6 +10,7 @@
 
 #include "dsp/Chorus.h"
 #include "dsp/Delay.h"
+#include "dsp/DualDelay.h"
 #include "dsp/Phaser.h"
 #include "dsp/Rotary.h"
 #include "dsp/TapTempo.h"
@@ -1418,6 +1419,323 @@ namespace
         }
         sr = 48000.0;
     }
+    // ------------------------------------------------------------------------------------
+    // Dual Delay (TBX-703)
+    struct StereoSignal { Signal l, r; };
+
+    /** Como render, mas com entrada estéreo. `onBlock` roda antes de cada bloco. */
+    StereoSignal renderDual (DualDelay& fx, const StereoSignal& in, std::function<void (int)> onBlock = {}, bool monoOutput = false, int block = blockSize)
+    {
+        juce::ScopedNoDenormals noDenormals;
+        StereoSignal out = in;
+        for (int pos = 0, b = 0; pos < (int) in.l.size(); pos += block, ++b)
+        {
+            if (onBlock)
+                onBlock (b);
+            float* ch[] = { out.l.data() + pos, out.r.data() + pos };
+            fx.process (juce::dsp::AudioBlock<float> (ch, 2, (size_t) juce::jmin (block, (int) in.l.size() - pos)), monoOutput);
+        }
+        return out;
+    }
+
+    StereoSignal both (const Signal& x) { return { x, x }; }
+
+    DualDelay makeDual (double bpm, int left, int right, float feedback, float mix, DualDelay::Mode mode = DualDelay::Mode::dual)
+    {
+        DualDelay fx;
+        fx.prepare ({ sr, (juce::uint32) blockSize, 2 });
+        fx.setTimes (bpm, left, right);
+        fx.setMode (mode);
+        fx.setFeedback (feedback);
+        fx.setMix (mix);
+        return fx;
+    }
+
+    int divisionIndex (const char* name) { return DualDelay::divisionNames().indexOf (name); }
+
+    struct Echo { int at; float amp; };
+    std::vector<Echo> echoesOf (const Signal& v, float threshold = 1.0e-3f)
+    {
+        std::vector<Echo> out;
+        for (size_t i = 0; i < v.size(); ++i)
+            if (std::abs (v[i]) > threshold)
+                out.push_back ({ (int) i, v[i] });
+        return out;
+    }
+
+    bool echoesMatch (const std::vector<Echo>& got, const std::vector<Echo>& want)
+    {
+        if (got.size() != want.size())
+            return false;
+        for (size_t i = 0; i < got.size(); ++i)
+            if (got[i].at != want[i].at || std::abs (got[i].amp - want[i].amp) > 1.0e-3f)
+                return false;
+        return true;
+    }
+
+    juce::String text (const std::vector<Echo>& e)
+    {
+        juce::StringArray parts;
+        for (const auto& x : e)
+            parts.add (juce::String (1000.0 * x.at / sr, 2) + " ms x" + juce::String (x.amp, 3));
+        return parts.joinIntoString (", ");
+    }
+
+    void testDualDelay()
+    {
+        std::cout << "Dual Delay" << std::endl;
+        using Mode = DualDelay::Mode;
+        const int dotted8 = divisionIndex ("1/8 dotted"), quarter = divisionIndex ("1/4"), whole = divisionIndex ("1/1"), last = DualDelay::numDivisions - 1;
+        const auto ms = [&] (double v) { return (int) std::lround (v * 0.001 * sr); };
+        const auto samplesOf = [&] (double bpm, int d) { return (int) std::lround (DualDelay::beatsOf (d) * 60.0 / bpm * sr); };
+
+        {   // o exemplo do roadmap: 120 BPM, L 1/8 pontuada (375 ms), R 1/4 (500 ms), feedback 0,5
+            const float gR = std::pow (0.5f, 500.0f / 375.0f), gCycle = std::pow (0.5f, 875.0f / 375.0f);
+            auto dual = makeDual (120.0, dotted8, quarter, 0.5f, 1.0f);
+            const auto d = renderDual (dual, both (impulseAt (ms (1600), 0)));
+            check (echoesMatch (echoesOf (d.l), { { ms (375), 1.0f }, { ms (750), 0.5f }, { ms (1125), 0.25f }, { ms (1500), 0.125f } }), "Dual, L em 375, 750, 1125 e 1500 ms: " + text (echoesOf (d.l)));
+            check (echoesMatch (echoesOf (d.r), { { ms (500), 1.0f }, { ms (1000), gR }, { ms (1500), gR * gR } }), "Dual, R em 500, 1000 e 1500 ms: " + text (echoesOf (d.r)));
+
+            auto ping = makeDual (120.0, dotted8, quarter, 0.5f, 1.0f, Mode::pingPong);
+            const auto p = renderDual (ping, both (impulseAt (ms (1800), 0)));
+            check (echoesMatch (echoesOf (p.l), { { ms (375), 1.0f }, { ms (1250), gCycle } }), "Ping-Pong, L em 375 e 1250 ms: " + text (echoesOf (p.l)));
+            check (echoesMatch (echoesOf (p.r), { { ms (875), 1.0f }, { ms (1750), gCycle } }), "Ping-Pong, R em 875 e 1750 ms: " + text (echoesOf (p.r)));
+        }
+        {   // todas as figuras, dos dois lados, em vários BPMs (40 BPM em 1/1 = 6 s)
+            for (const double bpm : { 40.0, 97.3, 120.0, 240.0 })
+            {
+                bool dualOk = true, pingOk = true;
+                for (int l = 0; l <= last; ++l)
+                {
+                    const int r = last - l, tl = samplesOf (bpm, l), tr = samplesOf (bpm, r), total = tl + tr + juce::jmin (tl, tr) + 10;
+                    auto dual = makeDual (bpm, l, r, 0.0f, 1.0f);
+                    const auto d = renderDual (dual, both (impulseAt (total, 0)));
+                    dualOk = dualOk && echoesMatch (echoesOf (d.l), { { tl, 1.0f } }) && echoesMatch (echoesOf (d.r), { { tr, 1.0f } });
+                    auto ping = makeDual (bpm, l, r, 0.0f, 1.0f, Mode::pingPong);
+                    const auto p = renderDual (ping, both (impulseAt (total, 0)));
+                    pingOk = pingOk && echoesMatch (echoesOf (p.l), { { tl, 1.0f } }) && echoesMatch (echoesOf (p.r), { { tl + tr, 1.0f } });
+                }
+                check (dualOk && pingOk, juce::String (bpm, 1) + " BPM: as 13 figuras no tempo exato em L e R; feedback 0 = um eco por lado, no Dual e no Ping-Pong"_u);
+            }
+            check (std::abs (DualDelay::echoSeconds (40.0, whole) - 6.0) < 1.0e-9 && std::abs (DualDelay::echoSeconds (30.0, whole) - 4.0) < 1.0e-9
+                       && DualDelay::echoSeconds (std::numeric_limits<double>::quiet_NaN(), quarter) == 0.5 && DualDelay::echoSeconds (0.0, quarter) == 0.5,
+                   "1/1 a 40 BPM = 6 s; host a 30 BPM (8 s) divide por 2; BPM inválido não passa"_u);
+        }
+        {   // o Ping-Pong alterna sempre, com qualquer par de figuras
+            bool alternates = true;
+            for (int l = 0; l <= last; ++l)
+                for (int r = 0; r <= last; ++r)
+                {
+                    const int tl = samplesOf (240.0, l), tr = samplesOf (240.0, r);
+                    auto ping = makeDual (240.0, l, r, 0.9f, 1.0f, Mode::pingPong);
+                    const auto p = renderDual (ping, both (impulseAt (3 * (tl + tr) + 1, 0)));
+                    const auto el = echoesOf (p.l, 1.0e-6f), er = echoesOf (p.r, 1.0e-6f);
+                    alternates = alternates && ! el.empty() && el.size() == er.size();
+                    for (size_t i = 0; alternates && i < el.size(); ++i)
+                        alternates = el[i].at == tl + (int) i * (tl + tr) && er[i].at == ((int) i + 1) * (tl + tr) && std::abs (el[i].amp - er[i].amp) < 1.0e-6f;
+                }
+            check (alternates, "Ping-Pong: nas 169 combinações de figuras L e R alternam, com o mesmo nível em cada par"_u);
+        }
+        {   // compensação: os dois lados caem o mesmo tanto por segundo, e nenhum ganho passa do knob
+            float worst = 0.0f, highest = 0.0f;
+            for (int l = 0; l <= last; ++l)
+                for (int r = 0; r <= last; ++r)
+                    for (const float f : { 0.05f, 0.35f, 0.9f, 1.0f })
+                    {
+                        const double tl = DualDelay::beatsOf (l), tr = DualDelay::beatsOf (r);
+                        const auto g = DualDelay::loopGains (f, tl, tr);
+                        const auto rate = [] (double gain, double time) { return 20.0 * std::log10 (gain) / time; };   // dB por semínima
+                        if (juce::jmin (g.side[0], g.side[1], g.pingPong) > 1.0e-30f)
+                            worst = juce::jmax (worst, (float) std::abs (rate (g.side[0], tl) / rate (g.side[1], tr) - 1.0), (float) std::abs (rate (g.pingPong, tl + tr) / rate (g.side[0], tl) - 1.0));
+                        highest = juce::jmax (highest, juce::jmax (g.side[0], g.side[1], g.pingPong) - juce::jmin (f, 0.9f));
+                    }
+            check (worst < 1.0e-3f, "mesma queda em dB por segundo em L, em R e no Ping-Pong, nas 169 combinações (desvio "_u + juce::String (worst, 6) + ")");
+            check (highest < 1.0e-6f, "nenhum ganho do laço passa do Feedback, limitado a 0,9"_u);
+
+            // medido no áudio: nível de cada lado perto de 1,5 s, com 1/8 pontuada x 1/4
+            auto fx = makeDual (120.0, dotted8, quarter, 0.7f, 1.0f);
+            const auto y = renderDual (fx, both (impulseAt (ms (1600), 0)));
+            check (std::abs (y.l[(size_t) ms (1500)] / y.r[(size_t) ms (1500)] - std::pow (0.7f, 3.0f - 2.0f * 500.0f / 375.0f)) < 1.0e-3f,
+                   "decaimento no áudio: em 1,5 s, L "_u + juce::String (y.l[(size_t) ms (1500)], 3) + " e R " + juce::String (y.r[(size_t) ms (1500)], 3));
+        }
+        {   // entrada mono e estéreo
+            const Signal imp = impulseAt (ms (1000), 0), zero ((size_t) ms (1000), 0.0f);
+            Signal minus = imp;
+            minus[0] = -1.0f;
+            auto a = makeDual (120.0, dotted8, quarter, 0.0f, 0.5f), b = makeDual (120.0, dotted8, quarter, 0.0f, 0.5f, Mode::pingPong), c = b;
+            const auto onlyL = renderDual (a, { imp, zero }), pingL = renderDual (b, { imp, zero }), opposite = renderDual (c, { imp, minus });
+            check (echoesMatch (echoesOf (onlyL.l), { { 0, 1.0f }, { ms (375), 1.0f } }) && echoesOf (onlyL.r).empty(), "Dual, entrada só em L: R fica em silêncio"_u);
+            check (echoesMatch (echoesOf (pingL.l), { { 0, 1.0f }, { ms (375), 0.5f } }) && echoesMatch (echoesOf (pingL.r), { { ms (875), 0.5f } }), "Ping-Pong, entrada só em L: a média entra nos ecos (x0,5) e o original segue em L"_u);
+            check (echoesMatch (echoesOf (opposite.l), { { 0, 1.0f } }) && echoesMatch (echoesOf (opposite.r), { { 0, -1.0f } }), "Ping-Pong, L e R em fase oposta: sem ecos, o original fica"_u);
+        }
+        {   // saída mono: nível igual ao de um delay simples com figuras iguais; nunca passa dele no Dual com figuras diferentes
+            const Signal in = noise ((int) (6 * sr), 0.3f);
+            Delay simple; simple.prepare ({ sr, (juce::uint32) blockSize, 2 }); simple.setParameters (500.0f, 0.5f, 1.0f);
+            const float ref = rms (render ([&] (auto& c) { simple.process (c.getOutputBlock()); }, in));
+            const auto db = [&] (const Signal& y) { return juce::Decibels::gainToDecibels (rms (y) / ref); };
+            auto same = makeDual (120.0, quarter, quarter, 0.5f, 1.0f), other = makeDual (120.0, dotted8, quarter, 0.5f, 1.0f), ping = makeDual (120.0, quarter, quarter, 0.5f, 1.0f, Mode::pingPong),
+                 pingOther = makeDual (120.0, dotted8, quarter, 0.5f, 1.0f, Mode::pingPong);
+            const auto s = renderDual (same, both (in), {}, true), o = renderDual (other, both (in), {}, true), p = renderDual (ping, both (in), {}, true), po = renderDual (pingOther, both (in), {}, true);
+            check (s.l == s.r && p.l == p.r, "saída mono: os dois canais levam a mesma soma"_u);
+            check (std::abs (db (s.l)) < 0.3f, "saída mono, Dual 1/4 + 1/4: "_u + juce::String (db (s.l), 2) + " dB em relação ao Delay"_u);
+            check (db (o.l) < 0.3f && db (o.l) > -4.0f, "saída mono, Dual 1/8 pontuada + 1/4: "_u + juce::String (db (o.l), 2) + " dB");
+            pingOther.reset();
+            const auto wide = renderDual (pingOther, both (in));
+            const float energy = juce::Decibels::gainToDecibels (rms (po.l) / std::hypot (rms (wide.l), rms (wide.r)));
+            check (std::abs (energy) < 0.3f, "saída mono, Ping-Pong: a mesma energia dos dois lados somados ("_u + juce::String (energy, 2) + " dB)");
+            check (db (p.l) < 3.1f && db (po.l) < 3.1f, "saída mono, Ping-Pong contra o Delay: "_u + juce::String (db (p.l), 2) + " dB com figuras iguais, " + juce::String (db (po.l), 2) + " dB com diferentes (limite: +3, dois ecos por ciclo)");
+
+            auto stereo = makeDual (120.0, dotted8, quarter, 0.5f, 0.5f), one = stereo;
+            const auto ref2 = renderDual (stereo, both (in), {}, true);
+            Signal y = in;
+            for (int pos = 0; pos < (int) y.size(); pos += blockSize)
+            {
+                float* ch[] = { y.data() + pos };
+                one.process (juce::dsp::AudioBlock<float> (ch, 1, (size_t) juce::jmin (blockSize, (int) y.size() - pos)));
+            }
+            check (y == ref2.l, "um canal só = saída mono de um bloco estéreo"_u);
+        }
+        {   // estabilidade: feedback no máximo, 0 dBFS, figuras extremas e trocas ao acaso
+            const Signal hot = squareFullScale ((int) (20 * sr));
+            juce::Random rnd (3);
+            bool ok = true;
+            float peak = 0.0f;
+            for (const auto mode : { Mode::dual, Mode::pingPong })
+                for (const auto& [l, r] : { std::pair { 0, last }, { last, last }, { dotted8, quarter } })
+                {
+                    auto fx = makeDual (240.0, l, r, 1.0f, 1.0f, mode);
+                    const auto y = renderDual (fx, both (hot));
+                    ok = ok && finiteAndBounded (y.l, 10.5f) && finiteAndBounded (y.r, 10.5f);   // soma geométrica de 0,9 = 10
+                    for (const auto* c : { &y.l, &y.r })
+                        peak = juce::jmax (peak, std::abs ((*c)[(size_t) argMax (*c, 0, (int) c->size())]));
+                }
+            check (ok, "feedback no máximo, 20 s de onda quadrada a 0 dBFS: pico "_u + juce::String (peak, 2) + " (limite teórico 10)"_u);
+            auto fx = makeDual (120.0, 0, last, 1.0f, 1.0f);
+            const auto y = renderDual (fx, both (hot), [&] (int b)
+            {
+                if (b % 7 == 0) fx.setTimes (rnd.nextFloat() * 1200.0 - 50.0, rnd.nextInt (13), rnd.nextInt (13));
+                if (b % 31 == 0) fx.setMode (rnd.nextBool() ? Mode::dual : Mode::pingPong);
+                if (b % 13 == 0) fx.setFilter (rnd.nextBool() ? 500.0f : 20000.0f, rnd.nextBool() ? 1000.0f : 20.0f);
+            });
+            check (finiteAndBounded (y.l, 20.0f) && finiteAndBounded (y.r, 20.0f), "trocas ao acaso de BPM, figura, modo e filtros com feedback máximo: finito e limitado"_u);
+
+            // sem entrada, o máximo morre: 0,9 por repetição do lado curto
+            auto tail = makeDual (240.0, last, divisionIndex ("1/16"), 0.9f, 1.0f);
+            Signal burst = noise ((int) (12 * sr), 0.5f);
+            std::fill (burst.begin() + (int) sr, burst.end(), 0.0f);
+            const auto t = renderDual (tail, both (burst));
+            check (rms (Signal (t.l.end() - (int) sr, t.l.end())) < 1.0e-3f && rms (Signal (t.r.end() - (int) sr, t.r.end())) < 1.0e-3f, "feedback máximo sem entrada: a cauda some"_u);
+        }
+        {   // filtros: o primeiro eco sai limpo, os seguintes perdem agudo
+            auto fx = makeDual (120.0, quarter, quarter, 0.9f, 1.0f);
+            fx.setFilter (1000.0f, 20.0f);
+            const auto y = renderDual (fx, both (impulseAt (ms (1100), 0)));
+            check (std::abs (y.l[(size_t) ms (500)] - 1.0f) < 1.0e-6f && y.l[(size_t) ms (1000)] < 0.2f, "High Cut: 1º eco limpo, 2º já filtrado"_u);
+
+            // Low Cut em 1 kHz: um toque de 100 Hz (300 ms) volta inteiro na 1ª vez e quase some na 2ª
+            auto low = makeDual (120.0, quarter, quarter, 0.9f, 1.0f);
+            low.setFilter (20000.0f, 1000.0f);
+            Signal note = sine (ms (1400), 100.0f, 0.5f);
+            std::fill (note.begin() + ms (300), note.end(), 0.0f);
+            const auto z = renderDual (low, both (note));
+            const auto part = [&] (double from) { return rms (Signal (z.l.begin() + ms (from + 50), z.l.begin() + ms (from + 250))); };
+            check (std::abs (part (500) - 0.3536f) < 0.005f && part (1000) < 0.15f * part (500), "Low Cut: 1º eco limpo ("_u + juce::String (part (500), 3) + "), 2º sem o grave ("_u + juce::String (part (1000), 3) + ")");
+        }
+        {   // mudanças tocando: sem estalo, sem deslizar a afinação, sem salto de nível
+            const Signal in = sine ((int) (6 * sr), 100.0f, 0.2f);
+            for (const auto mode : { Mode::dual, Mode::pingPong })
+            {
+                auto fx = makeDual (120.0, dotted8, quarter, 0.4f, 1.0f, mode);
+                StereoSignal inOut = both (in);
+                const juce::String tag = mode == Mode::dual ? "Dual" : "Ping-Pong";
+                const auto run = [&] (std::function<void (int)> change) { fx.reset(); return renderDual (fx, inOut, change); };
+                const auto calm = run ({});
+                const float base = juce::jmax (maxStep (calm.l, (size_t) (3 * sr), calm.l.size()), maxStep (calm.r, (size_t) (3 * sr), calm.r.size()));
+                const auto step = [&] (const StereoSignal& y) { return juce::jmax (maxStep (y.l, (size_t) (3 * sr), y.l.size()), maxStep (y.r, (size_t) (3 * sr), y.r.size())); };
+                const int from = (int) (3 * sr / blockSize);
+                struct Change { juce::String name; std::function<void (int)> apply; };
+                for (const auto& c : { Change { "BPM 120 -> 97", [&] (int b) { fx.setTimes (b < from ? 120.0 : 97.0, dotted8, quarter); } },
+                                       Change { "figuras trocadas", [&] (int b) { b < from ? fx.setTimes (120.0, dotted8, quarter) : fx.setTimes (120.0, last, whole); } },
+                                       Change { "automação de BPM de 120 a 180 em 2 s"_u, [&] (int b) { fx.setTimes (120.0 + 60.0 * juce::jlimit (0.0, 1.0, (b - from) * blockSize / (2.0 * sr)), dotted8, quarter); } },
+                                       Change { "troca de figura a cada bloco", [&] (int b) { b < from ? fx.setTimes (120.0, dotted8, quarter) : fx.setTimes (120.0, b % 13, (b * 5) % 13); } },
+                                       Change { "troca de modo", [&] (int b) { fx.setTimes (120.0, dotted8, quarter); fx.setMode ((b < from) == (mode == Mode::dual) ? Mode::dual : Mode::pingPong); } } })
+                {
+                    const float m = step (run (c.apply));
+                    fx.setMode (mode);
+                    check (m < 2.5f * base, tag + ", " + c.name + ": passo máx "_u + juce::String (m, 4) + " (parado: " + juce::String (base, 4) + ")");
+                }
+            }
+
+            // afinação: o seno do eco continua em 100 Hz durante a troca (o Delay desliza)
+            const auto swing = [&] (const Signal& y)
+            {
+                double lo = 1.0e9, hi = 0.0;
+                size_t last100 = 0;
+                for (size_t i = (size_t) (2.9 * sr); i < (size_t) (3.3 * sr); ++i)
+                    if (y[i - 1] < 0.0f && y[i] >= 0.0f)
+                    {
+                        if (last100 != 0) { lo = juce::jmin (lo, sr / (double) (i - last100)); hi = juce::jmax (hi, sr / (double) (i - last100)); }
+                        last100 = i;
+                    }
+                return std::pair { lo, hi };
+            };
+            const int from = (int) (3 * sr / blockSize);
+            auto fx = makeDual (120.0, quarter, quarter, 0.0f, 1.0f);
+            const auto [lo, hi] = swing (renderDual (fx, both (in), [&] (int b) { fx.setTimes (b < from ? 120.0 : 60000.0 / 507.0, quarter, quarter); }).l);
+            Delay old; old.prepare ({ sr, (juce::uint32) blockSize, 2 });
+            const auto [oldLo, oldHi] = swing (render ([&] (auto& c) { old.process (c.getOutputBlock()); }, in, nullptr, [&] (int b) { old.setParameters (b < from ? 500.0f : 507.0f, 0.0f, 1.0f); }));
+            check (oldLo < 90.0, "controle: o Delay atual desliza na mesma troca (de "_u + juce::String (oldLo, 1) + " a " + juce::String (oldHi, 1) + " Hz)");
+            check (lo > 85.0 && hi < 115.0 && lo <= hi, "500 -> 507 ms: o eco de 100 Hz fica entre "_u + juce::String (lo, 1) + " e " + juce::String (hi, 1) + " Hz");
+
+            // nível com sinal cheio: janelas de 20 ms em volta da troca
+            const Signal n = noise ((int) (6 * sr), 0.3f);
+            auto level = makeDual (120.0, quarter, dotted8, 0.35f, 1.0f);
+            const auto y = renderDual (level, both (n), [&] (int b) { level.setTimes (b < from ? 120.0 : 90.0, quarter, dotted8); });
+            const auto env = rmsEnvelope (y.l, ms (20), (size_t) (2.5 * sr));
+            const float usual = rms (Signal (y.l.begin() + (int) (2 * sr), y.l.begin() + (int) (3 * sr)));
+            const float lowest = juce::Decibels::gainToDecibels (*std::min_element (env.begin(), env.end()) / usual), top = juce::Decibels::gainToDecibels (*std::max_element (env.begin(), env.end()) / usual);
+            check (lowest > -4.0f && top < 1.5f, "nível dos ecos numa troca, com ruído: de "_u + juce::String (lowest, 1) + " a +" + juce::String (top, 1) + " dB");
+        }
+        {   // o que está gravado continua: um impulso de antes da troca volta no tempo novo, sem duplicar nem sumir
+            auto fx = makeDual (120.0, quarter, quarter, 0.5f, 1.0f);
+            const int change = ms (200) / blockSize;
+            const auto y = renderDual (fx, both (impulseAt (ms (1300), 0)), [&] (int b) { fx.setTimes (b < change ? 120.0 : 60000.0 / 400.0, quarter, quarter); });
+            check (echoesMatch (echoesOf (y.l), { { ms (400), 1.0f }, { ms (800), 0.5f }, { ms (1200), 0.25f } }), "500 -> 400 ms com o eco a caminho: " + text (echoesOf (y.l)));
+        }
+        {   // reset é instantâneo e não deixa cauda; o tamanho do buffer não muda o som
+            auto fx = makeDual (120.0, quarter, quarter, 0.9f, 1.0f);
+            renderDual (fx, both (noise ((int) (2 * sr), 0.5f)));
+            fx.reset();
+            const auto y = renderDual (fx, both (Signal ((size_t) (2 * sr), 0.0f)));
+            check (rms (y.l) == 0.0f && rms (y.r) == 0.0f, "reset: nenhuma cauda da vez anterior"_u);
+            auto a = makeDual (120.0, dotted8, quarter, 0.5f, 0.5f), b = a;
+            const auto in = both (noise ((int) (2 * sr), 0.5f));
+            check (renderDual (a, in).l == renderDual (b, in, {}, false, 37).l, "buffers de 128 e de 37: saída idêntica"_u);
+        }
+        {   // outras taxas: tempo certo e memória
+            for (const double rate : { 44100.0, 48000.0, 96000.0, 192000.0 })
+            {
+                sr = rate;
+                auto fx = makeDual (120.0, dotted8, quarter, 0.0f, 1.0f, Mode::pingPong);
+                const auto y = renderDual (fx, both (impulseAt ((int) sr, 0)));
+                const auto l = echoesOf (y.l), r = echoesOf (y.r);
+                check (l.size() == 1 && r.size() == 1 && std::abs (l[0].at - 0.375 * sr) <= 1.0 && std::abs (r[0].at - 0.875 * sr) <= 1.0,
+                       juce::String (rate / 1000.0, 1) + " kHz: L " + text (l) + ", R " + text (r) + "; linhas: " + juce::String ((double) fx.getMemoryBytes() / 1.0e6, 2) + " MB");
+            }
+            sr = 48000.0;
+        }
+        {
+            auto fx = makeDual (120.0, dotted8, quarter, 0.5f, 0.5f);
+            fx.setFilter (3000.0f, 150.0f);
+            reportCpu ("dual delay", cpuMicrosPerBlock ([&] (auto& c) { fx.process (c.getOutputBlock()); }));
+            int n = 0;
+            reportCpu ("dual delay em crossfade contínuo"_u, cpuMicrosPerBlock ([&] (auto& c) { fx.setTimes (100.0 + (n++ % 50), dotted8, quarter); fx.process (c.getOutputBlock()); }));
+            const auto t0 = std::chrono::steady_clock::now();
+            fx.reset();
+            const auto us = std::chrono::duration<double, std::micro> (std::chrono::steady_clock::now() - t0).count();
+            check (us < 20.0, "reset em "_u + juce::String (us, 2) + " us (não zera megabytes na thread de áudio)"_u);
+        }
+    }
 }
 
 int main()
@@ -1427,6 +1745,7 @@ int main()
     testPhaser();
     testTremolo();
     testDelay();
+    testDualDelay();
     testWah();
     testSampleRate (44100.0);
     testSampleRate (96000.0);

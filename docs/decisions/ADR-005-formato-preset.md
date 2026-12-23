@@ -76,6 +76,7 @@ Cada bloco:
 - Qualquer mudança no formato sobe `version` e ganha uma função de migração da versão anterior, com teste que lê um arquivo da versão antiga.
 - Versão 2 (TBX-415, ADR-007): o bloco `reverb` com seletor de tipo virou um bloco por tipo (`room`, `hall`, `plate`, `spring`, `cloud`). `migrateV1toV2` troca `reverbN` de tipo t por `<t>N`, com os mesmos parâmetros; vale também para o estado antigo em XML.
 - Versão 3 (TBX-715, decisão do usuário de 2026-12-21): o Drive genérico (bloco `drive`: `mode`, `gain`, `tone`, `level`) saiu; o substituto é o Green Drive. Ver abaixo.
+- Nome antigo aceito em qualquer versão (TBX-728, 2026-12-22): `cruncherrevN` abre como `cruncherN`, com os mesmos parâmetros (instância livre se o número já estiver em uso; sem vaga, pulado com aviso). Só existiu em compilações de teste; não sobe a versão do formato.
 - Mudança prevista: cenas do TBX-503 (versão 4, com migração "sem cenas → uma cena com os valores atuais").
 
 ### Versão 3: `drive` vira `greendrive` (TBX-715)

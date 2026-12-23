@@ -1,0 +1,52 @@
+* bb, modo 0, knobs (0.5, 0.5, 0.5, 0.5). Gerado por drives.py
+* Marshall Bluesbreaker (caixa preta), valores 4,7 k / 3,3 k / 47 pF. General Guitar Gadgets (ggg_mbb_sc.pdf), igual ao Aion Cerulean modo V2.
+.options reltol=1e-4 abstol=1e-13 vntol=1e-7 method=gear maxord=2
+.subckt op p n o
+B1 0 x I=0.0006896714200648798*tanh(1m*(v(p)-v(n))/0.0006896714200648798)
+R1 x 0 1e8
+C1 x 0 5.3051647697298446e-11
+Vh h 0 3.5
+Vl l 0 -3.5
+D1 x h dm
+D2 l x dm
+.model dm D(is=1e-12 n=0.02 rs=0.1)
+Eo o 0 x 0 1
+.ends
+.model dsi D(is=2.52n n=1.752)
+Vin in 0 dc 0 ac 1 sin(0 0.25 220.0)
+C1 in p 0.01u
+R4 p 0 1meg
+X1 p m o op
+R2 m j 4.7k
+R3 m k 3.3k
+C2 k j 0.01u
+C3 j 0 0.01u
+C4 m o 47p
+RG1 m o 50000.0
+RG2 o c 50000.0
+C6 c c2 0.1u
+R8 c2 n 10k
+X2 0 n q op
+R10 n q 220k
+R11 n d1 6.8k
+D1 d1 e1 dsi
+D2 e1 q dsi
+D3 q e2 dsi
+D4 e2 d1 dsi
+R9 q s 1k
+RT1 s tw 12500.0
+RT2 tw tb 12500.0
+C8 tb 0 0.01u
+R12 tw x 6.8k
+C9 x 0 0.01u
+RV1 x y 90000.0
+RV2 y 0 10000.0
+C10 y out 0.1u
+R13 out 0 1.5meg
+.control
+ac dec 60 20 20k
+plot vdb(out)
+tran 5u 0.15
+plot v(in) v(out) xlimit 0.13 0.15
+.endc
+.end

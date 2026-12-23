@@ -14,7 +14,7 @@ namespace
     // Gerar de novo ao acrescentar um tipo. Amp e cab são 0: o custo deles é o do arquivo (Item::fileLoad).
     // `hops`: trabalha em saltos, e o pico em µs cresce com a taxa (Octaver: 58 a 48 kHz, 213 a 192 kHz); nos outros ele quase não muda.
     struct Row { const char* type; float mean, stereoMean, excess; Channels out; bool hops = false; };
-    constexpr std::array<Row, 28> table {{
+    constexpr std::array<Row, 29> table {{
         { "gate", 0.8f, 0.8f, 0.1f, Channels::mono },
         { "amp", 0.0f, 0.0f, 20.1f, Channels::mono },
         { "cab", 0.0f, 0.0f, 5.6f, Channels::mono },
@@ -35,14 +35,15 @@ namespace
         { "octaver", 15.3f, 15.3f, 57.6f, Channels::same, true },
         { "greendrive", 51.2f, 87.3f, 7.3f, Channels::same },
         { "bbdrive", 55.9f, 97.8f, 5.7f, Channels::same },
-        { "centauro", 48.1f, 81.4f, 9.1f, Channels::same },
-        { "odc", 75.2f, 136.7f, 5.9f, Channels::same },
+        { "centauro", 57.0f, 101.6f, 9.1f, Channels::same },
+        { "odc", 62.0f, 116.9f, 5.9f, Channels::same },
         { "rato", 46.2f, 85.3f, 5.6f, Channels::same },
         { "yellowdist", 111.6f, 204.6f, 9.6f, Channels::same },
         { "cruncher", 69.3f, 129.1f, 14.8f, Channels::same },
         { "rotary", 2.6f, 2.6f, 0.1f, Channels::stereo },
         { "bigfuzz", 100.6f, 183.3f, 7.6f, Channels::same },
         { "boost", 26.5f, 39.4f, 1.7f, Channels::same },
+        { "dualdelay", 0.9f, 0.9f, 0.1f, Channels::stereo },
     }};
 
     const Row& rowOf (const juce::String& type)

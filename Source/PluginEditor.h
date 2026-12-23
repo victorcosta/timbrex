@@ -65,6 +65,10 @@ public:
     /** Carrega o preset; com mudanças não salvas abre o navegador pedindo confirmação antes de descartar. */
     void requestLoadPreset (const ui::PresetSession::Entry&);
     void stepPreset (int direction);
+    /** Cmd/Ctrl+N e os botões New: cadeia vazia, "Untitled". Com mudanças não salvas, pergunta antes na faixa de confirmação. */
+    void newPresetRequested();
+    /** Lixeira, Delete/Backspace ou clique direito no navegador (TBX-726): pergunta na faixa de confirmação e exclui. */
+    void deletePresetRequested (const ui::PresetSession::Entry&);
     /** Cmd/Ctrl+S e o botão Salvar: grava por cima do preset atual, ou abre o "Salvar como" se ele não tem arquivo. */
     void saveRequested();
     void undoRequested();
@@ -79,6 +83,8 @@ private:
     void timerCallback() override;
     void changeListenerCallback (juce::ChangeBroadcaster*) override;   // histórico de desfazer mudou
     void loadPresetNow (const ui::PresetSession::Entry&);
+    void startNewPreset();
+    void deletePreset (const ui::PresetSession::Entry&);
     void saveAs (const juce::String& name, const juce::String& folder);
     void syncPresetBar();
     void syncChain();
@@ -118,6 +124,7 @@ private:
     juce::String acceptedSession, acceptedState;    // preset e áudio dele; e a cadeia da última conferência
     ui::DeviceMisses deviceDropouts;
     juce::String confirmState;   // editState() de quando a pergunta abriu
+    std::vector<ui::PresetSession::Entry> onboardingPresets;   // os botões do passo 3, na ordem (os excluídos ficam de fora)
     budget::Level announced = budget::Level::ok;   // o último nível avisado
     ui::PresetBrowser browser;
     ui::TunerOverlay tuner;

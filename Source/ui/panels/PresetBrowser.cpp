@@ -16,6 +16,23 @@ namespace
     constexpr int saveBlockHeight = 20 + Space::s + fieldHeight + 6 + 16 + Space::m;   // rodapé, linha, rótulo e respiro
 
     juce::String folderTitle (const juce::String& folder) { return folder.replace ("/", " / "); }
+
+    /** A lixeira da linha selecionada; o resto da linha continua clicável. */
+    struct RowActions final : juce::Component
+    {
+        RowActions()
+        {
+            setInterceptsMouseClicks (false, true);
+            addAndMakeVisible (trash);
+        }
+
+        void resized() override
+        {
+            trash.setBounds (getLocalBounds().withTrimmedRight (Space::xs).removeFromRight (Size::iconButton).withSizeKeepingCentre (Size::iconButton, Size::iconButton));
+        }
+
+        IconButton trash { Icons::Id::trash, "Delete preset" };
+    };
 }
 
 PresetBrowser::PresetBrowser (PresetSession& s) : session (s), list ("presets", this)
@@ -44,6 +61,9 @@ PresetBrowser::PresetBrowser (PresetSession& s) : session (s), list ("presets", 
     list.setTitle ("Presets");
     list.addMouseListener (this, true);   // a seleção acompanha o mouse, como num menu
 
+    newButton.setTitle ("New preset");
+    newButton.setTooltip ("New preset with an empty chain (Cmd/Ctrl+N)");
+    newButton.onClick = [this] { if (onNew) onNew(); };
     saveButton.setColour (juce::TextButton::buttonColourId, Colours::accent);   // botão primário
     saveButton.onClick = [this] { submitSave(); };
     discardButton.setColour (juce::TextButton::buttonColourId, Colours::danger);
@@ -65,7 +85,7 @@ PresetBrowser::PresetBrowser (PresetSession& s) : session (s), list ("presets", 
         dir.revealToUser();
     };
 
-    for (auto* c : std::initializer_list<juce::Component*> { &search, &list, &nameField, &folderBox, &saveButton, &openFolderButton })
+    for (auto* c : std::initializer_list<juce::Component*> { &search, &newButton, &list, &nameField, &folderBox, &saveButton, &openFolderButton })
         addAndMakeVisible (c);
     addChildComponent (discardButton);
     addChildComponent (cancelButton);
@@ -75,6 +95,7 @@ PresetBrowser::PresetBrowser (PresetSession& s) : session (s), list ("presets", 
 // ---------------------------------------------------------------------------
 void PresetBrowser::open (juce::Rectangle<int> anchor, bool saveMode)
 {
+    lastPointer = juce::Desktop::getMousePosition();
     session.scan();
     search.setText ({}, false);
     pending.reset();
@@ -129,10 +150,14 @@ void PresetBrowser::setPending (const std::optional<PresetSession::Entry>& entry
 
 void PresetBrowser::refresh()
 {
+    const int row = list.getSelectedRow();
     session.scan();
     fillFolders();
     rebuild();
     updateSaveButton();
+    for (int r = juce::jmin (row, (int) rows.size() - 1); r >= 0; --r)   // o que subiu para o lugar, ou o de cima
+        if (rows[(size_t) r].kind == Row::item)
+            return list.selectRow (r);
 }
 
 void PresetBrowser::fillFolders()
@@ -172,11 +197,19 @@ void PresetBrowser::rebuild()
             (all[(size_t) i].isFactory() ? factory : user[all[(size_t) i].folder]).push_back (i);
     }
 
-    if (! factory.empty())
+    const auto listedFactory = std::count_if (all.begin(), all.end(), [] (const PresetSession::Entry& e) { return e.isFactory(); });
+    const bool canRestore = q.isEmpty() && listedFactory < PresetSession::numFactory();
+    if (! factory.empty() || canRestore)
     {
         rows.push_back ({ Row::header, "Factory" });
         for (int i : factory)
             rows.push_back ({ Row::item, {}, i });
+        if (canRestore)
+        {
+            if (listedFactory == 0)
+                rows.push_back ({ Row::hint, "All factory presets were deleted." });
+            rows.push_back ({ Row::restore, "Restore factory presets" });
+        }
     }
     for (const auto& [folder, items] : user)
     {
@@ -219,13 +252,80 @@ void PresetBrowser::setSearch (const juce::String& text)
     rebuild();
 }
 
+bool PresetBrowser::isSelectable (int row) const
+{
+    return row >= 0 && row < (int) rows.size() && (rows[(size_t) row].kind == Row::item || rows[(size_t) row].kind == Row::restore);
+}
+
 void PresetBrowser::activate (int row)
 {
-    if (row < 0 || row >= (int) rows.size() || rows[(size_t) row].kind != Row::item)
+    if (! isSelectable (row))
         return;
+    if (rows[(size_t) row].kind == Row::restore)
+    {
+        if (onRestoreFactory) onRestoreFactory();
+        return;
+    }
     const auto entry = session.getEntries()[(size_t) rows[(size_t) row].entry];
     if (onOpenEntry)
         onOpenEntry (entry);
+}
+
+// ---------------------------------------------------------------------------
+// Excluir (TBX-726)
+void PresetBrowser::askDelete (const PresetSession::Entry& entry)
+{
+    list.grabKeyboardFocus();   // a lista é o que sobra depois da pergunta: a linha com a lixeira pode sumir
+    if (onDelete)
+        onDelete (entry);
+}
+
+juce::PopupMenu PresetBrowser::buildPresetMenu (const PresetSession::Entry& entry)
+{
+    juce::PopupMenu::Item item ("Delete");
+    item.setImage (Icons::create (Icons::Id::trash, Colours::textSecondary));
+    item.setAction ([safe = juce::Component::SafePointer<PresetBrowser> (this), entry] { if (safe != nullptr) safe->askDelete (entry); });
+    juce::PopupMenu menu;
+    menu.addItem (std::move (item));
+    return menu;
+}
+
+void PresetBrowser::listBoxItemClicked (int row, const juce::MouseEvent& e)
+{
+    if (! e.mods.isPopupMenu())
+        return activate (row);
+    if (isSelectable (row) && rows[(size_t) row].kind == Row::item)
+        buildPresetMenu (session.getEntries()[(size_t) rows[(size_t) row].entry]).showMenuAsync (juce::PopupMenu::Options().withMousePosition());
+}
+
+void PresetBrowser::deleteKeyPressed (int row)
+{
+    if (isSelectable (row) && rows[(size_t) row].kind == Row::item)
+        askDelete (session.getEntries()[(size_t) rows[(size_t) row].entry]);
+}
+
+juce::Component* PresetBrowser::refreshComponentForRow (int row, bool selected, juce::Component* existing)
+{
+    std::unique_ptr<juce::Component> owned (existing);
+    if (! selected || row < 0 || row >= (int) rows.size() || rows[(size_t) row].kind != Row::item)
+        return nullptr;
+    if (owned == nullptr)
+        owned = std::make_unique<RowActions>();
+
+    const auto entry = session.getEntries()[(size_t) rows[(size_t) row].entry];
+    auto& trash = static_cast<RowActions*> (owned.get())->trash;
+    trash.setTitle ("Delete preset " + entry.name);
+    trash.setTooltip ("Delete preset (Delete/Backspace)");
+    trash.onClick = [this, entry] { askDelete (entry); };
+    return owned.release();
+}
+
+juce::String PresetBrowser::getNameForRow (int row)
+{
+    if (row < 0 || row >= (int) rows.size())
+        return {};
+    const auto& r = rows[(size_t) row];
+    return r.kind == Row::item ? session.getEntries()[(size_t) r.entry].name : r.text;
 }
 
 void PresetBrowser::paintListBoxItem (int row, juce::Graphics& g, int w, int h, bool selected)
@@ -249,6 +349,18 @@ void PresetBrowser::paintListBoxItem (int row, juce::Graphics& g, int w, int h, 
         g.drawText (r.text, Space::m, 0, w - 2 * Space::m, h, juce::Justification::centredLeft, false);
         return;
     }
+    if (r.kind == Row::restore)
+    {
+        if (selected)
+        {
+            g.setColour (bgHover);
+            g.fillRoundedRectangle (juce::Rectangle<int> (w, h).toFloat().reduced (2.0f, 1.0f), 8.0f);
+        }
+        g.setFont (font (Type::value));
+        g.setColour (accent);
+        g.drawText (r.text, Space::m, 0, w - 2 * Space::m, h, juce::Justification::centredLeft, false);
+        return;
+    }
 
     const auto& e = session.getEntries()[(size_t) r.entry];
     const bool highlighted = isCurrent (r.entry) || selected;   // fundo mais claro: texto secundário, não o apagado
@@ -261,6 +373,8 @@ void PresetBrowser::paintListBoxItem (int row, juce::Graphics& g, int w, int h, 
     }
 
     auto area = juce::Rectangle<int> (w, h).reduced (Space::m, 0);
+    if (selected)
+        area.removeFromRight (Size::iconButton);   // a lixeira
     if (search.getText().isNotEmpty())   // resultado de busca: diz de onde veio
     {
         g.setFont (font (Type::small));
@@ -277,12 +391,12 @@ void PresetBrowser::paintListBoxItem (int row, juce::Graphics& g, int w, int h, 
 
 void PresetBrowser::selectedRowsChanged (int last)
 {
-    if (last >= 0 && last < (int) rows.size() && rows[(size_t) last].kind != Row::item)
+    if (last >= 0 && last < (int) rows.size() && ! isSelectable (last))
     {
         // cabeçalho e dica não são presets: a seleção pula para o próximo (ou anterior, subindo)
         const int dir = last >= lastSelected ? 1 : -1;
         int r = last;
-        while (r >= 0 && r < (int) rows.size() && rows[(size_t) r].kind != Row::item)
+        while (r >= 0 && r < (int) rows.size() && ! isSelectable (r))
             r += dir;
         if (r >= 0 && r < (int) rows.size())
             list.selectRow (r);
@@ -319,7 +433,7 @@ bool PresetBrowser::keyPressed (const juce::KeyPress& k, juce::Component*)
         list.grabKeyboardFocus();
         if (list.getSelectedRow() < 0)
             for (int r = 0; r < (int) rows.size(); ++r)
-                if (rows[(size_t) r].kind == Row::item) { list.selectRow (r); break; }
+                if (isSelectable (r)) { list.selectRow (r); break; }
         return true;
     }
     return false;
@@ -329,7 +443,8 @@ bool PresetBrowser::keyPressed (const juce::KeyPress& k)
 {
     if (k == juce::KeyPress::escapeKey)
         return close(), true;
-    return false;
+    // consumidas: senão sobem ao editor, que excluiria o bloco por baixo do navegador
+    return k.isKeyCode (juce::KeyPress::deleteKey) || k.isKeyCode (juce::KeyPress::backspaceKey);
 }
 
 void PresetBrowser::updateSaveButton()
@@ -357,9 +472,12 @@ void PresetBrowser::mouseDown (const juce::MouseEvent& e)
 
 void PresetBrowser::mouseMove (const juce::MouseEvent& e)
 {
+    if (e.getScreenPosition() == lastPointer)   // só o ponteiro que anda escolhe: parado, desfaria a seleção do teclado
+        return;
+    lastPointer = e.getScreenPosition();
     const auto p = e.getEventRelativeTo (&list).getPosition();
     const int row = list.getRowContainingPosition (p.x, p.y);
-    if (row >= 0 && row < (int) rows.size() && rows[(size_t) row].kind == Row::item && row != list.getSelectedRow())
+    if (isSelectable (row) && row != list.getSelectedRow())
         list.selectRow (row, true);
 }
 
@@ -373,6 +491,8 @@ void PresetBrowser::resized()
 
     auto r = panel.reduced (Space::m);
     searchArea = r.removeFromTop (fieldHeight);
+    newButton.setBounds (searchArea.removeFromRight (64));
+    searchArea.removeFromRight (Space::s);
     search.setBounds (searchArea);
     r.removeFromTop (Space::s);
 

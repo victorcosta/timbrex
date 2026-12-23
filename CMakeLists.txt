@@ -219,6 +219,7 @@ target_sources(Timbrex PRIVATE
     Source/chain/BlockTypes.cpp
     Source/dsp/NamAmp.cpp
     Source/dsp/Delay.cpp
+    Source/dsp/DualDelay.cpp
     Source/dsp/Tuner.cpp
     ${TIMBREX_UI_SOURCES}
     Source/dsp/GreenDrive.cpp
@@ -294,6 +295,7 @@ if(TIMBREX_BUILD_TESTS)
         Source/chain/BlockTypes.cpp
         Source/dsp/NamAmp.cpp
         Source/dsp/Delay.cpp
+        Source/dsp/DualDelay.cpp
         Source/dsp/Tuner.cpp
         Source/dsp/GreenDrive.cpp
         Source/dsp/BBDrive.cpp
@@ -364,6 +366,7 @@ if(TIMBREX_BUILD_TESTS)
         Source/chain/BlockTypes.cpp
         Source/dsp/NamAmp.cpp
         Source/dsp/Delay.cpp
+        Source/dsp/DualDelay.cpp
         Source/dsp/Tuner.cpp
         Source/dsp/GreenDrive.cpp
         Source/dsp/BBDrive.cpp
@@ -437,6 +440,7 @@ if(TIMBREX_BUILD_TESTS)
         Tests/EffectsTestsB.cpp
         Source/dsp/Chorus.cpp
         Source/dsp/Delay.cpp
+        Source/dsp/DualDelay.cpp
         Source/dsp/Phaser.cpp
         Source/dsp/Tremolo.cpp
         Source/dsp/Rotary.cpp

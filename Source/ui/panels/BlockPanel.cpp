@@ -1,6 +1,7 @@
 #include "BlockPanel.h"
 
 #include "dsp/Delay.h"
+#include "dsp/DualDelay.h"
 
 using namespace Theme;
 
@@ -70,6 +71,7 @@ BlockPanel::BlockPanel (TimbrexProcessor& p, const juce::String& instanceId, Lib
                 };
             }
             if (param->paramID == id + ".feedback") feedbackKnob = k;
+            if (param->paramID == id + ".tempo") tempoKnob = k;
         }
     }
 
@@ -104,6 +106,19 @@ BlockPanel::BlockPanel (TimbrexProcessor& p, const juce::String& instanceId, Lib
             echoAttachments.add (new juce::ParameterAttachment (*processor.apvts.getParameter (id + paramId), refreshEcho));
         for (auto* a : echoAttachments)
             a->sendInitialUpdate();
+    }
+
+    if (typeIdOf (id) == "dualdelay")
+    {
+        tapButton.onClick = [this] { tapTempo(); };
+        addAndMakeVisible (tapButton);
+        combos[0]->setTooltip ("Dual: each side repeats at its own division. Ping-Pong: echoes alternate sides, each one timed from the echo before it.");
+        toggles[0]->setTooltip ("Follow the host tempo. Without a host tempo, the Tempo knob is used.");
+        echoLabel.setFont (font (Type::value));
+        echoLabel.setColour (juce::Label::textColourId, Colours::textSecondary);
+        echoLabel.setJustificationType (juce::Justification::centredRight);
+        addAndMakeVisible (echoLabel);
+        refreshTempo();
     }
 
     // knobs numa área com rolagem vertical: o EQ (17 knobs) não cabe na janela mínima e não pode invadir título e rodapé
@@ -183,20 +198,48 @@ void BlockPanel::applyChorusMode (bool flanger)
     feedbackKnob->setEnabled (flanger);
 }
 
-/** Delay: a média dos últimos toques vira o parâmetro "Time" (a batida; a figura Division vale sobre ela). */
+/** A média dos últimos toques é a batida: vira o "Time" do Delay (em ms) ou o "Tempo" do Dual Delay (em BPM). */
 void BlockPanel::tapTempo()
 {
-    auto* time = processor.apvts.getParameter (id + ".time");
-    if (time == nullptr)
+    const bool dual = typeIdOf (id) == "dualdelay";
+    auto* param = processor.apvts.getParameter (id + (dual ? ".tempo" : ".time"));
+    if (param == nullptr)
         return;
 
-    const auto ms = tap.tap (juce::Time::getMillisecondCounterHiRes(), Delay::minTimeMs, Delay::maxTimeMs);
+    const auto ms = tap.tap (juce::Time::getMillisecondCounterHiRes(), dual ? 60000.0f / DualDelay::maxBpm : Delay::minTimeMs,
+                             dual ? 60000.0f / DualDelay::minBpm : Delay::maxTimeMs);
     if (ms <= 0.0f)
         return;
 
-    time->beginChangeGesture();
-    time->setValueNotifyingHost (time->convertTo0to1 (ms));
-    time->endChangeGesture();
+    param->beginChangeGesture();
+    param->setValueNotifyingHost (param->convertTo0to1 (dual ? 60000.0f / ms : ms));
+    param->endChangeGesture();
+}
+
+/** Dual Delay: a mesma regra do DualDelayBlock. Com o host no comando, Tap e Tempo não têm efeito e ficam desativados. */
+void BlockPanel::refreshTempo()
+{
+    if (tempoKnob == nullptr)
+        return;
+    const auto plain = [this] (const char* suffix) { auto* p = processor.apvts.getParameter (id + suffix); return p->convertFrom0to1 (p->getValue()); };
+    const auto host = processor.getHostTempo();
+    const bool following = plain (".sync") > 0.5f && host.bpm > 0.0;
+    const double bpm = following ? host.bpm : (double) plain (".tempo");
+
+    const auto ms = [&] (const char* division) { return juce::String (juce::roundToInt (1000.0 * DualDelay::echoSeconds (bpm, juce::roundToInt (plain (division))))) + " ms"; };
+    echoLabel.setText (juce::String (following ? "Host tempo: " : "Manual tempo: ") + juce::String (bpm, 1).replace (".0", "") + " BPM"
+                           + (following && ! host.live ? " (last received)" : "") + "\n"
+                           + "L " + ms (".divl") + (plain (".mode") > 0.5f ? ", then R +" : juce::String (" · "_u) + "R ") + ms (".divr"),
+                       juce::dontSendNotification);
+
+    if (tempoKnob->isEnabled() == following || tapButton.getTooltip().isEmpty())
+    {
+        const juce::String off ("Following the host tempo. Turn Sync off to use Tap and Tempo.");
+        tempoKnob->setEnabled (! following);
+        tempoKnob->setTooltip (following ? off : juce::String());
+        tapButton.setEnabled (! following);
+        tapButton.setTooltip (following ? off : juce::String ("Tap the beat to set the Tempo"));
+    }
 }
 
 void BlockPanel::refreshFile()
@@ -314,6 +357,10 @@ void BlockPanel::resized()
         modelButton.setBounds (headerArea.getX() + chipSize + 14 - 4, headerArea.getY() - 2, nameW + 2 + chevronWidth + 8, 34 + 4);
     }
 
+    const bool dual = tempoKnob != nullptr;
+    if (dual)   // duas linhas à esquerda do liga/desliga: no rodapé não sobra largura na janela mínima
+        echoLabel.setBounds (headerArea.withTrimmedRight (powerSize + Space::l).removeFromRight (280));
+
     footerArea = {};
     if (! toggles.isEmpty() || ! combos.isEmpty())
     {
@@ -333,10 +380,11 @@ void BlockPanel::resized()
         for (int i = 0; i < combos.size(); ++i)
         {
             row.removeFromLeft (juce::GlyphArrangement::getStringWidthInt (font (Type::value), comboLabels[i]->getText()) + Space::s);
-            combos[i]->setBounds (row.removeFromLeft (comboWidth));
+            combos[i]->setBounds (row.removeFromLeft (dual ? 120 : comboWidth));
             row.removeFromLeft (footerGap);
         }
-        echoLabel.setBounds (row);
+        if (! dual)
+            echoLabel.setBounds (row);
     }
     emptyHintArea = {};
     if (style.category == Category::amp && file == juce::File() && missing == juce::File())   // DESIGN.md §6

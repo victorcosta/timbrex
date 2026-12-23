@@ -55,6 +55,29 @@ namespace
 
     void check (bool ok, const char* what) { check (ok, juce::String::fromUTF8 (what)); }   // rótulo literal com acento
 
+    /** Roda a interface até `done`, por no máximo 5 s: no CI um tempo fixo não basta. */
+    void waitFor (const std::function<bool()>& done)
+    {
+        for (int i = 0; i < 100 && ! done(); ++i)
+            juce::MessageManager::getInstance()->runDispatchLoopUntil (50);
+    }
+
+    /** Deixa a interface assentar: 250 ms e pelo menos 7 voltas de um timer igual ao do editor (30 Hz; ele relê a cadeia a cada 3).
+        Numa máquina lenta só o tempo não basta: desenhar gasta os 250 ms antes de o editor reagir. */
+    void settleUi()
+    {
+        struct Ticks final : juce::Timer
+        {
+            Ticks() { startTimerHz (30); }
+            void timerCallback() override { ++count; }
+            int count = 0;
+        } ticks;
+        const auto start = juce::Time::getMillisecondCounterHiRes();
+        const auto elapsed = [start] { return juce::Time::getMillisecondCounterHiRes() - start; };
+        while (elapsed() < 250.0 || (ticks.count < 7 && elapsed() < 5000.0))
+            juce::MessageManager::getInstance()->runDispatchLoopUntil (20);
+    }
+
     juce::MouseEvent makeEvent (juce::Component& c, juce::Point<float> pos, juce::ModifierKeys mods = {},
                                 juce::Point<float> downPos = {}, bool dragged = false)
     {
@@ -654,7 +677,7 @@ namespace
     void buildEditorShots (const juce::File& dir)
     {
         std::cout << "Editor\n";
-        const auto settle = [] { juce::MessageManager::getInstance()->runDispatchLoopUntil (250); };   // timer do editor: 10 Hz
+        const auto settle = [] { settleUi(); };   // timer do editor: 10 Hz
         TimbrexProcessor proc;
         proc.prepareToPlay (48000.0, 128);
         const auto model = juce::File (TIMBREX_EXAMPLE_MODELS).getChildFile ("wavenet_a1_standard.nam");
@@ -756,6 +779,76 @@ namespace
         }
         savePng (editor, dir.getChildFile ("editor-delay.png"), 1.0f);
 
+        {   // TBX-703: Dual Delay. O painel diz de onde vem o BPM, e o Tap só funciona quando o Tempo vale
+            struct Host final : juce::AudioPlayHead
+            {
+                double bpm = 0.0;
+                juce::Optional<PositionInfo> getPosition() const override { PositionInfo p; if (bpm > 0.0) p.setBpm (bpm); return p; }
+            } host;
+            const auto run = [&] { juce::AudioBuffer<float> b (2, 128); b.clear(); juce::MidiBuffer m; proc.setPlayHead (&host); proc.processBlock (b, m); proc.setPlayHead (nullptr); settle(); };
+            const auto label = [&] { for (auto* l : findAll<juce::Label> (editor)) if (l->getText().contains ("tempo:")) return l->getText(); return juce::String(); };
+            const auto shot = [&] (const char* name)
+            {
+                savePng (editor, dir.getChildFile (juce::String ("editor-dualdelay-") + name + ".png"), 1.0f);
+                editor.setSize (960, 600);
+                settle();
+                savePng (editor, dir.getChildFile (juce::String ("editor-dualdelay-") + name + "-960.png"), 1.0f);
+                bool inside = true;   // nada cortado nem sobreposto no rodapé e no cabeçalho
+                juce::Array<juce::Rectangle<int>> used;
+                for (auto* c : findAll<juce::Component> (editor))
+                    if (c->isVisible() && (dynamic_cast<juce::ComboBox*> (c) != nullptr || dynamic_cast<juce::ToggleButton*> (c) != nullptr || c->getName() == "Tap"))
+                        if (auto* panel = c->findParentComponentOfClass<ui::BlockPanel>())
+                        {
+                            const auto r = panel->getLocalArea (c, c->getLocalBounds());
+                            inside = inside && panel->getLocalBounds().reduced (Theme::Space::l).contains (r);
+                            for (const auto& u : used)
+                                inside = inside && ! u.intersects (r);
+                            used.add (r);
+                        }
+                check (inside && used.size() >= 5, juce::String ("Dual Delay (") + name + ") a 960x600: Tap, Sync, Mode, Division L e Division R inteiros, sem sobreposição"_u);
+                editor.setSize (1280, 800);
+                settle();
+            };
+            proc.prepareToPlay (48000.0, 128);
+            const auto id = proc.addBlock ("dualdelay");
+            editor.selectBlock (id);
+            settle();
+            const auto button = [&] { for (auto* b : findAll<juce::TextButton> (editor)) if (b->getButtonText() == "Tap") return b; return (juce::TextButton*) nullptr; };
+            check (findAll<ui::Knob> (editor).size() == 6 && knobNamed (editor, "Tempo") != nullptr, "Dual Delay: 5 knobs (e o Volume da cadeia)");
+            check (label() == "Manual tempo: 120 BPM\nL 375 ms"_u + " · "_u + "R 500 ms" && button() != nullptr && button()->isEnabled(), "sem host: Tempo manual, Tap ativo ('"_u + label() + "')");
+            shot ("manual");
+            for (int i = 0; i < 3; ++i)
+            {
+                button()->onClick();
+                juce::Thread::sleep (300);
+            }
+            const float bpm = proc.apvts.getRawParameterValue (id + ".tempo")->load();
+            check (bpm > 125.0f && bpm < 215.0f, "Tap a ~300 ms escreve o Tempo ("_u + juce::String (bpm, 1) + " BPM)");
+            host.bpm = 100.0;
+            auto* mode = proc.apvts.getParameter (id + ".mode");
+            mode->setValueNotifyingHost (1.0f);
+            run();
+            waitFor ([&] { return label().startsWith ("Host tempo") && ! button()->isEnabled(); });
+            check (label() == "Host tempo: 100 BPM\nL 450 ms, then R +600 ms" && ! button()->isEnabled() && ! knobNamed (editor, "Tempo")->isEnabled() && button()->getTooltip().contains ("Sync"),
+                   "com host: diz o BPM dele e desativa Tap e Tempo, com o motivo na dica ('"_u + label() + "')");
+            shot ("host");
+            host.bpm = 0.0;
+            run();
+            waitFor ([&] { return label().contains ("last received"); });
+            check (label().startsWith ("Host tempo: 100 BPM (last received)") && ! button()->isEnabled(), "host parou de informar: avisa que é o último recebido ('"_u + label() + "')");
+            auto* longest = proc.apvts.getParameter (id + ".divl");
+            longest->setValueNotifyingHost (longest->convertTo0to1 (10.0f));   // "1/16 dotted", o nome mais comprido
+            settle();
+            shot ("held");
+            auto* sync = proc.apvts.getParameter (id + ".sync");
+            sync->setValueNotifyingHost (0.0f);
+            settle();
+            check (label().startsWith ("Manual tempo: ") && button()->isEnabled() && knobNamed (editor, "Tempo")->isEnabled(), "Sync desligado: volta ao Tempo manual e ao Tap"_u);
+            proc.removeBlock (id);
+            editor.selectBlock ("delay1");
+            settle();
+        }
+
         proc.setBlockEnabled ("room1", true);
         {   // TBX-415: um bloco por tipo de reverb, cada um só com os controles que usa (Room: Decay, Pre-Delay, Mix, Low Damp,
             // High Damp e Mod no rodapé; Spring: sem Pre-Delay, Low Damp e Mod, com Spin; Cloud: com Diffusion), a 1280 e a 960
@@ -824,7 +917,7 @@ namespace
     void testInteractions (const juce::File& dir)
     {
         std::cout << "Arrastar e soltar, chorus e menu do +\n";
-        const auto settle = [] { juce::MessageManager::getInstance()->runDispatchLoopUntil (250); };
+        const auto settle = [] { settleUi(); };
         const auto models = juce::File (TIMBREX_EXAMPLE_MODELS);
 
         TimbrexProcessor proc;
@@ -1174,7 +1267,7 @@ namespace
     void testScale (const juce::File& dir)
     {
         std::cout << "Escala e redimensionamento (TBX-310)\n";
-        const auto settle = [] { juce::MessageManager::getInstance()->runDispatchLoopUntil (250); };
+        const auto settle = [] { settleUi(); };
         resetPrefs (true);
         Rig rig;
         rig.play (0.3f, 0.2);
@@ -1260,7 +1353,7 @@ namespace
     void testShortcuts()
     {
         std::cout << "Atalhos (DESIGN.md §5)\n";
-        const auto settle = [] { juce::MessageManager::getInstance()->runDispatchLoopUntil (250); };
+        const auto settle = [] { settleUi(); };
         resetPrefs (true);
         Rig rig;
         auto editor = makeEditor (rig.proc);
@@ -1336,10 +1429,426 @@ namespace
         return (float) std::sqrt (sum / (double) n);
     }
 
+    // TBX-725: New na barra, no navegador e em Cmd/Ctrl+N; confirmação, desfazer e Save as
+    void testNewPreset (const juce::File& dir)
+    {
+        std::cout << "Preset novo na interface (TBX-725)\n";
+        const auto settle = [] { settleUi(); };
+        const juce::ModifierKeys cmd (juce::ModifierKeys::commandModifier);
+        libraryDir.deleteRecursively();
+        resetPrefs (true);
+        Rig rig;
+        auto& proc = rig.proc;
+        auto editor = makeEditor (proc);
+        editor->setSize (1280, 800);
+        editor->addToDesktop (0);
+        editor->setVisible (true);
+        settle();
+        auto& session = editor->getPresetSession();
+        auto& browser = editor->getPresetBrowser();
+        auto& confirm = editor->getConfirmBanner();
+        auto* topBar = findAll<ui::TopBar> (*editor)[0];
+        const auto button = [] (juce::Component& root, const juce::String& text) -> juce::TextButton*
+        {
+            for (auto* b : findAll<juce::TextButton> (root))
+                if (b->getButtonText() == text)
+                    return b;
+            return nullptr;
+        };
+        const auto tweak = [&]
+        {
+            auto* p = proc.apvts.getParameter ("room1.mix");
+            p->beginChangeGesture();
+            p->setValueNotifyingHost (p->getValue() < 0.5f ? 0.8f : 0.2f);
+            p->endChangeGesture();
+            settle();
+        };
+        const auto isNew = [&] { return proc.getChain().isEmpty() && topBar->getPresetName() == "Untitled" && ! topBar->isModified() && ! session.isModified() && ! session.canSaveInPlace(); };
+
+        check (session.saveAs ("Base", {}).isEmpty(), "(preset 'Base' salvo)");
+        auto* newButton = button (*topBar, "New");
+        check (newButton != nullptr && newButton->isVisible() && newButton->getTitle() == "New preset", "barra: botão 'New', nome acessível 'New preset'"_u);
+        if (newButton == nullptr) return;
+
+        newButton->onClick();   // sem mudanças: direto
+        settle();
+        check (isNew() && ! confirm.isVisible() && findAll<ui::BlockCard> (*editor).empty() && findAll<ui::BlockPanel> (*editor).empty(), "New sem mudanças: cadeia vazia, 'Untitled', sem ponto e sem pergunta"_u);
+        savePng (*editor, dir.getChildFile ("preset-novo-1280.png"), 1.0f);
+        editor->undoRequested();
+        settle();
+        check (proc.getPresetName() == "Base" && ! topBar->isModified() && session.canSaveInPlace() && ! proc.getChain().isEmpty(), "desfazer volta ao 'Base', sem ponto, e o Save grava nele de novo"_u);
+
+        tweak();   // com mudanças: pergunta
+        const auto edited = proc.getPresetJson();
+        check (editor->keyPressed (key ('n', cmd)) && confirm.isVisible() && confirm.getText().contains ("Base") && proc.getPresetJson() == edited, "Cmd+N com mudanças pergunta antes ('"_u + confirm.getText() + "')");
+        savePng (*editor, dir.getChildFile ("preset-novo-confirmar.png"), 1.0f);
+        confirm.getCancelButton().onClick();
+        check (! confirm.isVisible() && proc.getPresetJson() == edited && session.isModified(), "Cancel mantém tudo"_u);
+        editor->keyPressed (key ('n', cmd));
+        confirm.getYesButton().onClick();
+        settle();
+        check (isNew(), "confirmar começa o preset novo"_u);
+        editor->undoRequested();
+        settle();
+        check (proc.getPresetJson() == edited && topBar->isModified() && session.canSaveInPlace(), "desfazer devolve o 'Base' com as mudanças não salvas e o ponto"_u);
+        editor->redoRequested();
+        settle();
+        check (isNew(), "refazer volta ao preset novo"_u);
+
+        // Save num preset novo pede o nome e cria o arquivo; depois um bloco acende o ponto
+        check (editor->keyPressed (key ('s', cmd)) && editor->isPresetBrowserOpen() && browser.getNameField().isEmpty(), "Save abre o 'Save as' com o nome vazio"_u);
+        browser.getNameField().setText ("Do Zero", true);
+        settle();
+        browser.getSaveButton().onClick();
+        settle();
+        check (libraryDir.getChildFile ("Presets/Do Zero.timbrex").existsAsFile() && proc.getPresetName() == "Do Zero" && session.canSaveInPlace(), "e grava na pasta do usuário"_u);
+        proc.addBlock ("amp");
+        settle();
+        check (topBar->isModified(), "acrescentar um bloco acende o ponto"_u);
+        check (session.save().isEmpty(), "(salvo)");
+
+        // pelo navegador, com o seletor de blocos aberto por baixo
+        editor->openBlockSelector();
+        editor->openPresetBrowser (false);
+        auto* browserNew = button (browser, "New");
+        check (browserNew != nullptr && browserNew->isVisible() && browserNew->getTitle() == "New preset", "navegador: botão 'New'"_u);
+        savePng (*editor, dir.getChildFile ("preset-novo-navegador.png"), 1.0f);
+        if (browserNew != nullptr) browserNew->onClick();
+        settle();
+        check (isNew() && ! editor->isPresetBrowserOpen() && editor->getBlockSelector() == nullptr, "New no navegador começa o preset e fecha o navegador e o seletor"_u);
+
+        editor->setSize (960, 600);
+        settle();
+        bool overlap = false;
+        for (auto* a : topBar->getChildren())
+            for (auto* b : topBar->getChildren())
+                overlap = overlap || (a != b && a->isVisible() && b->isVisible() && a->getBounds().intersects (b->getBounds())) || ! topBar->getLocalBounds().contains (a->getBounds());
+        check (! overlap, "a 960 px nada se sobrepõe nem sai da barra"_u);
+        savePng (*editor, dir.getChildFile ("preset-novo-960.png"), 1.0f);
+        editor.reset();
+        resetPrefs (true);
+    }
+
+    // TBX-726: excluir presets no navegador (lixeira da linha, Delete/Backspace e clique direito), com confirmação; restaurar os de fábrica
+    void testDeletePresets (const juce::File& dir)
+    {
+        std::cout << "Excluir presets na interface (TBX-726)\n";
+        const auto settle = [] { settleUi(); };
+        const juce::ModifierKeys cmd (juce::ModifierKeys::commandModifier);
+        libraryDir.deleteRecursively();
+        resetPrefs (true);
+        const auto trash = libraryDir.getSiblingFile ("trash");
+        trash.createDirectory();
+        bool trashWorks = true;
+        const auto fakeTrash = [&] (const juce::File& f)   // nada vai para a Lixeira de verdade, e nada de fora da biblioteca de teste é tocado
+        {
+            return trashWorks && f.isAChildOf (libraryDir) && f.moveFileTo (trash.getNonexistentChildFile (f.getFileNameWithoutExtension(), ".timbrex", false));
+        };
+
+        Rig rig;
+        auto& proc = rig.proc;
+        std::unique_ptr<TimbrexEditor> editor;
+        juce::ListBox* list = nullptr;
+        const auto openEditor = [&]
+        {
+            editor = makeEditor (proc);
+            editor->getPresetSession().moveToTrash = fakeTrash;
+            editor->setSize (1280, 800);
+            editor->addToDesktop (0);
+            editor->setVisible (true);
+            list = &editor->getPresetBrowser().getList();
+            settle();
+        };
+        openEditor();
+        const auto session = [&]() -> ui::PresetSession& { return editor->getPresetSession(); };
+        const auto browser = [&]() -> ui::PresetBrowser& { return editor->getPresetBrowser(); };
+        const auto confirm = [&]() -> ui::ConfirmBanner& { return editor->getConfirmBanner(); };
+        const auto topName = [&] { return findAll<ui::TopBar> (*editor)[0]->getPresetName(); };
+        const auto status = [&] { return findAll<ui::StatusBar> (*editor)[0]; };
+        const auto rowOf = [&] (const juce::String& name)
+        {
+            auto* model = list->getModel();
+            for (int r = 0; r < model->getNumRows(); ++r)
+                if (model->getNameForRow (r) == name)
+                    return r;
+            return -1;
+        };
+        const auto select = [&] (const juce::String& name)
+        {
+            const int r = rowOf (name);
+            check (r >= 0, "linha na lista: "_u + name);
+            list->selectRow (r);
+        };
+        const auto trashButton = [&]() -> ui::IconButton*
+        {
+            for (auto* b : findAll<ui::IconButton> (browser()))
+                if (b->getTitle().startsWith ("Delete preset"))
+                    return b;
+            return nullptr;
+        };
+        const auto click = [&] (juce::Button& b) { b.onClick(); settle(); };
+        const auto listed = [&] { return browser().getVisibleNames().joinIntoString (" | "); };
+        const auto restoreRow = [&] { return rowOf ("Restore factory presets"); };
+        const auto snapshot = [&] (const juce::String& file) { savePng (*editor, dir.getChildFile (file), 1.0f); };
+        const auto confirmFits = [&]
+        {
+            const auto width = confirm().getYesButton().getX() - 2 * Theme::Space::m;
+            return juce::GlyphArrangement::getStringWidthInt (Theme::font (Theme::Type::body), confirm().getText()) <= width
+                && juce::GlyphArrangement::getStringWidthInt (Theme::font (Theme::Type::small), confirm().getDetail()) <= width;
+        };
+
+        check (session().saveAs ("Solo da ponte", "Live").isEmpty() && session().saveAs ("Base", {}).isEmpty(), "(dois presets do usuário; 'Base' aberto)"_u);
+        const auto base = libraryDir.getChildFile ("Presets/Base.timbrex"), solo = libraryDir.getChildFile ("Presets/Live/Solo da ponte.timbrex");
+
+        editor->openPresetBrowser (false);
+        settle();
+        auto* button = trashButton();
+        check (button != nullptr && button->getTitle() == "Delete preset Base" && findAll<ui::IconButton> (browser()).size() == 1, "lixeira só na linha selecionada, com nome acessível"_u);
+        check (button != nullptr && button->getWantsKeyboardFocus() && button->getTooltip().contains ("Delete"), "a lixeira tem foco do teclado e diz o atalho"_u);
+        snapshot ("preset-excluir-navegador.png");
+
+        // teclado: Tab chega na lixeira; com o foco nela, as setas continuam na lista
+        const auto tabStops = browser().createKeyboardFocusTraverser()->getAllComponents (&browser());
+        check (std::find (tabStops.begin(), tabStops.end(), static_cast<juce::Component*> (trashButton())) != tabStops.end(), "Tab alcança a lixeira"_u);
+        if (editor->getPeer() != nullptr)
+        {
+            select ("Ambient");
+            trashButton()->grabKeyboardFocus();
+            editor->getPeer()->handleKeyPress (juce::KeyPress::downKey, 0);
+            settle();
+            check (list->getSelectedRow() == rowOf ("Lyrical Solo") && list->hasKeyboardFocus (true), "seta com o foco na lixeira: seleção anda e o foco não se perde"_u);
+        }
+
+        {   // o ponteiro parado sobre a lista não desfaz a seleção do teclado; ao andar, volta a escolher
+            select ("Ambient");
+            const auto spot = list->getRowPosition (rowOf ("British Crunch"), true).getCentre().toFloat();
+            browser().mouseMove (makeEvent (*list, spot));
+            const bool hovers = list->getSelectedRow() == rowOf ("British Crunch");
+            select ("Ambient");
+            browser().mouseMove (makeEvent (*list, spot));
+            const bool stays = list->getSelectedRow() == rowOf ("Ambient");
+            browser().mouseMove (makeEvent (*list, spot.translated (4.0f, 0.0f)));
+            check (hovers && stays && list->getSelectedRow() == rowOf ("British Crunch"), "ponteiro parado sobre a lista não rouba a seleção; andando, seleciona"_u);
+            browser().close();   // reabrir volta a valer a posição real do ponteiro, e não a deste teste
+            editor->openPresetBrowser (false);
+            settle();
+        }
+
+        // lixeira -> pergunta -> Cancel
+        select ("British Crunch");
+        check (trashButton() != nullptr && trashButton()->getTitle() == "Delete preset British Crunch", "a lixeira acompanha a seleção"_u);
+        click (*trashButton());
+        check (confirm().isVisible() && confirm().getText().contains ("British Crunch") && confirm().getDetail().contains ("Restore factory presets")
+                   && confirm().getYesButton().getButtonText() == "Delete" && editor->isPresetBrowserOpen(),
+               "pergunta antes, sobre o navegador: '"_u + confirm().getText() + "' / '" + confirm().getDetail() + "'");
+        check (confirm().isShowing() && editor->getComponentAt (confirm().getBounds().getCentre()) != &browser()
+                   && confirm().isParentOf (editor->getComponentAt (editor->getLocalPoint (&confirm().getCancelButton(), confirm().getCancelButton().getLocalBounds().getCentre()))) ,
+               "a faixa fica por cima do navegador (recebe o clique)"_u);
+        click (confirm().getCancelButton());
+        check (! confirm().isVisible() && listed().contains ("British Crunch"), "Cancel não exclui"_u);
+
+        // confirmar: de fábrica
+        click (*trashButton());
+        click (confirm().getYesButton());
+        check (editor->isPresetBrowserOpen() && ! listed().contains ("British Crunch") && restoreRow() >= 0 && topName() == "Base",
+               "de fábrica excluído sai da lista; 'Restore factory presets' aparece; o aberto continua: "_u + listed());
+        check (list->getSelectedRow() == rowOf ("Modern High Gain"), "a seleção fica no vizinho"_u);
+        browser().setSearch ("crunch");
+        check (browser().getVisibleNames().isEmpty() && restoreRow() < 0, "a busca não acha o excluído"_u);
+        browser().setSearch ({});
+
+        // atalho: Delete e Backspace na lista; Escape cancela
+        const bool hasPeer = editor->getPeer() != nullptr;
+        for (const int code : { (int) juce::KeyPress::deleteKey, (int) juce::KeyPress::backspaceKey })
+        {
+            select ("Ambient");
+            list->grabKeyboardFocus();
+            list->keyPressed (key (code));
+            check (confirm().isVisible() && confirm().getText().contains ("Ambient"), "Delete/Backspace na lista pergunta"_u);
+            confirm().keyPressed (key (juce::KeyPress::escapeKey));
+            check (! confirm().isVisible() && listed().contains ("Ambient") && editor->isPresetBrowserOpen() && (! hasPeer || list->hasKeyboardFocus (true)),
+                   "Escape cancela e o foco volta à lista"_u);
+        }
+
+        // digitando na busca e no nome: não pergunta e não tira o bloco que está por baixo
+        const auto chain = proc.getChain();
+        if (hasPeer)
+        {
+            const auto editors = findAll<juce::TextEditor> (browser());
+            check (editors.size() == 2, "(campos de busca e de nome)");
+            for (auto* field : editors)
+            {
+                field->grabKeyboardFocus();
+                editor->getPeer()->handleKeyPress (juce::KeyPress::backspaceKey, 0);
+                editor->getPeer()->handleKeyPress (juce::KeyPress::deleteKey, 0);
+                settle();
+                check (! confirm().isVisible() && proc.getChain() == chain && editor->isPresetBrowserOpen(), "Delete/Backspace digitando em '"_u + field->getTitle() + "' não exclui nada");
+            }
+        }
+        check (browser().keyPressed (key (juce::KeyPress::deleteKey)) && editor->keyPressed (key (juce::KeyPress::backspaceKey)) && proc.getChain() == chain,
+               "com o navegador aberto, Delete não remove o bloco por baixo"_u);
+
+        // clique direito: menu Delete, como no cartão do bloco
+        for (const auto& e : session().scan())
+            if (e.file == solo)
+            {
+                auto menu = browser().buildPresetMenu (e);
+                int items = 0;
+                for (juce::PopupMenu::MenuItemIterator it (menu); it.next(); ++items)
+                {
+                    check (it.getItem().text == "Delete" && it.getItem().image != nullptr, "menu do preset: Delete com ícone"_u);
+                    it.getItem().action();
+                }
+                check (items == 1 && confirm().isVisible() && confirm().getText().contains ("Solo da ponte") && confirm().getDetail().contains ("Trash"),
+                       "o menu pede a mesma confirmação, avisando da Lixeira: "_u + confirm().getDetail());
+            }
+
+        click (confirm().getCancelButton());
+        const auto loaded = proc.getPresetName();
+        list->getModel()->listBoxItemClicked (rowOf ("Ambient"), makeEvent (*list, {}, juce::ModifierKeys (juce::ModifierKeys::rightButtonModifier)));
+        juce::PopupMenu::dismissAllActiveMenus();
+        settle();
+        check (proc.getPresetName() == loaded && editor->isPresetBrowserOpen(), "clique direito abre o menu, não o preset"_u);
+
+        // arquivo que sumiu por fora (Finder) entre a lista e a exclusão
+        check (session().saveAs ("Sumido", {}).isEmpty() && session().load (*[&]
+                   { for (const auto& e : session().scan()) if (e.file == base) return std::optional (e); return std::optional<ui::PresetSession::Entry>(); }()).ok,
+               "(Sumido salvo, Base aberto de novo)"_u);
+        browser().refresh();
+        select ("Sumido");
+        click (*trashButton());
+        libraryDir.getChildFile ("Presets/Sumido.timbrex").deleteFile();
+        click (confirm().getYesButton());
+        check (! listed().contains ("Sumido") && ! status()->hasError() && status()->getMessage().contains ("already gone"), "arquivo que já sumiu: sai da lista: "_u + status()->getMessage());
+        for (const auto& e : session().scan())
+            if (e.file == solo)
+                browser().buildPresetMenu (e), browser().onDelete (e);
+
+        // a Lixeira falhou
+        trashWorks = false;
+        click (confirm().getYesButton());
+        check (solo.existsAsFile() && listed().contains ("Solo da ponte") && status()->hasError() && status()->getMessage().contains ("Trash"),
+               "falha na Lixeira: o arquivo fica, continua na lista e a mensagem aparece: "_u + status()->getMessage());
+        snapshot ("preset-excluir-falhou.png");
+        trashWorks = true;
+        select ("Solo da ponte");
+        click (*trashButton());
+        click (confirm().getYesButton());
+        check (! solo.existsAsFile() && trash.getChildFile ("Solo da ponte.timbrex").existsAsFile() && ! listed().contains ("Solo da ponte") && status()->getMessage().contains ("Trash")
+                   && ! status()->hasError() && topName() == "Base",
+               "do usuário: vai para a Lixeira e sai da lista: "_u + status()->getMessage());
+
+        // o preset aberto, com mudanças não salvas
+        browser().close();
+        auto* mix = proc.apvts.getParameter ("room1.mix");
+        mix->beginChangeGesture();
+        mix->setValueNotifyingHost (0.9f);
+        mix->endChangeGesture();
+        settle();
+        const auto cards = findAll<ui::BlockCard> (*editor).size();
+        const float mixBefore = mix->getValue();
+        const bool couldUndo = proc.canUndo();
+        editor->openPresetBrowser (false);
+        select ("Base");
+        click (*trashButton());
+        check (confirm().getDetail().contains ("Untitled") && confirmFits(), "a pergunta avisa que o som fica: "_u + confirm().getDetail());
+        snapshot ("preset-excluir-confirmar.png");
+        click (confirm().getYesButton());
+        check (topName() == "Untitled" && findAll<ui::TopBar> (*editor)[0]->isModified() && browser().getNameField().isEmpty() && ! browser().getSaveButton().isEnabled()
+                   && findAll<ui::BlockCard> (*editor).size() == cards && mix->getValue() == mixBefore && proc.canUndo() == couldUndo,
+               "excluir o aberto: 'Untitled', mesmo som e histórico, o ponto das mudanças fica e o nome sai do 'Save as'"_u);
+        browser().close();
+        check (editor->keyPressed (key ('s', cmd)) && editor->isPresetBrowserOpen() && browser().getNameField().isEmpty() && ! base.existsAsFile(), "Save abre o 'Save as'"_u);
+        browser().close();
+        editor->newPresetRequested();
+        check (confirm().isVisible(), "as mudanças continuam protegidas pela confirmação"_u);
+        click (confirm().getCancelButton());
+
+        // a pergunta não sobrevive ao navegador
+        editor->openPresetBrowser (false);
+        select ("Ambient");
+        click (*trashButton());
+        browser().close();
+        check (! confirm().isVisible(), "fechar o navegador cancela a pergunta"_u);
+        editor->openPresetBrowser (false);
+        select ("Ambient");
+        click (*trashButton());
+        editor->openPresetBrowser (true);   // Cmd/Ctrl+S passa pela faixa
+        check (! confirm().isVisible() && listed().contains ("Ambient"), "reabrir o navegador cancela a pergunta (não fica por baixo dele)"_u);
+        browser().close();
+
+        // todos os de fábrica: estado vazio, ← → e reabrir
+        editor->openPresetBrowser (false);
+        for (const auto& name : ui::PresetSession::factoryNames())
+        {
+            select (name);
+            click (*trashButton());
+            click (confirm().getYesButton());
+        }
+        check (listed().isEmpty() && restoreRow() >= 0, "tudo excluído: lista sem presets, com 'Restore factory presets'"_u);
+        snapshot ("preset-excluir-vazio.png");
+        browser().close();
+        editor->stepPreset (1);
+        check (topName() == "Untitled" && ! editor->isPresetBrowserOpen() && status()->getMessage().contains ("No other preset"), "← → sem presets: aviso, sem carregar nada"_u);
+        editor.reset();
+        openEditor();
+        editor->openPresetBrowser (false);
+        check (listed().isEmpty() && restoreRow() >= 0, "depois de reabrir o app, os excluídos continuam fora"_u);
+        browser().close();
+
+        // primeira abertura sem nenhum de fábrica
+        const auto overlay = [&] { return findAll<ui::OnboardingOverlay> (*editor)[0]; };
+        editor->openOnboarding();
+        overlay()->goTo (2);
+        check (overlay()->getPresetButton (0) == nullptr, "passo 3 sem presets de fábrica: sem botões"_u);
+        snapshot ("preset-excluir-onboarding-vazio.png");
+        overlay()->onFinished();
+
+        // restaurar pela linha da lista, no teclado
+        editor->openPresetBrowser (false);
+        list->selectRow (restoreRow());
+        list->keyPressed (key (juce::KeyPress::returnKey));
+        settle();
+        check (browser().getVisibleNames().size() == 5 && restoreRow() < 0, "'Restore factory presets' devolve os 5 de fábrica: "_u + listed());
+
+        // onboarding: o índice do botão é o da lista visível
+        for (const auto& name : { "Bright Clean", "Ambient" })
+        {
+            select (name);
+            click (*trashButton());
+            click (confirm().getYesButton());
+        }
+        browser().close();
+        editor->openOnboarding();
+        overlay()->goTo (2);
+        check (overlay()->getPresetButton (2) != nullptr && overlay()->getPresetButton (3) == nullptr && overlay()->getPresetButton (0)->getButtonText() == "British Crunch",
+               "passo 3 só com os três que restam"_u);
+        overlay()->getPresetButton (1)->onClick();
+        settle();
+        check (proc.getPresetName() == "Modern High Gain", "o segundo botão carrega o preset escrito nele ("_u + proc.getPresetName() + ")");
+        overlay()->onFinished();
+
+        // janela mínima
+        editor->setSize (960, 600);
+        settle();
+        editor->openPresetBrowser (false);
+        select ("Modern High Gain");
+        settle();
+        snapshot ("preset-excluir-navegador-960.png");
+        click (*trashButton());
+        check (confirm().isVisible() && confirmFits() && editor->getLocalBounds().contains (confirm().getBounds()), "a 960×600 a pergunta cabe inteira"_u);
+        snapshot ("preset-excluir-confirmar-960.png");
+        click (confirm().getCancelButton());
+
+        editor.reset();
+        trash.deleteRecursively();
+        resetPrefs (true);
+    }
+
     void testPresets (const juce::File& dir)
     {
         std::cout << "Presets, A/B, desfazer e arquivo não encontrado (TBX-307)\n";
-        const auto settle = [] { juce::MessageManager::getInstance()->runDispatchLoopUntil (250); };
+        const auto settle = [] { settleUi(); };
         const juce::ModifierKeys cmd (juce::ModifierKeys::commandModifier), cmdShift (juce::ModifierKeys::commandModifier | juce::ModifierKeys::shiftModifier);
         libraryDir.deleteRecursively();
         resetPrefs (true);
@@ -1717,7 +2226,7 @@ namespace
     void testFocusAndAccessibility (const juce::File& dir)
     {
         std::cout << "Ordem de Tab e acessibilidade (TBX-309)\n";
-        const auto settle = [] { juce::MessageManager::getInstance()->runDispatchLoopUntil (250); };
+        const auto settle = [] { settleUi(); };
         resetPrefs (true);
         Rig rig;
         rig.play (0.2f, 0.2);
@@ -1838,7 +2347,7 @@ namespace
     void testOnboarding (const juce::File& dir)
     {
         std::cout << "Primeira abertura e calibração (TBX-308)\n";
-        const auto settle = [] { juce::MessageManager::getInstance()->runDispatchLoopUntil (250); };
+        const auto settle = [] { settleUi(); };
         const auto overlayOf = [] (TimbrexEditor& e) { auto all = findAll<ui::OnboardingOverlay> (e); return all.empty() ? nullptr : all[0]; };
         const auto findButton = [] (juce::Component& root, const juce::String& text) -> juce::TextButton*
         {
@@ -1996,7 +2505,7 @@ namespace
     void testBlockSelector (const juce::File& dir)
     {
         std::cout << "Seletor de blocos (TBX-722)\n";
-        const auto settle = [] { juce::MessageManager::getInstance()->runDispatchLoopUntil (250); };
+        const auto settle = [] { settleUi(); };
         Rig rig;
         auto& proc = rig.proc;
         auto editor = makeEditor (proc);
@@ -2036,6 +2545,7 @@ namespace
         // categorias: navega sem fechar
         sel->selectCategory (Theme::Category::drive);
         check (sel->isVisible() && sel->getVisibleModels() == juce::StringArray { "greendrive", "bbdrive", "centauro", "odc", "rato", "yellowdist", "cruncher", "bigfuzz", "boost" }, "categoria Drive: Green Drive, BB Drive, Centauro, ODC, Rato, Yellow Distortion, Cruncher, Big Fuzz e Boost ("_u + sel->getVisibleModels().joinIntoString (",") + ")");
+        savePng (*editor, dir.getChildFile ("seletor-drive-1280.png"), 1.0f);
         sel->selectCategory (Theme::Category::reverb);
         check (sel->getVisibleModels() == juce::StringArray { "room", "hall", "plate", "spring", "cloud" }, "categoria Reverb: os cinco reverbs"_u);
 
@@ -2192,7 +2702,7 @@ namespace
     void testCpuMeter (const juce::File& dir)
     {
         std::cout << "Medidor de CPU: barra, painel e janela minima (TBX-702)\n";
-        const auto settle = [] { juce::MessageManager::getInstance()->runDispatchLoopUntil (250); };
+        const auto settle = [] { settleUi(); };
 
         // leitura: cores e marcador
         using namespace Theme::Colours;
@@ -2328,7 +2838,7 @@ namespace
     {
         std::cout << "Confirmacao de CPU por lado do A/B (TBX-702)\n";
         using Access = TimbrexProcessorTestAccess;
-        const auto settle = [] { juce::MessageManager::getInstance()->runDispatchLoopUntil (250); };
+        const auto settle = [] { settleUi(); };
         Rig rig;
         auto& proc = rig.proc;
         proc.prepareToPlay (48000.0, 128);
@@ -2382,7 +2892,7 @@ namespace
     {
         std::cout << "Orcamento de CPU na interface (TBX-702)\n";
         using Access = TimbrexProcessorTestAccess;
-        const auto settle = [] { juce::MessageManager::getInstance()->runDispatchLoopUntil (250); };
+        const auto settle = [] { settleUi(); };
         Rig rig;
         auto& proc = rig.proc;
         proc.prepareToPlay (48000.0, 128);
@@ -2404,7 +2914,7 @@ namespace
                "status: média, pico e estimativa para o leitor de tela ('"_u + bar->getDescription() + "')");
         check (meter.getText() == "CPU 0%"_u + " · Calibrating…"_u, "com folga e um bloco sem medida: só a média e a calibração ('"_u + meter.getText() + "')");
         Access::setLoad (proc, "delay1", 0.003f, 0.0f);
-        settle();
+        waitFor ([&] { return meter.getText() == "CPU 0%"; });
         check (meter.getText() == "CPU 0%", "tudo medido e com folga: só a média ('"_u + meter.getText() + "')");
         savePng (*bar, dir.getChildFile ("status-folga.png"), 2.0f);
 
@@ -2594,7 +3104,7 @@ namespace
     void testCompactChain (const juce::File& dir)
     {
         std::cout << "Cadeia compacta (TBX-724)\n";
-        const auto settle = [] { juce::MessageManager::getInstance()->runDispatchLoopUntil (250); };
+        const auto settle = [] { settleUi(); };
         Rig rig;
         auto& proc = rig.proc;
         auto editor = makeEditor (proc);
@@ -2647,7 +3157,7 @@ namespace
     void testDensePanels (const juce::File& dir)
     {
         std::cout << "Painéis com muitos knobs (TBX-311)\n"_u;
-        const auto settle = [] { juce::MessageManager::getInstance()->runDispatchLoopUntil (250); };
+        const auto settle = [] { settleUi(); };
         Rig rig;
         auto& proc = rig.proc;
         const auto eq = proc.addBlock ("eq");
@@ -2754,7 +3264,7 @@ namespace
     void testLibrary (const juce::File& dir)
     {
         std::cout << "Biblioteca de capturas e IRs (TBX-306)\n";
-        const auto settle = [] { juce::MessageManager::getInstance()->runDispatchLoopUntil (250); };
+        const auto settle = [] { settleUi(); };
         libraryDir.deleteRecursively();
         resetPrefs (true);
         const juce::File models (TIMBREX_EXAMPLE_MODELS);
@@ -3067,10 +3577,12 @@ int main (int argc, char** argv)
     dir.createDirectory();
 
     // Preferências de teste: nunca o arquivo do usuário. Editor sem a primeira abertura, salvo nos testes dela.
-    prefsFile = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("timbrex-ui-gallery-prefs.settings");
+    // Pasta própria de cada execução: com nomes fixos, outra galeria rodando junto apaga as preferências e a biblioteca vira a do usuário.
+    const auto runDir = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("run-" + juce::Uuid().toString());
+    runDir.createDirectory();
+    prefsFile = runDir.getChildFile ("timbrex-ui-gallery-prefs.settings");
     ui::Preferences::useFile (prefsFile);
-    libraryDir = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("timbrex-ui-gallery-library");
-    libraryDir.deleteRecursively();
+    libraryDir = runDir.getChildFile ("timbrex-ui-gallery-library");
     resetPrefs (true);
 
     testBehaviour();
@@ -3087,6 +3599,8 @@ int main (int argc, char** argv)
     testFocusAndAccessibility (dir);
     testOnboarding (dir);
     testPresets (dir);
+    testNewPreset (dir);
+    testDeletePresets (dir);
     testLibrary (dir);
     testStatusMessages();
     testCompactChain (dir);
@@ -3095,8 +3609,7 @@ int main (int argc, char** argv)
     testAcceptedPerSlot();
     testBudgetUi (dir);
     testDensePanels (dir);
-    prefsFile.deleteFile();
-    libraryDir.deleteRecursively();
+    runDir.deleteRecursively();
 
     juce::LookAndFeel::setDefaultLookAndFeel (nullptr);
     std::cout << (failures == 0 ? "Galeria: tudo certo\n" : "Galeria: " + juce::String (failures) + " falha(s)\n");

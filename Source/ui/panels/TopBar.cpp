@@ -123,6 +123,9 @@ TopBar::TopBar()
     prevPreset.onClick = [this] { if (onStepPreset) onStepPreset (-1); };
     nextPreset.onClick = [this] { if (onStepPreset) onStepPreset (+1); };
     preset.onClick = [this] { if (onBrowsePresets) onBrowsePresets(); };
+    newPreset.setTitle ("New preset");
+    newPreset.setTooltip ("New preset with an empty chain (Cmd/Ctrl+N)");
+    newPreset.onClick = [this] { if (onNew) onNew(); };
     save.setTooltip ("Save (Cmd/Ctrl+S)");
     save.onClick = [this] { if (onSave) onSave(); };
     undo.setTooltip ("Undo (Cmd/Ctrl+Z)");
@@ -133,7 +136,7 @@ TopBar::TopBar()
     settings.setTooltip ("Settings: interface scale, first run. Audio: in the app, use Options in the window bar.");
     settings.onClick = [this] { if (onSettings) onSettings(); };
 
-    for (auto* c : std::initializer_list<juce::Component*> { &preset, &prevPreset, &nextPreset, &save, &abA, &abB, &undo, &redo, &tuner, &settings })
+    for (auto* c : std::initializer_list<juce::Component*> { &preset, &prevPreset, &nextPreset, &newPreset, &save, &abA, &abB, &undo, &redo, &tuner, &settings })
         addAndMakeVisible (c);
 }
 
@@ -152,7 +155,9 @@ void TopBar::resized()
                                      + juce::GlyphArrangement::getStringWidthInt (wordmarkX (font (Type::title)), "x") + 2);
     r.removeFromLeft (Space::l + Space::s);
 
-    presetBox = centred (r.removeFromLeft (Space::xs * 2 + Size::iconButton * 2 + 276), 36);
+    // o que vem depois da caixa do preset, para o nome ceder largura na janela estreita
+    const int after = Space::l + newPreset.idealWidth() + Space::s + save.idealWidth() + Space::l + 68 + Space::l + 1 + Space::l + Size::iconButton * 2 + Space::xs + Space::l;
+    presetBox = centred (r.removeFromLeft (juce::jmin (Space::xs * 2 + Size::iconButton * 2 + 276, r.getWidth() - after)), 36);
     {
         auto box = presetBox.reduced (Space::xs, 2);
         prevPreset.setBounds (box.removeFromLeft (Size::iconButton));
@@ -161,6 +166,8 @@ void TopBar::resized()
     }
     r.removeFromLeft (Space::l);
 
+    newPreset.setBounds (centred (r.removeFromLeft (newPreset.idealWidth()), 32));
+    r.removeFromLeft (Space::s);
     save.setBounds (centred (r.removeFromLeft (save.idealWidth()), 32));
     r.removeFromLeft (Space::l);
 

@@ -23,9 +23,12 @@ jobs:
         include:
           # jobs: compilações em paralelo. Cada módulo do JUCE usa muita RAM; sem limite o
           # Linux morria por falta de memória e o macOS (7 GB) ficava horas em swap.
-          - { name: macOS,   os: macos-latest,   jobs: 2, configure: "-DCMAKE_OSX_ARCHITECTURES=arm64" }
-          - { name: Windows, os: windows-latest, jobs: 3, configure: "" }
-          - { name: Linux,   os: ubuntu-latest,  jobs: 3, configure: "" }
+          # macOS 11 é o primeiro com Apple Silicon; sem isto o app só abre na versão do runner.
+          - { name: macOS,   os: macos-latest,   jobs: 2, configure: "-DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0" }
+          # MultiThreaded: runtime do Visual C++ dentro do binário, para abrir num PC sem o pacote da Microsoft.
+          - { name: Windows, os: windows-latest, jobs: 3, configure: "-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded" }
+          # Linux fora por enquanto: o Spring dá NaN compilado com o GCC (TBX-731). Os passos dele, abaixo, já servem para a volta.
+          # - { name: Linux,   os: ubuntu-latest,  jobs: 3, configure: "" }
 
     steps:
       - uses: actions/checkout@v4
@@ -35,7 +38,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y ninja-build libasound2-dev libfreetype-dev libfontconfig1-dev \
-            libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxcomposite-dev libxext-dev libgl1-mesa-dev xvfb
+            libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxcomposite-dev libxext-dev libgl1-mesa-dev xvfb openbox
 
       - name: Cache das dependências (JUCE, NAM)
         uses: actions/cache@v4
@@ -60,14 +63,64 @@ jobs:
         # e o Xvfb (sem barramento de acessibilidade) derruba o processo com BadAtom/X_ChangeProperty.
         env:
           NO_AT_BRIDGE: "1"
-        run: xvfb-run -a ctest --test-dir build -C Release --output-on-failure
+        # openbox: sem gerenciador de janelas faltam os átomos _NET_WM_*, que o JUCE usa sem conferir (BadAtom).
+        run: xvfb-run -a sh -c 'openbox & sleep 2; ctest --test-dir build -C Release --output-on-failure'
+
+      # Um zip por sistema, com nome fixo: é o que o README oferece para baixar.
+      - name: Empacotar (macOS)
+        if: runner.os == 'macOS'
+        # Assinatura ad hoc: a do linker não cobre os recursos, e o macOS diz que o app baixado "está danificado".
+        # Não substitui a notarização (TBX-602). O ditto preserva permissões e links dos bundles.
+        run: |
+          mkdir -p dist/Timbrex
+          cp -R build/Timbrex_artefacts/Release/Standalone/Timbrex.app build/Timbrex_artefacts/Release/VST3/Timbrex.vst3 \
+                build/Timbrex_artefacts/Release/AU/Timbrex.component dist/Timbrex/
+          for b in dist/Timbrex/Timbrex.*; do codesign --force --deep --sign - "$b" && codesign --verify --deep --strict "$b"; done
+          cp LICENSE dist/Timbrex/
+          ditto -c -k --keepParent dist/Timbrex dist/timbrex-macOS.zip
+
+      - name: Empacotar (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist/Timbrex | Out-Null
+          Copy-Item build/Timbrex_artefacts/Release/Standalone/Timbrex.exe, LICENSE dist/Timbrex/
+          Copy-Item -Recurse build/Timbrex_artefacts/Release/VST3/Timbrex.vst3 dist/Timbrex/
+          Compress-Archive -Path dist/Timbrex -DestinationPath dist/timbrex-Windows.zip
 
       - name: Artefatos
+        if: runner.os != 'Linux'
         uses: actions/upload-artifact@v4
         with:
           name: timbrex-${{ runner.os }}
-          path: |
-            build/Timbrex_artefacts/Release/Standalone
-            build/Timbrex_artefacts/Release/VST3
-            build/Timbrex_artefacts/Release/AU
-          if-no-files-found: ignore
+          path: dist/timbrex-${{ runner.os }}.zip
+          if-no-files-found: error
+
+  # A cada merge na main, com os testes verdes: troca os arquivos da pré-release "testing", que o README linka.
+  # Os artefatos do Actions não servem de link público: pedem login e expiram.
+  publish:
+    name: Publicar build de teste
+    needs: build
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Atualizar a pré-release
+        run: |
+          notes="Build automática da main (${GITHUB_SHA::7}), sem assinatura da Apple nem da Microsoft. Como instalar: https://github.com/$GH_REPO#baixar"
+          if gh release view testing > /dev/null 2>&1; then
+            gh api --silent -X PATCH "repos/$GH_REPO/git/refs/tags/testing" -f sha="$GITHUB_SHA" -F force=true
+            gh release edit testing --notes "$notes"
+          else
+            gh release create testing --prerelease --target "$GITHUB_SHA" --title "Build de teste" --notes "$notes"
+          fi
+          gh release upload testing dist/timbrex-macOS.zip dist/timbrex-Windows.zip --clobber

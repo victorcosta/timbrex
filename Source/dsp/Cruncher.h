@@ -23,7 +23,8 @@ inline constexpr int cruncherOsOrder = 2;
          acima de 723 Hz; abaixo o ganho cai a 1). O op-amp é o polo dominante (GBW) com a entrada diferencial em tanh (slew) e a saída presa pelos
          trilhos; o laço é resolvido por amostra (`analog::solveOpAmp`) com a rede física de realimentação (os capacitores guardam o estado quando
          o Drive mexe nas resistências)
-      -> 100 nF + 10 k -> estágio 2, op-amp inversor de ganho 100 (1 M || 100 pF contra 10 k): satura nos trilhos
+      -> o resto do pot de Drive (ele age nos dois estágios) + 100 nF + 10 k -> estágio 2, op-amp inversor de ganho 9 (Drive 0) a 100 (Drive no máximo; 1 M || 100 pF): satura nos
+         trilhos
       -> C7 (2,2 µF no AT; 1 µF no Turnabout) + 470 ohm e o clipe: par de diodos antiparalelos ao terra, escolhido pela chave Headroom
          (25 W = BAT41, 50 W = LED vermelho, 100 W = sem diodos: o clipe é só o op-amp), com `analog::solveDiodeNode`
       -> EQ (reostato de 10 k, curva C, e 22 nF ao terra: passa-baixas de 723 Hz a 15 kHz) e Air (25 k linear entre o nó do EQ e 22 nF ao terra,
@@ -58,7 +59,7 @@ public:
 
     /** Só o estágio 1 (op-amp não inversor) e só o estágio 2 (inversor, do op-amp 1 à saída do 2), pela fórmula; `gbwHz` = 0 é o op-amp ideal. */
     static std::complex<double> stage1Gain (double hz, float drive, double gbwHz);
-    static std::complex<double> stage2Gain (double hz, double gbwHz);
+    static std::complex<double> stage2Gain (double hz, float drive, double gbwHz);
 
     /** Do nó do clipe ao cursor do Volume (EQ e Air, com a carga de 100 k do Volume), pela fórmula. */
     static std::complex<double> toneResponse (double hz, float eq, float air);
@@ -100,7 +101,7 @@ private:
     double halfT = 0.0, slew = 0.0, invVlin = 0.0, railHi = 0.0, railLo = 0.0;
     // estágio 1: g3 = 2 C3 / T, r4 = T / 2 C4, gg = perna de terra (R5 + r4); gf = 1 / (R4 + Drive) e a realimentação b01 (V(-) = b01 vo + histórico)
     double g3 = 0.0, r4 = 0.0, gg = 0.0, gf = 0.0, invS1 = 0.0, b01 = 0.0;
-    // estágio 2: tudo fixo
+    // estágio 2: o Drive muda a resistência de entrada (gin)
     double r5 = 0.0, gin = 0.0, g6 = 0.0, invS2 = 0.0, b02 = 0.0;
     // nó do clipe
     double r7 = 0.0, g1 = 0.0;

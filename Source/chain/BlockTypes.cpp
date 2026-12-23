@@ -10,6 +10,7 @@
 #include "dsp/Cruncher.h"
 #include "dsp/CutFilter.h"
 #include "dsp/Delay.h"
+#include "dsp/DualDelay.h"
 #include "dsp/GreenDrive.h"
 #include "dsp/Harmonizer.h"
 #include "dsp/MixLaw.h"
@@ -42,7 +43,7 @@ namespace
     String formatRatio (float v, int) { return String (v, 1) + ":1"; }
     String formatPct (float v, int) { return String (roundToInt (v * 100.0f)) + "%"; }
 
-    // versionHint: 2 nos parâmetros que já existiam; os que entram depois sobem (TBX-417: 3; as instâncias 3 e 4 inteiras, TBX-702: 3).
+    // versionHint: 2 nos parâmetros que já existiam; os que entram depois sobem (TBX-417: 3; as instâncias 3 e 4 inteiras, TBX-702: 3; Dual Delay, TBX-703: 4).
     // Os antigos nunca mudam.
     ParameterID pid (const String& prefix, const char* param, int version = 2)
     {
@@ -50,6 +51,8 @@ namespace
     }
     String pname (const String& prefix, const String& param)  { return prefix + ": " + param; }
     int choiceIndex (const std::atomic<float>* p, int last) noexcept { return jlimit (0, last, roundToInt (p->load())); }
+    int choiceIndex (const BlockParam& p, int last) noexcept { return jlimit (0, last, roundToInt (p.load())); }
+    template <typename... P> void freezeAll (P&... params) noexcept { (params.freeze(), ...); }
     std::atomic<float>* raw (AudioProcessorValueTreeState& s, const String& prefix, const char* param)
     {
         auto* p = s.getRawParameterValue (prefix + "." + param);
@@ -183,6 +186,7 @@ namespace
 
         void prepare (const dsp::ProcessSpec& spec) override
         {
+            nam.setNormalizeLoudness (normalize->load() > 0.5f);   // antes: o prepare já põe o ganho no valor final
             nam.prepare (spec.sampleRate, (int) spec.maximumBlockSize);
             input.prepare (spec.sampleRate, nam.hasModel());
             setEqGains();
@@ -387,18 +391,75 @@ namespace
 
         void process (dsp::ProcessContextReplacing<float>& ctx, const BlockContext&) noexcept override
         {
-            delay.setParameters (time->load(), feedback->load(), mix->load());
+            delay.setParameters (time.load(), feedback.load(), mix.load());
             delay.setDivision ((Delay::Division) choiceIndex (division, 6));
-            delay.setFilter (lowpass->load(), highpass->load());
-            delay.setModulation (modRate->load(), modDepth->load());
+            delay.setFilter (lowpass.load(), highpass.load());
+            delay.setModulation (modRate.load(), modDepth.load());
             delay.process (ctx.getOutputBlock());
         }
 
         void reset() noexcept override { delay.reset(); }
+        bool keepsSound() const noexcept override { return true; }
+        double getTailGap() const noexcept override { return mix.load() > 0.0f ? 2.1 : 0.0; }
+        void freeze() noexcept override { Block::freeze(); freezeAll (time, feedback, mix, division, lowpass, highpass, modRate, modDepth); }
 
     private:
-        std::atomic<float>*time, *feedback, *mix, *division, *lowpass, *highpass, *modRate, *modDepth;
+        BlockParam time, feedback, mix, division, lowpass, highpass, modRate, modDepth;
         Delay delay;
+    };
+
+    // --- Dual Delay (TBX-703) ---------------------------------------------------------------------
+    class DualDelayBlock final : public Block
+    {
+    public:
+        DualDelayBlock (AudioProcessorValueTreeState& s, const String& instanceId)
+            : Block (instanceId, raw (s, instanceId, "bypass")), mode (raw (s, instanceId, "mode")), sync (raw (s, instanceId, "sync")), tempo (raw (s, instanceId, "tempo")),
+              divisionL (raw (s, instanceId, "divl")), divisionR (raw (s, instanceId, "divr")), feedback (raw (s, instanceId, "feedback")), mix (raw (s, instanceId, "mix")),
+              lowpass (raw (s, instanceId, "lowpass")), highpass (raw (s, instanceId, "highpass")) {}
+
+        static void addParameters (AudioProcessorParameterGroup& g, const String& prefix, const String& name)
+        {
+            const auto pct = Attr().withStringFromValueFunction (formatPct);
+            const auto hz = Attr().withStringFromValueFunction (formatHz);
+            const auto bpm = Attr().withStringFromValueFunction ([] (float v, int) { return String (v, 1).replace (".0", "") + " BPM"; });
+            const auto divisions = DualDelay::divisionNames();
+            g.addChild (std::make_unique<AudioParameterChoice> (pid (prefix, "mode", 4), pname (name, "Mode"), StringArray { "Dual", "Ping-Pong" }, 0),   // ordem de DualDelay::Mode
+                        std::make_unique<AudioParameterBool> (pid (prefix, "sync", 4), pname (name, "Sync"), true),
+                        std::make_unique<Float> (pid (prefix, "tempo", 4), pname (name, "Tempo"),
+                                                 NormalisableRange<float> (DualDelay::minBpm, DualDelay::maxBpm, 0.1f), 120.0f, bpm),
+                        std::make_unique<AudioParameterChoice> (pid (prefix, "divl", 4), pname (name, "Division L"), divisions, divisions.indexOf ("1/8 dotted")),
+                        std::make_unique<AudioParameterChoice> (pid (prefix, "divr", 4), pname (name, "Division R"), divisions, divisions.indexOf ("1/4")),
+                        std::make_unique<Float> (pid (prefix, "feedback", 4), pname (name, "Feedback"),
+                                                 NormalisableRange<float> (0.0f, DualDelay::maxFeedback, 0.01f), 0.35f, pct),
+                        std::make_unique<Float> (pid (prefix, "mix", 4), pname (name, "Mix"),
+                                                 NormalisableRange<float> (0.0f, 1.0f, 0.01f), 0.0f, pct),
+                        std::make_unique<Float> (pid (prefix, "lowpass", 4), pname (name, "High Cut"),
+                                                 NormalisableRange<float> (500.0f, DualDelay::lowpassOffHz, 1.0f, 0.3f), DualDelay::lowpassOffHz, hz),
+                        std::make_unique<Float> (pid (prefix, "highpass", 4), pname (name, "Low Cut"),
+                                                 NormalisableRange<float> (DualDelay::highpassOffHz, 1000.0f, 1.0f, 0.4f), DualDelay::highpassOffHz, hz));
+        }
+
+        void prepare (const dsp::ProcessSpec& spec) override { delay.prepare (spec); }
+
+        void process (dsp::ProcessContextReplacing<float>& ctx, const BlockContext& context) noexcept override
+        {
+            const bool host = sync.load() > 0.5f && context.hostBpm > 0.0;   // a mesma regra do painel (BlockPanel::refreshTempo)
+            delay.setTimes (host ? context.hostBpm : (double) tempo.load(), choiceIndex (divisionL, DualDelay::numDivisions - 1), choiceIndex (divisionR, DualDelay::numDivisions - 1));
+            delay.setMode ((DualDelay::Mode) choiceIndex (mode, 1));
+            delay.setFeedback (feedback.load());
+            delay.setMix (mix.load());
+            delay.setFilter (lowpass.load(), highpass.load());
+            delay.process (ctx.getOutputBlock(), context.monoOutput);
+        }
+
+        void reset() noexcept override { delay.reset(); }
+        bool keepsSound() const noexcept override { return true; }
+        double getTailGap() const noexcept override { return mix.load() > 0.0f ? 2.0 * DualDelay::maxEchoSeconds + 0.1 : 0.0; }
+        void freeze() noexcept override { Block::freeze(); freezeAll (mode, sync, tempo, divisionL, divisionR, feedback, mix, lowpass, highpass); }
+
+    private:
+        BlockParam mode, sync, tempo, divisionL, divisionR, feedback, mix, lowpass, highpass;
+        DualDelay delay;
     };
 
     // --- Reverbs (TBX-415, ADR-007): um bloco por tipo ---------------------------------------------
@@ -446,27 +507,30 @@ namespace
 
         void process (dsp::ProcessContextReplacing<float>& ctx, const BlockContext&) noexcept override
         {
-            reverb.setSize (size->load());
-            reverb.setDamping (damping->load());
-            reverb.setMix (mix->load());
+            reverb.setSize (size.load());
+            reverb.setDamping (damping.load());
+            reverb.setMix (mix.load());
             if constexpr (spring)
-                reverb.setSpin (spin->load());
+                reverb.setSpin (spin.load());
             else
             {
-                reverb.setLowDamp (lowDamp->load());
+                reverb.setLowDamp (lowDamp.load());
                 reverb.setMod (choiceIndex (mod, 1) == 1);
-                reverb.setPreDelay (preDelay->load());
+                reverb.setPreDelay (preDelay.load());
             }
             if constexpr (cloud)
-                reverb.setDiffusion (diffusion->load());
+                reverb.setDiffusion (diffusion.load());
             reverb.process (ctx);   // com mix 0 a saída é a entrada (e a cauda é limpa)
         }
 
         void reset() noexcept override { reverb.reset(); }
+        bool keepsSound() const noexcept override { return true; }
+        double getTailGap() const noexcept override { return mix.load() > 0.0f ? 1.0 : 0.0; }
+        void freeze() noexcept override { Block::freeze(); freezeAll (size, damping, mix, lowDamp, mod, preDelay, spin, diffusion); }
 
     private:
         ::Reverb reverb;   // :: — o juce::Reverb também está no escopo (using namespace juce)
-        std::atomic<float>*size, *damping, *mix, *lowDamp, *mod, *preDelay, *spin, *diffusion;
+        BlockParam size, damping, mix, lowDamp, mod, preDelay, spin, diffusion;
     };
 
     // --- Efeitos do M4 -------------------------------------------------------------------------
@@ -1124,6 +1188,7 @@ namespace
         }
 
         void reset() noexcept override { fx.reset(); }
+        bool keepsSound() const noexcept override { return true; }
 
     private:
         std::atomic<float>*shift, *detune, *mix;
@@ -1158,6 +1223,7 @@ namespace
         }
 
         void reset() noexcept override { fx.reset(); }
+        bool keepsSound() const noexcept override { return true; }
 
     private:
         std::atomic<float>*voice1, *level1, *voice2, *level2, *mix;
@@ -1189,6 +1255,7 @@ namespace
         }
 
         void reset() noexcept override { fx.reset(); }
+        bool keepsSound() const noexcept override { return true; }
 
     private:
         std::atomic<float>*down, *up, *dry;
@@ -1198,7 +1265,7 @@ namespace
     template <typename T>
     std::unique_ptr<Block> make (AudioProcessorValueTreeState& s, const String& id) { return std::make_unique<T> (s, id); }
 
-    const std::array<BlockTypeInfo, 28> types {{
+    const std::array<BlockTypeInfo, 29> types {{
         { BlockType::gate,   "gate",   "Gate",     4, GateBlock::addParameters,   make<GateBlock> },
         { BlockType::amp,    "amp",    "Amp",      4, AmpBlock::addParameters,    make<AmpBlock> },
         { BlockType::cab,    "cab",    "Cab", 4, CabBlock::addParameters,    make<CabBlock> },
@@ -1227,6 +1294,7 @@ namespace
         { BlockType::rotary,     "rotary",     "Rotary",        4, RotaryBlock::addParameters,     make<RotaryBlock> },
         { BlockType::bigFuzz,    "bigfuzz",    "Big Fuzz",      4, BigFuzzBlock::addParameters,    make<BigFuzzBlock> },
         { BlockType::boost,      "boost",      "Boost",         4, BoostBlock::addParameters,      make<BoostBlock> },
+        { BlockType::dualDelay,  "dualdelay",  "Dual Delay",    4, DualDelayBlock::addParameters,  make<DualDelayBlock> },
     }};
 }
 
@@ -1234,11 +1302,12 @@ std::span<const BlockTypeInfo> blockTypes() { return types; }
 
 juce::StringArray carriedParameters (const juce::String& fromType, const juce::String& toType)
 {
-    // shortcut: a tabela de papéis é só esta família; acrescentar outras quando houver modelos com o mesmo papel (ex.: delays)
-    static const juce::StringArray reverbs { "room", "hall", "plate", "spring", "cloud" };
+    static const juce::StringArray reverbs { "room", "hall", "plate", "spring", "cloud" }, delays { "delay", "dualdelay" };
     juce::StringArray carried { "bypass" };
     if (reverbs.contains (fromType) && reverbs.contains (toType))
         carried.add ("mix");
+    if (delays.contains (fromType) && delays.contains (toType))
+        carried.addArray ({ "mix", "feedback", "lowpass", "highpass" });
     return carried;
 }
 

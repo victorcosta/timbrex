@@ -5,19 +5,19 @@
 #include <complex>
 
 /** Ordem do oversampling (2 = 4x). A 2x a bilinear sem prewarp perdia agudos (até 3 dB em 16 kHz com o Tone no mínimo, a 48 kHz) e o
-    aliasing com fundamentais de 2,21 e 3,31 kHz era de -50 / -47 dB; a 4x ficam em 0,7 dB e -61 / -71 dB, por +74 % de CPU (ver o teste do ODC). */
+    aliasing era maior. A 4x, com o 1 nF da v1.4 no clipe e o corte seco do op-amp: -60 / -48 / -43 dB a 1,23 / 2,21 / 3,31 kHz e menos de -75 dB até 440 Hz (ver o teste do ODC). */
 inline constexpr int odcOsOrder = 2;
 
-/** ODC: modelo do circuito do overdrive com clipagem por MOSFET (Fulltone OCD), componente a componente.
-    Fonte: esquema e análise do Analog Is Not Dead ("Circuit Analysis: Fulltone's OCD", versão com o 1N34A). O ElectroSmash
-    não tem página do OCD. Valores dos pots (Drive 500 k A, Volume 500 k A) dos kits de clone; o que é calibração está em ODC.cpp.
+/** ODC: modelo do circuito do overdrive com clipagem por MOSFET (Fulltone OCD v1.4, a partir do nº 16061), componente a componente.
+    Fontes: Aion Titan (tabela dos valores da v1.1 à v1.7) e PCB Guitar Mania TOC (coluna V4). O que é calibração ou incerto está em ODC.cpp. Conferido contra o ngspice
+    (Tests/spice/drives.py) em HP e LP; sem comparação com um pedal físico.
 
     entrada (22 nF / (10 k + 470 k): graves abaixo de ~15 Hz)
-      -> op-amp 1, não-inversor: 1 + Zf / Zg, Zf = (18 k + Drive 500 k A) || 220 pF, Zg = 2,2 k + 100 nF (mid hump em ~720 Hz); satura em +-3,5 V
-      -> 10 k + 10 nF (1,6 kHz) e o clipe: dois MOSFETs 2N7000 e um 1N34A entre o nó e o Vref. Para baixo, um MOSFET ligado como diodo
-         (limiar ~0,9 V, lei quadrática); para cima, o diodo do corpo (~0,6 V). Assimétrico. Resolvido por amostra (trapézio + Newton).
-      -> 10 k + 220 k de polarização (0,957) e o op-amp 2, não-inversor: 1 + (150 k || 220 pF) / (39 k + 100 nF); satura em +-3,5 V
-      -> 10 µF, o resistor de 33 k (e 22 k em paralelo na chave HP), 47 nF com o Tone (10 k) em série, e o Volume (500 k A).
+      -> op-amp 1, não-inversor: 1 + Zf / Zg, Zf = (18 k + Drive 1 M A) || 220 pF, Zg = 2,2 k + 68 nF (o ganho cai abaixo de ~1 kHz); satura em +-3,5 V
+      -> 10 k + 1 nF (16 kHz) e o clipe: dois 2N7000 ligados como diodo e um 1N34A em série com um deles. Conduzem os diodos do corpo: para baixo ~0,6 V, para cima ~0,85 V
+         (corpo + 1N34A). Assimétrico. Resolvido por amostra (trapézio + Newton).
+      -> op-amp 2, não-inversor: 1 + (150 k || 220 pF) / (39 k + 100 nF); satura em +-3,5 V
+      -> 1 µF, o resistor de 33 k (e 22 k em paralelo na chave HP), 47 nF com o Tone (10 k + 1 k) em série, e o Volume (500 k A).
 
     Unidade: 1,0 da amostra = 1 V no circuito. Processa até 2 canais. */
 struct ODCChannel

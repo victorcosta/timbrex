@@ -8,11 +8,33 @@
 
 > 🚧 Em desenvolvimento. O que já existe e o que vem pela frente estão em [`docs/ROADMAP.md`](docs/ROADMAP.md).
 
+## Baixar
+
+| Sistema | Arquivo | O que vem |
+|---|---|---|
+| macOS 11 ou mais novo, Apple Silicon (M1 em diante) | [**timbrex-macOS.zip**](https://github.com/victorcosta/timbrex/releases/download/testing/timbrex-macOS.zip) | app, VST3 e AU |
+| Windows, 64 bits | [**timbrex-Windows.zip**](https://github.com/victorcosta/timbrex/releases/download/testing/timbrex-Windows.zip) | app e VST3 |
+
+São builds de teste, geradas a cada mudança na `main` que passa nos testes. Para Mac com Intel e Linux, por enquanto, é preciso [compilar](#compilar).
+
+**Na primeira vez que abrir**, o sistema avisa que não conhece o desenvolvedor, porque o Timbrex ainda não tem assinatura paga da Apple nem da Microsoft:
+
+- **macOS:** tente abrir o app uma vez, feche o aviso e vá em *Ajustes do Sistema → Privacidade e Segurança → Abrir Mesmo Assim*. Se quiser os plugins, rode antes na pasta extraída: `xattr -dr com.apple.quarantine .`
+- **Windows:** na tela azul do SmartScreen, clique em *Mais informações → Executar assim mesmo*.
+
+**Para usar como plugin**, copie para a pasta do sistema e peça ao seu DAW para procurar plugins de novo:
+
+| Plugin | Pasta |
+|---|---|
+| VST3 no macOS | `~/Library/Audio/Plug-Ins/VST3/` |
+| AU no macOS | `~/Library/Audio/Plug-Ins/Components/` |
+| VST3 no Windows | `C:\Program Files\Common Files\VST3\` |
+
 ## O que já funciona
 
 - Capturas `.nam` (WaveNet, LSTM, A2/SlimmableContainer, inclusive do TONE3000), com reamostragem para a taxa da interface e volume equilibrado entre capturas
 - IRs de gabinete (`.wav`/`.aiff`)
-- Cadeia de blocos para montar, reordenar (arrastando) e ligar/desligar: gate, drive, compressor, EQ paramétrico, chorus/flanger, phaser, tremolo, wah, delay e reverb
+- Cadeia de blocos para montar, reordenar (arrastando) e ligar/desligar: gate, drive, compressor, EQ paramétrico, chorus/flanger, phaser, tremolo, wah, delay, delay duplo com uma figura rítmica por lado e reverb
 - Presets `.timbrex` com navegador, busca, A/B e 5 presets de fábrica; desfazer e refazer
 - Afinador cromático, calibração de entrada na primeira abertura e CPU/latência na barra de status
 - App standalone e plugin VST3 / AU, com o estado salvo no projeto do seu DAW

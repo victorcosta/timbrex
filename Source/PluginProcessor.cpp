@@ -144,18 +144,19 @@ juce::AudioProcessorValueTreeState::ParameterLayout TimbrexProcessor::createLayo
 
     // Uma pasta por instância ("Delay 1"), com "<id>.bypass" e os parâmetros do tipo (ADR-004 §1).
     constexpr int firstInstances = 2;   // as que existem desde o começo; as outras entram no fim da lista
-    const auto addInstance = [&layout] (const BlockTypeInfo& type, int n)
+    const auto firstTypes = blockTypes().first (numFirstTypes), laterTypes = blockTypes().subspan (numFirstTypes);
+    const auto addInstance = [&layout] (const BlockTypeInfo& type, int n, int bypassVersion)
     {
         const auto id = type.id + String (n);
         const auto name = instanceName (type, n);
         auto group = std::make_unique<AudioProcessorParameterGroup> (id, name, " | ");
-        group->addChild (std::make_unique<AudioParameterBool> (ParameterID { id + ".bypass", n <= firstInstances ? 2 : 3 }, name + ": Bypass", false));
+        group->addChild (std::make_unique<AudioParameterBool> (ParameterID { id + ".bypass", bypassVersion }, name + ": Bypass", false));
         type.addParameters (*group, id, name);
         layout.add (std::move (group));
     };
-    for (const auto& type : blockTypes())
+    for (const auto& type : firstTypes)
         for (int n = 1; n <= firstInstances; ++n)
-            addInstance (type, n);
+            addInstance (type, n, 2);
 
     // Limitador de saída: no fim, para não mudar o índice dos parâmetros que já existiam (hosts que ligam por índice).
     // Não automatizável: é ajuste do app (preferências), e a automação do host sobrescreveria a escolha do usuário.
@@ -166,9 +167,14 @@ juce::AudioProcessorValueTreeState::ParameterLayout TimbrexProcessor::createLayo
                                                         AudioParameterChoiceAttributes().withAutomatable (false)));
 
     // Instâncias 3 e 4 (TBX-702): depois de tudo, pelo mesmo motivo.
-    for (const auto& type : blockTypes())
+    for (const auto& type : firstTypes)
         for (int n = firstInstances + 1; n <= type.maxInstances; ++n)
-            addInstance (type, n);
+            addInstance (type, n, 3);
+
+    // Tipos novos: sempre no fim, na ordem da tabela, com versionHint maior que o dos anteriores (o AU ordena por ele).
+    for (const auto& type : laterTypes)
+        for (int n = 1; n <= type.maxInstances; ++n)
+            addInstance (type, n, 4);
     return layout;
 }
 
@@ -213,7 +219,13 @@ void TimbrexProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
             }
     }
     scratch.setSize (2, juce::jmax (1, samplesPerBlock));
+    {
+        const std::scoped_lock lock (chainMutex);
+        if (! tails.empty())
+            publishChain (Transition::whole);   // a configuração mudou: as caudas param
+    }
     runner.prepare (stereo);
+    releaseTails();
 
     outGain.prepare ({ sampleRate, (juce::uint32) samplesPerBlock, numOut });
     outGain.setRampDurationSeconds (0.02);
@@ -251,12 +263,17 @@ void TimbrexProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
     for (int ch = 1; ch < buffer.getNumChannels(); ++ch)
         buffer.copyFrom (ch, 0, buffer, 0, 0, numSamples);
 
-    // Andamento do host (sem alocar); 120 bpm quando ele não informa.
-    BlockContext context;
+    // Andamento do host (sem alocar). Quando ele deixa de informar, fica o último válido.
+    bool live = false;
     if (auto* playHead = getPlayHead())
         if (const auto position = playHead->getPosition())
             if (const auto bpm = position->getBpm(); bpm.hasValue() && std::isfinite (*bpm) && *bpm > 0.0)
-                context.bpm = *bpm;
+            {
+                hostBpm.store (*bpm);
+                live = true;
+            }
+    hostBpmLive.store (live);
+    const BlockContext context { hostBpm.load(), numOut == 1 };
 
     runner.process (buffer, scratch, context);
 
@@ -290,7 +307,7 @@ Block* TimbrexProcessor::findBlock (const juce::String& instanceId) const
     const std::scoped_lock lock (chainMutex);
     for (const auto& b : pool)
         if (b != nullptr && b->id == instanceId)
-            return b.get();   // o bloco nunca é apagado: o ponteiro vale fora da trava
+            return b.get();   // fora da trava só na thread da interface: é ela que tira blocos do pool, e eles só são apagados depois
     return nullptr;
 }
 
@@ -312,26 +329,146 @@ Block* TimbrexProcessor::obtainBlock (const juce::String& instanceId)
     return slot->get();
 }
 
-void TimbrexProcessor::publishChain()
+void TimbrexProcessor::publishChain (Transition transition)
 {
     // Um bloco removido e readicionado antes de a remoção ser adotada ainda tem o arquivo velho; ele fica fora da cadeia
     // até a limpeza acontecer (flushPendingClears republica), para o arquivo não sumir com o bloco tocando (estalo).
     const auto active = runner.getActiveGeneration();
     excludedFromChain.clear();
+    auto dropped = updateTails (transition);
     auto chain = std::make_unique<Chain>();
+    chain->transition = transition;
+    const auto addTails = [&] (int before)
+    {
+        for (const auto& t : tails)
+            if (t.before == before)
+            {
+                chain->tail[(size_t) chain->size] = true;
+                chain->blocks[(size_t) chain->size++] = t.block.get();
+            }
+    };
+    int before = 0;
     for (const auto& id : model.order)
     {
+        addTails (before++);
         if (std::any_of (pendingClears.begin(), pendingClears.end(), [&] (const PendingClear& c) { return c.id == id && c.generation > active; }))
         {
             excludedFromChain.add (id);
             continue;
         }
-        if (auto* b = obtainBlock (id); b != nullptr && chain->size < kPoolSize)
+        if (auto* b = obtainBlock (id); b != nullptr)   // cabe sempre: os ids são únicos e há no máximo kTailSlots caudas
             chain->blocks[(size_t) chain->size++] = b;
     }
+    addTails (before);
+
+    // O primeiro eco do Dual Delay pode sair em 6 s (12 s em R, no Ping-Pong): com 4 s o host cortaria o fim num bounce.
+    // shortcut: valor fixo, cobre o Feedback padrão no tempo mais longo; calcular pelos parâmetros se algum host exigir.
+    const bool longEchoes = std::any_of (model.order.begin(), model.order.end(), [] (const auto& id) { return preset::typeOf (id) == "dualdelay"; });
+    tailSeconds.store (longEchoes || ! tails.empty() ? 60.0 : 4.0);
 
     runner.collectGarbage();
     runner.publish (std::move (chain));
+    publishedOrder = model.order;
+    for (auto& block : replacedBlocks)
+        dropped.push_back (std::move (block));
+    replacedBlocks.clear();
+    for (auto& block : dropped)
+        retiredTails.push_back ({ std::move (block), runner.getLastPublishedGeneration() });
+}
+
+std::vector<std::unique_ptr<Block>> TimbrexProcessor::updateTails (Transition transition)
+{
+    std::vector<std::unique_ptr<Block>> dropped;
+    std::erase_if (tails, [&] (Tail& t)
+    {
+        if (transition != Transition::whole && ! t.block->isTailDone())
+            return false;
+        dropped.push_back (std::move (t.block));
+        return true;
+    });
+    if (transition == Transition::whole)
+        return dropped;
+
+    // O que mudou na ordem: de `head` em diante, `out` blocos deram lugar a `in`.
+    const auto& was = publishedOrder;
+    const auto& is = model.order;
+    const int shorter = juce::jmin (was.size(), is.size());
+    int head = 0, same = 0;
+    while (head < shorter && was[head] == is[head])
+        ++head;
+    while (same < shorter - head && was[was.size() - 1 - same] == is[is.size() - 1 - same])
+        ++same;
+    const int out = was.size() - head - same, in = is.size() - head - same;
+    const bool moved = out > 1 && out == in;
+    const int from = moved && is[head] == was[head + 1] ? head : head + out - 1, to = from == head ? head + in - 1 : head;   // só no mover
+
+    // As caudas ficam onde estavam em relação aos outros blocos. Só quem entra no lugar vago delas não as processa.
+    const auto carry = [&] (int before)
+    {
+        if (moved)
+        {
+            const bool wasAhead = from < before;
+            const int without = before - (wasAhead ? 1 : 0);
+            return without + (to < without || (to == without && wasAhead) ? 1 : 0);
+        }
+        if (before < head || (before == head && out > 0))
+            return before;
+        return juce::jmax (before, head + out) + in - out;
+    };
+
+    // Na ordem do sinal: cada cauda que já havia, e cada bloco que sai agora, no lugar em que estava.
+    std::vector<Tail> now;
+    for (int i = 0; i <= publishedOrder.size(); ++i)
+    {
+        for (auto& t : tails)
+            if (t.block != nullptr && t.before == i)
+                now.push_back ({ std::move (t.block), carry (i), t.serial });
+        if (i == publishedOrder.size() || model.order.contains (publishedOrder[i]) || ! audioRunning.load())   // sem áudio não há o que terminar de soar
+            continue;
+        const auto held = std::count_if (tails.begin(), tails.end(), [] (const Tail& t) { return t.block != nullptr; }) + (int) now.size();
+        for (auto& slot : pool)
+            if (slot != nullptr && slot->id == publishedOrder[i] && slot->isOn() && slot->getTailGap() > 0.0 && held < kTailSlots)
+            {
+                slot->freeze();
+                now.push_back ({ std::move (slot), head + in, ++tailSerial });
+            }
+    }
+    tails = std::move (now);
+    limitTails();
+    return dropped;
+}
+
+void TimbrexProcessor::limitTails()
+{
+    const auto running = budgetItems();
+    for (;;)
+    {
+        auto all = running;
+        int sounding = 0;
+        const Tail* oldest = nullptr;
+        for (const auto& t : tails)
+            if (! t.block->isTailEnding())
+            {
+                all.push_back (budgetItem (*t.block, true));
+                ++sounding;
+                if (oldest == nullptr || t.serial < oldest->serial)
+                    oldest = &t;
+            }
+        if (oldest == nullptr || (sounding <= maxTails && budget::levelFor (peakOf (all, running)) < budget::Level::confirm))
+            return;
+        oldest->block->endTail (shortTailFade);
+    }
+}
+
+void TimbrexProcessor::releaseTails()
+{
+    const std::scoped_lock lock (chainMutex);
+    // Só com a última cadeia já adotada: publicar por cima de uma troca à espera a mandaria para o fade da cadeia inteira.
+    if (runner.getActiveGeneration() == runner.getLastPublishedGeneration()
+        && std::any_of (tails.begin(), tails.end(), [] (const Tail& t) { return t.block->isTailDone(); }))
+        publishChain();
+    runner.collectGarbage();   // antes de apagar os blocos: nenhuma cadeia guardada aponta mais para eles
+    std::erase_if (retiredTails, [active = runner.getActiveGeneration()] (const RetiredTail& r) { return r.generation <= active; });
 }
 
 juce::StringArray TimbrexProcessor::getChain() const
@@ -488,9 +625,10 @@ juce::String TimbrexProcessor::replaceBlock (const juce::String& oldId, const ju
             p->setValueNotifyingHost (value);
 
         const std::scoped_lock lock (chainMutex);
+        const auto transition = replaceTransition (oldId, newId, enteringItem (newId, 0.0f));
         model.remove (oldId);
         model.insert (newId, index);
-        publishChain();   // uma publicação só: um fade de saída e um de entrada
+        publishChain (transition);   // uma publicação só: um sai enquanto o outro entra
         clearBlockFileAfterSwap (oldId);
         return true;
     };
@@ -507,9 +645,11 @@ juce::String TimbrexProcessor::replaceBlock (const juce::String& oldId, const ju
             flushPendingClears (oldId, audioRunning.load());
         {
             const std::scoped_lock lock (chainMutex);
+            const auto* back = findBlock (oldId);   // já com o arquivo
+            const auto transition = replaceTransition (newId, oldId, enteringItem (oldId, back != nullptr ? back->getFileLoad() : 0.0f));
             model.remove (newId);
             model.insert (oldId, index);
-            publishChain();
+            publishChain (transition);
             clearBlockFileAfterSwap (newId);
         }
         for (const auto& [p, value] : before)
@@ -577,23 +717,34 @@ int TimbrexProcessor::chainLatency() const
 // ---------------------------------------------------------------------------
 // Orçamento de processamento (ADR-008)
 // ---------------------------------------------------------------------------
+budget::Item TimbrexProcessor::budgetItem (const Block& b, bool isOn)
+{
+    budget::Item item;
+    item.type = preset::typeOf (b.id);
+    item.on = isOn;
+    item.mean = b.getMeanLoad();
+    item.excess = b.getExcessLoad();
+    item.fileLoad = b.getFileLoad();
+    return item;
+}
+
+budget::Item TimbrexProcessor::budgetItem (const juce::String& id) const
+{
+    const bool on = apvts.getRawParameterValue (id + ".bypass")->load() < 0.5f;
+    if (const auto* b = findBlock (id))
+        return budgetItem (*b, on);
+    budget::Item item;
+    item.type = preset::typeOf (id);
+    item.on = on;
+    return item;
+}
+
 std::vector<budget::Item> TimbrexProcessor::budgetItems() const
 {
     const std::scoped_lock lock (chainMutex);
     std::vector<budget::Item> items;
     for (const auto& id : model.order)
-    {
-        budget::Item item;
-        item.type = preset::typeOf (id);
-        item.on = apvts.getRawParameterValue (id + ".bypass")->load() < 0.5f;
-        if (const auto* b = findBlock (id))
-        {
-            item.mean = b->getMeanLoad();
-            item.excess = b->getExcessLoad();
-            item.fileLoad = b->getFileLoad();
-        }
-        items.push_back (std::move (item));
-    }
+        items.push_back (budgetItem (id));
     budget::setMeasuredStereo (items, currentSampleRate.load());
     return items;
 }
@@ -658,6 +809,45 @@ budget::Check TimbrexProcessor::checkReplace (const juce::String& instanceId, co
     return checkEdit (peakOf (running, running), edited, running);
 }
 
+Transition TimbrexProcessor::replaceTransition (const juce::String& oldId, const juce::String& newId, budget::Item entering)
+{
+    const auto running = budgetItems();
+    const int index = model.order.indexOf (oldId);
+    if (index < 0)   // o estado do host mudou a cadeia por baixo
+        return Transition::whole;
+
+    // O que sai: o bloco de agora, ou outro que o áudio ainda pode estar tocando no lugar dele (trocas seguidas).
+    std::vector<budget::Item> leaving { running[(size_t) index] };
+    runner.collectGarbage();
+    for (const auto& chain : runner.getHeldChains())
+        for (int i = 0; i < chain->size; ++i)
+            if (const auto* b = chain->blocks[(size_t) i]; (b != findBlock (b->id) || (! model.order.contains (b->id) && b->id != newId))
+                && std::none_of (tails.begin(), tails.end(), [&] (const Tail& t) { return t.block.get() == b; }))   // as caudas entram abaixo
+                leaving.push_back (budgetItem (*b, b->isOn()));
+
+    // As caudas não impedem a troca: se só com elas passa de 85 %, limitTails encurta as mais antigas. Mas, enquanto somem, ainda rodam
+    // junto com os dois blocos, e a soma tem de caber no prazo.
+    for (const auto& item : leaving)
+    {
+        auto together = running;
+        together[(size_t) index] = item;
+        together.insert (together.begin() + index + 1, entering);
+        auto withTails = together;
+        for (const auto& t : tails)
+            withTails.push_back (budgetItem (*t.block, true));
+        if (budget::levelFor (peakOf (together, running)) >= budget::Level::confirm || peakOf (withTails, running) >= 1.0f)
+            return Transition::whole;   // sem folga nem para uma cauda
+    }
+    return Transition::overlap;
+}
+
+budget::Item TimbrexProcessor::enteringItem (const juce::String& id, float fileLoad) const
+{
+    auto item = newBudgetItem (preset::typeOf (id), budgetItems());
+    item.fileLoad = fileLoad;
+    return item;
+}
+
 // ---------------------------------------------------------------------------
 // Arquivos
 // ---------------------------------------------------------------------------
@@ -674,13 +864,37 @@ juce::String TimbrexProcessor::applyBlockFile (const juce::String& instanceId, c
     if (b == nullptr || ! b->acceptsFile())
         return "This block does not use files.";
 
-    const bool hadPendingClear = dropPendingClears (instanceId);   // senão o timer apagaria o arquivo recém-carregado
-    if (s.file != juce::File())
+    if (audioRunning.load() && getChain().contains (instanceId))   // tocando: entra um bloco novo, já carregado, e os dois se cruzam (TBX-732)
+    {
+        FreshBlock f { findBlockType (preset::typeOf (instanceId))->create (apvts, instanceId), s };
+        f.block->prepare ({ currentSampleRate.load(), (juce::uint32) blockSize.load(), 2 });   // `accept` recebe a carga na taxa e no buffer de agora
+        if (s.file != juce::File())
+            if (const auto error = f.block->loadFile (s.file, accept); error.isNotEmpty())
+                return error;
+
+        const std::scoped_lock lock (chainMutex);
+        if (! model.order.contains (instanceId))
+            return {};   // o host tirou o bloco enquanto o arquivo carregava
+        const auto transition = replaceTransition (instanceId, instanceId, enteringItem (instanceId, f.block->getFileLoad()));
+        std::vector<FreshBlock> fresh;
+        fresh.push_back (std::move (f));
+        swapIn (std::move (fresh));
+        publishChain (transition);
+        return {};
+    }
+
+    const auto stillLoaded = dropPendingClears (instanceId);   // senão o timer apagaria o arquivo recém-carregado
+    if (s.file != juce::File() && stillLoaded == s.file && ! accept)
+        ;   // desfeito antes da limpeza: o bloco pode ainda estar tocando, e recarregar o mesmo arquivo estalaria
+    else if (s.file != juce::File())
     {
         if (const auto error = b->loadFile (s.file, accept); error.isNotEmpty())
         {
-            if (hadPendingClear)
-                clearBlockFileAfterSwap (instanceId);   // o estado já não tem o arquivo velho: a limpeza volta a ficar pendente
+            if (stillLoaded)   // o estado já não tem o arquivo velho: a limpeza volta a ficar pendente
+            {
+                const std::scoped_lock lock (chainMutex);
+                pendingClears.push_back ({ instanceId, runner.getLastPublishedGeneration(), *stillLoaded });
+            }
             return error;
         }
     }
@@ -695,6 +909,7 @@ juce::String TimbrexProcessor::applyBlockFile (const juce::String& instanceId, c
         blockFiles.erase (instanceId);
     else
         blockFiles[instanceId] = s;
+    limitTails();   // o arquivo novo pode pesar mais
     return {};
 }
 
@@ -761,8 +976,8 @@ void TimbrexProcessor::clearBlockFileAfterSwap (const juce::String& instanceId)
     const std::scoped_lock lock (chainMutex);
     if (auto* b = findBlock (instanceId); b != nullptr && b->acceptsFile())
     {
+        pendingClears.push_back ({ instanceId, runner.getLastPublishedGeneration(), getBlockFileState (instanceId).file });
         blockFiles.erase (instanceId);
-        pendingClears.push_back ({ instanceId, runner.getLastPublishedGeneration() });
     }
 }
 
@@ -789,13 +1004,21 @@ void TimbrexProcessor::flushPendingClears (const juce::String& onlyId, bool only
         publishChain();
 }
 
-bool TimbrexProcessor::dropPendingClears (const juce::String& instanceId)
+std::optional<juce::File> TimbrexProcessor::dropPendingClears (const juce::String& instanceId)
 {
     const std::scoped_lock lock (chainMutex);
-    const bool any = std::erase_if (pendingClears, [&] (const PendingClear& c) { return c.id == instanceId; }) > 0;
+    std::optional<juce::File> file;
+    std::erase_if (pendingClears, [&] (const PendingClear& c)
+    {
+        if (c.id != instanceId)
+            return false;
+        if (! file || c.file != juce::File())   // uma segunda limpeza pendente do mesmo bloco já não sabe do arquivo
+            file = c.file;
+        return true;
+    });
     if (excludedFromChain.contains (instanceId))
         publishChain();
-    return any;
+    return file;
 }
 
 juce::File TimbrexProcessor::getBlockFile (const juce::String& instanceId) const
@@ -812,7 +1035,9 @@ juce::File TimbrexProcessor::getMissingFile (const juce::String& instanceId) con
 void TimbrexProcessor::timerCallback()
 {
     const auto processed = blocksProcessed.load (std::memory_order_relaxed);
-    audioRunning.store (processed != lastBlocksProcessed);
+    // Um tick sem callback não é o fim quando o buffer é tão longo quanto o intervalo do timer.
+    idleTicks = processed != lastBlocksProcessed ? 0 : idleTicks + 1;
+    audioRunning.store (idleTicks * 0.1 * currentSampleRate.load() < 2.0 * blockSize.load());
     lastBlocksProcessed = processed;
 
     flushPendingClears ({}, true);
@@ -821,7 +1046,7 @@ void TimbrexProcessor::timerCallback()
         for (auto& b : pool)
             if (b != nullptr)
                 b->releaseRetired();
-        runner.collectGarbage();
+        releaseTails();
     }
 
     if (resetCpu.exchange (false))
@@ -966,7 +1191,25 @@ juce::String TimbrexProcessor::savePreset (const juce::File& file)
     return {};
 }
 
-preset::LoadResult TimbrexProcessor::applyPreset (const preset::Preset& src, const juce::File& presetFolder)
+void TimbrexProcessor::newPreset (std::function<void (bool)> onSwitch)
+{
+    auto before = capturePreset();
+    if (isPresetFromNewerVersion())
+        before.version = preset::currentVersion + 1;   // desfazer devolve também essa marca
+    preset::Preset empty;
+    empty.inputGain = before.inputGain;
+    empty.outputGain = before.outputGain;
+
+    const auto go = [this, onSwitch] (const preset::Preset& p, bool isNew)
+    {
+        applyPreset (p, {}, false);
+        if (onSwitch) onSwitch (isNew);
+        return true;
+    };
+    performUndoable ([go, empty] { return go (empty, true); }, [go, before] { return go (before, false); });
+}
+
+preset::LoadResult TimbrexProcessor::applyPreset (const preset::Preset& src, const juce::File& presetFolder, bool clearHistory)
 {
     preset::LoadResult result;
     result.ok = true;
@@ -1027,44 +1270,50 @@ preset::LoadResult TimbrexProcessor::applyPreset (const preset::Preset& src, con
                 setReal (slot.id + "." + name, value);
     }
 
+    juce::StringArray order;
+    WantedFiles wanted;
+    for (const auto& slot : slots)
+    {
+        order.add (slot.id);
+        wanted.emplace_back (slot.id, slot.src->file);
+    }
+
+    // 3. Os arquivos carregam antes de tudo: até a troca, o som de antes segue inteiro.
+    const bool isMessageThread = juce::MessageManager::existsAndIsCurrentThread();
+    std::vector<FreshBlock> fresh;
+    if (isMessageThread)
+        fresh = loadFreshBlocks (wanted, presetFolder);
+
     for (const auto& [paramId, normalised] : target)   // fora da trava: avisa o host
         if (auto* ranged = apvts.getParameter (paramId); ranged != nullptr && ranged->getValue() != normalised)
             ranged->setValueNotifyingHost (normalised);
 
-    // 3. Cadeia (mesma estrutura: sem o vazio de 20 ms da troca).
-    juce::StringArray order;
-    for (const auto& slot : slots)
-        order.add (slot.id);
+    // 4. Cadeia (mesma estrutura e mesmos arquivos: sem o vazio da troca).
     {
         const std::scoped_lock lock (chainMutex);
         presetName = src.name;
         newerVersion = src.version > preset::currentVersion;
-        if (order != model.order)
+        if (order != model.order || ! fresh.empty())
         {
             model.order = order;
-            publishChain();
+            swapIn (std::move (fresh));
+            publishChain (Transition::whole);   // os valores e os arquivos de todos os blocos mudam junto
         }
+        else
+            for (auto& t : tails)   // a cadeia não troca, mas o som é outro
+                t.block->endTail (shortTailFade);
+
+        for (const auto& b : pool)   // os que ficaram fora do preset perdem o arquivo
+            if (b != nullptr && b->acceptsFile() && ! order.contains (b->id))
+                wanted.emplace_back (b->id, preset::FileRef());
     }
 
-    // 4. Arquivos (thread da interface) e histórico de desfazer.
-    std::vector<std::pair<juce::String, preset::FileRef>> wanted;   // id -> referência; vazia = sem arquivo
-    {
-        const std::scoped_lock lock (chainMutex);   // os blocos do preset já existem (publishChain)
-        for (const auto& b : pool)
-            if (b != nullptr && b->acceptsFile())
-            {
-                preset::FileRef ref;
-                for (const auto& slot : slots)
-                    if (slot.id == b->id)
-                        ref = slot.src->file;
-                wanted.emplace_back (b->id, ref);
-            }
-    }
-
-    if (juce::MessageManager::existsAndIsCurrentThread())
+    // 5. O que falta dos arquivos (thread da interface) e o histórico de desfazer.
+    if (isMessageThread)
     {
         result.warnings.addArray (applyPresetFiles (wanted, presetFolder));
-        undoManager.clearUndoHistory();
+        if (clearHistory)
+            undoManager.clearUndoHistory();
     }
     else
     {
@@ -1072,6 +1321,12 @@ preset::LoadResult TimbrexProcessor::applyPreset (const preset::Preset& src, con
         {
             if (auto* self = safeThis.get())
             {
+                if (auto late = self->loadFreshBlocks (wanted, presetFolder); ! late.empty())
+                {
+                    const std::scoped_lock lock (self->chainMutex);
+                    if (self->swapIn (std::move (late)))
+                        self->publishChain (Transition::whole);
+                }
                 self->applyPresetFiles (wanted, presetFolder);
                 self->undoManager.clearUndoHistory();
             }
@@ -1080,14 +1335,67 @@ preset::LoadResult TimbrexProcessor::applyPreset (const preset::Preset& src, con
     return result;
 }
 
-juce::StringArray TimbrexProcessor::applyPresetFiles (const std::vector<std::pair<juce::String, preset::FileRef>>& wanted, const juce::File& presetFolder)
+std::vector<TimbrexProcessor::FreshBlock> TimbrexProcessor::loadFreshBlocks (const WantedFiles& wanted, const juce::File& presetFolder)
+{
+    std::vector<FreshBlock> fresh;
+    if (! audioRunning.load())   // ninguém ouve: applyPresetFiles carrega no próprio bloco
+        return fresh;
+
+    for (const auto& [id, ref] : wanted)
+    {
+        const auto* type = findBlockType (preset::typeOf (id));
+        const auto now = getBlockFileState (id);
+        auto file = ref.isEmpty() ? juce::File() : presetManager.resolve (ref, presetFolder);
+        if (type == nullptr || file == now.file)   // sem mudança (blocos sem arquivo inclusive)
+            continue;
+
+        FreshBlock f { type->create (apvts, id), {} };
+        if (! f.block->acceptsFile())
+            continue;
+        if (file != juce::File() && f.block->loadFile (file).isNotEmpty())
+            file = juce::File();   // applyPresetFiles tenta de novo e avisa
+        f.file = file != juce::File() ? BlockFile { file, {} } : BlockFile { {}, ref };   // ausente ou ilegível: guarda a referência
+        fresh.push_back (std::move (f));
+    }
+    return fresh;
+}
+
+bool TimbrexProcessor::swapIn (std::vector<FreshBlock>&& fresh)
+{
+    bool any = false;
+    for (auto& f : fresh)
+    {
+        const auto id = f.block->id;
+        if (! model.order.contains (id))   // o estado mudou enquanto o arquivo carregava
+            continue;
+        f.block->prepare ({ currentSampleRate.load(), (juce::uint32) blockSize.load(), 2 });
+        std::erase_if (pendingClears, [&] (const PendingClear& c) { return c.id == id; });   // era do bloco que sai
+
+        auto slot = std::find_if (pool.begin(), pool.end(), [&] (const auto& b) { return b != nullptr && b->id == id; });
+        if (slot != pool.end())
+            replacedBlocks.push_back (std::move (*slot));
+        else
+            slot = std::find (pool.begin(), pool.end(), nullptr);
+        *slot = std::move (f.block);
+
+        if (f.file.isEmpty())
+            blockFiles.erase (id);
+        else
+            blockFiles[id] = f.file;
+        any = true;
+    }
+    return any;
+}
+
+juce::StringArray TimbrexProcessor::applyPresetFiles (const WantedFiles& wanted, const juce::File& presetFolder)
 {
     juce::StringArray warnings;
     for (const auto& [id, ref] : wanted)
     {
         if (ref.isEmpty())
         {
-            clearBlockFileAfterSwap (id);   // o preset novo pode ter tirado o bloco da cadeia
+            if (! getBlockFileState (id).isEmpty())
+                clearBlockFileAfterSwap (id);   // o preset novo pode ter tirado o bloco da cadeia
             continue;
         }
 

@@ -78,6 +78,24 @@ namespace preset
             }
         }
 
+        /** O Cruncher Revised (`cruncherrev`) só existiu nas compilações de teste de 2026-12-22 e virou o Cruncher (TBX-728): mesmos parâmetros e mesmo som. Não sobe a versão do formato:
+            é um nome antigo do bloco, aceito em qualquer versão. Se o preset já tem o "cruncherN" de mesmo número (a comparação dos dois), o Revised usa a instância livre (regra 5). */
+        void renameCruncherRevised (Preset& p)
+        {
+            juce::StringArray taken;
+            for (const auto& b : p.chain)
+                if (b.type == "cruncher")
+                    taken.add (b.id);
+            for (auto& b : p.chain)
+                if (b.type == "cruncherrev")
+                {
+                    b.type = "cruncher";
+                    b.id = b.type + b.id.fromFirstOccurrenceOf ("cruncherrev", false, false);
+                    if (taken.contains (b.id))
+                        b.id = {};
+                }
+        }
+
         /** Índice do trecho de `x` (crescente) que contém `v`, e a fração dentro dele (v já limitado à faixa). */
         template <size_t N>
         std::pair<size_t, double> segment (const double (&x)[N], double v)
@@ -299,6 +317,7 @@ namespace preset
             migrateV1toV2 (p);
         if (p.version < 3)
             migrateV2toV3 (p);
+        renameCruncherRevised (p);
         out = std::move (p);
         return juce::Result::ok();
     }

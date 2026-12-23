@@ -1,6 +1,6 @@
 # ADR-008: Orçamento de processamento em tempo real
 
-- Status: proposed (limite de instâncias, regras de CPU e medidor aprovados; ver "Situação")
+- Status: accepted (aprovado pelo usuário em 2026-12-23; o que falta validar está em "Situação")
 - Data: 2026-12-22; revisada no mesmo dia depois dos comentários do usuário
 - Relaciona: ADR-004 (pool de instâncias, `ChainRunner`, troca sem trava), TBX-701 (este estudo), TBX-702 (implementação)
 
@@ -13,10 +13,10 @@
 | Trava opcional | preferência do app, desligada por padrão (Revisão §1) | sim | sim | uso real, ao vivo |
 | Blocos desligados | contam na estimativa, que é conservadora | sim | sim | uso com cenas (TBX-503), ainda não existem |
 | Medidor | barra compacta e painel de detalhes (Revisão §2) | sim: medidor, detalhes e avisos aprovados no uso | sim, com os ajustes pedidos | leitor de tela real; leitura no palco |
-| Medição e estimativa do pico | medir no callback, com tabela para o que não rodou | não, como técnica: depende da validação | sim | outras máquinas, hosts e interfaces de áudio |
+| Medição e estimativa do pico | medir no callback, com tabela para o que não rodou | sim, com o aceite final | sim | outras máquinas, hosts e interfaces de áudio |
 | Troca de cadeia | transição local, com caudas naturais: ADR-009, TBX-727 (Local Block Transition) | sim | sim | DAW e dispositivo real |
 
-Todas as aprovações são do usuário, em 2026-12-22. O ADR segue `proposed` até a validação em host e o aceite final.
+As aprovações da tabela são do usuário, em 2026-12-22, e o aceite final, em 2026-12-23. A coluna "Falta validar" continua aberta (TBX-702, Medidor de recursos).
 
 De "Contexto" a "Opções consideradas" está o estudo original (TBX-701). As correções posteriores estão marcadas.
 
@@ -388,7 +388,7 @@ Maquete: `docs/design/cpu-meter.html`. Código: `Source/ui/panels/CpuMeter.*`.
 | CoreAudio com os alto-falantes internos, 48 kHz, 32 e 128 amostras | medido |
 | GarageBand (instalado): abrir, automatizar, salvar e reabrir | **não testado** |
 | Logic, uso geral | **validado pelo usuário** em outra máquina (2026-12-22): funciona bem no uso dele. Versão recente, com o medidor e o Cruncher no seletor; modelo da máquina não informado |
-| Logic: cadeia pesada com o medidor, automação (inclusive instâncias 3 e 4), salvar e reabrir | **não relatado** |
+| Logic: cadeia pesada com o medidor, automação (inclusive instâncias 3 e 4), salvar e reabrir | **feito pelo usuário** (relatado em 2026-12-23, sem detalhes) |
 | Reaper | **não testado**: não está instalado nesta máquina |
 | Automação gravada num host com uma versão anterior | **não testado** |
 | VST3 em qualquer host | **não testado**: só compila |
@@ -407,7 +407,7 @@ Maquete: `docs/design/cpu-meter.html`. Código: `Source/ui/panels/CpuMeter.*`.
 
 ## O que depende do usuário
 
-1. Aceite final do ADR, depois de testar no Logic cadeia pesada, automação, salvar e reabrir (roteiro no TBX-701).
+1. ~~Aceite final do ADR, depois de testar no Logic cadeia pesada, automação, salvar e reabrir~~ (feito, 2026-12-23).
 2. A solução do TBX-727 (Local Block Transition), depois do estudo.
 
 ## Plano de reversão

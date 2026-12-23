@@ -4,15 +4,14 @@ Plano mestre do projeto. Os agentes pegam daqui a próxima tarefa aberta, na ord
 
 **À espera do usuário:**
 - TBX-414 (Rotary): testar e aceitar.
-- TBX-701 (orçamento de CPU, ADR-008) e TBX-702 (medidor de recursos): aprovados; o Logic funcionou bem no uso, em outra máquina. Falta, no Logic: cadeia pesada, automação e salvar e reabrir.
 
 **Aprovadas pelo usuário em 2026-12-22:** TBX-721 (Block Context Menu), TBX-722 (Block Selector; falta o leitor de tela), TBX-723 (UI Language), TBX-724 (Compact Chain), TBX-712 (drives clássicos), TBX-714 (chave 808/TS9), TBX-715 (excluir o Drive genérico), TBX-716 (Yellow Distortion), TBX-717 (Rato), TBX-718 (Cruncher), TBX-719 (Big Fuzz), TBX-720 (Boost), TBX-725 (New Preset) e TBX-728 (Drive Review).
 
-**Aprovadas pelo usuário em 2026-12-23:** TBX-726 (Delete Presets), TBX-703 (Dual Delay) e TBX-727 (Local Block Transition, com as caudas naturais e o ADR-009).
+**Aprovadas pelo usuário em 2026-12-23:** TBX-701 (orçamento de CPU, com o ADR-008), TBX-702 (medidor de recursos), TBX-726 (Delete Presets), TBX-703 (Dual Delay) e TBX-727 (Local Block Transition, com as caudas naturais e o ADR-009).
 
 **TBX-417 concluído** (EQ e Gain no Amp; cortes e Volume no Gabinete; aprovado no ouvido em 2026-12-21).
 
-**Próximas, nesta ordem** (decisão do usuário, 2026-12-21 e 2026-12-22): TBX-729 (Delay Echo Click) → TBX-708 (cadeia com caminhos paralelos) → TBX-709 (acoplamento da UI; atualizar o graphify antes de iniciar) → TBX-713 (amps modelados) → TBX-705 (oitavador polifônico) → TBX-706 (pitch bend). O TBX-704 (Cloud) já foi feito dentro do TBX-415 (reverbs de referência).
+**Próximas, nesta ordem** (decisão do usuário, 2026-12-21 e 2026-12-22): TBX-729 (Delay Echo Click) → TBX-730 (Preset Tails) → TBX-708 (cadeia com caminhos paralelos) → TBX-709 (acoplamento da UI; atualizar o graphify antes de iniciar) → TBX-713 (amps modelados) → TBX-705 (oitavador polifônico) → TBX-706 (pitch bend). O TBX-704 (Cloud) já foi feito dentro do TBX-415 (reverbs de referência).
 
 Legenda de modelos: **Opus** (arquitetura, decisões difíceis) · **Sonnet** (DSP, UI, planejamento, revisão) · **Haiku** (código de tarefa bem definida, testes, CI). Modelo é preferência: se o Haiku travar duas vezes, suba para o Sonnet.
 
@@ -901,14 +900,14 @@ Itens planejados para versões posteriores. A numeração identifica as tarefas.
   - [x] comparar medição da cadeia real com estimativa do custo por bloco, inclusive para cadeias com mais de um amp. Propor como estimar o impacto antes da inserção e como recalibrar ao mudar a configuração de áudio
   - [x] propor margem de segurança e regras para avisar, confirmar ou impedir uma nova edição. Justificar os critérios com benchmarks e registrar hipóteses, limitações e resultados em um ADR para revisão
   - [x] definir onde medir e publicar telemetria com custo baixo, sem alocação, lock bloqueante ou I/O na thread de áudio
-- **Evidências (2026-12-22):** estudo e proposta no **ADR-008** (`docs/decisions/ADR-008-orcamento-de-processamento.md`, status `proposed`, falta a aprovação do usuário). `TimbrexTests --bench [seções] [captura.nam]` (`benchBudget`, fora do ctest) mede o `processBlock` inteiro nos 27 tipos, em 24 configurações (32 a 1024 amostras, 44,1 a 192 kHz), cadeias reais, troca de cadeia, memória e o callback real do CoreAudio. Máquina: Apple M5, 24 GB, macOS 26.6.1.
+- **Evidências (2026-12-22):** estudo e proposta no **ADR-008** (`docs/decisions/ADR-008-orcamento-de-processamento.md`, aceito pelo usuário em 2026-12-23). `TimbrexTests --bench [seções] [captura.nam]` (`benchBudget`, fora do ctest) mede o `processBlock` inteiro nos 27 tipos, em 24 configurações (32 a 1024 amostras, 44,1 a 192 kHz), cadeias reais, troca de cadeia, memória e o callback real do CoreAudio. Máquina: Apple M5, 24 GB, macOS 26.6.1.
   - **Custo a 48 kHz/128 (prazo 2667 µs):** Amp NAM 87 a 160 µs (3 a 6%); Yellow 105 µs; ODC 72; Cruncher 68; Green, BB, Centauro e Rato 43 a 55; Cloud 51; os demais até 26 µs. Depois de um efeito estéreo, os pedais custam até 1,9×. A % do prazo não muda com o buffer e dobra com a taxa. Pitch, Harmonizer e Octaver processam em saltos (o Octaver sozinho, a 192 kHz/32, tem p99 de 130% do prazo).
   - **O teto atual de 2 por tipo não protege a CPU:** o pool inteiro ocupa 89% do prazo a 48 kHz/128, 171% a 96 kHz e 330% a 192 kHz. Memória do pool: 54 MB a 48 kHz e 208 MB a 192 kHz (2/3 são os dois Cloud).
   - **Estimativa:** soma por bloco acompanhando onde a cadeia fica estéreo erra de −10 a +3 pontos do prazo; cadeia medida + diferença da tabela, −6 a +4%. Os estouros começam com o p99 real em ~97% do prazo.
   - **Proposta:** medir cada bloco no callback real (dois relógios por bloco, atômicos) e usar a tabela do bench para os tipos que ainda não rodaram; regras sobre o pico estimado: abaixo de 70% faz, 70 a 85% faz e avisa, 85 a 100% pede confirmação, a partir de 100% recusa e mantém a cadeia em execução; automação, cena, preset, sessão e mudança de taxa/buffer nunca são bloqueados (só avisam). TBX-702: parâmetros de N instâncias por tipo declarados de antemão e cada bloco criado só quando entra na cadeia pela primeira vez.
   - **Decidido pelo usuário (2026-12-22):** 4 instâncias por tipo; blocos desligados contam na estimativa; faixas de 70/85/100% só avisam e perguntam, sem recusar, com trava opcional desligada. Detalhes no TBX-702.
   - Limites do estudo: só esta máquina, sem host de plugin; o callback real só a 48 kHz nos alto-falantes internos.
-- **Situação (2026-12-22):** limite, regras e medidor aprovados pelo usuário no app. O Logic funcionou bem no uso dele, em outra máquina. **O aceite final do ADR-008 continua aberto.** Era uma versão recente (com o medidor e o Cruncher no seletor). Falta fazer no Logic:
+- **Situação (2026-12-22):** limite, regras e medidor aprovados pelo usuário no app. O Logic funcionou bem no uso dele, em outra máquina. **Aceite final do ADR-008 dado pelo usuário em 2026-12-23;** **os três testes abaixo no Logic foram feitos pelo usuário** (relatado em 2026-12-23). Era uma versão recente (com o medidor e o Cruncher no seletor). Roteiro no Logic:
   1. tocar uma cadeia pesada sem falhas, com o medidor à vista;
   2. gravar e tocar automação de um knob (ex.: Drive do Cruncher) e de um bloco da instância 3 ou 4;
   3. salvar, fechar e reabrir o projeto: a mesma cadeia, os mesmos valores e a automação no mesmo controle.
@@ -921,7 +920,7 @@ Itens planejados para versões posteriores. A numeração identifica as tarefas.
   - [x] adicionar mais de duas instâncias de um mesmo tipo quando houver folga, incluindo amps e efeitos. Atualizar o medidor ao adicionar, remover, desligar ou alterar um bloco que afete a carga
   - [x] sinalizar quando a cadeia se aproxima do orçamento seguro. Aplicar a regra aprovada para operações que o ultrapassem e preservar a cadeia em execução se uma alteração for recusada
   - [x] revisar como o limite vigente sustenta os slots de automação do VST3/AU, a identidade dos blocos e os presets. Validar compatibilidade de sessões, automações e presets existentes, com migração quando necessária
-  - [ ] validar adição, remoção, presets e estabilidade em tempo real no standalone e nos formatos de plugin suportados
+  - [x] validar adição, remoção, presets e estabilidade em tempo real no standalone e no AU, com o Logic (usuário, 2026-12-23). O VST3 num host com interface não foi testado
 - **Evidências (2026-12-22):**
   - **4 instâncias por tipo** (`kPoolSize` 112). O bloco nasce quando entra na cadeia pela primeira vez, preparado fora da thread de áudio. Memória do processor preparado: 54,2 → 3,3 MB (48k/128).
   - **Medição por bloco no callback real** (`ChainRunner::addLoad`, só atômicos; 13 ns por bloco) e estimativa do pico em `Source/chain/Budget.*`. Tipo novo precisa de uma linha na tabela de lá.
@@ -936,8 +935,8 @@ Itens planejados para versões posteriores. A numeração identifica as tarefas.
   - **Segunda revisão de código (2026-12-22), corrigida e com testes:** Tab não chegava a "Add Anyway", ao Reset nem aos controles do Block Selector (este desde o TBX-722); Espaço no medidor ligava ou desligava o bloco; a oscilação da medida repetia a pergunta; o "sim" valia para o outro lado do A/B.
   - **Trava sem contorno (pedido do usuário, 2026-12-22):** capturas cada vez um pouco mais pesadas passavam uma a uma, por uma folga de 20% no tempo medido. Agora cada rede NAM tem um custo fixo (por arquitetura, tamanho, taxa declarada, taxa do host e buffer) e a folga acabou. O custo passou a incluir a reamostragem, que faltava (`testCaptureCost`). Testes de regressão para isso e para o A/B, os dois conferidos falhando sem a proteção.
   - **Aprovado pelo usuário (2026-12-22):** medidor, painel de detalhes e avisos, no uso.
-  - **Logic:** testado pelo usuário em outra máquina, funcionando bem no uso dele (2026-12-22). Era uma versão recente: mostrava o medidor e o Cruncher no seletor. A máquina não foi informada; automação, salvar e reabrir não foram relatados.
-  - **Falta:** no Logic, cadeia pesada, automação e salvar e reabrir; GarageBand, Reaper e VST3; dropouts do dispositivo com hardware; VoiceOver; Mac Intel, Windows e Linux. O AU passou no `auval`. Lista completa em ADR-008, "Validação".
+  - **Logic:** testado pelo usuário em outra máquina, funcionando bem no uso dele (2026-12-22). Era uma versão recente: mostrava o medidor e o Cruncher no seletor. A máquina não foi informada; cadeia pesada, automação e salvar e reabrir feitos pelo usuário (relatado em 2026-12-23, sem detalhes).
+  - **Fechada pelo usuário em 2026-12-23. Não validado:** GarageBand, Reaper e VST3; dropouts do dispositivo com hardware; VoiceOver; Mac Intel, Windows e Linux. O AU passou no `auval`. Lista completa em ADR-008, "Validação".
   - **Limites conhecidos:** a 192 kHz a tabela superestima os reverbs em cerca de 2 vezes até serem medidos; numa máquina mais lenta, a primeira estimativa pode sair baixa.
 
 ### TBX-703: Delay duplo estéreo com divisões rítmicas independentes
@@ -1521,7 +1520,7 @@ Comum aos pedais novos (TBX-716 a TBX-720): pedido do usuário (2026-12-21). Cad
 - **Papel:** dsp-engineer + software-architect · **Depende de:** TBX-727 (Local Block Transition) · **Relacionado a:** TBX-729 (Delay Echo Click)
 - **Origem:** segunda etapa das caudas naturais, aprovada pelo usuário (2026-12-22). Hoje trocar de preset usa o fade da cadeia inteira e corta as caudas.
 - **Proposta (ADR-009 §6):** a cauda passa para o preset novo só quando depois do bloco há apenas delays e reverbs, que vão juntos; é somada na saída, fora do fade. Com amp, drive, EQ ou outro bloco depois, continua o fade.
-- **Posição:** a definir com o usuário.
+- **Posição (usuário, 2026-12-23):** logo depois da TBX-729 (Delay Echo Click), porque as duas mexem na troca de preset.
 - **Aceite:**
   - [ ] a cauda continua ao trocar entre presets que terminam em delays e reverbs, sem estalo nem salto de nível; nos outros casos, o comportamento de hoje
   - [ ] A/B e abertura de sessão continuam sem cauda; limites de 60 s, 4 caudas e 85 % respeitados

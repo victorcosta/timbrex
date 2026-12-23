@@ -1566,6 +1566,18 @@ Comum aos pedais novos (TBX-716 a TBX-720): pedido do usuário (2026-12-21). Cad
   - **Defeito da TBX-729 corrigido aqui:** com o Normalize desligado, a captura entrava 8 a 14 dB mais alta por um instante, por preset e no Amp. Achado pela revisão independente.
   - **Aprovado de ouvido pelo usuário (2026-12-23).**
 
+### TBX-733: Test Downloads
+- **Papel:** devops-engineer · **Relacionado a:** TBX-102 (CI no GitHub Actions), TBX-602 (Assinatura e notarização), TBX-604 (Release automática)
+- **Origem:** pedido do usuário (2026-12-23): baixar o Timbrex por um clique no README.
+- **Solução:** a cada merge na `main` com o CI verde, o job `publish` troca os arquivos da pré-release `testing`, com links fixos no README. Os artefatos do Actions pedem login no GitHub e expiram.
+- **Achado nos artefatos:** a assinatura do Mac saía inválida ("está danificado"), o app exigia macOS 26 e o do Windows dependia do runtime do Visual C++. Agora: assinatura ad hoc, macOS 11 em diante e runtime embutido.
+- **Aceite:**
+  - [ ] CI verde, com `timbrex-macOS.zip` e `timbrex-Windows.zip`
+  - [ ] depois do merge, os dois links do README baixam sem login
+  - [ ] o app baixado abre no Mac e no Windows seguindo o README
+- **Falta:** Mac com Intel, Linux (TBX-731), notarização (TBX-602).
+- **Evidências:**
+
 ### TBX-713: Estudar a viabilidade de amps modelados (Fender, Vox e Dumble)
 - **Papel:** software-architect + dsp-engineer · **Relacionado a:** amp NAM (M1), TBX-712 (Drives clássicos)
 - **Origem:** pedido do usuário (2026-12-18). Ter amps com knobs que se comportam como os do amp real, como os da UAD: **Fender** Deluxe Reverb (referência: Dream '65), **Vox** AC30 Top Boost (Ruby '63) e **Dumble** Overdrive Special (Enigmatic '82). Hoje o amp é uma captura NAM: um único ajuste de knobs congelado.

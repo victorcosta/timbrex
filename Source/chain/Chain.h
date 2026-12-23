@@ -40,7 +40,8 @@ struct Chain
     - A interface publica uma Chain nova num ponteiro atômico. No começo do process(), a thread de áudio vê o pendente.
       Um bloco só de diferença: transição local. Na posição dele, o que sai (ou a passagem direta) e o que entra recebem o
       mesmo sinal e a saída passa de um ao outro em 10 ms; o resto da cadeia não muda. Antes disso, quem entra roda 10 ms sem se ouvir.
-      Nos outros casos: fade-out de 10 ms da saída inteira, troca, fade-in de 10 ms.
+      Nos outros casos: fade-out de 10 ms da saída inteira, troca, 10 ms em silêncio, em que a entrada dos blocos novos sobe em rampa, e fade-in de 10 ms.
+      A entrada de quem guarda som (Block::keepsSound) segue o mesmo fade.
       Quem entra recebe reset(). Uma publicação durante a transição espera o fim dela; se vierem várias, vale a última.
     - Um delay ou reverb que sai entra na cadeia nova como cauda (Chain::tail): a entrada dele vai a zero em 10 ms e a saída segue somada
       na posição em que ele estava, para os blocos seguintes processarem. Virar cauda não conta como diferença entre as cadeias.
@@ -90,6 +91,9 @@ private:
     std::vector<std::unique_ptr<Chain>> owned;        // só a interface; dona de todas as cadeias
     uint64_t nextGeneration = 1, lastWhole = 0;       // só a interface
     juce::SmoothedValue<float> swapGain { 1.0f };     // fade de troca, 10 ms
+    int swapHold = 0;                                 // amostras de silêncio que faltam depois de adotar
+    std::vector<float> swapCurve, easeCurve;          // por amostra do pedaço em processamento: o ganho do fade e a rampa de quem entra
+    bool swapping = false;                            // as curvas valem
 
     // Transição local (só a thread de áudio, e o prepare). Em andamento enquanto `leaving` ou `entering` existir; `active` já é a cadeia nova.
     Block* leaving = nullptr;                         // não está em `active`; toca na posição changeAt

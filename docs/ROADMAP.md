@@ -2,16 +2,15 @@
 
 Plano mestre do projeto. Os agentes pegam daqui a próxima tarefa aberta, na ordem, e ao concluir marcam `[x]` e preenchem as **Evidências**.
 
-**À espera do usuário:**
-- TBX-414 (Rotary): testar e aceitar.
+**À espera do usuário:** nada no momento.
 
 **Aprovadas pelo usuário em 2026-12-22:** TBX-721 (Block Context Menu), TBX-722 (Block Selector; falta o leitor de tela), TBX-723 (UI Language), TBX-724 (Compact Chain), TBX-712 (drives clássicos), TBX-714 (chave 808/TS9), TBX-715 (excluir o Drive genérico), TBX-716 (Yellow Distortion), TBX-717 (Rato), TBX-718 (Cruncher), TBX-719 (Big Fuzz), TBX-720 (Boost), TBX-725 (New Preset) e TBX-728 (Drive Review).
 
-**Aprovadas pelo usuário em 2026-12-23:** TBX-701 (orçamento de CPU, com o ADR-008), TBX-702 (medidor de recursos), TBX-726 (Delete Presets), TBX-703 (Dual Delay) e TBX-727 (Local Block Transition, com as caudas naturais e o ADR-009).
+**Aprovadas pelo usuário em 2026-12-23:** TBX-414 (Rotary), TBX-701 (orçamento de CPU, com o ADR-008), TBX-702 (medidor de recursos), TBX-726 (Delete Presets), TBX-703 (Dual Delay), TBX-727 (Local Block Transition, com as caudas naturais e o ADR-009) e TBX-729 (Delay Echo Click).
 
 **TBX-417 concluído** (EQ e Gain no Amp; cortes e Volume no Gabinete; aprovado no ouvido em 2026-12-21).
 
-**Próximas, nesta ordem** (decisão do usuário, 2026-12-21 e 2026-12-22): TBX-729 (Delay Echo Click) → TBX-730 (Preset Tails) → TBX-708 (cadeia com caminhos paralelos) → TBX-709 (acoplamento da UI; atualizar o graphify antes de iniciar) → TBX-713 (amps modelados) → TBX-705 (oitavador polifônico) → TBX-706 (pitch bend). O TBX-704 (Cloud) já foi feito dentro do TBX-415 (reverbs de referência).
+**Próximas, nesta ordem** (decisão do usuário, 2026-12-21 e 2026-12-22): TBX-730 (Preset Tails) → TBX-708 (cadeia com caminhos paralelos) → TBX-709 (acoplamento da UI; atualizar o graphify antes de iniciar) → TBX-713 (amps modelados) → TBX-705 (oitavador polifônico) → TBX-706 (pitch bend). O TBX-704 (Cloud) já foi feito dentro do TBX-415 (reverbs de referência).
 
 Legenda de modelos: **Opus** (arquitetura, decisões difíceis) · **Sonnet** (DSP, UI, planejamento, revisão) · **Haiku** (código de tarefa bem definida, testes, CI). Modelo é preferência: se o Haiku travar duas vezes, suba para o Sonnet.
 
@@ -628,7 +627,7 @@ Cada efeito é um `Block`, com teste automatizado, parâmetros suavizados e cor 
   - **Modelo e fontes:** Smith, Serafin, Abel e Berners (DAFx 2002): rotor como fonte girando num círculo, atraso interpolado (Hermite) pela distância a cada microfone, diretividade. Pekonen, Pihlajamäki e Välimäki (DAFx 2011): crossover de 4ª ordem em 800 Hz e um modulador por rotor. Constantes de inércia e geometria do setBfree (`whirl.c`, GPL-2+; só os números, código próprio). Velocidades do Leslie 147 (HammondWiki): corneta 0,8 / 6,67 Hz, tambor 0,67 / 5,7 Hz.
   - **Medidas** (iguais nas quatro taxas): velocidades a 2%; inércia (constante de tempo) 0,16 / 0,32 s na corneta e 4,1 / 1,4 s no tambor (subida/descida), a 3%; Doppler de ~2,4% de frequência (~±42 cents no Fast), batendo com a geometria; AM de 14,5 dB na corneta e 6,1 dB no tambor; crossover −47/−49 dB fora da banda; estéreo com correlação 0,02; Mix 0 = entrada exata; troca de Speed, Balance e Mix sem estalo; 0 alocações. CPU 2,7 µs por bloco (0,1% a 48 kHz). Latência 0. Um bug achado pelos testes de taxa (a velocidade em float travava antes do alvo a 192 kHz) foi corrigido para double. `ctest` 7/7.
   - **Revisão (code-reviewer), 2026-12-22:** sem bloqueador de tempo real. Corrigido (2026-12-22, teste de bloco que falhava antes): o Speed só chegava ao DSP depois do reset, então um preset ou sessão em Fast abre com os rotores em Slow (o tambor leva ~12 s para acelerar), e o mesmo ao religar o bloco depois de mudar o Speed com ele desligado. Registrar: blocos mono depois do Rotary (Gate, Amp, Cab) juntam L e R e o efeito vira phasing (use o Rotary depois do Cab); o pico pode passar de 0 dBFS dentro da cadeia (+4,5 dB com a corneta virada para o microfone); o filtro girante tem corte um pouco diferente por taxa acima de ~8 kHz.
-  - **Falta:** ouvido do usuário: o Doppler do tambor nos graves (`drumRadius`), a largura do estéreo (`micHalfAngle`; em mono pode soar com phasing), a pulsação da corneta (sem as reflexões da caixa) e a subida lenta do tambor (~12 s até 95%, fiel ao setBfree; `drumAccSeconds`).
+  - **Aprovado de ouvido pelo usuário (2026-12-23).** Se um dia for ajustar: o Doppler do tambor nos graves (`drumRadius`), a largura do estéreo (`micHalfAngle`; em mono pode soar com phasing), a pulsação da corneta (sem as reflexões da caixa) e a subida lenta do tambor (~12 s até 95%, fiel ao setBfree; `drumAccSeconds`).
 
 ### TBX-415: Reverb sobre algoritmos de referência
 - **Modelo:** Opus (ADR), Sonnet (DSP, calibração, testes e revisão), Haiku (código de terceiros, bloco, painel e presets) · **Papel:** software-architect → devops-engineer → dsp-engineer → developer → code-reviewer. O usuário aprova cada tipo ouvindo.
@@ -1508,13 +1507,22 @@ Comum aos pedais novos (TBX-716 a TBX-720): pedido do usuário (2026-12-21). Cad
 - **Origem:** achado nos testes do TBX-725 (New Preset); mapeado a pedido do usuário (2026-12-22) para fazer depois.
 - **Defeito:** com uma captura no Amp e um Delay de Mix alto depois dele, carregar um preset deixa um estalo que o eco repete. Já existia antes do TBX-725. Aparece também ao desfazer um preset novo.
 - **Medido** (48 kHz, blocos de 128, seno de 220 Hz a 0,1, Delay de 380 ms com Mix 0,7), maior salto entre amostras, regime x ao carregar: `wavenet_a1_standard.nam` 0,089 x 0,156; `A2.nam` 0,019 x 0,039 (0,11 ao desfazer). Os picos se repetem a cada 380 ms. Sem Delay não há salto.
-- **Causa provável, a confirmar:** o fade da troca (`swapGain`, `Source/chain/Chain.cpp`) age só na saída da cadeia. O transitório com que a captura entra fica escondido pelo fade, mas é gravado na linha do Delay e volta no eco. O `applyPreset` também publica a cadeia antes de carregar os arquivos.
+- **Causa suposta na origem (incompleta, ver Evidências):** o fade da troca (`swapGain`, `Source/chain/Chain.cpp`) age só na saída da cadeia. O transitório com que a captura entra fica escondido pelo fade, mas é gravado na linha do Delay e volta no eco. O `applyPreset` também publica a cadeia antes de carregar os arquivos.
 - **Aceite:**
-  - [ ] causa confirmada por medida
-  - [ ] teste que falha antes: com o Delay a 0,7, carregar um preset e desfazer não passam de 1,2x o regime, inclusive nos ecos
-  - [ ] nenhuma alocação nem trava na thread de áudio; `ctest` verde
-  - [ ] aprovado de ouvido pelo usuário
+  - [x] causa confirmada por medida
+  - [x] teste que falha antes: com o Delay a 0,7, carregar um preset e desfazer não passam de 1,2x o regime, inclusive nos ecos
+  - [x] nenhuma alocação nem trava na thread de áudio; `ctest` verde
+  - [x] aprovado de ouvido pelo usuário
+- **Causa medida (2026-12-23), dois defeitos:**
+  - O fade da troca só escondia a saída: Delay, reverbs, Pitch e afins **gravavam** o degrau da troca e o devolviam depois. Não depende de captura; o pior caso, sem nenhuma, dava 21x o regime no primeiro eco.
+  - O arquivo do preset entrava depois da troca, com o bloco tocando. Com a mesma cadeia nos dois presets nem fade havia.
+- **Correção (ADR-009 §7):** a entrada de quem guarda som segue o fade; depois da troca há 10 ms de silêncio em que os blocos novos se assentam; captura e IR carregam antes, num bloco novo que entra pronto, e o antigo é apagado depois.
 - **Evidências:**
+  - `testPresetEchoClick`: 28 trocas, 9 delas com o áudio rodando enquanto o arquivo carrega. No código antigo, 17 das 24 primeiras falhavam; agora todas ficam até 1,2x.
+  - Cab: entra igual a abrir o preset do início (diferença 0). A primeira versão da correção o deixava soar sem IR por um instante (7x o nível); achado pela revisão independente.
+  - **Preço:** o vazio na troca de preset e ao reordenar aumenta (10 ms a mais em silêncio, e o fade fica mais fundo com delay e reverb na cadeia). Aprovado pelo usuário no app (2026-12-23).
+  - **Verificado:** 5 rodadas do `TimbrexTests` e os demais programas de teste sem falha; ThreadSanitizer e AddressSanitizer sem avisos.
+  - **Não coberto:** carregar uma captura direto no Amp, sem trocar de preset, ainda estala (o mesmo caminho media 2,3x na hora e 6,3x no eco).
 
 ### TBX-730: Preset Tails
 - **Papel:** dsp-engineer + software-architect · **Depende de:** TBX-727 (Local Block Transition) · **Relacionado a:** TBX-729 (Delay Echo Click)
@@ -1538,6 +1546,18 @@ Comum aos pedais novos (TBX-716 a TBX-720): pedido do usuário (2026-12-21). Cad
 - **Aceite:**
   - [ ] causa do NaN encontrada e corrigida, com teste
   - [ ] Linux na matriz, verde e com artefatos
+- **Evidências:**
+
+### TBX-732: Capture Swap Click
+- **Papel:** dsp-engineer · **Relacionado a:** TBX-729 (Delay Echo Click), TBX-727 (Local Block Transition), ADR-009
+- **Origem:** achado na TBX-729 (2026-12-23). Carregar ou trocar a captura direto no Amp, sem trocar de preset, troca o modelo com o som tocando, sem fade, e o Delay repete o estalo.
+- **Medido no mesmo caminho** (A2 para A1, antes da TBX-729): 2,3x o salto do regime na hora e 6,3x no eco.
+- **Proposta:** montar um bloco novo com o arquivo, como o `loadFreshBlocks`, e entrar pela transição local (ADR-009 §1): os dois amps se cruzam, sem vazio. Vale também para remover o arquivo, desfazer e a IR do Cab.
+- **Posição:** a definir com o usuário.
+- **Aceite:**
+  - [ ] teste que falha antes: trocar, remover e desfazer a captura com um Delay depois não passam de 1,2x o regime, inclusive nos ecos
+  - [ ] a navegação com ↑ ↓ na biblioteca continua ágil
+  - [ ] nenhuma alocação nem trava na thread de áudio; aprovado de ouvido pelo usuário
 - **Evidências:**
 
 ### TBX-713: Estudar a viabilidade de amps modelados (Fender, Vox e Dumble)

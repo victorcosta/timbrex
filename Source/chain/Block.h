@@ -68,6 +68,10 @@ public:
     virtual bool isMono() const noexcept { return false; }
     virtual int getLatencySamples() const noexcept { return 0; }
 
+    /** Guarda o som que entra e o devolve depois (delays, reverbs, Pitch, Harmonizer e Octaver): no fade de troca a entrada também sobe e desce, senão o degrau da
+        troca, escondido na saída, voltaria no eco (TBX-729). */
+    virtual bool keepsSound() const noexcept { return false; }
+
     // Cauda (ADR-009 §6): delays e reverbs seguem soando depois de sair da cadeia.
     /** Maior silêncio possível no meio da cauda, em segundos; 0 = o bloco não tem cauda (ou o Mix está em 0). */
     virtual double getTailGap() const noexcept { return 0.0; }
@@ -115,6 +119,8 @@ private:
 
     BlockParam bypass;
     juce::SmoothedValue<float> wet;   // 0 = desligado, 1 = ligado; rampa de 10 ms
+
+    bool easeIn = false;              // entrou num fade de troca: a entrada sobe em rampa durante o silêncio (só a thread de áudio)
 
     /** A cauda, só na thread de áudio: `feed` é quanto da entrada ainda chega ao bloco, `gain` o fade do fim. */
     struct TailState

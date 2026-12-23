@@ -51,11 +51,12 @@
 struct TimbrexProcessorTestAccess
 {
     static void tick (TimbrexProcessor& p) { p.timerCallback(); }   // GC, blocos aposentados, arquivos pendentes, latência
+    static uint64_t publications (TimbrexProcessor& p) { return p.runner.getLastPublishedGeneration(); }
     static size_t heldChains (TimbrexProcessor& p) { return p.runner.getNumHeldChains(); }
     static int publishedSize (TimbrexProcessor& p) { return p.runner.getLastPublishedSize(); }
     static bool lastChainAdopted (TimbrexProcessor& p) { return p.runner.getActiveGeneration() == p.runner.getLastPublishedGeneration(); }
-    static int tails (TimbrexProcessor& p) { return (int) p.tails.size(); }
-    static int soundingTails (TimbrexProcessor& p) { return (int) std::count_if (p.tails.begin(), p.tails.end(), [] (const auto& t) { return ! t.block->isTailEnding(); }); }
+    static int tails (TimbrexProcessor& p) { const std::scoped_lock lock (p.chainMutex); return (int) p.tails.size(); }
+    static int soundingTails (TimbrexProcessor& p) { const std::scoped_lock lock (p.chainMutex); return (int) std::count_if (p.tails.begin(), p.tails.end(), [] (const auto& t) { return ! t.block->isTailEnding(); }); }
     /** A cadeia publicada, com as caudas entre parênteses: "greendrive1 (delay1) eq1". */
     static juce::String layout (TimbrexProcessor& p)
     {
@@ -66,6 +67,7 @@ struct TimbrexProcessorTestAccess
         return out.joinIntoString (" ");
     }
     static void setTailLoads (TimbrexProcessor& p, float mean) { for (auto& t : p.tails) { t.block->meanLoad.store (mean); t.block->excessLoad.store (0.0f); } }
+    static bool audioRunning (TimbrexProcessor& p) { return p.audioRunning.load(); }
     static int retiredTails (TimbrexProcessor& p) { return (int) p.retiredTails.size(); }
     static Block* block (TimbrexProcessor& p, const juce::String& id) { return p.findBlock (id); }   // nullptr = ainda não foi criado
     static int createdBlocks (TimbrexProcessor& p) { return (int) std::count_if (p.pool.begin(), p.pool.end(), [] (const auto& b) { return b != nullptr; }); }
@@ -3190,6 +3192,208 @@ namespace
         }
     }
 
+    // TBX-729: o que a troca de preset esconde na saída não pode ficar gravado num Delay e voltar no eco
+    void testPresetEchoClick (const juce::File& dir)
+    {
+        std::cout << "Troca de preset sem estalo, nem no eco (TBX-729)" << std::endl;
+        using Access = TimbrexProcessorTestAccess;
+        constexpr double sr = 48000.0;
+        constexpr int block = 128, at = 72000 / block, total = 192000 / block * block;
+        const auto a1 = dir.getChildFile ("wavenet_a1_standard.nam"), a2 = dir.getChildFile ("A2.nam");
+        const auto amp = [] (const char* id, const juce::File& f)
+        {
+            const auto file = f == juce::File() ? juce::String() : ", \"file\": { \"absolute\": " + juce::JSON::toString (juce::var (f.getFullPathName())) + " }";
+            return "{ \"id\": \"" + juce::String (id) + "\", \"type\": \"amp\"" + file + " }, ";
+        };
+        const auto preset = [] (const juce::String& blocks) { return R"({ "format": "timbrex", "version": 3, "global": { "inputGain": 0, "outputGain": 0 }, "chain": [ )" + blocks + " ] }"; };
+        const juce::String d1 = R"({ "id": "delay1", "type": "delay", "params": { "mix": 0.7, "time": 380, "feedback": 0.35 } })",
+                           d2 = R"({ "id": "delay2", "type": "delay", "params": { "mix": 0.7, "time": 380, "feedback": 0.35 } })",
+                           dual = R"({ "id": "dualdelay1", "type": "dualdelay", "params": { "mix": 0.7, "feedback": 0.35 } })",
+                           hall = R"({ "id": "hall1", "type": "hall", "params": { "mix": 0.7 } })",
+                           pitch = R"({ "id": "pitch1", "type": "pitch", "params": { "shift": 12 } })", harm = R"({ "id": "harmonizer1", "type": "harmonizer" })", oct = R"({ "id": "octaver1", "type": "octaver" })",
+                           eq = R"({ "id": "eq1", "type": "eq" }, )", chorus = R"({ "id": "chorus1", "type": "chorus", "params": { "mix": 0 } }, )";
+        const auto sine = makeSine (total, sr, 220.0);
+        struct Case { const char* name; juce::String from, to; bool undoNew = false; };
+        const std::vector<Case> cases {
+            { "sem captura, outro Delay", amp ("amp1", {}) + d1, amp ("amp1", {}) + d2 },
+            { "sem captura, entra um EQ antes do Delay que fica", d1, eq + d1 },
+            { "sem captura, entra um Chorus antes do Delay que fica", d1, chorus + d1 },
+            { "Delay -> Dual Delay", d1, dual },
+            { "Delay -> Hall", d1, hall },
+            { "a mesma captura, outro Delay", amp ("amp1", a1) + d1, amp ("amp1", a1) + d2 },
+            { "A1 -> A2, mesma cadeia", amp ("amp1", a1) + d1, amp ("amp1", a2) + d1 },
+            { "A2 -> A1, mesma cadeia", amp ("amp1", a2) + d1, amp ("amp1", a1) + d1 },
+            { "A1 -> sem captura, mesma cadeia", amp ("amp1", a1) + d1, amp ("amp1", {}) + d1 },
+            { "sem captura -> A1, mesma cadeia", amp ("amp1", {}) + d1, amp ("amp1", a1) + d1 },
+            { "A1 -> A2, outro Amp e outro Delay", amp ("amp1", a1) + d1, amp ("amp2", a2) + d2 },
+            { "cadeia vazia -> A1", "", amp ("amp1", a1) + d1 },
+            { "cadeia vazia -> A2", "", amp ("amp1", a2) + d1 },
+            { "desfazer New Preset, A1", amp ("amp1", a1) + d1, "", true },
+            { "desfazer New Preset, A2", amp ("amp1", a2) + d1, "", true },
+            { "entra um EQ antes do Pitch que fica", pitch, eq + pitch },
+            { "entra um Chorus antes do Pitch que fica", pitch, chorus + pitch },
+            { "entra um Chorus antes do Harmonizer que fica", harm, chorus + harm },
+            { "entra um Chorus antes do Octaver que fica", oct, chorus + oct } };
+        // Maior salto de cada janela de 10 ms contra o do regime no nível dela: os ecos que se somam deixam o som mais alto por um tempo, sem estalar.
+        const auto clicks = [] (const Stereo& y, int from, int to, int before, int after)
+        {
+            float worst = 0.0f;
+            for (const auto& c : y)
+            {
+                const auto peak = [&c] (int a, int b) { float p = 1.0e-6f; for (int i = a; i < b; ++i) p = juce::jmax (p, std::abs (c[(size_t) i])); return p; };
+                const float stepBefore = maxStep (c, before - 20000, before), stepAfter = maxStep (c, after - 24000, after);
+                const float slope = juce::jmax (stepBefore / peak (before - 20000, before), stepAfter / peak (after - 24000, after));
+                for (int i = from; i + 480 <= to; i += 240)
+                    worst = juce::jmax (worst, maxStep (c, i, i + 480) / juce::jmax (stepBefore, stepAfter, slope * peak (i - 240, i + 720)));
+            }
+            return worst;
+        };
+        const auto edit = [&] (TimbrexProcessor& p, const Case& c) { if (c.undoNew) p.undo(); else p.loadPresetJson (preset (c.to)); };
+        const auto start = [&] (const Case& c)
+        {
+            auto p = std::make_unique<TimbrexProcessor>();
+            p->prepareToPlay (sr, block);
+            p->loadPresetJson (preset (c.from));
+            if (c.undoNew)
+            {
+                renderEdit (*p, sine, block, -1, {});
+                p->newPreset();
+                renderEdit (*p, std::vector<float> (sine.begin(), sine.begin() + 24000 / block * block), block, -1, {});
+            }
+            return p;
+        };
+        for (const auto& c : cases)
+        {
+            auto p = start (c);
+            const auto y = renderEdit (*p, sine, block, at, [&] (auto& q) { edit (q, c); });
+            const float direct = clicks (y, at * block - 4, at * block + 17000, at * block - 8, total), echo = clicks (y, at * block + 17000, total - 24000, at * block - 8, total);
+            check (direct <= 1.2f && echo <= 1.2f && allFinite (y[0]), juce::String::fromUTF8 (c.name) + ": maior salto "_u + juce::String (direct, 2) + "x o regime na troca e " + juce::String (echo, 2) + "x nos ecos");
+        }
+
+        for (const auto& c : cases)   // com o áudio rodando enquanto o arquivo carrega, como no uso
+        {
+            if (! juce::String (c.name).contains ("A1") && ! juce::String (c.name).contains ("A2"))
+                continue;
+            auto p = start (c);
+            renderEdit (*p, sine, block, -1, {});
+            Stereo y;
+            std::atomic<bool> stop { false };
+            std::atomic<int> played { 0 };
+            AllocCounter::allocs.store (0);
+            AllocCounter::frees.store (0);
+            for (auto& ch : y) ch.resize ((size_t) total);
+            std::thread audio ([&]
+            {
+                juce::AudioBuffer<float> buffer (2, block);
+                juce::MidiBuffer midi;
+                for (int pos = 0; pos + block <= total && ! stop.load(); pos += block)
+                {
+                    for (int ch = 0; ch < 2; ++ch)
+                        buffer.copyFrom (ch, 0, sine.data() + pos, block);
+                    AllocCounter::active = true;
+                    p->processBlock (buffer, midi);
+                    AllocCounter::active = false;
+                    for (size_t ch = 0; ch < 2; ++ch)
+                        std::copy (buffer.getReadPointer ((int) ch), buffer.getReadPointer ((int) ch) + block, y[ch].begin() + pos);
+                    played.store (pos + block);
+                    if (pos / block % 8 == 0)   // no Windows cada sleep pode durar 15 ms
+                        std::this_thread::sleep_for (std::chrono::microseconds (3200));
+                }
+            });
+            const auto waitAudio = [&] (int until)   // o timer da interface no ritmo do app: mais rápido que o áudio, ele acharia que o áudio parou
+            {
+                for (int ms = 0; played.load() < until; ms += 2)
+                {
+                    if (ms % 100 == 98) Access::tick (*p);
+                    juce::Thread::sleep (2);
+                }
+            };
+            waitAudio (48000);
+            check (Access::audioRunning (*p), "  (o app sabe que o áudio está rodando)"_u);
+            const int edited = played.load();
+            edit (*p, c);
+            const int loaded = played.load();
+            waitAudio (total);
+            audio.join();
+            check (loaded + 48000 < total && Access::lastChainAdopted (*p), "  (sobrou áudio depois da troca)"_u);
+            const float worst = clicks (y, edited - 4, total - 960, edited - 8, total - block);
+            check (worst <= 1.2f, juce::String::fromUTF8 (c.name) + ", com o áudio rodando: maior salto "_u + juce::String (worst, 2) + "x o regime (o arquivo levou " + juce::String ((loaded - edited) / 48) + " ms de áudio)"_u);
+            check (AllocCounter::allocs.load() == 0 && AllocCounter::frees.load() == 0, "  sem alocar na thread de áudio"_u);
+        }
+
+        {   // Cab: a IR nova já vale na primeira amostra que se ouve; antes o bloco entrava sem IR e cruzava para ela
+            const auto dirIr = juce::File::getSpecialLocation (juce::File::tempDirectory).getNonexistentChildFile ("timbrex-ir729", {});
+            dirIr.createDirectory();
+            const auto writeIr = [&] (const char* name, int tap)   // um impulso atrasado e bem mais baixo que o som sem IR
+            {
+                const auto f = dirIr.getChildFile (name);
+                juce::AudioBuffer<float> ir (1, 4096);
+                ir.clear();
+                ir.setSample (0, 0, 0.01f);   // o Trim corta o silêncio do começo
+                ir.setSample (0, tap, 1.0f);
+                std::unique_ptr<juce::OutputStream> out = f.createOutputStream();
+                auto writer = juce::WavAudioFormat().createWriterFor (out, juce::AudioFormatWriterOptions().withSampleRate (sr).withNumChannels (1).withBitsPerSample (24));
+                writer->writeFromAudioSampleBuffer (ir, 0, 4096);
+                return f;
+            };
+            const auto irA = writeIr ("a.wav", 960), irB = writeIr ("b.wav", 1920);
+            const auto cab = [] (const juce::File& f) { return "{ \"id\": \"cab1\", \"type\": \"cab\", \"file\": { \"absolute\": " + juce::JSON::toString (juce::var (f.getFullPathName())) + " } }"; };
+            const juce::String rec = R"({ "id": "delay1", "type": "delay", "params": { "mix": 1, "time": 500, "feedback": 0 } })";
+            // Mix 100 % e Feedback 0: a saída é o que o Delay gravou. Tem de ser igual ao de quem abre o preset e toca, sem o som do amp sem cab.
+            const auto noiseIn = [&] { juce::Random rnd (3); std::vector<float> x ((size_t) total); for (auto& v : x) v = 0.1f * (rnd.nextFloat() * 2.0f - 1.0f); return x; }();
+            const auto open = [&] (const juce::File& ir) { auto p = std::make_unique<TimbrexProcessor>(); p->prepareToPlay (sr, block); p->loadPresetJson (preset (cab (ir) + ", " + rec)); p->prepareToPlay (sr, block); return p; };
+            auto switched = open (irA), fresh = open (irB);
+            const auto y = renderEdit (*switched, noiseIn, block, at, [&] (auto& q) { q.loadPresetJson (preset (cab (irB) + ", " + rec)); });
+            const auto ref = renderEdit (*fresh, noiseIn, block, -1, {});
+            float worst = 0.0f, level = 0.0f;
+            for (int i = at * block + 24000 + 4800; i < at * block + 24000 + 12000; ++i)   // gravado de 100 a 250 ms depois da troca
+            {
+                worst = juce::jmax (worst, std::abs (y[0][(size_t) i] - ref[0][(size_t) i]));
+                level = juce::jmax (level, std::abs (ref[0][(size_t) i]));
+            }
+            float early = 0.0f;
+            for (int i = at * block + 24000; i < at * block + 24000 + 4800; ++i)   // nos primeiros 100 ms nada passa do nível da IR nova
+                early = juce::jmax (early, std::abs (y[0][(size_t) i]));
+            check (worst < 0.02f * level && level > 1.0e-4f, "Cab, IR A -> B: o Delay grava só o som com a IR nova (diferença "_u + juce::String (worst / level, 4) + " do nível)");
+            check (early <= 1.3f * level, "Cab, IR A -> B: sem o som sem IR no começo ("_u + juce::String (early / level, 2) + "x o nível)");
+            dirIr.deleteRecursively();
+        }
+        {   // Output e Gain do Amp já valem quando ele entra
+            const auto loud = [&] (double output) { return "{ \"id\": \"amp1\", \"type\": \"amp\", \"params\": { \"gain\": " + juce::String (output) + " }, \"file\": { \"absolute\": " + juce::JSON::toString (juce::var (a1.getFullPathName())) + " } }"; };
+            TimbrexProcessor p;
+            p.prepareToPlay (sr, block);
+            p.loadPresetJson (preset (""));
+            const auto y = renderEdit (p, sine, block, at, [&] (auto& q) { q.loadPresetJson (preset (loud (-24.0))); });
+            const auto peak = [&] (int a, int b) { float m = 0.0f; for (int i = a; i < b; ++i) m = juce::jmax (m, std::abs (y[0][(size_t) i])); return m; };
+            const float entry = peak (at * block + 1440, at * block + 4800) / peak (total - 4800, total);
+            check (entry < 1.3f, "Amp com Output em -24 dB entra já no nível ("_u + juce::String (entry, 2) + "x)");
+        }
+        {   // estado vindo da thread do host: uma troca só quando nada muda depois; arquivo ausente com o áudio rodando
+            TimbrexProcessor p;
+            p.prepareToPlay (sr, block);
+            p.loadPresetJson (preset (amp ("amp1", a1) + d1));
+            renderEdit (p, sine, block, -1, {});
+            const auto json = preset (d1);
+            const auto before = Access::publications (p);
+            std::thread host ([&] { p.setStateInformation (json.toRawUTF8(), (int) json.getNumBytesAsUTF8()); });
+            host.join();
+            juce::AudioBuffer<float> buffer (2, block);   // áudio rodando quando a mensagem do host chegar
+            juce::MidiBuffer midi;
+            buffer.clear();
+            p.processBlock (buffer, midi);
+            juce::MessageManager::getInstance()->runDispatchLoopUntil (50);
+            check (Access::publications (p) == before + 1, "estado pela thread do host, sem arquivo novo: uma troca só ("_u + juce::String ((int) (Access::publications (p) - before)) + ")");
+
+            const auto gone = p.loadPresetJson (preset (amp ("amp1", dir.getChildFile ("nao-existe.nam")) + d1));
+            renderEdit (p, sine, block, -1, {});
+            check (gone.ok && gone.warnings.size() == 1 && p.getMissingFile ("amp1") != juce::File() && Access::lastChainAdopted (p), "arquivo ausente com o áudio rodando: um aviso, e a referência fica"_u);
+            for (int i = 0; i < 6; ++i)   // presets em seguida, sem o áudio pegar todos
+                p.loadPresetJson (preset (amp ("amp1", i % 2 == 0 ? a1 : a2) + d1));
+            const auto y = renderEdit (p, sine, block, -1, {});
+            check (allFinite (y[0]) && p.getBlockFile ("amp1") == a2 && Access::retiredTails (p) == 0 && Access::heldChains (p) == 1, "seis presets em seguida: vale o último e os blocos trocados são apagados"_u);
+        }
+    }
+
     void testGreenDriveModeParameter()
     {
         std::cout << "Green Drive: chave TS9 / TS808 no bloco, no preset e no estado (TBX-714)" << std::endl;
@@ -5961,6 +6165,7 @@ int main (int argc, char** argv)
     testLocalTransitionClicks (wavenet);
     testLocalTransitionRisks (wavenet);
     testTails();
+    testPresetEchoClick (modelsDir);
     testChainApi (wavenet);
     testBypassLatency (wavenet);
     testRemoveWithFile (wavenet);

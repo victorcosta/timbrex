@@ -398,6 +398,7 @@ namespace
         }
 
         void reset() noexcept override { delay.reset(); }
+        bool keepsSound() const noexcept override { return true; }
         double getTailGap() const noexcept override { return mix.load() > 0.0f ? 2.1 : 0.0; }
         void freeze() noexcept override { Block::freeze(); freezeAll (time, feedback, mix, division, lowpass, highpass, modRate, modDepth); }
 
@@ -451,6 +452,7 @@ namespace
         }
 
         void reset() noexcept override { delay.reset(); }
+        bool keepsSound() const noexcept override { return true; }
         double getTailGap() const noexcept override { return mix.load() > 0.0f ? 2.0 * DualDelay::maxEchoSeconds + 0.1 : 0.0; }
         void freeze() noexcept override { Block::freeze(); freezeAll (mode, sync, tempo, divisionL, divisionR, feedback, mix, lowpass, highpass); }
 
@@ -521,6 +523,7 @@ namespace
         }
 
         void reset() noexcept override { reverb.reset(); }
+        bool keepsSound() const noexcept override { return true; }
         double getTailGap() const noexcept override { return mix.load() > 0.0f ? 1.0 : 0.0; }
         void freeze() noexcept override { Block::freeze(); freezeAll (size, damping, mix, lowDamp, mod, preDelay, spin, diffusion); }
 
@@ -1184,6 +1187,7 @@ namespace
         }
 
         void reset() noexcept override { fx.reset(); }
+        bool keepsSound() const noexcept override { return true; }
 
     private:
         std::atomic<float>*shift, *detune, *mix;
@@ -1218,6 +1222,7 @@ namespace
         }
 
         void reset() noexcept override { fx.reset(); }
+        bool keepsSound() const noexcept override { return true; }
 
     private:
         std::atomic<float>*voice1, *level1, *voice2, *level2, *mix;
@@ -1249,6 +1254,7 @@ namespace
         }
 
         void reset() noexcept override { fx.reset(); }
+        bool keepsSound() const noexcept override { return true; }
 
     private:
         std::atomic<float>*down, *up, *dry;

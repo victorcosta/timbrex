@@ -307,7 +307,7 @@ Block* TimbrexProcessor::findBlock (const juce::String& instanceId) const
     const std::scoped_lock lock (chainMutex);
     for (const auto& b : pool)
         if (b != nullptr && b->id == instanceId)
-            return b.get();   // só vale fora da trava para blocos com arquivo, que nunca viram cauda (as caudas são apagadas)
+            return b.get();   // fora da trava só na thread da interface: é ela que tira blocos do pool, e eles só são apagados depois
     return nullptr;
 }
 
@@ -369,6 +369,9 @@ void TimbrexProcessor::publishChain (Transition transition)
     runner.collectGarbage();
     runner.publish (std::move (chain));
     publishedOrder = model.order;
+    for (auto& block : replacedBlocks)
+        dropped.push_back (std::move (block));
+    replacedBlocks.clear();
     for (auto& block : dropped)
         retiredTails.push_back ({ std::move (block), runner.getLastPublishedGeneration() });
 }
@@ -1005,7 +1008,9 @@ juce::File TimbrexProcessor::getMissingFile (const juce::String& instanceId) con
 void TimbrexProcessor::timerCallback()
 {
     const auto processed = blocksProcessed.load (std::memory_order_relaxed);
-    audioRunning.store (processed != lastBlocksProcessed);
+    // Um tick sem callback não é o fim quando o buffer é tão longo quanto o intervalo do timer.
+    idleTicks = processed != lastBlocksProcessed ? 0 : idleTicks + 1;
+    audioRunning.store (idleTicks * 0.1 * currentSampleRate.load() < 2.0 * blockSize.load());
     lastBlocksProcessed = processed;
 
     flushPendingClears ({}, true);
@@ -1238,44 +1243,46 @@ preset::LoadResult TimbrexProcessor::applyPreset (const preset::Preset& src, con
                 setReal (slot.id + "." + name, value);
     }
 
+    juce::StringArray order;
+    WantedFiles wanted;
+    for (const auto& slot : slots)
+    {
+        order.add (slot.id);
+        wanted.emplace_back (slot.id, slot.src->file);
+    }
+
+    // 3. Os arquivos carregam antes de tudo: até a troca, o som de antes segue inteiro.
+    const bool isMessageThread = juce::MessageManager::existsAndIsCurrentThread();
+    std::vector<FreshBlock> fresh;
+    if (isMessageThread)
+        fresh = loadFreshBlocks (wanted, presetFolder);
+
     for (const auto& [paramId, normalised] : target)   // fora da trava: avisa o host
         if (auto* ranged = apvts.getParameter (paramId); ranged != nullptr && ranged->getValue() != normalised)
             ranged->setValueNotifyingHost (normalised);
 
-    // 3. Cadeia (mesma estrutura: sem o vazio de 20 ms da troca).
-    juce::StringArray order;
-    for (const auto& slot : slots)
-        order.add (slot.id);
+    // 4. Cadeia (mesma estrutura e mesmos arquivos: sem o vazio da troca).
     {
         const std::scoped_lock lock (chainMutex);
         presetName = src.name;
         newerVersion = src.version > preset::currentVersion;
-        if (order != model.order)
+        if (order != model.order || ! fresh.empty())
         {
             model.order = order;
+            swapIn (std::move (fresh));
             publishChain (Transition::whole);   // os valores e os arquivos de todos os blocos mudam junto
         }
         else
             for (auto& t : tails)   // a cadeia não troca, mas o som é outro
                 t.block->endTail (shortTailFade);
+
+        for (const auto& b : pool)   // os que ficaram fora do preset perdem o arquivo
+            if (b != nullptr && b->acceptsFile() && ! order.contains (b->id))
+                wanted.emplace_back (b->id, preset::FileRef());
     }
 
-    // 4. Arquivos (thread da interface) e histórico de desfazer.
-    std::vector<std::pair<juce::String, preset::FileRef>> wanted;   // id -> referência; vazia = sem arquivo
-    {
-        const std::scoped_lock lock (chainMutex);   // os blocos do preset já existem (publishChain)
-        for (const auto& b : pool)
-            if (b != nullptr && b->acceptsFile())
-            {
-                preset::FileRef ref;
-                for (const auto& slot : slots)
-                    if (slot.id == b->id)
-                        ref = slot.src->file;
-                wanted.emplace_back (b->id, ref);
-            }
-    }
-
-    if (juce::MessageManager::existsAndIsCurrentThread())
+    // 5. O que falta dos arquivos (thread da interface) e o histórico de desfazer.
+    if (isMessageThread)
     {
         result.warnings.addArray (applyPresetFiles (wanted, presetFolder));
         if (clearHistory)
@@ -1287,6 +1294,12 @@ preset::LoadResult TimbrexProcessor::applyPreset (const preset::Preset& src, con
         {
             if (auto* self = safeThis.get())
             {
+                if (auto late = self->loadFreshBlocks (wanted, presetFolder); ! late.empty())
+                {
+                    const std::scoped_lock lock (self->chainMutex);
+                    if (self->swapIn (std::move (late)))
+                        self->publishChain (Transition::whole);
+                }
                 self->applyPresetFiles (wanted, presetFolder);
                 self->undoManager.clearUndoHistory();
             }
@@ -1295,14 +1308,67 @@ preset::LoadResult TimbrexProcessor::applyPreset (const preset::Preset& src, con
     return result;
 }
 
-juce::StringArray TimbrexProcessor::applyPresetFiles (const std::vector<std::pair<juce::String, preset::FileRef>>& wanted, const juce::File& presetFolder)
+std::vector<TimbrexProcessor::FreshBlock> TimbrexProcessor::loadFreshBlocks (const WantedFiles& wanted, const juce::File& presetFolder)
+{
+    std::vector<FreshBlock> fresh;
+    if (! audioRunning.load())   // ninguém ouve: applyPresetFiles carrega no próprio bloco
+        return fresh;
+
+    for (const auto& [id, ref] : wanted)
+    {
+        const auto* type = findBlockType (preset::typeOf (id));
+        const auto now = getBlockFileState (id);
+        auto file = ref.isEmpty() ? juce::File() : presetManager.resolve (ref, presetFolder);
+        if (type == nullptr || file == now.file)   // sem mudança (blocos sem arquivo inclusive)
+            continue;
+
+        FreshBlock f { type->create (apvts, id), {} };
+        if (! f.block->acceptsFile())
+            continue;
+        if (file != juce::File() && f.block->loadFile (file).isNotEmpty())
+            file = juce::File();   // applyPresetFiles tenta de novo e avisa
+        f.file = file != juce::File() ? BlockFile { file, {} } : BlockFile { {}, ref };   // ausente ou ilegível: guarda a referência
+        fresh.push_back (std::move (f));
+    }
+    return fresh;
+}
+
+bool TimbrexProcessor::swapIn (std::vector<FreshBlock>&& fresh)
+{
+    bool any = false;
+    for (auto& f : fresh)
+    {
+        const auto id = f.block->id;
+        if (! model.order.contains (id))   // o estado mudou enquanto o arquivo carregava
+            continue;
+        f.block->prepare ({ currentSampleRate.load(), (juce::uint32) blockSize.load(), 2 });
+        std::erase_if (pendingClears, [&] (const PendingClear& c) { return c.id == id; });   // era do bloco que sai
+
+        auto slot = std::find_if (pool.begin(), pool.end(), [&] (const auto& b) { return b != nullptr && b->id == id; });
+        if (slot != pool.end())
+            replacedBlocks.push_back (std::move (*slot));
+        else
+            slot = std::find (pool.begin(), pool.end(), nullptr);
+        *slot = std::move (f.block);
+
+        if (f.file.isEmpty())
+            blockFiles.erase (id);
+        else
+            blockFiles[id] = f.file;
+        any = true;
+    }
+    return any;
+}
+
+juce::StringArray TimbrexProcessor::applyPresetFiles (const WantedFiles& wanted, const juce::File& presetFolder)
 {
     juce::StringArray warnings;
     for (const auto& [id, ref] : wanted)
     {
         if (ref.isEmpty())
         {
-            clearBlockFileAfterSwap (id);   // o preset novo pode ter tirado o bloco da cadeia
+            if (! getBlockFileState (id).isEmpty())
+                clearBlockFileAfterSwap (id);   // o preset novo pode ter tirado o bloco da cadeia
             continue;
         }
 

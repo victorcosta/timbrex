@@ -140,6 +140,15 @@ O usuário prefere que a cauda de Delay, Dual Delay e reverbs termine sozinha ao
 
 **Medido no protótipo:** a saída depois da remoção é o som direto mais a cauda que o bloco faria sozinho, sem erro mensurável (Delay, Dual Delay, Room, Hall, Plate e Spring; o Cloud tem fases ao acaso e foi comparado pelo nível). O risco previsto de o volume subir com Mix alto não apareceu: com um acorde contínuo e Mix de 30 a 100 %, os 300 ms depois ficam entre 0,5 dB abaixo e 0,4 dB acima de antes.
 
+### 7. O fade da cadeia inteira (TBX-729, 2026-12-23)
+
+O fade que continua valendo para preset, reordenar e mais de um bloco escondia só a saída. Quem guarda som gravava o degrau e o devolvia no eco.
+
+- **Entrada de quem guarda som** (`Block::keepsSound`: delays, reverbs, Pitch, Harmonizer e Octaver): segue o mesmo fade.
+- **Depois de adotar:** 10 ms em silêncio, em que a entrada dos blocos novos sobe em rampa, como no preparo do §2. Então vem o fade-in.
+- **Arquivos do preset:** com o áudio rodando, amp e cab que mudam de arquivo entram como blocos novos, já carregados e com os parâmetros aplicados (`loadFreshBlocks`, `swapIn`). Os antigos são apagados depois da troca, como as caudas. Com o mesmo arquivo, o bloco fica.
+- **Preço:** a troca fica mais longa e mais funda.
+
 ## Limites conhecidos
 
 - **Pares com polaridade oposta:** entre dois sons muito diferentes a soma pode se cancelar por poucos milissegundos (Yellow → ODC em 220 Hz: −7 dB abaixo do mais fraco). É dentro do bloco trocado.

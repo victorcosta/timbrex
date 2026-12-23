@@ -14,6 +14,12 @@ namespace
 
     const Chain emptyChain;
 
+    void multiply (juce::dsp::AudioBlock<float> block, const std::vector<float>& curve) noexcept
+    {
+        for (size_t ch = 0; ch < block.getNumChannels(); ++ch)
+            juce::FloatVectorOperations::multiply (block.getChannelPointer (ch), curve.data(), (int) block.getNumSamples());
+    }
+
     int indexOf (const Chain& chain, const Block* block) noexcept
     {
         for (int i = 0; i < chain.size; ++i)
@@ -54,6 +60,9 @@ void ChainRunner::prepare (const juce::dsp::ProcessSpec& spec)
     swapGain.setCurrentAndTargetValue (1.0f);
     leaving = entering = nullptr;   // uma transição no meio acaba aqui
     other.setSize (2, (int) spec.maximumBlockSize);
+    swapCurve.assign ((size_t) spec.maximumBlockSize, 1.0f);
+    easeCurve = swapCurve;
+    swapHold = 0;
 
     if (auto* next = pending.exchange (nullptr))
         active = next;
@@ -80,6 +89,7 @@ void ChainRunner::enter (Block& b) noexcept
     b.restartLoad();
     b.wet.reset (sampleRate, rampSeconds);
     b.wet.setCurrentAndTargetValue (b.isOn() ? 1.0f : 0.0f);
+    b.easeIn = false;
 }
 
 void ChainRunner::startTails (const Chain& before, float feed) noexcept
@@ -165,14 +175,17 @@ void ChainRunner::adopt() noexcept
     {
         auto& b = *next->blocks[(size_t) i];
         if (! next->tail[(size_t) i] && ! contains (active, &b))
+        {
             enter (b);
+            b.easeIn = true;
+        }
     }
 
     const auto& before = active != nullptr ? *active : emptyChain;
     active = next;
     startTails (before, 0.0f);   // a saída está em silêncio: sem rampa na entrada
     activeGeneration.store (next->generation);
-    swapGain.setTargetValue (1.0f);
+    swapHold = rampSamples();
 }
 
 void ChainRunner::process (juce::AudioBuffer<float>& buffer, juce::AudioBuffer<float>& scratch, const BlockContext& context) noexcept
@@ -180,7 +193,7 @@ void ChainRunner::process (juce::AudioBuffer<float>& buffer, juce::AudioBuffer<f
     if (pending.load() != nullptr && leaving == nullptr && entering == nullptr
         && ! (swapGain.getTargetValue() == 1.0f && startLocal()))
     {
-        if (swapGain.getCurrentValue() == 0.0f && ! swapGain.isSmoothing())
+        if (active == nullptr || (swapGain.getCurrentValue() == 0.0f && ! swapGain.isSmoothing()))
             adopt();
         else
             swapGain.setTargetValue (0.0f);
@@ -190,7 +203,8 @@ void ChainRunner::process (juce::AudioBuffer<float>& buffer, juce::AudioBuffer<f
     const auto numChannels = (size_t) juce::jmin (2, buffer.getNumChannels(), scratch.getNumChannels());
     const bool changing = leaving != nullptr || entering != nullptr;
     const bool tails = active != nullptr && std::find (active->tail.begin(), active->tail.begin() + active->size, true) != active->tail.begin() + active->size;
-    const int maxChunk = changing || tails ? juce::jmin (scratch.getNumSamples(), other.getNumSamples()) : scratch.getNumSamples();
+    swapping = swapGain.isSmoothing() || swapHold > 0 || swapGain.getCurrentValue() != 1.0f;
+    const int maxChunk = changing || tails || swapping ? juce::jmin (scratch.getNumSamples(), other.getNumSamples()) : scratch.getNumSamples();
 
     if (active != nullptr && maxChunk > 0)
     {
@@ -202,6 +216,14 @@ void ChainRunner::process (juce::AudioBuffer<float>& buffer, juce::AudioBuffer<f
             const auto n = (size_t) juce::jmin (maxChunk, total - start);
             const auto main = whole.getSubBlock ((size_t) start, n);
             const auto dry = dryWhole.getSubBlock (0, n);
+            if (swapping)
+                for (size_t i = 0; i < n; ++i)
+                {
+                    easeCurve[i] = 1.0f - (float) swapHold / (float) rampSamples();
+                    if (swapHold > 0 && --swapHold == 0)
+                        swapGain.setTargetValue (1.0f);
+                    swapCurve[i] = swapGain.getNextValue();
+                }
             for (int i = 0; i <= active->size; ++i)
             {
                 const bool here = changing && i == changeAt;
@@ -214,6 +236,8 @@ void ChainRunner::process (juce::AudioBuffer<float>& buffer, juce::AudioBuffer<f
                 else
                     runBlock (*active->blocks[(size_t) i], main, dry, context);
             }
+            if (swapping)
+                multiply (main, swapCurve);
         }
     }
 
@@ -222,9 +246,6 @@ void ChainRunner::process (juce::AudioBuffer<float>& buffer, juce::AudioBuffer<f
         leaving = entering = nullptr;
         activeGeneration.store (active->generation);
     }
-
-    if (swapGain.isSmoothing() || swapGain.getCurrentValue() != 1.0f)
-        swapGain.applyGain (buffer, total);
 }
 
 void ChainRunner::runChange (juce::dsp::AudioBlock<float> main, juce::dsp::AudioBlock<float> dry, const BlockContext& context) noexcept
@@ -320,6 +341,11 @@ void ChainRunner::runBlock (Block& b, juce::dsp::AudioBlock<float> main, juce::d
     if (on && b.wet.getCurrentValue() == 0.0f && ! b.wet.isSmoothing())
         b.reset();   // religando um bloco parado: sem cauda velha
     b.wet.setTargetValue (on ? 1.0f : 0.0f);
+    if (swapping && b.keepsSound())
+        multiply (main, swapCurve);
+    else if (b.easeIn)
+        multiply (main, easeCurve);
+    b.easeIn = b.easeIn && swapping && swapHold > 0;
 
     const bool ramping = b.wet.isSmoothing();
 

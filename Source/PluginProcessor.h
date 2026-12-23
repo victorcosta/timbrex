@@ -34,7 +34,8 @@ namespace ParamIDs
     entrada -> ganho -> [mono para estéreo] -> cadeia de blocos (ChainRunner) -> volume de saída -> limitador
 
     Os parâmetros de todas as instâncias de blockTypes() existem desde o construtor; o bloco é criado quando entra na cadeia
-    pela primeira vez e fica no pool até o fim da sessão (ADR-008 §4), menos o delay ou reverb que vira cauda ao sair (ADR-009 §6). A cadeia padrão é gate1, amp1, cab1, delay1, room1 (ADR-004; o reverb virou um bloco por tipo no TBX-415).
+    pela primeira vez e fica no pool até o fim da sessão (ADR-008 §4), menos o delay ou reverb que vira cauda ao sair (ADR-009 §6)
+    e o amp ou cab que troca de arquivo com o preset (ADR-009 §7). A cadeia padrão é gate1, amp1, cab1, delay1, room1 (ADR-004; o reverb virou um bloco por tipo no TBX-415).
 */
 class TimbrexProcessor final : public juce::AudioProcessor,
                                  private juce::Timer
@@ -226,12 +227,22 @@ private:
 
     preset::Preset capturePreset() const;
     preset::LoadResult applyPreset (const preset::Preset&, const juce::File& presetFolder, bool clearHistory = true);
-    /** Arquivos do preset aplicado; roda na thread da interface (o host pode chamar o estado de outra). Devolve os avisos. */
-    juce::StringArray applyPresetFiles (const std::vector<std::pair<juce::String, preset::FileRef>>& wanted, const juce::File& presetFolder);
+    using WantedFiles = std::vector<std::pair<juce::String, preset::FileRef>>;   // id -> referência; vazia = sem arquivo
+    /** Um bloco novo, já com o arquivo do preset, para entrar no lugar do que está tocando com outro arquivo. */
+    struct FreshBlock { std::unique_ptr<Block> block; BlockFile file; };
+    /** Com o áudio rodando, trocar o arquivo de um bloco que toca estalaria, e o eco repetiria (TBX-729): em vez disso, monta aqui os blocos
+        novos, que entram com a cadeia (swapIn). Os que não mudam de arquivo ficam. Thread da interface, sem trava: carregar demora. */
+    std::vector<FreshBlock> loadFreshBlocks (const WantedFiles& wanted, const juce::File& presetFolder);
+    /** Com chainMutex e os parâmetros do preset já aplicados, antes da publishChain (whole): o prepare instala a captura ou a IR e parte dos
+        valores deles, sem rampa. Os blocos que saem são apagados depois da troca, como as caudas. */
+    bool swapIn (std::vector<FreshBlock>&&);   // false = nada entrou
+    std::vector<std::unique_ptr<Block>> replacedBlocks;   // com chainMutex: saíram no swapIn e esperam a próxima publishChain
+    /** Arquivos do preset nos blocos que já existem; roda na thread da interface. Devolve os avisos. */
+    juce::StringArray applyPresetFiles (const WantedFiles& wanted, const juce::File& presetFolder);
     /** Uma ação desfazível numa transação própria. */
     bool performUndoable (std::function<bool()> doIt, std::function<bool()> undoIt, bool alreadyDone = false);
 
-    std::array<std::unique_ptr<Block>, kPoolSize> pool;   // com chainMutex; vazio até a instância entrar na cadeia, ou depois de ela virar cauda
+    std::array<std::unique_ptr<Block>, kPoolSize> pool;   // com chainMutex; vazio até a instância entrar na cadeia, ou depois de ela virar cauda. Quem aponta para um bloco fora da trava é só a thread da interface, a única que os tira daqui
     ChainModel model;
     ChainRunner runner;
     mutable std::recursive_mutex chainMutex;    // model, runner (lado da interface) e apvts.state; nunca no áudio. Recursiva: o host pode reentrar ao ser avisado de parâmetro
@@ -255,6 +266,7 @@ private:
 
     std::atomic<uint64_t> blocksProcessed { 0 };   // o timer vê se o áudio está rodando (processBlock é chamado)
     uint64_t lastBlocksProcessed = 0;              // só o timer
+    int idleTicks = 1;                             // só o timer: leituras seguidas sem callback
     std::atomic<bool> audioRunning { false };
     std::atomic<double> currentSampleRate { 0.0 };
     std::atomic<double> hostBpm { 0.0 };

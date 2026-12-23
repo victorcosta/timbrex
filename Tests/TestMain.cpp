@@ -3455,7 +3455,13 @@ namespace
                 renderEdit (p, sine, block, -1, {});
                 LiveEdit r {};
                 Transition transition = Transition::whole;
-                const auto edit = [&] (TimbrexProcessor& q) { c.edit (q); transition = Access::lastTransition (q); };
+                const auto edit = [&] (TimbrexProcessor& q)
+                {
+                    for (const auto& id : q.getChain())   // custo fixo, como no renderEdit: o medido oscila com a máquina ocupada
+                        Access::setLoad (q, id, 0.001f, 0.0f);
+                    c.edit (q);
+                    transition = Access::lastTransition (q);
+                };
                 if (live)
                     r = playWhileEditing (p, sine, block, 48000, edit);
                 else

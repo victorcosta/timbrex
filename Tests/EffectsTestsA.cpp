@@ -5,6 +5,7 @@
 #include <juce_dsp/juce_dsp.h>
 
 #include "AllocCounter.h"
+#include "TimeLimit.h"
 #include "BigBubbleMuffSpice.h"
 #include "DriveSpice.h"
 #include "Text.h"
@@ -173,7 +174,7 @@ namespace
         const double budgetUs = blockSize / sr * 1.0e6;
         std::cout << "  CPU " << name << ": " << std::fixed << std::setprecision (2) << us << " us/bloco de 128 a " << sr / 1000.0 << " kHz ("
                   << std::setprecision (2) << 100.0 * us / budgetUs << " % do orçamento do bloco)" << std::endl;
-        check (us < budgetUs * limit, juce::String (name) + ": CPU abaixo de " + juce::String (juce::roundToInt (limit * 100.0)) + " % do bloco");
+        check (withinTime (us < budgetUs * limit), juce::String (name) + ": CPU abaixo de " + juce::String (juce::roundToInt (limit * 100.0)) + " % do bloco");
     }
 
     // Maior salto entre amostras ao mudar um parâmetro no meio do sinal, contra o do regime
@@ -817,7 +818,7 @@ namespace
         const double us = juce::Time::highResolutionTicksToSeconds ((juce::int64) total) * 1.0e6 / iterations, budgetUs = blockSize / sr * 1.0e6;
         std::cout << "  CPU " << name.toRawUTF8() << " (L e R diferentes, " << sr / 1000.0 << " kHz): " << std::fixed << std::setprecision (2) << us << " us/bloco ("
                   << 100.0 * us / budgetUs << " % do orçamento do bloco)" << std::endl;
-        check (us < budgetUs * limit, name + ": CPU com L e R diferentes abaixo de " + juce::String (juce::roundToInt (limit * 100.0)) + " % do bloco");
+        check (withinTime (us < budgetUs * limit), name + ": CPU com L e R diferentes abaixo de " + juce::String (juce::roundToInt (limit * 100.0)) + " % do bloco");
     }
 
     // CPU com os knobs sempre em rampa e L e R diferentes (o pior caso: os coeficientes são recalculados a cada amostra do host
@@ -845,7 +846,7 @@ namespace
         const double us = juce::Time::highResolutionTicksToSeconds ((juce::int64) total) * 1.0e6 / iterations, budgetUs = blockSize / sr * 1.0e6;
         std::cout << "  CPU " << name.toRawUTF8() << " (knobs em rampa, L e R diferentes, " << sr / 1000.0 << " kHz): " << std::fixed << std::setprecision (2) << us << " us/bloco ("
                   << 100.0 * us / budgetUs << " % do orçamento do bloco)" << std::endl;
-        check (us < budgetUs * limit, name + ": CPU com os knobs em rampa abaixo de " + juce::String (juce::roundToInt (limit * 100.0)) + " % do bloco");
+        check (withinTime (us < budgetUs * limit), name + ": CPU com os knobs em rampa abaixo de " + juce::String (juce::roundToInt (limit * 100.0)) + " % do bloco");
     }
 
     // Seno de 10 V, ruído e impulso: finito e preso pela alimentação (`limit` em V)
@@ -2749,7 +2750,7 @@ namespace
             std::cout << "  CPU Big Fuzz, blocos de 32 a " << sr / 1000.0 << " kHz (prazo " << juce::String (deadline, 0) << " us; L e R diferentes, knobs e chave mexendo): média " << juce::String (w[0], 1) << " us ("
                       << juce::String (100.0 * w[0] / deadline, 1) << " %), p99 " << juce::String (w[1], 1) << " us (" << juce::String (100.0 * w[1] / deadline, 1) << " %), pior " << juce::String (w[2], 1) << " us ("
                       << juce::String (100.0 * w[2] / deadline, 1) << " %)" << std::endl;
-            check (w[1] < 0.5 * deadline, "Big Fuzz: p99 do bloco de 32 amostras abaixo de 50 % do prazo a 48 kHz"_u);
+            check (withinTime (w[1] < 0.5 * deadline), "Big Fuzz: p99 do bloco de 32 amostras abaixo de 50 % do prazo a 48 kHz"_u);
         }
         std::cout << "    memória: " << sizeof (BigFuzz) << " bytes por instância no objeto, fora os buffers do oversampling (~ " << (1 << bigFuzzOsOrder) * 4 * 2 * 3 / 2 << " bytes por amostra do bloco máximo)" << std::endl;
         // Aliasing, Sustain no máximo e Tone no máximo (o mais brilhante), Volume 0,5, seno de 0,25 V, até 20 kHz. Medido (BigFuzz.h, bigFuzzOsOrder), 1,23 / 2,21 / 3,31 kHz e o pior de 110 / 220 / 440 Hz:
@@ -2984,7 +2985,7 @@ namespace
             std::cout << "  CPU Boost, blocos de 32 a " << sr / 1000.0 << " kHz (prazo " << juce::String (deadline, 0) << " us; L e R diferentes, ganho mexendo): média " << juce::String (w[0], 1) << " us ("
                       << juce::String (100.0 * w[0] / deadline, 1) << " %), p99 " << juce::String (w[1], 1) << " us (" << juce::String (100.0 * w[1] / deadline, 1) << " %), pior " << juce::String (w[2], 1) << " us ("
                       << juce::String (100.0 * w[2] / deadline, 1) << " %)" << std::endl;
-            check (w[1] < 0.5 * deadline, "Boost: p99 do bloco de 32 amostras abaixo de 50 % do prazo a "_u + juce::String (sr / 1000.0, 1) + " kHz");
+            check (withinTime (w[1] < 0.5 * deadline), "Boost: p99 do bloco de 32 amostras abaixo de 50 % do prazo a "_u + juce::String (sr / 1000.0, 1) + " kHz");
         }
 
         // 7. Caso de produto: o Boost em 0 dB DEPOIS de um pedal quente. Ele é um estágio de 9 V, como o pedal real: corta em +-2,87 V na saída (o trilho de +-3 V vezes o divisor).
@@ -3496,7 +3497,7 @@ namespace
             std::cout << "  CPU Boost, blocos de 32 a " << sr / 1000.0 << " kHz (prazo " << juce::String (deadline, 0) << " us; L e R diferentes, ganho mexendo): média " << juce::String (w[0], 1) << " us ("
                       << juce::String (100.0 * w[0] / deadline, 1) << " %), p99 " << juce::String (w[1], 1) << " us (" << juce::String (100.0 * w[1] / deadline, 1) << " %), pior " << juce::String (w[2], 1) << " us ("
                       << juce::String (100.0 * w[2] / deadline, 1) << " %)" << std::endl;
-            check (w[1] < 0.5 * deadline, "Boost: p99 do bloco de 32 amostras abaixo de 50 % do prazo a "_u + juce::String (sr / 1000.0, 1) + " kHz");
+            check (withinTime (w[1] < 0.5 * deadline), "Boost: p99 do bloco de 32 amostras abaixo de 50 % do prazo a "_u + juce::String (sr / 1000.0, 1) + " kHz");
         }
         {   // Big Fuzz: pior bloco de 32 amostras nesta taxa (o prazo mais curto de cada taxa no ADR-008), L e R diferentes, knobs e a chave mexendo a cada bloco
             const auto w = worstBlockUs (bf, sr, 32, [&] (int k) { const float v = k % 2 == 0 ? 0.3f : 0.9f; bf.setSustain (v); bf.setTone (v); bf.setVolume (0.5f); bf.setVersion (fuzzVersions[(size_t) (k / 50) % 3]); });
@@ -3504,7 +3505,7 @@ namespace
             std::cout << "  CPU Big Fuzz, blocos de 32 a " << sr / 1000.0 << " kHz (prazo " << juce::String (deadline, 0) << " us; L e R diferentes, knobs e chave mexendo): média " << juce::String (w[0], 1) << " us ("
                       << juce::String (100.0 * w[0] / deadline, 1) << " %), p99 " << juce::String (w[1], 1) << " us (" << juce::String (100.0 * w[1] / deadline, 1) << " %), pior " << juce::String (w[2], 1) << " us ("
                       << juce::String (100.0 * w[2] / deadline, 1) << " %)" << std::endl;
-            check (w[1] < 0.5 * deadline, "Big Fuzz: p99 do bloco de 32 amostras abaixo de 50 % do prazo a "_u + juce::String (sr / 1000.0, 1) + " kHz");
+            check (withinTime (w[1] < 0.5 * deadline), "Big Fuzz: p99 do bloco de 32 amostras abaixo de 50 % do prazo a "_u + juce::String (sr / 1000.0, 1) + " kHz");
         }
         sr = oldSr;
     }

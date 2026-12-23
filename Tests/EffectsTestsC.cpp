@@ -6,6 +6,7 @@
 #include <juce_core/juce_core.h>
 #include <juce_dsp/juce_dsp.h>
 #include "AllocCounter.h"
+#include "TimeLimit.h"
 #include "Text.h"
 #include "dsp/MixLaw.h"
 #include "dsp/Reverb.h"
@@ -591,10 +592,10 @@ namespace
                           << juce::String (budget, 0).toRawUTF8() << " us)" << std::endl;
                 // 10% a 48 kHz (o critério do TBX-413); a 192 kHz o bloco de 128 tem 1/4 do tempo, então 25%
                 const double meanLimit = rate > 96000.0 ? 0.25 : 0.10;
-                check (mean < meanLimit * budget, juce::String (typeName (t)) + ": CPU média < "_u + juce::String (meanLimit * 100.0, 0) + "% do orçamento do bloco"_u);
+                check (withinTime (mean < meanLimit * budget), juce::String (typeName (t)) + ": CPU média < "_u + juce::String (meanLimit * 100.0, 0) + "% do orçamento do bloco"_u);
                 // a 192 kHz o orçamento é 667 µs; no CI o UpdateLines do Cloud (troca de Decay) pode passar de 50% por preempção
                 const double worstLimit = rate > 96000.0 ? 1.0 : 0.5;
-                check (std::max (worst, worstClear) < worstLimit * budget, juce::String (typeName (t)) + ": pior bloco < "_u
+                check (withinTime (std::max (worst, worstClear) < worstLimit * budget), juce::String (typeName (t)) + ": pior bloco < "_u
                        + juce::String ((int) (worstLimit * 100)) + "% do orçamento (inclui a limpeza depois de um reset)"_u);
             }
         }

@@ -6,6 +6,7 @@
 #include <juce_dsp/juce_dsp.h>
 
 #include "Text.h"
+#include "TimeLimit.h"
 #include "AllocCounter.h"
 
 #include "dsp/Chorus.h"
@@ -222,7 +223,7 @@ namespace
         std::cout << "  CPU " << name << ": " << juce::String (micros, 2).toRawUTF8() << " us/bloco ("
                   << juce::String (100.0 * micros / budget, 2).toRawUTF8() << "% do orçamento de "_u
                   << juce::String (budget, 0).toRawUTF8() << " us)" << std::endl;
-        check (micros < 0.10 * budget, juce::String (name) + ": CPU < 10% do orçamento do bloco"_u);
+        check (withinTime (micros < 0.10 * budget), juce::String (name) + ": CPU < 10% do orçamento do bloco"_u);
     }
 
     // Seno de 100 Hz com 0,2 de amplitude: passo natural ~0,0026. Casos de LFO lento usam clickSlow;

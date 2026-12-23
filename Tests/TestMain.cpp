@@ -45,6 +45,7 @@
 #endif
 
 #include "AllocCounter.h"   // TBX-203: substitui new/delete; ligado só durante o process()
+#include "TimeLimit.h"
 
 // Acesso de teste ao que o timer e a cadeia do processor fazem às escondidas (friend em PluginProcessor.h).
 struct TimbrexProcessorTestAccess
@@ -2183,13 +2184,13 @@ namespace
         }
 
         const float small = costOf (makeLstm (dir, 16, 48000.0), 48000.0, 128), large = costOf (makeLstm (dir, 64, 48000.0), 48000.0, 128), wave = costOf (waveNet, 48000.0, 128);
-        check (large > 2.0f * small, "tamanho: LSTM de 16 "_u + pct (small) + ", de 64 " + pct (large));
-        check (wave > 1.3f * small && std::abs (wave - large) > 0.0f, "arquitetura: WaveNet "_u + pct (wave));
+        check (withinTime (large > 2.0f * small), "tamanho: LSTM de 16 "_u + pct (small) + ", de 64 " + pct (large));
+        check (withinTime (wave > 1.3f * small && std::abs (wave - large) > 0.0f), "arquitetura: WaveNet "_u + pct (wave));
         check (juce::exactlyEqual (small, costOf (makeLstm (dir, 16, 48000.0, 0.02), 48000.0, 128)), "mesma rede com outros pesos: exatamente o mesmo custo"_u);
         check (juce::exactlyEqual (wave, costOf (waveNet48, 48000.0, 128)), "a 48 kHz, declarar 48 kHz ou não declarar dá no mesmo"_u);
 
         const float free96 = costOf (waveNet, 96000.0, 128), fixed96 = costOf (waveNet48, 96000.0, 128);
-        check (free96 > 1.3f * fixed96, "a 96 kHz: sem taxa roda a 96 ("_u + pct (free96) + "), declarando 48 roda a 48 e reamostra (" + pct (fixed96) + ")");
+        check (withinTime (free96 > 1.3f * fixed96), "a 96 kHz: sem taxa roda a 96 ("_u + pct (free96) + "), declarando 48 roda a 48 e reamostra (" + pct (fixed96) + ")");
 
         // numa rede pequena quase todo o custo é a reamostragem
         const auto tiny = makeLstm (dir, 3, 48000.0);
@@ -2198,12 +2199,12 @@ namespace
         {
             const float estimated = costOf (tiny, rate, block);
             const double real = realCost (tiny, rate, block);
-            check (estimated > 1.2f * direct && estimated > 0.6 * real && estimated < 1.7 * real,
+            check (withinTime (estimated > 1.2f * direct && estimated > 0.6 * real && estimated < 1.7 * real),
                    "reamostragem de "_u + juce::String (rate / 1000.0, 1) + " kHz/" + juce::String (block) + ": estimado " + pct (estimated) + ", medido " + pct (real) + " (sem reamostrar " + pct (direct) + ")");
         }
         const double realWave = realCost (waveNet48, 192000.0, 32);
         const float waveCost = costOf (waveNet48, 192000.0, 32);
-        check (waveCost > 0.6 * realWave && waveCost < 1.7 * realWave, "WaveNet de 48 kHz a 192 kHz/32: estimado "_u + pct (waveCost) + ", medido " + pct (realWave));
+        check (withinTime (waveCost > 0.6 * realWave && waveCost < 1.7 * realWave), "WaveNet de 48 kHz a 192 kHz/32: estimado "_u + pct (waveCost) + ", medido " + pct (realWave));
 
         // reabrir o áudio noutra taxa atualiza o custo da captura carregada, e voltar devolve o mesmo valor
         NamAmp amp;

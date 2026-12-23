@@ -7,6 +7,7 @@
 #include <juce_dsp/juce_dsp.h>
 
 #include "Text.h"
+#include "TimeLimit.h"
 
 #include "dsp/Harmonizer.h"
 #include "dsp/PitchShifter.h"
@@ -466,7 +467,7 @@ namespace
         std::cout << "  CPU " << name << ": " << juce::String (mean, 1).toRawUTF8() << " µs por bloco de 128 ("
                   << juce::String (100.0 * mean / budget, 2).toRawUTF8() << "%), pior " << juce::String (worst, 1).toRawUTF8() << " µs ("
                   << juce::String (100.0 * worst / budget, 1).toRawUTF8() << "%)" << std::endl;
-        check (mean < 0.05 * budget, juce::String (name) + ": média abaixo de 5% do orçamento"_u);
+        check (withinTime (mean < 0.05 * budget), juce::String (name) + ": média abaixo de 5% do orçamento"_u);
     }
 }
 

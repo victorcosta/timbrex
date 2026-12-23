@@ -1436,6 +1436,307 @@ namespace
         resetPrefs (true);
     }
 
+    // TBX-726: excluir presets no navegador (lixeira da linha, Delete/Backspace e clique direito), com confirmação; restaurar os de fábrica
+    void testDeletePresets (const juce::File& dir)
+    {
+        std::cout << "Excluir presets na interface (TBX-726)\n";
+        const auto settle = [] { juce::MessageManager::getInstance()->runDispatchLoopUntil (250); };
+        const juce::ModifierKeys cmd (juce::ModifierKeys::commandModifier);
+        libraryDir.deleteRecursively();
+        resetPrefs (true);
+        const auto trash = libraryDir.getSiblingFile ("trash");
+        trash.createDirectory();
+        bool trashWorks = true;
+        const auto fakeTrash = [&] (const juce::File& f)   // nada vai para a Lixeira de verdade, e nada de fora da biblioteca de teste é tocado
+        {
+            return trashWorks && f.isAChildOf (libraryDir) && f.moveFileTo (trash.getNonexistentChildFile (f.getFileNameWithoutExtension(), ".timbrex", false));
+        };
+
+        Rig rig;
+        auto& proc = rig.proc;
+        std::unique_ptr<TimbrexEditor> editor;
+        juce::ListBox* list = nullptr;
+        const auto openEditor = [&]
+        {
+            editor = makeEditor (proc);
+            editor->getPresetSession().moveToTrash = fakeTrash;
+            editor->setSize (1280, 800);
+            editor->addToDesktop (0);
+            editor->setVisible (true);
+            list = &editor->getPresetBrowser().getList();
+            settle();
+        };
+        openEditor();
+        const auto session = [&]() -> ui::PresetSession& { return editor->getPresetSession(); };
+        const auto browser = [&]() -> ui::PresetBrowser& { return editor->getPresetBrowser(); };
+        const auto confirm = [&]() -> ui::ConfirmBanner& { return editor->getConfirmBanner(); };
+        const auto topName = [&] { return findAll<ui::TopBar> (*editor)[0]->getPresetName(); };
+        const auto status = [&] { return findAll<ui::StatusBar> (*editor)[0]; };
+        const auto rowOf = [&] (const juce::String& name)
+        {
+            auto* model = list->getModel();
+            for (int r = 0; r < model->getNumRows(); ++r)
+                if (model->getNameForRow (r) == name)
+                    return r;
+            return -1;
+        };
+        const auto select = [&] (const juce::String& name)
+        {
+            const int r = rowOf (name);
+            check (r >= 0, "linha na lista: "_u + name);
+            list->selectRow (r);
+        };
+        const auto trashButton = [&]() -> ui::IconButton*
+        {
+            for (auto* b : findAll<ui::IconButton> (browser()))
+                if (b->getTitle().startsWith ("Delete preset"))
+                    return b;
+            return nullptr;
+        };
+        const auto click = [&] (juce::Button& b) { b.onClick(); settle(); };
+        const auto listed = [&] { return browser().getVisibleNames().joinIntoString (" | "); };
+        const auto restoreRow = [&] { return rowOf ("Restore factory presets"); };
+        const auto snapshot = [&] (const juce::String& file) { savePng (*editor, dir.getChildFile (file), 1.0f); };
+        const auto confirmFits = [&]
+        {
+            const auto width = confirm().getYesButton().getX() - 2 * Theme::Space::m;
+            return juce::GlyphArrangement::getStringWidthInt (Theme::font (Theme::Type::body), confirm().getText()) <= width
+                && juce::GlyphArrangement::getStringWidthInt (Theme::font (Theme::Type::small), confirm().getDetail()) <= width;
+        };
+
+        check (session().saveAs ("Solo da ponte", "Live").isEmpty() && session().saveAs ("Base", {}).isEmpty(), "(dois presets do usuário; 'Base' aberto)"_u);
+        const auto base = libraryDir.getChildFile ("Presets/Base.timbrex"), solo = libraryDir.getChildFile ("Presets/Live/Solo da ponte.timbrex");
+
+        editor->openPresetBrowser (false);
+        settle();
+        auto* button = trashButton();
+        check (button != nullptr && button->getTitle() == "Delete preset Base" && findAll<ui::IconButton> (browser()).size() == 1, "lixeira só na linha selecionada, com nome acessível"_u);
+        check (button != nullptr && button->getWantsKeyboardFocus() && button->getTooltip().contains ("Delete"), "a lixeira tem foco do teclado e diz o atalho"_u);
+        snapshot ("preset-excluir-navegador.png");
+
+        // teclado: Tab chega na lixeira; com o foco nela, as setas continuam na lista
+        const auto tabStops = browser().createKeyboardFocusTraverser()->getAllComponents (&browser());
+        check (std::find (tabStops.begin(), tabStops.end(), static_cast<juce::Component*> (trashButton())) != tabStops.end(), "Tab alcança a lixeira"_u);
+        if (editor->getPeer() != nullptr)
+        {
+            select ("Ambient");
+            trashButton()->grabKeyboardFocus();
+            editor->getPeer()->handleKeyPress (juce::KeyPress::downKey, 0);
+            settle();
+            check (list->getSelectedRow() == rowOf ("Lyrical Solo") && list->hasKeyboardFocus (true), "seta com o foco na lixeira: seleção anda e o foco não se perde"_u);
+        }
+
+        // lixeira -> pergunta -> Cancel
+        select ("British Crunch");
+        check (trashButton() != nullptr && trashButton()->getTitle() == "Delete preset British Crunch", "a lixeira acompanha a seleção"_u);
+        click (*trashButton());
+        check (confirm().isVisible() && confirm().getText().contains ("British Crunch") && confirm().getDetail().contains ("Restore factory presets")
+                   && confirm().getYesButton().getButtonText() == "Delete" && editor->isPresetBrowserOpen(),
+               "pergunta antes, sobre o navegador: '"_u + confirm().getText() + "' / '" + confirm().getDetail() + "'");
+        check (confirm().isShowing() && editor->getComponentAt (confirm().getBounds().getCentre()) != &browser()
+                   && confirm().isParentOf (editor->getComponentAt (editor->getLocalPoint (&confirm().getCancelButton(), confirm().getCancelButton().getLocalBounds().getCentre()))) ,
+               "a faixa fica por cima do navegador (recebe o clique)"_u);
+        click (confirm().getCancelButton());
+        check (! confirm().isVisible() && listed().contains ("British Crunch"), "Cancel não exclui"_u);
+
+        // confirmar: de fábrica
+        click (*trashButton());
+        click (confirm().getYesButton());
+        check (editor->isPresetBrowserOpen() && ! listed().contains ("British Crunch") && restoreRow() >= 0 && topName() == "Base",
+               "de fábrica excluído sai da lista; 'Restore factory presets' aparece; o aberto continua: "_u + listed());
+        check (list->getSelectedRow() == rowOf ("Modern High Gain"), "a seleção fica no vizinho"_u);
+        browser().setSearch ("crunch");
+        check (browser().getVisibleNames().isEmpty() && restoreRow() < 0, "a busca não acha o excluído"_u);
+        browser().setSearch ({});
+
+        // atalho: Delete e Backspace na lista; Escape cancela
+        const bool hasPeer = editor->getPeer() != nullptr;
+        for (const int code : { (int) juce::KeyPress::deleteKey, (int) juce::KeyPress::backspaceKey })
+        {
+            select ("Ambient");
+            list->grabKeyboardFocus();
+            list->keyPressed (key (code));
+            check (confirm().isVisible() && confirm().getText().contains ("Ambient"), "Delete/Backspace na lista pergunta"_u);
+            confirm().keyPressed (key (juce::KeyPress::escapeKey));
+            check (! confirm().isVisible() && listed().contains ("Ambient") && editor->isPresetBrowserOpen() && (! hasPeer || list->hasKeyboardFocus (true)),
+                   "Escape cancela e o foco volta à lista"_u);
+        }
+
+        // digitando na busca e no nome: não pergunta e não tira o bloco que está por baixo
+        const auto chain = proc.getChain();
+        if (hasPeer)
+        {
+            const auto editors = findAll<juce::TextEditor> (browser());
+            check (editors.size() == 2, "(campos de busca e de nome)");
+            for (auto* field : editors)
+            {
+                field->grabKeyboardFocus();
+                editor->getPeer()->handleKeyPress (juce::KeyPress::backspaceKey, 0);
+                editor->getPeer()->handleKeyPress (juce::KeyPress::deleteKey, 0);
+                settle();
+                check (! confirm().isVisible() && proc.getChain() == chain && editor->isPresetBrowserOpen(), "Delete/Backspace digitando em '"_u + field->getTitle() + "' não exclui nada");
+            }
+        }
+        check (browser().keyPressed (key (juce::KeyPress::deleteKey)) && editor->keyPressed (key (juce::KeyPress::backspaceKey)) && proc.getChain() == chain,
+               "com o navegador aberto, Delete não remove o bloco por baixo"_u);
+
+        // clique direito: menu Delete, como no cartão do bloco
+        for (const auto& e : session().scan())
+            if (e.file == solo)
+            {
+                auto menu = browser().buildPresetMenu (e);
+                int items = 0;
+                for (juce::PopupMenu::MenuItemIterator it (menu); it.next(); ++items)
+                {
+                    check (it.getItem().text == "Delete" && it.getItem().image != nullptr, "menu do preset: Delete com ícone"_u);
+                    it.getItem().action();
+                }
+                check (items == 1 && confirm().isVisible() && confirm().getText().contains ("Solo da ponte") && confirm().getDetail().contains ("Trash"),
+                       "o menu pede a mesma confirmação, avisando da Lixeira: "_u + confirm().getDetail());
+            }
+
+        click (confirm().getCancelButton());
+        const auto loaded = proc.getPresetName();
+        list->getModel()->listBoxItemClicked (rowOf ("Ambient"), makeEvent (*list, {}, juce::ModifierKeys (juce::ModifierKeys::rightButtonModifier)));
+        juce::PopupMenu::dismissAllActiveMenus();
+        settle();
+        check (proc.getPresetName() == loaded && editor->isPresetBrowserOpen(), "clique direito abre o menu, não o preset"_u);
+
+        // arquivo que sumiu por fora (Finder) entre a lista e a exclusão
+        check (session().saveAs ("Sumido", {}).isEmpty() && session().load (*[&]
+                   { for (const auto& e : session().scan()) if (e.file == base) return std::optional (e); return std::optional<ui::PresetSession::Entry>(); }()).ok,
+               "(Sumido salvo, Base aberto de novo)"_u);
+        browser().refresh();
+        select ("Sumido");
+        click (*trashButton());
+        libraryDir.getChildFile ("Presets/Sumido.timbrex").deleteFile();
+        click (confirm().getYesButton());
+        check (! listed().contains ("Sumido") && ! status()->hasError() && status()->getMessage().contains ("already gone"), "arquivo que já sumiu: sai da lista: "_u + status()->getMessage());
+        for (const auto& e : session().scan())
+            if (e.file == solo)
+                browser().buildPresetMenu (e), browser().onDelete (e);
+
+        // a Lixeira falhou
+        trashWorks = false;
+        click (confirm().getYesButton());
+        check (solo.existsAsFile() && listed().contains ("Solo da ponte") && status()->hasError() && status()->getMessage().contains ("Trash"),
+               "falha na Lixeira: o arquivo fica, continua na lista e a mensagem aparece: "_u + status()->getMessage());
+        snapshot ("preset-excluir-falhou.png");
+        trashWorks = true;
+        select ("Solo da ponte");
+        click (*trashButton());
+        click (confirm().getYesButton());
+        check (! solo.existsAsFile() && trash.getChildFile ("Solo da ponte.timbrex").existsAsFile() && ! listed().contains ("Solo da ponte") && status()->getMessage().contains ("Trash")
+                   && ! status()->hasError() && topName() == "Base",
+               "do usuário: vai para a Lixeira e sai da lista: "_u + status()->getMessage());
+
+        // o preset aberto, com mudanças não salvas
+        browser().close();
+        auto* mix = proc.apvts.getParameter ("room1.mix");
+        mix->beginChangeGesture();
+        mix->setValueNotifyingHost (0.9f);
+        mix->endChangeGesture();
+        settle();
+        const auto cards = findAll<ui::BlockCard> (*editor).size();
+        const float mixBefore = mix->getValue();
+        const bool couldUndo = proc.canUndo();
+        editor->openPresetBrowser (false);
+        select ("Base");
+        click (*trashButton());
+        check (confirm().getDetail().contains ("Untitled") && confirmFits(), "a pergunta avisa que o som fica: "_u + confirm().getDetail());
+        snapshot ("preset-excluir-confirmar.png");
+        click (confirm().getYesButton());
+        check (topName() == "Untitled" && findAll<ui::TopBar> (*editor)[0]->isModified() && browser().getNameField().isEmpty() && ! browser().getSaveButton().isEnabled()
+                   && findAll<ui::BlockCard> (*editor).size() == cards && mix->getValue() == mixBefore && proc.canUndo() == couldUndo,
+               "excluir o aberto: 'Untitled', mesmo som e histórico, o ponto das mudanças fica e o nome sai do 'Save as'"_u);
+        browser().close();
+        check (editor->keyPressed (key ('s', cmd)) && editor->isPresetBrowserOpen() && browser().getNameField().isEmpty() && ! base.existsAsFile(), "Save abre o 'Save as'"_u);
+        browser().close();
+        editor->newPresetRequested();
+        check (confirm().isVisible(), "as mudanças continuam protegidas pela confirmação"_u);
+        click (confirm().getCancelButton());
+
+        // a pergunta não sobrevive ao navegador
+        editor->openPresetBrowser (false);
+        select ("Ambient");
+        click (*trashButton());
+        browser().close();
+        check (! confirm().isVisible(), "fechar o navegador cancela a pergunta"_u);
+        editor->openPresetBrowser (false);
+        select ("Ambient");
+        click (*trashButton());
+        editor->openPresetBrowser (true);   // Cmd/Ctrl+S passa pela faixa
+        check (! confirm().isVisible() && listed().contains ("Ambient"), "reabrir o navegador cancela a pergunta (não fica por baixo dele)"_u);
+        browser().close();
+
+        // todos os de fábrica: estado vazio, ← → e reabrir
+        editor->openPresetBrowser (false);
+        for (const auto& name : ui::PresetSession::factoryNames())
+        {
+            select (name);
+            click (*trashButton());
+            click (confirm().getYesButton());
+        }
+        check (listed().isEmpty() && restoreRow() >= 0, "tudo excluído: lista sem presets, com 'Restore factory presets'"_u);
+        snapshot ("preset-excluir-vazio.png");
+        browser().close();
+        editor->stepPreset (1);
+        check (topName() == "Untitled" && ! editor->isPresetBrowserOpen() && status()->getMessage().contains ("No other preset"), "← → sem presets: aviso, sem carregar nada"_u);
+        editor.reset();
+        openEditor();
+        editor->openPresetBrowser (false);
+        check (listed().isEmpty() && restoreRow() >= 0, "depois de reabrir o app, os excluídos continuam fora"_u);
+        browser().close();
+
+        // primeira abertura sem nenhum de fábrica
+        const auto overlay = [&] { return findAll<ui::OnboardingOverlay> (*editor)[0]; };
+        editor->openOnboarding();
+        overlay()->goTo (2);
+        check (overlay()->getPresetButton (0) == nullptr, "passo 3 sem presets de fábrica: sem botões"_u);
+        snapshot ("preset-excluir-onboarding-vazio.png");
+        overlay()->onFinished();
+
+        // restaurar pela linha da lista, no teclado
+        editor->openPresetBrowser (false);
+        list->selectRow (restoreRow());
+        list->keyPressed (key (juce::KeyPress::returnKey));
+        settle();
+        check (browser().getVisibleNames().size() == 5 && restoreRow() < 0, "'Restore factory presets' devolve os 5 de fábrica: "_u + listed());
+
+        // onboarding: o índice do botão é o da lista visível
+        for (const auto& name : { "Bright Clean", "Ambient" })
+        {
+            select (name);
+            click (*trashButton());
+            click (confirm().getYesButton());
+        }
+        browser().close();
+        editor->openOnboarding();
+        overlay()->goTo (2);
+        check (overlay()->getPresetButton (2) != nullptr && overlay()->getPresetButton (3) == nullptr && overlay()->getPresetButton (0)->getButtonText() == "British Crunch",
+               "passo 3 só com os três que restam"_u);
+        overlay()->getPresetButton (1)->onClick();
+        settle();
+        check (proc.getPresetName() == "Modern High Gain", "o segundo botão carrega o preset escrito nele ("_u + proc.getPresetName() + ")");
+        overlay()->onFinished();
+
+        // janela mínima
+        editor->setSize (960, 600);
+        settle();
+        editor->openPresetBrowser (false);
+        select ("Modern High Gain");
+        settle();
+        snapshot ("preset-excluir-navegador-960.png");
+        click (*trashButton());
+        check (confirm().isVisible() && confirmFits() && editor->getLocalBounds().contains (confirm().getBounds()), "a 960×600 a pergunta cabe inteira"_u);
+        snapshot ("preset-excluir-confirmar-960.png");
+        click (confirm().getCancelButton());
+
+        editor.reset();
+        trash.deleteRecursively();
+        resetPrefs (true);
+    }
+
     void testPresets (const juce::File& dir)
     {
         std::cout << "Presets, A/B, desfazer e arquivo não encontrado (TBX-307)\n";
@@ -3168,10 +3469,12 @@ int main (int argc, char** argv)
     dir.createDirectory();
 
     // Preferências de teste: nunca o arquivo do usuário. Editor sem a primeira abertura, salvo nos testes dela.
-    prefsFile = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("timbrex-ui-gallery-prefs.settings");
+    // Pasta própria de cada execução: com nomes fixos, outra galeria rodando junto apaga as preferências e a biblioteca vira a do usuário.
+    const auto runDir = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("run-" + juce::Uuid().toString());
+    runDir.createDirectory();
+    prefsFile = runDir.getChildFile ("timbrex-ui-gallery-prefs.settings");
     ui::Preferences::useFile (prefsFile);
-    libraryDir = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("timbrex-ui-gallery-library");
-    libraryDir.deleteRecursively();
+    libraryDir = runDir.getChildFile ("timbrex-ui-gallery-library");
     resetPrefs (true);
 
     testBehaviour();
@@ -3189,6 +3492,7 @@ int main (int argc, char** argv)
     testOnboarding (dir);
     testPresets (dir);
     testNewPreset (dir);
+    testDeletePresets (dir);
     testLibrary (dir);
     testStatusMessages();
     testCompactChain (dir);
@@ -3197,8 +3501,7 @@ int main (int argc, char** argv)
     testAcceptedPerSlot();
     testBudgetUi (dir);
     testDensePanels (dir);
-    prefsFile.deleteFile();
-    libraryDir.deleteRecursively();
+    runDir.deleteRecursively();
 
     juce::LookAndFeel::setDefaultLookAndFeel (nullptr);
     std::cout << (failures == 0 ? "Galeria: tudo certo\n" : "Galeria: " + juce::String (failures) + " falha(s)\n");

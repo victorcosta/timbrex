@@ -30,8 +30,9 @@ public:
     static constexpr const char* untitled = "Untitled";
 
     static int numFactory();
-    static Entry factoryEntry (int index);
-    static juce::StringArray factoryNames();
+    static Entry factoryEntry (int index);   // qualquer um dos embutidos, excluído ou não
+    static std::vector<Entry> visibleFactory();   // os de fábrica que o usuário não excluiu
+    static juce::StringArray factoryNames();      // os nomes deles
 
     /** Pasta dos presets do usuário: <biblioteca>/Presets. Só é criada ao salvar. */
     juce::File getFolder() const;
@@ -48,6 +49,16 @@ public:
 
     /** Carrega; ok = false deixa tudo como estava. Os de fábrica mantêm o ganho de entrada e o volume de saída de agora. */
     preset::LoadResult load (const Entry&);
+
+    // --- Excluir (TBX-726): o do usuário vai para a Lixeira; o de fábrica, embutido no app, só é escondido (preferências) ---
+    /** O preset de agora: o atual ou, sem atual (janela reaberta), o que tem o nome mostrado na barra. */
+    bool isOpen (const Entry&) const;
+    /** Vazio = ok, senão o erro (e nada muda). Se era o preset de agora, o som fica e ele vira "Untitled". */
+    juce::String remove (const Entry&);
+    static void restoreFactory();
+    /** Trocável nos testes, para não deixar arquivo na Lixeira de verdade. */
+    std::function<bool (const juce::File&)> moveToTrash = [] (const juce::File& f) { return f.moveToTrash(); };
+
     /** Preset novo, com a cadeia vazia. Desfazer devolve também o preset atual, o "modificado" e o A/B. */
     void newPreset();
     /** Anterior (-1) ou próximo (+1) na mesma pasta do atual (fábrica: entre os de fábrica), dando a volta. */
@@ -67,6 +78,8 @@ public:
 private:
     /** O preset de agora vira o "último carregado ou salvo"; `resetSlots`: as duas memórias do A/B passam a ser ele também. */
     void adopt (const std::optional<Entry>&, bool resetSlots);
+    /** O preset de agora perde o arquivo e o nome; o som e o "modificado" ficam como estão. */
+    void untitle();
 
     TimbrexProcessor& processor;
     std::vector<Entry> entries;

@@ -137,6 +137,7 @@ Fonte **Inter** (licença OFL), embutida no binário via `juce_add_binary_data`.
 
 ### Seletor de preset
 - `◀  Nome do preset  ▶` com ponto âmbar quando há mudança não salva. Clique no nome abre o navegador (busca, pastas, favoritos, presets de fábrica).
+- **Excluir (TBX-726):** a linha selecionada do navegador tem a lixeira (`IconButton`, "Delete preset <nome>"); também Delete/Backspace na lista e clique direito → **Delete**. A `ConfirmBanner` pergunta por cima do navegador. Preset do usuário vai para a Lixeira do sistema (se falhar, nada é apagado e a mensagem aparece); o de fábrica some da lista, de ← → e da primeira abertura, e a linha **Restore factory presets** no fim da seção Factory traz todos de volta. Excluir o preset aberto não muda o som: ele vira "Untitled".
 
 ### Navegador de capturas e IRs
 - Lista com busca no topo, filtro por favoritos e pasta da biblioteca configurável.
@@ -177,6 +178,7 @@ Fonte **Inter** (licença OFL), embutida no binário via `juce_add_binary_data`.
 | Trocar preset | ◀ ▶ ou ← → |
 | Preset novo | Cmd/Ctrl+N, ou New na barra e no navegador: cadeia vazia e "Untitled"; ganho de entrada e volume ficam; um desfazer só (TBX-725) |
 | Salvar | Cmd/Ctrl+S |
+| Excluir preset | Delete/Backspace na lista do navegador, lixeira da linha ou clique direito → **Delete**; sempre com confirmação (TBX-726) |
 | Desfazer / refazer | Cmd/Ctrl+Z / Shift+Cmd/Ctrl+Z |
 | Tuner | T |
 | Comparar A/B | botão A/B; mantém duas versões do preset atual |

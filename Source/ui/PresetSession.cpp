@@ -2,6 +2,7 @@
 
 #include <BinaryData.h>
 
+#include "Preferences.h"
 #include "Text.h"
 
 namespace ui
@@ -9,16 +10,33 @@ namespace ui
 
 namespace
 {
-    struct Resource { const char* data; int size; };
+    // `key` identifica o preset excluído nas preferências: não pode mudar depois de publicada, nem ser reaproveitada.
+    struct Resource { const char* key; const char* data; int size; };
 
     // Resources/presets/*.timbrex, na ordem em que aparecem
     const Resource factoryResources[] = {
-        { BinaryData::limpo_timbrex,    BinaryData::limpo_timbrexSize },
-        { BinaryData::crunch_timbrex,   BinaryData::crunch_timbrexSize },
-        { BinaryData::highgain_timbrex, BinaryData::highgain_timbrexSize },
-        { BinaryData::ambiente_timbrex, BinaryData::ambiente_timbrexSize },
-        { BinaryData::solo_timbrex,     BinaryData::solo_timbrexSize },
+        { "limpo",    BinaryData::limpo_timbrex,    BinaryData::limpo_timbrexSize },
+        { "crunch",   BinaryData::crunch_timbrex,   BinaryData::crunch_timbrexSize },
+        { "highgain", BinaryData::highgain_timbrex, BinaryData::highgain_timbrexSize },
+        { "ambiente", BinaryData::ambiente_timbrex, BinaryData::ambiente_timbrexSize },
+        { "solo",     BinaryData::solo_timbrex,     BinaryData::solo_timbrexSize },
     };
+
+    // chaves excluídas, separadas por espaço; as que este app não conhece são ignoradas e preservadas
+    constexpr auto hiddenKey = "hiddenFactoryPresets";
+
+    juce::StringArray hiddenFactory() { return juce::StringArray::fromTokens (Preferences::get (hiddenKey), false); }
+
+    /** O preset sem o nome, para comparar com o de agora depois de ele virar "Untitled". */
+    juce::String unnamed (const juce::String& json)
+    {
+        preset::Preset p;
+        juce::StringArray warnings;
+        if (preset::fromJson (json, p, warnings).failed())
+            return json;
+        p.name = {};
+        return preset::toJson (p);
+    }
 
     juce::String factoryJson (int index)
     {
@@ -63,21 +81,31 @@ PresetSession::Entry PresetSession::factoryEntry (int index)
     return e;
 }
 
+std::vector<PresetSession::Entry> PresetSession::visibleFactory()
+{
+    const auto hidden = hiddenFactory();
+    std::vector<Entry> out;
+    for (int i = 0; i < numFactory(); ++i)
+        if (! hidden.contains (factoryResources[i].key))
+            out.push_back (factoryEntry (i));
+    return out;
+}
+
 juce::StringArray PresetSession::factoryNames()
 {
     juce::StringArray names;
-    for (int i = 0; i < numFactory(); ++i)
-        names.add (factoryEntry (i).name);
+    for (const auto& e : visibleFactory())
+        names.add (e.name);
     return names;
 }
+
+void PresetSession::restoreFactory() { Preferences::set (hiddenKey, {}); }
 
 juce::File PresetSession::getFolder() const { return processor.getLibraryFolder().getChildFile ("Presets"); }
 
 const std::vector<PresetSession::Entry>& PresetSession::scan()
 {
-    entries.clear();
-    for (int i = 0; i < numFactory(); ++i)
-        entries.push_back (factoryEntry (i));
+    entries = visibleFactory();
 
     const auto root = getFolder();
     auto files = root.findChildFiles (juce::File::findFiles | juce::File::ignoreHiddenFiles, true, "*.timbrex");
@@ -144,13 +172,53 @@ void PresetSession::newPreset()
         self->baseline = wasBaseline;
         self->slots = wasSlots;
         self->slot = wasSlot;
+        if (was && ! (was->isFactory() ? ! hiddenFactory().contains (factoryResources[was->factory].key) : was->file.existsAsFile()))
+            self->untitle();   // foi excluído depois do preset novo
     });
+}
+
+// ---------------------------------------------------------------------------
+bool PresetSession::isOpen (const Entry& e) const
+{
+    return current ? current->sameAs (e) : processor.getPresetName() == e.name;
+}
+
+void PresetSession::untitle()
+{
+    const bool modified = isModified();
+    current.reset();
+    processor.setPresetName ({});
+    baseline = modified ? unnamed (baseline) : processor.getPresetJson();
+}
+
+juce::String PresetSession::remove (const Entry& e)
+{
+    const bool open = isOpen (e);
+    if (e.isFactory())
+    {
+        const juce::String key (factoryResources[e.factory].key);
+        auto hidden = hiddenFactory();
+        hidden.addIfNotAlreadyThere (key);
+        Preferences::set (hiddenKey, hidden.joinIntoString (" "));
+        if (! hiddenFactory().contains (key))
+            return "Couldn't save the preferences. The preset was not deleted.";
+    }
+    else if (e.file.exists() && ! moveToTrash (e.file))   // sem plano B de apagar de vez
+        return "Couldn't move " + e.file.getFileName() + " to the Trash. The preset was not deleted.";
+
+    if (open)
+        untitle();
+    scan();
+    return {};
 }
 
 std::optional<PresetSession::Entry> PresetSession::neighbour (int direction) const
 {
-    const auto inGroup = [this] (const Entry& e)
+    const bool anyFactory = std::any_of (entries.begin(), entries.end(), [] (const Entry& e) { return e.isFactory(); });
+    const auto inGroup = [this, anyFactory] (const Entry& e)
     {
+        if (! current && ! anyFactory)   // todos os de fábrica excluídos: os do usuário
+            return true;
         const bool factory = ! current || current->isFactory();
         return factory ? e.isFactory() : (! e.isFactory() && e.folder == current->folder);
     };

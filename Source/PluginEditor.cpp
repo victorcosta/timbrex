@@ -51,8 +51,11 @@ TimbrexEditor::TimbrexEditor (TimbrexProcessor& p)
         buildSettingsMenu().showMenuAsync (juce::PopupMenu::Options().withTargetComponent (topBar.getSettingsButton()));
     };
     onboarding.onFinished = [this] { closeOnboarding(); };
-    onboarding.setPresets (ui::PresetSession::factoryNames());
-    onboarding.onPickPreset = [this] (int index) { loadPresetNow (ui::PresetSession::factoryEntry (index)); };
+    onboarding.onPickPreset = [this] (int index)
+    {
+        if (juce::isPositiveAndBelow (index, (int) onboardingPresets.size()))
+            loadPresetNow (onboardingPresets[(size_t) index]);
+    };
     onboarding.canPickPreset = [this] { return ! (ui::Preferences::isOnboardingDone() && session.isModified()); };   // a calibração mexe no ganho: na 1ª vez não conta
 
     topBar.onStepPreset = [this] (int direction) { stepPreset (direction); };
@@ -74,7 +77,18 @@ TimbrexEditor::TimbrexEditor (TimbrexProcessor& p)
     browser.onOpenEntry = [this] (const ui::PresetSession::Entry& e) { requestLoadPreset (e); };
     browser.onConfirmDiscard = [this] (const ui::PresetSession::Entry& e) { loadPresetNow (e); };
     browser.onSave = [this] (const juce::String& name, const juce::String& folder) { saveAs (name, folder); };
-    browser.onClose = [this] { grabKeyboardFocus(); };
+    browser.onDelete = [this] (const ui::PresetSession::Entry& e) { deletePresetRequested (e); };
+    browser.onRestoreFactory = [this]
+    {
+        ui::PresetSession::restoreFactory();
+        browser.refresh();
+        showMessage ("Factory presets restored", false);
+    };
+    browser.onClose = [this]
+    {
+        confirm.dismiss();   // a pergunta de excluir era sobre a lista que está saindo
+        grabKeyboardFocus();
+    };
     processor.getUndoManager().addChangeListener (this);
 
     addAndMakeVisible (topBar);
@@ -357,11 +371,13 @@ void TimbrexEditor::changeListenerCallback (juce::ChangeBroadcaster*) { syncPres
 
 void TimbrexEditor::openPresetBrowser (bool saveMode)
 {
+    confirm.dismiss();   // o navegador abre por cima: a pergunta ficaria por baixo
     browser.open (topBar.getPresetBox().translated (topBar.getX(), topBar.getY()), saveMode);
 }
 
 void TimbrexEditor::requestLoadPreset (const ui::PresetSession::Entry& entry)
 {
+    confirm.dismiss();   // pergunta aberta (excluir, New): o usuário escolheu outra coisa
     if (session.isModified())   // DESIGN.md §1: confirmação antes de descartar
     {
         if (! browser.isOpen())
@@ -413,6 +429,32 @@ void TimbrexEditor::startNewPreset()
     syncChain();
     syncPresetBar();
     showMessage ("New preset. Use the + button to add a block.", false);
+}
+
+void TimbrexEditor::deletePresetRequested (const ui::PresetSession::Entry& entry)
+{
+    browser.setPending (std::nullopt);
+    juce::String advice (entry.isFactory() ? "“Restore factory presets” brings it back."_u : juce::String ("The file goes to the Trash."));
+    if (session.isOpen (entry))
+        advice += " The sound stays, as Untitled.";
+    confirmState = editState();
+    confirm.ask ("Delete “"_u + entry.name + "”?"_u, advice, "Delete", false, [this, entry] { deletePreset (entry); });
+}
+
+void TimbrexEditor::deletePreset (const ui::PresetSession::Entry& entry)
+{
+    const bool wasOpen = session.isOpen (entry);
+    const bool gone = ! entry.isFactory() && ! entry.file.existsAsFile();
+    if (const auto error = session.remove (entry); error.isNotEmpty())
+        showMessage (error, true);
+    else
+    {
+        if (wasOpen)
+            browser.getNameField().setText ({}, false);
+        showMessage ((gone ? "Preset was already gone from disk: " : entry.isFactory() ? "Factory preset deleted: " : "Preset moved to the Trash: ") + entry.name, false);
+    }
+    browser.refresh();
+    syncPresetBar();
 }
 
 void TimbrexEditor::saveRequested()
@@ -513,6 +555,11 @@ void TimbrexEditor::openOnboarding()
 {
     if (processor.getTuner().isActive())
         setTunerOpen (false);
+    onboardingPresets = ui::PresetSession::visibleFactory();
+    juce::StringArray names;
+    for (const auto& e : onboardingPresets)
+        names.add (e.name);
+    onboarding.setPresets (names);
     onboarding.start();
 }
 
@@ -626,6 +673,8 @@ bool TimbrexEditor::keyPressed (const juce::KeyPress& k)
 
     if (k == juce::KeyPress::deleteKey || k == juce::KeyPress::backspaceKey)
     {
+        if (browser.isOpen())
+            return true;   // clicar no fundo da faixa de confirmação leva o foco ao editor: o bloco por baixo do navegador fica
         const auto id = selected;
         if (processor.removeBlock (id))
             showMessage ("Block deleted: " + ui::blockDisplayName (id), false);

@@ -288,6 +288,8 @@ void OnboardingOverlay::paint (juce::Graphics& g)
     }
     else
     {
+        if (presetButtons.isEmpty())   // todos os de fábrica excluídos (TBX-726)
+            return paragraph ("All factory presets were deleted. Finish to keep the current sound. You can restore them in the preset browser.", 3);
         paragraph ("Choose a preset to start.", 1);
         g.setFont (font (Type::value));
         g.setColour (canPick ? textSecondary : danger);

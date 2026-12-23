@@ -1394,12 +1394,20 @@ Comum aos pedais novos (TBX-716 a TBX-720): pedido do usuário (2026-12-21). Cad
   - **De fábrica:** some da lista e da navegação ←/→, e a escolha fica guardada nas preferências do app. Um item "Restore factory presets" traz todos de volta. Uma atualização do app não traz de volta o que foi excluído.
   - Excluir o preset aberto não muda o som: ele vira `Untitled`, com a cadeia como está.
 - **Aceite:**
-  - [ ] excluir presets do usuário (para a Lixeira) e de fábrica (escondidos), com confirmação; atalho e nome acessível
-  - [ ] os excluídos não aparecem no navegador, na busca, na barra ←/→ nem no onboarding, também depois de reabrir o app
-  - [ ] "Restore factory presets" devolve todos os de fábrica
-  - [ ] excluir o preset aberto mantém o som e vira `Untitled`; sessões de DAW com esse preset continuam abrindo (o estado do host é próprio)
-  - [ ] testes de sessão, preferências e galeria; conferido rodando
-- **Evidências:**
+  - [x] excluir presets do usuário (para a Lixeira) e de fábrica (escondidos), com confirmação; atalho e nome acessível
+  - [x] os excluídos não aparecem no navegador, na busca, na barra ←/→ nem no onboarding, também depois de reabrir o app
+  - [x] "Restore factory presets" devolve todos os de fábrica
+  - [x] excluir o preset aberto mantém o som e vira `Untitled`; sessões de DAW com esse preset continuam abrindo (o estado do host é próprio)
+  - [x] testes de sessão, preferências e galeria
+  - [x] conferido rodando pelo usuário (2026-12-23)
+- **Evidências (2026-12-22):**
+  - **Implementado:** `PresetSession::remove` e `restoreFactory`, lixeira na linha selecionada do navegador, Delete/Backspace, clique direito e a linha "Restore factory presets". A pergunta usa a `ConfirmBanner`.
+  - **De fábrica:** guardados em `hiddenFactoryPresets` por uma chave fixa do recurso, não pelo nome nem pela posição.
+  - **Do usuário:** se a Lixeira falhar, nada é apagado e a mensagem aparece.
+  - **Preset aberto:** vira `Untitled`, com o mesmo som, histórico e A/B; desfazer um New não traz de volta a referência ao arquivo excluído.
+  - **Mudança de comportamento:** com o navegador aberto, Delete não remove mais o bloco que está por baixo.
+  - **Testes:** `testDeletePresets` no `TimbrexTests` e no `TimbrexUiGallery`, com uma Lixeira falsa. `ctest` 7/7 junto com o TBX-703 (Dual Delay).
+  - **Testes em paralelo:** preferências e biblioteca de teste ganharam nome próprio por execução; com nome fixo, duas execuções juntas chegaram a cair na biblioteca padrão do usuário.
 
 ### TBX-727: Local Block Transition
 - **Papel:** software-architect + dsp-engineer · **Relacionado a:** TBX-702 (Medidor de CPU), TBX-722 (Block Selector), ADR-004 §4, ADR-008 (Revisão §3)

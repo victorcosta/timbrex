@@ -16,6 +16,7 @@
 #include "dsp/Resampler.h"
 #include "PluginProcessor.h"
 #include "ui/Preferences.h"
+#include "ui/PresetSession.h"
 #include "chain/BlockTypes.h"
 
 #include <juce_audio_formats/juce_audio_formats.h>
@@ -3724,6 +3725,174 @@ namespace
                    + juce::String (full, 4) + " com a cadeia, " + juce::String (clean, 4) + " sem)");
     }
 
+    // TBX-726: excluir presets (do usuário: Lixeira; de fábrica: escondidos por chave nas preferências).
+    // A ida à Lixeira é sempre a falsa: o teste não deixa nada na Lixeira do usuário.
+    void testDeletePresets()
+    {
+        std::cout << "Excluir presets (TBX-726)" << std::endl;
+        TempDir tmp;
+        const auto library = tmp.dir.getChildFile ("Biblioteca"), trash = tmp.dir.getChildFile ("Lixeira");
+        trash.createDirectory();
+        TimbrexProcessor p;
+        useTempSettings (p, tmp);
+        p.setLibraryFolder (library);
+        p.prepareToPlay (48000.0, 128);
+
+        int trashed = 0;
+        bool trashWorks = true;
+        const auto fakeTrash = [&] (const juce::File& f)
+        {
+            if (! trashWorks || ! f.isAChildOf (library))   // nada de fora da biblioteca de teste é tocado
+                return false;
+            ++trashed;
+            return f.moveFileTo (trash.getNonexistentChildFile (f.getFileNameWithoutExtension(), ".timbrex", false));
+        };
+        ui::PresetSession s (p);
+        s.moveToTrash = fakeTrash;
+
+        const auto names = [] (ui::PresetSession& session)
+        {
+            juce::StringArray out;
+            for (const auto& e : session.scan())
+                out.add (e.name);
+            return out.joinIntoString (" | ");
+        };
+        const auto entry = [] (ui::PresetSession& session, const juce::String& name)
+        {
+            for (const auto& e : session.scan())
+                if (e.name == name)
+                    return e;
+            check (false, "preset não encontrado na lista: "_u + name);
+            return ui::PresetSession::Entry();
+        };
+        const auto tweak = [&] (float v) { setParam (p, "room1.mix", v); };
+        const auto soundOf = [&]   // tudo menos o nome
+        {
+            auto v = juce::JSON::parse (p.getPresetJson());
+            v.getDynamicObject()->removeProperty ("name");
+            return juce::JSON::toString (v);
+        };
+
+        // --- de fábrica: escondidos ---
+        const juce::String all = "Bright Clean | British Crunch | Modern High Gain | Ambient | Lyrical Solo";
+        check (names (s) == all, "os 5 de fábrica na lista: "_u + names (s));
+        check (s.remove (entry (s, "British Crunch")).isEmpty() && names (s) == "Bright Clean | Modern High Gain | Ambient | Lyrical Solo", "de fábrica excluído sai da lista: "_u + names (s));
+        check (trashed == 0 && ui::Preferences::get ("hiddenFactoryPresets") == "crunch", "guardado nas preferências pela chave do recurso ('"_u + ui::Preferences::get ("hiddenFactoryPresets") + "'), sem Lixeira");
+        check (ui::PresetSession::factoryNames().joinIntoString (" | ") == names (s) && ui::PresetSession::visibleFactory()[1].factory == 2,
+               "factoryNames e visibleFactory só têm os visíveis, cada um com o índice do próprio recurso"_u);
+        {
+            ui::PresetSession reopened (p);
+            check (names (reopened) == names (s), "continua excluído numa sessão nova (reabrir o app)"_u);
+        }
+        check (s.load (entry (s, "Bright Clean")).ok && s.neighbour (1) && s.neighbour (1)->name == "Modern High Gain" && s.neighbour (-1)->name == "Lyrical Solo", "← → pulam o excluído"_u);
+
+        ui::Preferences::set ("hiddenFactoryPresets", "do-futuro crunch");
+        check (names (s) == "Bright Clean | Modern High Gain | Ambient | Lyrical Solo", "chave desconhecida nas preferências não muda nada"_u);
+        check (s.remove (entry (s, "Ambient")).isEmpty() && ui::Preferences::get ("hiddenFactoryPresets") == "do-futuro crunch ambiente",
+               "e é preservada ao excluir outro ('"_u + ui::Preferences::get ("hiddenFactoryPresets") + "')");
+        ui::PresetSession::restoreFactory();
+        check (names (s) == all && ui::Preferences::get ("hiddenFactoryPresets").isEmpty(), "Restore factory presets devolve todos"_u);
+
+        // --- excluir o preset aberto: o som fica, vira Untitled ---
+        check (s.load (entry (s, "Bright Clean")).ok, "(Bright Clean aberto)");
+        auto sound = soundOf();
+        juce::MemoryBlock dawState;
+        p.getStateInformation (dawState);
+        const bool couldUndo = p.canUndo();
+        check (s.remove (entry (s, "Bright Clean")).isEmpty(), "excluir o de fábrica aberto"_u);
+        check (s.getName() == "Untitled" && p.getPresetName().isEmpty() && ! s.getCurrent() && ! s.canSaveInPlace() && ! s.isModified(),
+               "vira 'Untitled', sem preset atual e sem o ponto de modificado"_u);
+        check (soundOf() == sound && p.canUndo() == couldUndo, "cadeia, valores, ganhos e histórico não mudam"_u);
+        ui::PresetSession::restoreFactory();
+
+        check (s.saveAs ("Base", {}).isEmpty() && s.saveAs ("Outro", "Live").isEmpty() && s.load (entry (s, "Base")).ok, "(Base e Live/Outro salvos, Base aberto)");
+        p.getStateInformation (dawState);
+        sound = soundOf();
+        const auto base = library.getChildFile ("Presets/Base.timbrex"), outro = library.getChildFile ("Presets/Live/Outro.timbrex");
+
+        // a Lixeira falhou: nada some
+        trashWorks = false;
+        check (s.remove (entry (s, "Base")).contains ("Trash") && base.existsAsFile() && names (s).contains ("Base") && s.getName() == "Base" && s.canSaveInPlace(),
+               "falha ao mover para a Lixeira: mensagem, arquivo e preset atual ficam"_u);
+        trashWorks = true;
+
+        check (s.remove (entry (s, "Outro")).isEmpty() && trashed == 1 && ! outro.existsAsFile() && s.getName() == "Base" && s.canSaveInPlace(),
+               "excluir outro preset não mexe no aberto"_u);
+        check (s.remove (entry (s, "Base")).isEmpty() && trashed == 2 && ! base.existsAsFile() && ! names (s).contains ("Base"), "o aberto vai para a Lixeira e sai da lista"_u);
+        check (s.getName() == "Untitled" && ! s.canSaveInPlace() && ! s.isModified() && soundOf() == sound, "vira 'Untitled', som igual"_u);
+        check (s.save().isNotEmpty() && ! base.existsAsFile(), "Save não recria o arquivo excluído (pede nome)"_u);
+        {
+            TimbrexProcessor daw;
+            useTempSettings (daw, tmp);
+            daw.setLibraryFolder (library);
+            daw.setStateInformation (dawState.getData(), (int) dawState.getSize());
+            check (daw.getChain() == p.getChain() && daw.getPresetName() == "Base", "a sessão da DAW salva com o preset excluído continua abrindo"_u);
+        }
+
+        // mudanças não salvas continuam protegidas
+        check (s.saveAs ("Base", {}).isEmpty(), "(Base de novo)");
+        const float saved = param (p, "room1.mix");
+        tweak (0.9f);
+        check (s.isModified() && s.remove (entry (s, "Base")).isEmpty() && s.getName() == "Untitled" && s.isModified() && near (param (p, "room1.mix"), 0.9f),
+               "excluir o aberto com mudanças não salvas: o ponto de modificado fica"_u);
+        tweak (saved);
+        check (! s.isModified(), "voltar ao valor salvo apaga o ponto"_u);
+
+        // arquivo que já sumiu do disco
+        check (s.saveAs ("Sumido", {}).isEmpty(), "(salvo)");
+        const auto gone = entry (s, "Sumido");
+        const int before = trashed;
+        gone.file.deleteFile();
+        check (s.remove (gone).isEmpty() && trashed == before && s.getName() == "Untitled" && ! names (s).contains ("Sumido"), "arquivo que já sumiu: sai da lista sem erro"_u);
+
+        // painel do plugin reaberto: a sessão não sabe o preset atual, só o nome
+        check (s.saveAs ("Reaberto", {}).isEmpty(), "(salvo)");
+        {
+            ui::PresetSession reopened (p);
+            reopened.moveToTrash = fakeTrash;
+            check (reopened.isOpen (entry (reopened, "Reaberto")) && reopened.remove (entry (reopened, "Reaberto")).isEmpty() && reopened.getName() == "Untitled" && ! reopened.isModified(),
+                   "sessão nova: excluir o preset de mesmo nome que está na barra também vira 'Untitled'"_u);
+        }
+
+        // --- A/B ---
+        check (s.saveAs ("AB", {}).isEmpty(), "(salvo)");
+        tweak (0.3f);
+        check (s.selectSlot (1).ok, "(B)");
+        check (s.remove (entry (s, "AB")).isEmpty() && s.getName() == "Untitled" && ! s.isModified(), "A/B: excluir com B (sem mudanças) ativo"_u);
+        check (s.selectSlot (0).ok && s.getName() == "Untitled" && s.isModified() && near (param (p, "room1.mix"), 0.3f) && ! s.canSaveInPlace(), "A continua lá, como Untitled"_u);
+
+        // --- desfazer um New não ressuscita o excluído ---
+        for (const bool factory : { false, true })
+        {
+            const juce::String name = factory ? "Ambient" : "Velho";
+            check (factory ? s.load (entry (s, name)).ok : s.saveAs (name, {}).isEmpty(), "(aberto: "_u + name + ")");
+            const auto e = entry (s, name);
+            sound = soundOf();
+            s.newPreset();
+            check (s.remove (e).isEmpty(), "(excluído depois do New)"_u);
+            check (p.undo() && soundOf() == sound && ! p.getChain().isEmpty(), "desfazer o New devolve o som"_u);
+            check (! s.getCurrent() && s.getName() == "Untitled" && ! s.canSaveInPlace() && ! s.isModified() && (factory || ! e.file.existsAsFile()),
+                   "sem referência ao preset excluído: "_u + name);
+            check (p.redo() && p.getChain().isEmpty() && p.undo() && s.getName() == "Untitled", "refazer e desfazer de novo"_u);
+        }
+
+        // --- tudo excluído ---
+        for (const auto& e : ui::PresetSession::visibleFactory())
+            check (s.remove (e).isEmpty(), "excluído: "_u + e.name);
+        check (ui::PresetSession::factoryNames().isEmpty(), "todos os de fábrica excluídos"_u);
+        check (s.saveAs ("Um", {}).isEmpty() && s.saveAs ("Dois", {}).isEmpty(), "(dois do usuário)"_u);
+        {
+            ui::PresetSession reopened (p);
+            reopened.scan();
+            p.setPresetName ({});
+            check (reopened.neighbour (1).has_value() && ! reopened.neighbour (1)->isFactory(), "sem preset aberto e sem os de fábrica, ← → andam nos do usuário"_u);
+        }
+        for (const auto& e : std::vector<ui::PresetSession::Entry> (s.scan()))
+            check (s.remove (e).isEmpty(), "excluído: "_u + e.name);
+        check (s.scan().empty() && ! s.neighbour (1) && ! s.neighbour (-1), "lista vazia: ← → não fazem nada"_u);
+        ui::PresetSession::restoreFactory();
+    }
+
     void testUndo (const juce::File& nam)
     {
         std::cout << "Desfazer e refazer (TBX-207)" << std::endl;
@@ -4836,6 +5005,7 @@ int main (int argc, char** argv)
     testRaceFixes (wavenet);
     testUndo (wavenet);
     testNewPreset (wavenet);
+    testDeletePresets();
     testReviewFixes (wavenet);
     testOutputLimiter();
 

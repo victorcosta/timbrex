@@ -18,7 +18,8 @@ inline constexpr int maxTails = 4;
 /** Até onde a troca para uma cadeia pode ser local, só no bloco que muda (ADR-009 §1). Mais de um bloco diferente é sempre `whole`. */
 enum class Transition
 {
-    whole,     // fade da saída inteira
+    whole,     // fade da saída inteira, sem caudas
+    preset,    // o mesmo fade, mas os delays e reverbs do fim da cadeia terminam de soar fora dele (TBX-730)
     single,    // local se um bloco entra ou sai
     overlap    // local também se um bloco dá lugar a outro: os dois rodam juntos por ~20 ms, então precisam caber no prazo
 };
@@ -29,9 +30,17 @@ struct Chain
     std::array<Block*, kPoolSize + kTailSlots> blocks {};
     std::array<bool, kPoolSize + kTailSlots> tail {};   // o bloco já saiu: não recebe mais entrada, e a cauda dele é somada nesta posição
     int size = 0;
+
+    // Caudas de preset (ADR-009 §8): os últimos `presetTails` blocos, em grupos. Cada grupo é o fim da cadeia de um preset que saiu e toca
+    // em separado, somado depois do fade. Dentro dele, os blocos `series` passam o som adiante; os outros só somam a cauda deles.
+    int presetTails = 0;
+    std::array<bool, kPoolSize + kTailSlots> series {}, groupStart {};
+    int liveEnd() const noexcept { return size - presetTails; }
+    float volume = -1.0f;      // o volume de saída (ganho linear) entra junto com esta cadeia, no silêncio da troca; < 0 = segue o parâmetro
+
     uint64_t generation = 0;
     Transition transition = Transition::single;
-    uint64_t lastWhole = 0;    // geração da última cadeia `whole` publicada até aqui: se o áudio não a pegou, a troca segue sendo inteira
+    uint64_t lastWhole = 0;    // geração da última cadeia `whole` ou `preset` publicada até aqui: se o áudio não a pegou, a troca segue sendo inteira
 };
 
 /**
@@ -46,6 +55,8 @@ struct Chain
     - Um delay ou reverb que sai entra na cadeia nova como cauda (Chain::tail): a entrada dele vai a zero em 10 ms e a saída segue somada
       na posição em que ele estava, para os blocos seguintes processarem. Virar cauda não conta como diferença entre as cadeias.
       A cauda termina em silêncio, em 60 s ou por Block::endTail(); aí Block::isTailDone() e a interface publica a cadeia sem ela.
+    - Preset (Transition::preset): no fade, os delays e reverbs do fim da cadeia têm a entrada levada a zero em vez da saída. Na troca eles
+      viram um grupo de caudas (Chain::presetTails) e seguem de onde estavam.
     - activeGeneration só avança quando a cadeia anterior parou de tocar (no fim da transição local): é ela que libera o GC
       e a limpeza do arquivo do bloco que saiu.
     - A thread de áudio nunca aloca nem libera: as cadeias são criadas e apagadas pela interface,
@@ -63,7 +74,8 @@ public:
     void prepare (const juce::dsp::ProcessSpec&);
 
     // Thread de áudio. scratch: 2 canais; buffers maiores que ele são processados em pedaços.
-    void process (juce::AudioBuffer<float>&, juce::AudioBuffer<float>& scratch, const BlockContext&) noexcept;
+    // Devolve o volume de saída da cadeia que entrou agora (Chain::volume), ou < 0.
+    float process (juce::AudioBuffer<float>&, juce::AudioBuffer<float>& scratch, const BlockContext&) noexcept;
 
     // Diagnóstico e testes (thread da interface)
     size_t getNumHeldChains() const noexcept { return owned.size(); }
@@ -74,7 +86,11 @@ public:
     int getLastPublishedSize() const noexcept { return owned.empty() ? 0 : owned.back()->size; }   // thread da interface
 
 private:
-    void adopt() noexcept;
+    void adopt (const BlockContext&) noexcept;
+    bool losesTails (const Chain& next) const noexcept;    // alguma cauda de preset que ainda soa não está em `next`
+    int firstCarried (const Chain& next) const noexcept;   // onde começam, em `active`, os blocos que `next` tem como cauda de preset; -1 = nenhum
+    void runPresetTails (juce::dsp::AudioBlock<float> main, juce::dsp::AudioBlock<float> dry, const BlockContext&) noexcept;
+    void followTail (Block&, juce::dsp::AudioBlock<float> sound, bool mayEnd) noexcept;   // silêncio, idade e fade do fim
     bool startLocal() noexcept;   // true = pegou o pendente numa transição local
     void enter (Block&) noexcept;
     int rampSamples() const noexcept;
@@ -94,6 +110,11 @@ private:
     int swapHold = 0;                                 // amostras de silêncio que faltam depois de adotar
     std::vector<float> swapCurve, easeCurve;          // por amostra do pedaço em processamento: o ganho do fade e a rampa de quem entra
     bool swapping = false;                            // as curvas valem
+    int carryAt = -1;                                 // no fade: daqui em diante os blocos de `active` viram cauda de preset; -1 = nenhum
+    bool fadeInputs = true;                           // keepsSound segue o fade; não dentro das caudas de preset
+    juce::SmoothedValue<float> tailGain { 1.0f };     // só desce se a cadeia que chega não leva as caudas de preset
+    std::vector<float> tailCurve;
+    juce::AudioBuffer<float> group;                   // o som de um grupo de caudas
 
     // Transição local (só a thread de áudio, e o prepare). Em andamento enquanto `leaving` ou `entering` existir; `active` já é a cadeia nova.
     Block* leaving = nullptr;                         // não está em `active`; toca na posição changeAt

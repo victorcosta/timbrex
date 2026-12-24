@@ -1647,7 +1647,7 @@ namespace
             { "tirar um bloco acima do prazo", drop (eq + ", " + after, [&] (auto& p) { load (p, 1.1f); p.removeBlock ("eq1"); }), true },
             { "reordenar", drop (eq + ", " + after, [] (auto& p) { p.moveBlock ("eq1", 1); }), false },
             { "dois blocos de uma vez", drop (eq + ", " + after, [] (auto& p) { p.removeBlock ("eq1"); p.addBlock ("eq"); }), false },
-            { "preset", drop (eq + ", " + after, [&] (auto& p) { p.loadPresetJson (chainPreset (after)); }), false } };
+            { "preset", drop (eq + ", " + after, [&] (auto& p) { p.loadPresetJson (chainPreset (after), {}, false); }), false } };
         for (const bool heavy : { false, true })   // duas trocas no meio de outra: o áudio junta o último com o que ainda toca, não com o do meio
         {
             const auto first = heavy ? "yellowdist" : "compressor";   // o que está tocando quando as outras duas chegam
@@ -1682,7 +1682,7 @@ namespace
                    heavy ? "o pedal que saiu mas ainda toca entra na conta da troca seguinte"_u : "com um pedal leve ainda tocando, a troca seguinte é local"_u);
         }
         {   // preset seguido de uma edição antes de o áudio pegar: os valores de todos os blocos mudaram, continua inteiro
-            const float db = drop (eq + ", " + after, [&] (auto& p) { p.loadPresetJson (chainPreset (after + R"(, { "id": "eq2", "type": "eq" })")); p.removeBlock ("eq2"); });
+            const float db = drop (eq + ", " + after, [&] (auto& p) { p.loadPresetJson (chainPreset (after + R"(, { "id": "eq2", "type": "eq" })"), {}, false); p.removeBlock ("eq2"); });
             check (db > 10.0f, "preset e, logo depois, uma edição: fade da cadeia inteira, queda "_u + juce::String (db, 1) + " dB");
         }
         for (const auto& [name, db, local] : levels)
@@ -3046,8 +3046,9 @@ namespace
             check (had && (later > 1.0e-4f) == natural, juce::String::fromUTF8 (what) + (natural ? ": a cauda continua ("_u : ": a cauda termina ("_u) + juce::String (later, 6) + ")");
         };
         endsAfter ("acrescentar um bloco", [] (auto& p) { p.addBlock ("chorus"); }, true);
-        endsAfter ("carregar um preset", [&] (auto& p) { p.loadPresetJson (chainPreset (R"({ "id": "eq1", "type": "eq" })")); }, false);
-        endsAfter ("preset com a mesma cadeia", [&] (auto& p) { p.loadPresetJson (chainPreset ("")); }, false);
+        endsAfter ("carregar um preset", [&] (auto& p) { p.loadPresetJson (chainPreset (R"({ "id": "eq1", "type": "eq" })")); }, true);   // TBX-730
+        endsAfter ("preset com a mesma cadeia", [&] (auto& p) { p.loadPresetJson (chainPreset ("")); }, true);
+        endsAfter ("comparar A/B com a mesma cadeia", [&] (auto& p) { p.loadPresetJson (chainPreset (""), {}, false); }, false);
         endsAfter ("New Preset", [] (auto& p) { p.addBlock ("eq"); p.newPreset(); }, false);
         endsAfter ("carga acima de 85 %", [] (auto& p) { p.addBlock ("eq"); Access::setLoad (p, "eq1", 0.95f, 0.0f); p.addBlock ("chorus"); }, false);
         endsAfter ("prepareToPlay", [&] (auto& p) { p.prepareToPlay (sr, block); }, false);
@@ -3189,7 +3190,7 @@ namespace
                     case 2: if (! chain.isEmpty()) p->removeBlock (pick()); break;
                     case 3: if (! chain.isEmpty()) p->replaceBlock (pick(), types[rng.nextInt (types.size())]); break;
                     case 4: if (rng.nextBool()) p->undo(); else p->redo(); break;
-                    case 5: if (rng.nextInt (8) == 0) p->loadPresetJson (chainPreset (delay + ", " + hall)); break;
+                    case 5: if (rng.nextInt (3) == 0) p->loadPresetJson (chainPreset (rng.nextBool() ? delay + ", " + hall : R"({ "id": "eq1", "type": "eq" }, )" + hall), {}, rng.nextInt (4) != 0); break;
                     default: break;
                 }
                 if (i % 3 == 0)
@@ -3198,10 +3199,11 @@ namespace
                 prepareNow.store (i % 97 == 96);   // o host troca de buffer entre dois callbacks
                 juce::Thread::sleep (rng.nextInt (4));
             }
-            for (int i = 0; i < 100; ++i) { Access::tick (*p); juce::Thread::sleep (5); }
+            for (int i = 0; i < 100 || (i < 300 && Access::retiredTails (*p) > 0); ++i) { Access::tick (*p); juce::Thread::sleep (5); }   // uma cauda pode acabar no último tick
             stop.store (true);
             audio.join();
-            check (finite.load() && mostTails >= 3 && Access::soundingTails (*p) <= maxTails && Access::lastChainAdopted (*p) && Access::heldChains (*p) == 1 && Access::retiredTails (*p) == 0, "600 edições ao acaso com o áudio rodando: finito, limite respeitado, nada preso (até "_u + juce::String (mostTails) + " caudas)");
+            check (finite.load() && mostTails >= 3 && Access::soundingTails (*p) <= maxTails && Access::lastChainAdopted (*p) && Access::heldChains (*p) == 1 && Access::retiredTails (*p) == 0, "600 edições ao acaso com o áudio rodando: finito, limite respeitado, nada preso (até "_u + juce::String (mostTails) + " caudas; no fim "
+                       + juce::String (finite.load() ? "" : "NaN, ") + juce::String (Access::soundingTails (*p)) + " inteiras, " + juce::String ((int) Access::heldChains (*p)) + " cadeia, " + juce::String (Access::retiredTails (*p)) + " a apagar)");
             check (AllocCounter::allocs.load() == 0 && AllocCounter::frees.load() == 0, "nenhuma alocação na thread de áudio"_u);
         }
     }
@@ -3417,6 +3419,238 @@ namespace
                 p.loadPresetJson (preset (amp ("amp1", i % 2 == 0 ? a1 : a2) + d1));
             const auto y = renderEdit (p, sine, block, -1, {});
             check (allFinite (y[0]) && p.getBlockFile ("amp1") == a2 && Access::retiredTails (p) == 0 && Access::heldChains (p) == 1, "seis presets em seguida: vale o último e os blocos trocados são apagados"_u);
+        }
+    }
+
+    // TBX-730: ao trocar de preset, os delays e reverbs do fim da cadeia terminam de soar
+    void testPresetTails()
+    {
+        std::cout << "Caudas na troca de preset (TBX-730)" << std::endl;
+        using Access = TimbrexProcessorTestAccess;
+        constexpr double sr = 48000.0;
+        constexpr int block = 128, at = 48000 / block, total = 192000 / block * block;
+        const auto preset = [] (const juce::String& blocks, double volume = 0.0)
+        {
+            return R"({ "format": "timbrex", "version": 3, "global": { "inputGain": 0, "outputGain": )" + juce::String (volume) + R"( }, "chain": [ )" + blocks + " ] }";
+        };
+        const auto make = [&] (const juce::String& blocks, double volume = 0.0, int size = 128)
+        {
+            auto p = std::make_unique<TimbrexProcessor>();
+            p->prepareToPlay (sr, size);
+            p->loadPresetJson (preset (blocks, volume));
+            return p;
+        };
+        auto chord = makeChord (total, sr, 0.2f);
+        for (int i = 0; i < 9600; ++i)   // começa depois do fade de abertura do preset
+            chord[(size_t) i] *= juce::jlimit (0.0f, 1.0f, (float) (i - 4800) / 4800.0f);
+        // `x` até a troca, e a rampa de 10 ms com que o preset antigo sai
+        const auto fadeOut = [&] (std::vector<float> x)
+        {
+            juce::SmoothedValue<float> ramp;
+            ramp.reset (sr, 0.01);
+            ramp.setCurrentAndTargetValue (1.0f);
+            ramp.setTargetValue (0.0f);
+            for (int i = at * block; i < total; ++i)
+                x[(size_t) i] *= ramp.getNextValue();
+            return x;
+        };
+        const auto worst = [&] (const Stereo& x, const Stereo& y, int from = 0)
+        {
+            float w = 0.0f;
+            for (size_t ch = 0; ch < 2; ++ch)
+                for (int i = from; i < total; ++i)
+                    w = juce::jmax (w, std::abs (x[ch][(size_t) i] - y[ch][(size_t) i]));
+            return w;
+        };
+        const juce::String delay = R"({ "id": "delay1", "type": "delay", "params": { "mix": 0.4, "time": 230, "feedback": 0.7 } })",
+                           dual = R"({ "id": "dualdelay1", "type": "dualdelay", "params": { "mix": 0.4, "tempo": 200, "feedback": 0.7 } })",
+                           hall = R"({ "id": "hall1", "type": "hall", "params": { "mix": 0.4, "size": 0.8 } })",
+                           plate = R"({ "id": "plate1", "type": "plate", "params": { "mix": 0.4 } })",
+                           spring = R"({ "id": "spring1", "type": "spring", "params": { "mix": 0.4 } })",
+                           room = R"({ "id": "room1", "type": "room", "params": { "mix": 0.4 } })",
+                           drive = R"({ "id": "greendrive1", "type": "greendrive" })", eq = R"({ "id": "eq1", "type": "eq" })",
+                           other = R"({ "id": "delay1", "type": "delay", "params": { "mix": 0.3, "time": 410, "feedback": 0.2 } })";
+
+        // Esperado: a troca sem os efeitos do fim, mais o que eles fariam sozinhos com a entrada saindo na rampa.
+        const auto expected = [&] (const juce::String& before, const juce::String& effects, const juce::String& to)
+        {
+            auto source = make (before), wet = make (effects), swap = make (before);
+            const auto feed = fadeOut (renderEdit (*source, chord, block, -1, {})[0]);
+            const auto tail = renderEdit (*wet, feed, block, -1, {});
+            auto y = renderEdit (*swap, chord, block, at, [&] (auto& p) { p.loadPresetJson (preset (to)); });
+            for (size_t ch = 0; ch < 2; ++ch)
+                for (size_t i = 0; i < y[ch].size(); ++i)
+                    y[ch][i] += tail[ch][i] - feed[i];
+            return y;
+        };
+        struct Case { const char* what; juce::String before, effects, to; };
+        const std::vector<Case> cases {
+            { "Delay", "", delay, eq }, { "Dual Delay", "", dual, eq }, { "Hall", "", hall, eq }, { "Plate", "", plate, eq }, { "Spring", "", spring, eq }, { "Room", "", room, eq },
+            { "Delay -> Hall: o eco segue passando pelo reverb", "", delay + ", " + hall, eq },
+            { "Green Drive antes", drive, delay + ", " + hall, eq },
+            { "o preset novo tem o mesmo Delay com outros ajustes", "", delay, eq + ", " + other },
+            { "o preset novo tem um drive: a cauda não passa por ele", "", delay + ", " + hall, drive },
+            { "para a cadeia vazia", eq, delay, "" } };
+        for (const auto& c : cases)
+        {
+            auto p = make (c.before.isEmpty() ? c.effects : c.before + ", " + c.effects);
+            int held = 0;
+            const auto y = renderEdit (*p, chord, block, at, [&] (auto& q) { q.loadPresetJson (preset (c.to)); held = Access::tails (q); });
+            const float error = worst (y, expected (c.before, c.effects, c.to));
+            check (error < 1.0e-5f && held >= 1, juce::String::fromUTF8 (c.what) + ": a troca de hoje + a cauda inteira (erro "_u + juce::String (error, 7) + ")");
+        }
+
+        // depois da troca, com a entrada em silêncio, só sobra a cauda
+        const auto later = [&] (TimbrexProcessor& p, const Edit& edit)
+        {
+            const auto y = renderEdit (p, fadeOut (chord), block, at, edit);
+            check (stepOverRegime (y, at * block, 24000, 24000) <= 1.2f || rms (std::vector<float> (y[0].begin() + 72000, y[0].end())) < 1.0e-6f, "  sem estalo ("_u + juce::String (stepOverRegime (y, at * block, 24000, 24000), 2) + "x o regime)");
+            return rms (std::vector<float> (y[0].begin() + at * block + 14400, y[0].begin() + at * block + 28800));
+        };
+        const auto rings = [&] (const char* what, const juce::String& from, bool wanted, const Edit& edit)
+        {
+            auto p = make (from);
+            const float level = later (*p, edit);
+            check ((level > 1.0e-4f) == wanted, juce::String::fromUTF8 (what) + (wanted ? ": a cauda continua ("_u : ": a cauda termina ("_u) + juce::String (level, 6) + ")");
+        };
+        const auto load = [&] (const juce::String& blocks) -> Edit { return [&preset, blocks] (auto& p) { p.loadPresetJson (preset (blocks)); }; };
+        rings ("com um EQ ligado depois", delay + ", " + eq, false, load (drive));
+        rings ("com um EQ desligado depois", delay + R"(, { "id": "eq1", "type": "eq", "bypass": true })", true, load (drive));
+        rings ("com um pedal desligado depois, que atrasa o sinal", delay + R"(, { "id": "greendrive1", "type": "greendrive", "bypass": true })", false, load (eq));
+        rings ("com um reverb em Mix 0 depois", delay + R"(, { "id": "hall1", "type": "hall" })", true, load (drive));
+        rings ("Delay desligado", R"({ "id": "delay1", "type": "delay", "bypass": true, "params": { "mix": 0.4, "feedback": 0.7 } })", false, load (eq));
+        rings ("New Preset", delay, true, [] (auto& p) { p.newPreset(); });
+        for (const bool last : { true, false })   // removido antes: a cauda dele já soava
+        {
+            auto p = make (last ? eq + ", " + delay : delay + ", " + eq);
+            renderEdit (*p, chord, block, at * 3, [] (auto& q) { q.removeBlock ("delay1"); });
+            const bool had = Access::tails (*p) == 1;
+            const auto y = renderEdit (*p, std::vector<float> (24000 / block * block, 0.0f), block, 0, load (drive))[0];
+            const float level = rms (std::vector<float> (y.begin() + 14400, y.end()));
+            check (had && (level > 1.0e-5f) == last, last ? "removido antes da troca, no fim da cadeia: a cauda continua ("_u + juce::String (level, 6) + ")" : "removido antes da troca, com um EQ depois: a cauda termina ("_u + juce::String (level, 6) + ")");
+        }
+        rings ("comparar A/B", delay, false, [&] (auto& p) { p.loadPresetJson (preset (drive), {}, false); });
+        rings ("estado do host", delay, false, [&] (auto& p) { const auto json = preset (drive); p.setStateInformation (json.toRawUTF8(), (int) json.getNumBytesAsUTF8()); });
+        rings ("carga acima de 85 %", delay, false, [&] (auto& p) { p.loadPresetJson (preset (eq)); Access::setLoad (p, "eq1", 0.95f, 0.0f); p.addBlock ("chorus"); });
+        rings ("preset e, antes de o áudio trocar, A/B", delay, false, [&] (auto& p) { p.loadPresetJson (preset (drive)); p.loadPresetJson (preset (eq), {}, false); });
+        rings ("dois presets seguidos, antes de o áudio trocar", delay, true, [&] (auto& p) { p.loadPresetJson (preset (drive)); p.loadPresetJson (preset (other)); });
+        rings ("editar depois da troca", delay, true, [&] (auto& p) { p.loadPresetJson (preset (drive)); p.replaceBlock ("greendrive1", "rato"); p.addBlock ("chorus"); });
+
+        for (const int wait : { 1, 3, 5, 7, 9, 12, 20 })   // o segundo chega em cada fase da primeira troca: fade, silêncio, volta
+            for (const bool compare : { false, true })
+            {
+                auto p = make (delay + ", " + hall);
+                const auto split = chord.begin() + 750 * block;
+                auto first = renderEdit (*p, std::vector<float> (chord.begin(), split), block, 750 - wait, [&] (auto& q) { q.loadPresetJson (preset (eq + ", " + dual)); });
+                const auto second = renderEdit (*p, std::vector<float> (split, chord.end()), block, 0, [&] (auto& q) { q.loadPresetJson (preset (drive), {}, ! compare); });
+                for (size_t ch = 0; ch < 2; ++ch)
+                    first[ch].insert (first[ch].end(), second[ch].begin(), second[ch].end());
+                const float click = clicksOverRegime (first, (750 - wait) * block - 4, 750 * block + 24000, (750 - wait) * block - 8, (int) first[0].size() - 8);
+                check (click <= 1.2f, juce::String (compare ? "A/B " : "outro preset ") + juce::String (wait) + " callbacks depois do primeiro: maior salto "_u + juce::String (click, 2) + "x o regime");
+            }
+
+        for (const double volume : { -12.0, 6.0 })   // o volume de saída é do preset: a cauda fica no de antes
+        {
+            std::vector<float> x (chord);
+            std::fill (x.begin() + at * block, x.end(), 0.0f);
+            auto alone = make (delay), p = make (delay);
+            const auto ref = renderEdit (*alone, x, block, -1, {});
+            const auto y = renderEdit (*p, x, block, at, [&] (auto& q) { q.loadPresetJson (preset (eq, volume)); });
+            const float error = worst (y, ref, 24000);
+            check (error < 1.0e-4f, "volume de 0 para "_u + juce::String (volume, 0) + " dB: a cauda não muda de nível (erro "_u + juce::String (error, 6) + ")");
+            setParam (*p, ParamIDs::outputGain, -40.0f);
+            const auto quiet = renderEdit (*p, std::vector<float> (9600, 0.0f), block, -1, {})[0];
+            check (rms (std::vector<float> (quiet.begin() + 4800, quiet.begin() + 9000)) < 1.5f * juce::Decibels::decibelsToGain (-40.0f - (float) volume) * rms (std::vector<float> (y[0].end() - 9600, y[0].end())), "e o botão Volume ainda manda nela"_u);
+        }
+        {   // a cauda atravessa dois presets, o segundo sem efeito com cauda e com outro volume
+            std::vector<float> x (chord);
+            std::fill (x.begin() + at * block, x.end(), 0.0f);
+            auto alone = make (delay), p = make (delay);
+            const auto ref = renderEdit (*alone, x, block, -1, {});
+            const int second = at + 100;
+            auto y = renderEdit (*p, std::vector<float> (x.begin(), x.begin() + second * block), block, at, load (drive));
+            const auto rest = renderEdit (*p, std::vector<float> (x.begin() + second * block, x.end()), block, 0, [&] (auto& q) { q.loadPresetJson (preset (eq, 6.0)); });
+            for (size_t ch = 0; ch < 2; ++ch) y[ch].insert (y[ch].end(), rest[ch].begin(), rest[ch].end());
+            const float error = worst (y, ref, at * block + 4800);
+            check (error < 1.0e-4f, "dois presets, o segundo com +6 dB: a mesma cauda, no mesmo nível (erro "_u + juce::String (error, 6) + ")");
+        }
+        for (const auto* type : { "chorus", "phaser" })   // desligado depois do efeito: o preset novo devolve o bypass ao padrão (ligado) antes da troca
+        {
+            const auto off = [&] (bool with) { return delay + (with ? juce::String (", { \"id\": \"") + type + "1\", \"type\": \"" + type + "\", \"bypass\": true }" : juce::String()); };
+            auto p = make (off (true)), ref = make (off (false));
+            const auto y = renderEdit (*p, chord, block, at, load (eq)), clean = renderEdit (*ref, chord, block, at, load (eq));
+            const float error = worst (y, clean);
+            check (error < 1.0e-5f, juce::String (type) + " desligado depois do Delay não aparece na troca (erro "_u + juce::String (error, 6) + ")");
+            auto again = make (off (true));   // o mesmo id, ligado, no preset novo
+            renderEdit (*again, chord, block, at, load (juce::String ("{ \"id\": \"") + type + "1\", \"type\": \"" + type + "\" }"));
+            check (Access::block (*again, juce::String (type) + "1") != nullptr && Access::block (*again, juce::String (type) + "1")->isOn(), "  e entra ligado no preset que o usa"_u);
+        }
+        for (const bool busy : { false, true })   // a cauda de um preset soa sobre outro, e um terceiro muda só o volume
+        {
+            std::vector<float> x (chord);
+            std::fill (x.begin() + at * block, x.end(), 0.0f);
+            auto alone = make (delay), p = make (delay);
+            const auto ref = renderEdit (*alone, x, block, -1, {});
+            const int second = at + 100;
+            auto y = renderEdit (*p, std::vector<float> (x.begin(), x.begin() + second * block), block, at, load (eq));
+            const auto rest = renderEdit (*p, std::vector<float> (x.begin() + second * block, x.end()), block, 0, [&] (auto& q)
+            {
+                if (busy) q.addBlock ("compressor");   // uma edição ainda não tocada
+                q.loadPresetJson (preset (eq, 9.0));
+            });
+            for (size_t ch = 0; ch < 2; ++ch) y[ch].insert (y[ch].end(), rest[ch].begin(), rest[ch].end());
+            const float error = worst (y, ref, at * block + 4800);
+            check (error < 1.0e-4f, (busy ? "com uma edição pendente, "_u : "mesma cadeia, "_u) + "+9 dB: a cauda do preset anterior não muda de nível (erro "_u + juce::String (error, 6) + ")");
+        }
+        {   // A/B e uma edição antes de o áudio pegar: a cauda do preset anterior some no fade, sem corte
+            auto p = make (delay + ", " + hall);
+            renderEdit (*p, chord, block, at * 3, load (eq));
+            std::vector<float> x (48000 / block * block, 0.0f);
+            const auto y = renderEdit (*p, x, block, 100, [&] (auto& q) { q.loadPresetJson (preset (drive), {}, false); q.addBlock ("chorus"); });
+            const float before = maxStep (y[0], 4800, 100 * block - 8), after = maxStep (y[0], 100 * block - 8, 100 * block + 4800);
+            check (before > 1.0e-5f && after <= 1.2f * before, "A/B e uma edição seguidos, com a cauda soando: maior salto "_u + juce::String (after / before, 2) + "x o regime");
+        }
+        {   // cinco de uma vez: quatro seguem inteiras
+            auto p = make (delay + ", " + dual + ", " + room + ", " + plate + ", " + hall);
+            int sounding = 0, all = 0;
+            const auto y = renderEdit (*p, chord, block, at, [&] (auto& q) { q.loadPresetJson (preset (eq)); sounding = Access::soundingTails (q); all = Access::tails (q); });
+            check (all == 5 && sounding == maxTails && stepOverRegime (y, at * block, 24000, 24000) <= 1.2f, "cinco efeitos: quatro caudas inteiras, a mais antiga termina em 0,2 s, sem estalo"_u);
+        }
+        {   // o reverb espera o eco que ainda vem: Ping-Pong a 40 BPM, 6 s até L e 12 s até R
+            auto p = make (R"({ "id": "dualdelay1", "type": "dualdelay", "params": { "mix": 0.5, "tempo": 40, "feedback": 0, "mode": 1, "divl": 0, "divr": 0 } }, )" + room, 0.0, 1024);
+            std::vector<float> x (15 * 48000 / 1024 * 1024, 0.0f);
+            std::copy (chord.begin(), chord.begin() + 9600, x.begin() + 4800);
+            const auto y = renderEdit (*p, x, 1024, 20, load (eq));
+            const auto part = [&] (size_t ch, double s) { return rms (std::vector<float> (y[ch].begin() + (long) (s * sr), y[ch].begin() + (long) ((s + 0.2) * sr))); };
+            check (part (0, 6.1) > 0.01f && part (1, 12.1) > 0.01f && part (1, 12.45) > 1.0e-4f, "o reverb depois do Dual Delay espera os ecos aos 6 e aos 12 s"_u);
+        }
+        {   // no fim tudo é apagado
+            auto p = make (R"({ "id": "delay1", "type": "delay", "params": { "mix": 0.4, "time": 100, "feedback": 0 } }, )" + room);
+            const std::vector<float> silence (48000 / block * block, 0.0f);
+            renderEdit (*p, chord, block, at, load (eq));
+            for (int i = 0; i < 20 && Access::tails (*p) > 0; ++i)
+                renderEdit (*p, silence, block, -1, {});
+            check (Access::tails (*p) == 0 && Access::retiredTails (*p) == 0 && Access::heldChains (*p) == 1, "as caudas do preset acabam e os blocos são apagados"_u);
+        }
+        {   // na interface: escolher um preset mantém a cauda, comparar A/B não
+            for (const bool compare : { false, true })
+            {
+                auto p = make (delay);
+                ui::PresetSession session (*p);
+                const auto visible = ui::PresetSession::visibleFactory();
+                const float level = later (*p, [&] (auto& q)
+                {
+                    if (compare)
+                    {
+                        q.replaceBlock ("delay1", "eq");   // A e B ficam diferentes: só o Delay que volta teria cauda
+                        session.selectSlot (1);
+                        session.selectSlot (0);
+                    }
+                    else
+                        session.load (visible.front());
+                });
+                check ((level > 1.0e-4f) == ! compare, compare ? "comparar A/B na interface: sem cauda"_u : "carregar preset na interface: com cauda"_u);
+            }
         }
     }
 
@@ -6469,6 +6703,7 @@ int main (int argc, char** argv)
     testLocalTransitionRisks (wavenet);
     testTails();
     testPresetEchoClick (modelsDir);
+    testPresetTails();
     testCaptureSwapClick (modelsDir);
     testChainApi (wavenet);
     testBypassLatency (wavenet);

@@ -10,6 +10,7 @@ struct BlockContext
 {
     double hostBpm = 0.0;      // último BPM válido informado pelo host; 0 = nunca informou (standalone)
     bool monoOutput = false;   // a saída do plugin é mono: só o canal 0 é ouvido
+    float volume = 1.0f;       // volume de saída em vigor, em ganho linear (as caudas de preset ficam nele)
 };
 
 /** Um parâmetro do bloco: lê o do APVTS até freeze(), que fixa o valor daquele instante (caudas, ADR-009 §6). */
@@ -23,10 +24,12 @@ public:
     void freeze() noexcept
     {
         if (auto* p = source.load(); p != nullptr && p != &frozen)
-        {
-            frozen.store (p->load());
-            source.store (&frozen);
-        }
+            freeze (p->load());
+    }
+    void freeze (float value) noexcept
+    {
+        frozen.store (value);
+        source.store (&frozen);
     }
 
 private:
@@ -78,6 +81,8 @@ public:
     bool isOn() const noexcept { return bypass.load() < 0.5f; }
     /** Fixa os parâmetros: o id fica livre para outro bloco. Thread da interface, antes de publicar a cadeia em que ele é cauda. */
     virtual void freeze() noexcept { bypass.freeze(); }
+    /** Desligado daqui em diante, seja qual for o parâmetro. Thread da interface: o bloco vai sair e o id fica livre. */
+    void retire() noexcept { bypass.freeze (1.0f); }
     /** Termina a cauda num fade. Qualquer thread. */
     void endTail (float seconds) noexcept { tailFade.store (seconds); }
     bool isTailEnding() const noexcept    { return tailFade.load() > 0.0f; }
@@ -128,6 +133,7 @@ private:
         juce::SmoothedValue<float> feed, gain;
         float fade = 0.0f;                  // duração do fade em andamento, em segundos; 0 = nenhum
         juce::int64 age = 0, quiet = 0;     // amostras desde o começo e em silêncio
+        float level = 1.0f;                 // cauda de preset: compensa a mudança do volume de saída
     };
     TailState tail;
     std::atomic<float> tailFade { 0.0f };

@@ -118,8 +118,9 @@ public:
         A UI avisa antes de salvar. Também em preset::LoadResult::newerVersion. Volta a false depois de salvar. */
     bool isPresetFromNewerVersion() const;
     /** Carrega um preset. Falha (ok = false) sem mudar nada com JSON inválido; o resto vira `warnings`.
-        `presetFolder`: onde procurar o arquivo de captura em último caso. Limpa o histórico de desfazer. */
-    preset::LoadResult loadPresetJson (const juce::String& json, const juce::File& presetFolder = {});
+        `presetFolder`: onde procurar o arquivo de captura em último caso. Limpa o histórico de desfazer.
+        `keepTails`: os delays e reverbs do fim da cadeia terminam de soar (TBX-730); false para comparar sons e abrir sessão. */
+    preset::LoadResult loadPresetJson (const juce::String& json, const juce::File& presetFolder = {}, bool keepTails = true);
     preset::LoadResult loadPreset (const juce::File& file);
     /** Preset novo: cadeia vazia e sem nome; o ganho de entrada e o volume de saída ficam. Uma ação só de desfazer, e o histórico de antes continua.
         `onSwitch` roda depois de aplicar, na hora e a cada desfazer (false) e refazer (true). */
@@ -181,6 +182,8 @@ private:
         std::unique_ptr<Block> block;
         int before;        // quantos blocos vivos vêm antes dela
         uint64_t serial;   // ordem em que saiu da cadeia
+        uint64_t group = 0;      // cauda de preset (TBX-730): o grupo dela, fora da cadeia (`before` não vale); 0 = na cadeia
+        bool series = false;     // no grupo, passa adiante o som dos blocos anteriores
     };
     std::vector<Tail> tails;                                     // na ordem do sinal
     uint64_t tailSerial = 0;
@@ -191,6 +194,13 @@ private:
     std::vector<std::unique_ptr<Block>> updateTails (Transition);
     /** Caudas demais, ou cadeia e caudas acima de 85 % do prazo: as mais antigas terminam em 0,2 s. */
     void limitTails();
+    /** Troca de preset, antes de mudar parâmetros e cadeia: congela os delays e reverbs do fim, para soarem com os ajustes de antes.
+        Só passam adiante os que têm depois deles apenas outros iguais, ou blocos por onde o som passa sem mudar nem atrasar. */
+    void carryPresetTails();
+    /** Quantos blocos vêm antes desse fim da cadeia publicada; `leaving` recebe os que têm cauda, `passing` os que deixam o som passar. */
+    int presetTailStart (std::vector<Block*>& leaving, std::vector<Block*>& passing) const;
+    bool hasPresetTails() const;                                 // alguma ainda soa
+    std::atomic<uint64_t> newVolumeAt { 0 };                     // geração da cadeia que traz o volume do preset novo: até ela, vale o anterior
     void releaseTails();                                         // timer e prepareToPlay: publica sem as que terminaram e apaga as já trocadas
     static constexpr float shortTailFade = 0.2f;
     /** Como trocar um bloco por outro: os dois rodam juntos por ~20 ms se couberem no prazo com folga (pico estimado < 85 %, e < 100 % com as caudas); senão, o fade da cadeia inteira, sem caudas.
@@ -228,7 +238,7 @@ private:
     int chainLatency() const;
 
     preset::Preset capturePreset() const;
-    preset::LoadResult applyPreset (const preset::Preset&, const juce::File& presetFolder, bool clearHistory = true);
+    preset::LoadResult applyPreset (const preset::Preset&, const juce::File& presetFolder, bool keepTails, bool clearHistory = true);
     using WantedFiles = std::vector<std::pair<juce::String, preset::FileRef>>;   // id -> referência; vazia = sem arquivo
     /** Um bloco novo, já com o arquivo do preset, para entrar no lugar do que está tocando com outro arquivo. */
     struct FreshBlock { std::unique_ptr<Block> block; BlockFile file; };

@@ -38,7 +38,7 @@ namespace
 void ChainRunner::publish (std::unique_ptr<Chain> chain)
 {
     chain->generation = nextGeneration++;
-    if (chain->transition == Transition::whole)
+    if (chain->transition == Transition::whole || chain->transition == Transition::preset)
         lastWhole = chain->generation;
     chain->lastWhole = lastWhole;
     owned.push_back (std::move (chain));
@@ -60,8 +60,12 @@ void ChainRunner::prepare (const juce::dsp::ProcessSpec& spec)
     swapGain.setCurrentAndTargetValue (1.0f);
     leaving = entering = nullptr;   // uma transição no meio acaba aqui
     other.setSize (2, (int) spec.maximumBlockSize);
+    group.setSize (2, (int) spec.maximumBlockSize);
     swapCurve.assign ((size_t) spec.maximumBlockSize, 1.0f);
-    easeCurve = swapCurve;
+    easeCurve = tailCurve = swapCurve;
+    tailGain.reset (sampleRate, rampSeconds);
+    tailGain.setCurrentAndTargetValue (1.0f);
+    carryAt = -1;
     swapHold = 0;
 
     if (auto* next = pending.exchange (nullptr))
@@ -165,7 +169,25 @@ bool ChainRunner::startLocal() noexcept
     return true;
 }
 
-void ChainRunner::adopt() noexcept
+int ChainRunner::firstCarried (const Chain& next) const noexcept
+{
+    for (int i = 0; i < active->liveEnd(); ++i)
+        if (indexOf (next, active->blocks[(size_t) i]) >= next.liveEnd())
+            return i;
+    return -1;
+}
+
+bool ChainRunner::losesTails (const Chain& next) const noexcept
+{
+    if (carryAt >= 0 && firstCarried (next) < 0)
+        return true;
+    for (int i = active->liveEnd(); i < active->size; ++i)
+        if (const auto* b = active->blocks[(size_t) i]; ! b->tailDone.load() && indexOf (next, b) < 0)
+            return true;
+    return false;
+}
+
+void ChainRunner::adopt (const BlockContext& context) noexcept
 {
     auto* next = pending.exchange (nullptr);
     if (next == nullptr)
@@ -184,17 +206,39 @@ void ChainRunner::adopt() noexcept
     const auto& before = active != nullptr ? *active : emptyChain;
     active = next;
     startTails (before, 0.0f);   // a saída está em silêncio: sem rampa na entrada
+    // shortcut: compensa até 12 dB; com mais que isso, subir o Volume enquanto a cauda soa a deixaria alta demais.
+    const float volumeRatio = active->volume > 0.0f ? juce::jmin (4.0f, context.volume / active->volume) : 1.0f;
+    for (int i = active->liveEnd(); i < active->size; ++i)
+    {
+        auto& b = *active->blocks[(size_t) i];
+        const int was = indexOf (before, &b);
+        const bool isNew = was >= 0 && was < before.liveEnd();
+        if (isNew && carryAt < 0)
+            b.tailDone.store (true);   // a saída dela já sumiu no fade
+        b.tail.level = (isNew ? 1.0f : b.tail.level) * volumeRatio;
+    }
+    carryAt = -1;
+    tailGain.setCurrentAndTargetValue (1.0f);
     activeGeneration.store (next->generation);
     swapHold = rampSamples();
 }
 
-void ChainRunner::process (juce::AudioBuffer<float>& buffer, juce::AudioBuffer<float>& scratch, const BlockContext& context) noexcept
+float ChainRunner::process (juce::AudioBuffer<float>& buffer, juce::AudioBuffer<float>& scratch, const BlockContext& context) noexcept
 {
+    float newVolume = -1.0f;
     if (pending.load() != nullptr && leaving == nullptr && entering == nullptr
         && ! (swapGain.getTargetValue() == 1.0f && startLocal()))
     {
-        if (active == nullptr || (swapGain.getCurrentValue() == 0.0f && ! swapGain.isSmoothing()))
-            adopt();
+        const auto& next = *pending.load();   // o GC só apaga cadeias mais velhas que a ativa
+        if (active != nullptr && swapGain.getTargetValue() != 0.0f)   // no meio de um fade-in as caudas sairiam mais alto do que estavam: não ficam
+            carryAt = swapGain.getCurrentValue() == 1.0f && ! swapGain.isSmoothing() ? firstCarried (next) : -1;
+        if (active != nullptr && losesTails (next))
+            tailGain.setTargetValue (0.0f);
+        if (active == nullptr || (swapGain.getCurrentValue() == 0.0f && ! swapGain.isSmoothing() && ! tailGain.isSmoothing()))
+        {
+            adopt (context);
+            newVolume = active->volume;
+        }
         else
             swapGain.setTargetValue (0.0f);
     }
@@ -223,21 +267,30 @@ void ChainRunner::process (juce::AudioBuffer<float>& buffer, juce::AudioBuffer<f
                     if (swapHold > 0 && --swapHold == 0)
                         swapGain.setTargetValue (1.0f);
                     swapCurve[i] = swapGain.getNextValue();
+                    tailCurve[i] = tailGain.getNextValue();
                 }
-            for (int i = 0; i <= active->size; ++i)
+            fadeInputs = true;
+            const int end = active->liveEnd();
+            for (int i = 0; i <= end; ++i)
             {
                 const bool here = changing && i == changeAt;
                 if (here)
                     runChange (main, dry, context);
-                if (i == active->size || (here && entering != nullptr))   // o que entra já tocou no runChange
+                if (i == end || (here && entering != nullptr))   // o que entra já tocou no runChange
                     continue;
+                if (swapping && i == carryAt)   // o preset sai pela entrada das caudas, e não pela saída
+                {
+                    multiply (main, swapCurve);
+                    fadeInputs = false;
+                }
                 if (active->tail[(size_t) i])
                     runTail (*active->blocks[(size_t) i], main, dry, context);
                 else
                     runBlock (*active->blocks[(size_t) i], main, dry, context);
             }
             if (swapping)
-                multiply (main, swapCurve);
+                multiply (main, carryAt >= 0 ? tailCurve : swapCurve);
+            runPresetTails (main, dry, context);
         }
     }
 
@@ -246,6 +299,7 @@ void ChainRunner::process (juce::AudioBuffer<float>& buffer, juce::AudioBuffer<f
         leaving = entering = nullptr;
         activeGeneration.store (active->generation);
     }
+    return newVolume;
 }
 
 void ChainRunner::runChange (juce::dsp::AudioBlock<float> main, juce::dsp::AudioBlock<float> dry, const BlockContext& context) noexcept
@@ -303,35 +357,77 @@ void ChainRunner::runTail (Block& b, juce::dsp::AudioBlock<float> main, juce::ds
         in.clear();
 
     runBlock (b, in, dry, context);
-
     if (! feeding)
-    {
-        float peak = 0.0f;
-        for (size_t ch = 0; ch < numChannels; ++ch)
-        {
-            const auto range = juce::FloatVectorOperations::findMinAndMax (in.getChannelPointer (ch), n);
-            peak = juce::jmax (peak, -range.getStart(), range.getEnd());
-        }
-        t.quiet = peak < tailSilence ? t.quiet + n : 0;
-        t.age += n;
-
-        float fade = b.tailFade.load();
-        if (fade <= 0.0f && (double) t.age > (tailLimitSeconds - tailLimitFade) * sampleRate)
-            fade = tailLimitFade;
-        if (fade > 0.0f && (t.fade <= 0.0f || fade < t.fade))   // um fim mais rápido encurta o que já estava em andamento
-        {
-            const float now = t.gain.getCurrentValue();
-            t.gain.reset (sampleRate, fade);
-            t.gain.setCurrentAndTargetValue (now);
-            t.gain.setTargetValue (0.0f);
-            t.fade = fade;
-        }
-        if (t.fade > 0.0f)
-            in.multiplyBy (t.gain);
-        if ((t.fade > 0.0f && ! t.gain.isSmoothing()) || (double) t.quiet > b.getTailGap() * sampleRate)
-            b.tailDone.store (true);
-    }
+        followTail (b, in, true);
     main.add (in);
+}
+
+void ChainRunner::followTail (Block& b, juce::dsp::AudioBlock<float> sound, bool mayEnd) noexcept
+{
+    auto& t = b.tail;
+    const auto n = (int) sound.getNumSamples();
+    float peak = 0.0f;
+    for (size_t ch = 0; ch < sound.getNumChannels(); ++ch)
+    {
+        const auto range = juce::FloatVectorOperations::findMinAndMax (sound.getChannelPointer (ch), n);
+        peak = juce::jmax (peak, -range.getStart(), range.getEnd());
+    }
+    t.quiet = mayEnd && peak < tailSilence ? t.quiet + n : 0;
+    t.age += n;
+
+    float fade = b.tailFade.load();
+    if (fade <= 0.0f && (double) t.age > (tailLimitSeconds - tailLimitFade) * sampleRate)
+        fade = tailLimitFade;
+    if (fade > 0.0f && (t.fade <= 0.0f || fade < t.fade))   // um fim mais rápido encurta o que já estava em andamento
+    {
+        const float now = t.gain.getCurrentValue();
+        t.gain.reset (sampleRate, fade);
+        t.gain.setCurrentAndTargetValue (now);
+        t.gain.setTargetValue (0.0f);
+        t.fade = fade;
+    }
+    if (t.fade > 0.0f)
+        sound.multiplyBy (t.gain);
+    if ((t.fade > 0.0f && ! t.gain.isSmoothing()) || (double) t.quiet > b.getTailGap() * sampleRate)
+        b.tailDone.store (true);
+}
+
+void ChainRunner::runPresetTails (juce::dsp::AudioBlock<float> main, juce::dsp::AudioBlock<float> dry, const BlockContext& context) noexcept
+{
+    if (active->presetTails == 0)
+        return;
+    auto sound = juce::dsp::AudioBlock<float> (group).getSubsetChannelBlock (0, main.getNumChannels()).getSubBlock (0, main.getNumSamples());
+    fadeInputs = false;
+    for (int i = active->liveEnd(); i < active->size;)
+    {
+        const int first = i;
+        bool before = false;   // algum bloco anterior do grupo ainda soa: o som dele pode chegar depois de um silêncio
+        sound.clear();
+        do
+        {
+            auto& b = *active->blocks[(size_t) i];
+            if (! b.tailDone.load())
+            {
+                if (active->series[(size_t) i])
+                {
+                    runBlock (b, sound, dry, context);
+                    followTail (b, sound, ! before);
+                    if (b.tailDone.load())   // terminou num fade: o que vinha antes dela sumiu junto
+                        for (int k = first; k < i; ++k)
+                            active->blocks[(size_t) k]->tailDone.store (true);
+                }
+                else
+                    runTail (b, sound, dry, context);
+                before = before || ! b.tailDone.load();
+            }
+            ++i;
+        } while (i < active->size && ! active->groupStart[(size_t) i]);
+
+        sound.multiplyBy (active->blocks[(size_t) first]->tail.level);
+        if (swapping)
+            multiply (sound, tailCurve);
+        main.add (sound);
+    }
 }
 
 void ChainRunner::runBlock (Block& b, juce::dsp::AudioBlock<float> main, juce::dsp::AudioBlock<float> dry,
@@ -341,7 +437,7 @@ void ChainRunner::runBlock (Block& b, juce::dsp::AudioBlock<float> main, juce::d
     if (on && b.wet.getCurrentValue() == 0.0f && ! b.wet.isSmoothing())
         b.reset();   // religando um bloco parado: sem cauda velha
     b.wet.setTargetValue (on ? 1.0f : 0.0f);
-    if (swapping && b.keepsSound())
+    if (swapping && fadeInputs && b.keepsSound())
         multiply (main, swapCurve);
     else if (b.easeIn)
         multiply (main, easeCurve);

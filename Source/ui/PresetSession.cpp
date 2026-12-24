@@ -287,7 +287,8 @@ preset::LoadResult PresetSession::selectSlot (int newSlot)
 
     slots[(size_t) slot] = processor.getPresetJson();
     const auto name = processor.getPresetName();   // o nome é do preset, não da memória
-    const auto result = processor.loadPresetJson (slots[(size_t) newSlot], current && ! current->isFactory() ? current->file.getParentDirectory() : juce::File());
+    const auto result = processor.loadPresetJson (slots[(size_t) newSlot], current && ! current->isFactory() ? current->file.getParentDirectory() : juce::File(),
+                                                  false);   // sem as caudas do outro lado: atrapalhariam comparar
     processor.setPresetName (name);
     if (result.ok)
         slot = newSlot;

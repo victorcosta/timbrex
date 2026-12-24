@@ -273,13 +273,24 @@ void TimbrexProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
                 live = true;
             }
     hostBpmLive.store (live);
-    const BlockContext context { hostBpm.load(), numOut == 1 };
+    BlockContext context { hostBpm.load(), numOut == 1 };
 
-    runner.process (buffer, scratch, context);
+    // Troca de preset com caudas: o som que sai fica no volume dele, e o volume novo entra com a cadeia nova, no silêncio da troca.
+    const float volumeNow = juce::Decibels::decibelsToGain (pOutputGain->load());   // antes do newVolumeAt: a interface escreve na ordem contrária
+    const auto volumeAt = newVolumeAt.load();
+    context.volume = outGain.getGainLinear();
+
+    const float presetVolume = runner.process (buffer, scratch, context);
 
     juce::dsp::AudioBlock<float> outBlock (buffer.getArrayOfWritePointers(), (size_t) numOut, (size_t) numSamples);
     juce::dsp::ProcessContextReplacing<float> outCtx (outBlock);
-    outGain.setGainDecibels (pOutputGain->load());
+    if (presetVolume >= 0.0f)   // a cadeia do preset novo entrou agora: em silêncio, sem rampa
+    {
+        outGain.setGainLinear (presetVolume);
+        outGain.reset();
+    }
+    else if (runner.getActiveGeneration() >= volumeAt)
+        outGain.setGainLinear (volumeNow);
     outGain.process (outCtx);
     limiter.setEnabled (pLimiter->load() > 0.5f);
     limiter.setMode (pLimiterMode->load() > 0.5f ? OutputLimiter::Mode::instant : OutputLimiter::Mode::lookahead);
@@ -341,7 +352,7 @@ void TimbrexProcessor::publishChain (Transition transition)
     const auto addTails = [&] (int before)
     {
         for (const auto& t : tails)
-            if (t.before == before)
+            if (t.group == 0 && t.before == before)
             {
                 chain->tail[(size_t) chain->size] = true;
                 chain->blocks[(size_t) chain->size++] = t.block.get();
@@ -360,11 +371,24 @@ void TimbrexProcessor::publishChain (Transition transition)
             chain->blocks[(size_t) chain->size++] = b;
     }
     addTails (before);
+    for (const auto* t = tails.data(); t != tails.data() + tails.size(); ++t)
+        if (t->group != 0)
+        {
+            const auto i = (size_t) chain->size++;
+            chain->blocks[i] = t->block.get();
+            chain->tail[i] = true;
+            chain->series[i] = t->series;
+            chain->groupStart[i] = t == tails.data() || (t - 1)->group != t->group;
+            ++chain->presetTails;
+        }
 
     // O primeiro eco do Dual Delay pode sair em 6 s (12 s em R, no Ping-Pong): com 4 s o host cortaria o fim num bounce.
     // shortcut: valor fixo, cobre o Feedback padrão no tempo mais longo; calcular pelos parâmetros se algum host exigir.
     const bool longEchoes = std::any_of (model.order.begin(), model.order.end(), [] (const auto& id) { return preset::typeOf (id) == "dualdelay"; });
     tailSeconds.store (longEchoes || ! tails.empty() ? 60.0 : 4.0);
+
+    if (newVolumeAt.load() == runner.getLastPublishedGeneration() + 1)
+        chain->volume = juce::Decibels::decibelsToGain (pOutputGain->load());
 
     runner.collectGarbage();
     runner.publish (std::move (chain));
@@ -381,13 +405,19 @@ std::vector<std::unique_ptr<Block>> TimbrexProcessor::updateTails (Transition tr
     std::vector<std::unique_ptr<Block>> dropped;
     std::erase_if (tails, [&] (Tail& t)
     {
-        if (transition != Transition::whole && ! t.block->isTailDone())
+        const bool stays = transition == Transition::preset ? t.group != 0 : transition != Transition::whole;
+        if (stays && ! t.block->isTailDone())
             return false;
         dropped.push_back (std::move (t.block));
         return true;
     });
     if (transition == Transition::whole)
         return dropped;
+    if (transition == Transition::preset)
+    {
+        limitTails();
+        return dropped;
+    }
 
     // O que mudou na ordem: de `head` em diante, `out` blocos deram lugar a `in`.
     const auto& was = publishedOrder;
@@ -421,7 +451,7 @@ std::vector<std::unique_ptr<Block>> TimbrexProcessor::updateTails (Transition tr
     for (int i = 0; i <= publishedOrder.size(); ++i)
     {
         for (auto& t : tails)
-            if (t.block != nullptr && t.before == i)
+            if (t.block != nullptr && t.group == 0 && t.before == i)
                 now.push_back ({ std::move (t.block), carry (i), t.serial });
         if (i == publishedOrder.size() || model.order.contains (publishedOrder[i]) || ! audioRunning.load())   // sem áudio não há o que terminar de soar
             continue;
@@ -433,9 +463,75 @@ std::vector<std::unique_ptr<Block>> TimbrexProcessor::updateTails (Transition tr
                 now.push_back ({ std::move (slot), head + in, ++tailSerial });
             }
     }
+    for (auto& t : tails)   // as de preset, no fim
+        if (t.block != nullptr)
+            now.push_back (std::move (t));
     tails = std::move (now);
     limitTails();
     return dropped;
+}
+
+int TimbrexProcessor::presetTailStart (std::vector<Block*>& leaving, std::vector<Block*>& passing) const
+{
+    int start = publishedOrder.size();
+    for (; start > 0; --start)
+    {
+        const auto& id = publishedOrder[start - 1];
+        auto* b = findBlock (id);
+        if (b == nullptr || excludedFromChain.contains (id))
+            continue;
+        const auto* mix = apvts.getRawParameterValue (id + ".mix");
+        const bool passes = ! b->isOn() || (mix != nullptr && mix->load() <= 0.0f);
+        if (passes ? b->getLatencySamples() > 0 || b->acceptsFile() : b->getTailGap() <= 0.0)
+            break;
+        (passes ? passing : leaving).push_back (b);
+    }
+    return start;
+}
+
+bool TimbrexProcessor::hasPresetTails() const
+{
+    return std::any_of (tails.begin(), tails.end(), [] (const Tail& t) { return t.group != 0 && ! t.block->isTailDone(); });
+}
+
+void TimbrexProcessor::carryPresetTails()
+{
+    if (hasPresetTails())   // as de um preset anterior também ficam no volume delas
+        newVolumeAt.store (runner.getLastPublishedGeneration() + 1);
+    // Só com a última cadeia já tocando: senão os blocos dela podem estar noutro lugar na que se ouve.
+    if (! audioRunning.load() || runner.getActiveGeneration() != runner.getLastPublishedGeneration())
+        return;
+    std::vector<Block*> leaving, passing;
+    const int start = presetTailStart (leaving, passing);
+    const auto joins = [start] (const Tail& t) { return t.group == 0 && t.before >= start && ! t.block->isTailDone(); };
+    if ((leaving.empty() && std::none_of (tails.begin(), tails.end(), joins)) || tails.size() + leaving.size() > (size_t) kTailSlots)
+        return;
+    newVolumeAt.store (runner.getLastPublishedGeneration() + 1);
+    for (auto& slot : pool)   // o preset novo pode ligar estes, e eles apareceriam sobre a cauda até a troca: saem desligados
+        if (slot != nullptr && std::find (passing.begin(), passing.end(), slot.get()) != passing.end())
+        {
+            slot->retire();
+            replacedBlocks.push_back (std::move (slot));
+        }
+
+    std::vector<Tail> moved;
+    const auto group = ++tailSerial;
+    for (int i = start; i <= publishedOrder.size(); ++i)   // na ordem do sinal
+    {
+        for (auto& t : tails)
+            if (t.block != nullptr && joins (t) && t.before == i)
+                moved.push_back ({ std::move (t.block), 0, t.serial, group, false });
+        std::erase_if (tails, [] (const Tail& t) { return t.block == nullptr; });
+        if (i < publishedOrder.size())
+            for (auto& slot : pool)
+                if (slot != nullptr && slot->id == publishedOrder[i] && std::find (leaving.begin(), leaving.end(), slot.get()) != leaving.end())
+                {
+                    slot->freeze();
+                    moved.push_back ({ std::move (slot), 0, ++tailSerial, group, true });
+                }
+    }
+    for (auto& t : moved)
+        tails.push_back (std::move (t));
 }
 
 void TimbrexProcessor::limitTails()
@@ -1138,7 +1234,7 @@ juce::String TimbrexProcessor::getPresetJson() const
     return preset::toJson (capturePreset());
 }
 
-preset::LoadResult TimbrexProcessor::loadPresetJson (const juce::String& json, const juce::File& presetFolder)
+preset::LoadResult TimbrexProcessor::loadPresetJson (const juce::String& json, const juce::File& presetFolder, bool keepTails)
 {
     preset::Preset parsed;
     preset::LoadResult result;
@@ -1154,7 +1250,7 @@ preset::LoadResult TimbrexProcessor::loadPresetJson (const juce::String& json, c
         return result;
     }
 
-    result = applyPreset (parsed, presetFolder);
+    result = applyPreset (parsed, presetFolder, keepTails);
     warnings.addArray (result.warnings);
     result.warnings = warnings;
     return result;
@@ -1202,14 +1298,14 @@ void TimbrexProcessor::newPreset (std::function<void (bool)> onSwitch)
 
     const auto go = [this, onSwitch] (const preset::Preset& p, bool isNew)
     {
-        applyPreset (p, {}, false);
+        applyPreset (p, {}, true, false);
         if (onSwitch) onSwitch (isNew);
         return true;
     };
     performUndoable ([go, empty] { return go (empty, true); }, [go, before] { return go (before, false); });
 }
 
-preset::LoadResult TimbrexProcessor::applyPreset (const preset::Preset& src, const juce::File& presetFolder, bool clearHistory)
+preset::LoadResult TimbrexProcessor::applyPreset (const preset::Preset& src, const juce::File& presetFolder, bool keepTails, bool clearHistory)
 {
     preset::LoadResult result;
     result.ok = true;
@@ -1283,6 +1379,17 @@ preset::LoadResult TimbrexProcessor::applyPreset (const preset::Preset& src, con
     std::vector<FreshBlock> fresh;
     if (isMessageThread)
         fresh = loadFreshBlocks (wanted, presetFolder);
+    keepTails = keepTails && isMessageThread;
+    bool swaps = false;
+    {
+        const std::scoped_lock lock (chainMutex);
+        // Com a mesma cadeia e os mesmos arquivos nada sai: os blocos seguem com os ajustes novos. A não ser que o volume mude com a cauda de
+        // um preset anterior soando: ele só pode mudar sem levá-la junto no silêncio de uma troca.
+        swaps = order != model.order || ! fresh.empty()
+                || (keepTails && hasPresetTails() && target[ParamIDs::outputGain] != apvts.getParameter (ParamIDs::outputGain)->getValue());
+        if (keepTails && swaps)
+            carryPresetTails();
+    }
 
     for (const auto& [paramId, normalised] : target)   // fora da trava: avisa o host
         if (auto* ranged = apvts.getParameter (paramId); ranged != nullptr && ranged->getValue() != normalised)
@@ -1293,15 +1400,20 @@ preset::LoadResult TimbrexProcessor::applyPreset (const preset::Preset& src, con
         const std::scoped_lock lock (chainMutex);
         presetName = src.name;
         newerVersion = src.version > preset::currentVersion;
-        if (order != model.order || ! fresh.empty())
+        if (swaps || order != model.order)
         {
             model.order = order;
             swapIn (std::move (fresh));
-            publishChain (Transition::whole);   // os valores e os arquivos de todos os blocos mudam junto
+            publishChain (keepTails ? Transition::preset : Transition::whole);   // os valores e os arquivos de todos os blocos mudam junto
         }
         else
-            for (auto& t : tails)   // a cadeia não troca, mas o som é outro
-                t.block->endTail (shortTailFade);
+        {
+            std::vector<Block*> leaving, passing;
+            const int start = presetTailStart (leaving, passing);
+            for (auto& t : tails)   // a cadeia não troca, mas o som é outro: ficam só as do fim
+                if (! keepTails || (t.group == 0 && t.before < start))
+                    t.block->endTail (shortTailFade);
+        }
 
         for (const auto& b : pool)   // os que ficaram fora do preset perdem o arquivo
             if (b != nullptr && b->acceptsFile() && ! order.contains (b->id))
@@ -1433,11 +1545,11 @@ void TimbrexProcessor::setStateInformation (const void* data, int sizeInBytes)
     {
         preset::Preset legacy;
         if (xml->hasTagName (apvts.state.getType()) && preset::fromLegacyXml (*xml, legacy))
-            applyPreset (legacy, {});
+            applyPreset (legacy, {}, false);
         return;
     }
 
-    loadPresetJson (juce::String::fromUTF8 (static_cast<const char*> (data), sizeInBytes));   // inválido: nada muda
+    loadPresetJson (juce::String::fromUTF8 (static_cast<const char*> (data), sizeInBytes), {}, false);   // inválido: nada muda
 }
 
 juce::AudioProcessorEditor* TimbrexProcessor::createEditor()

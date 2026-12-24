@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cenas do preset no Timbrex</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap">
+<style>
+:root{--sunken:#0D0E10;--base:#121316;--raised:#1B1D22;--panel:#23262D;--hover:#2A2E36;--line:#2E323A;--lineS:#3D424C;
+--t1:#ECEDEF;--t2:#A3A8B3;--t3:#878D99;--accent:#F2A93B;color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;background:var(--base);color:var(--t1);font:14px/1.5 Inter,system-ui,-apple-system,"Segoe UI",sans-serif;padding:32px 16px 64px}
+main{max-width:1280px;margin:0 auto;display:flex;flex-direction:column;gap:32px}
+h1{font-size:26px;margin:0 0 4px}h2{font-size:18px;margin:0}p{margin:0;color:var(--t2);max-width:75ch}
+section{display:flex;flex-direction:column;gap:10px}
+.scroll{overflow-x:auto}
+.bar{height:56px;background:var(--raised);border:1px solid var(--line);display:flex;align-items:center;padding:0 16px;font-size:13px;font-weight:500;white-space:nowrap}
+.w1280{width:1280px}.w960{width:960px}
+.mark{font-size:18px;font-weight:600;margin-right:24px}.mark b{color:var(--accent);font-size:26px;line-height:1}
+.box{height:36px;display:flex;align-items:center;justify-content:space-between;background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:0 12px;font-size:18px;font-weight:600;margin-right:16px}
+.w1280 .box{width:348px}.w960 .box{width:260px}
+.dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--accent);box-shadow:0 0 0 3px #f2a93b47;margin-left:10px;vertical-align:3px}
+.btn{height:32px;display:flex;align-items:center;padding:0 12px;background:var(--panel);border:1px solid var(--line);border-radius:6px;margin-right:8px}
+.save{background:var(--accent);color:#1A1206;border-color:transparent;margin-right:16px}
+.seg{display:flex;margin-right:16px}
+.seg span{width:34px;height:32px;display:grid;place-items:center;background:var(--panel);border:1px solid var(--line);border-left-width:0;color:var(--t2)}
+.seg span:first-child{border-left-width:1px;border-radius:6px 0 0 6px}.seg span:last-child{border-radius:0 6px 6px 0}
+.seg .on{background:var(--hover);color:var(--accent);box-shadow:inset 0 -2px var(--accent)}
+.seg .unset{color:var(--t3);border-style:dashed}
+.sep{width:1px;height:24px;background:var(--line);margin-right:16px}.ic{color:var(--t2);font-size:18px;margin-right:14px}.right{margin-left:auto;display:flex;align-items:center;gap:16px}.right .btn{margin:0}
+.menu{width:220px;background:var(--hover);border:1px solid var(--line);border-radius:6px;padding:6px;font-size:13px}
+.menu div{padding:6px 10px;border-radius:4px}.menu div:first-child{background:#f2a93b1f}
+.tip{display:inline-block;background:var(--hover);border:1px solid var(--line);border-radius:6px;padding:8px 12px;font-size:12px}
+.row{display:flex;gap:24px;flex-wrap:wrap;align-items:flex-start}
+</style></head><body><main>
+<header><h1>Cenas do preset (TBX-503)</h1>
+<p>Proposta aprovada em 2026-12-24, ainda não implementada. Quatro botões ocupam o lugar do A/B. Os textos do app ficam em inglês.</p></header>
+<section><h2>1280×800: cena B selecionada, com mudanças não salvas</h2>
+<p>A cena atual tem a letra âmbar, o fundo claro e um traço embaixo, para não depender só da cor. O ponto âmbar ao lado do nome vale para o preset inteiro, como hoje.</p>
+<div class="scroll"><div class="bar w1280"><span class="mark">timbre<b>x</b></span><span class="box"><span>‹</span><span>My Tone<i class="dot"></i></span><span>›</span></span><span class="btn">+ New</span><span class="btn save">Save</span><span class="seg"><span>A</span><span class="on">B</span><span>C</span><span>D</span></span><span class="sep"></span><span class="ic">↶</span><span class="ic">↷</span><span class="right"><span class="btn">Tuner</span><span class="ic" style="margin:0">⚙</span></span></div></div></section>
+<section><h2>960×600: só a cena A foi editada</h2>
+<p>B, C e D ainda não foram editadas e seguem a A: borda tracejada e letra apagada. A caixa do preset cede 68 px (de 328 para 260), e cabe.</p>
+<div class="scroll"><div class="bar w960"><span class="mark">timbre<b>x</b></span><span class="box"><span>‹</span><span>My Tone</span><span>›</span></span><span class="btn">+ New</span><span class="btn save">Save</span><span class="seg"><span class="on">A</span><span class="unset">B</span><span class="unset">C</span><span class="unset">D</span></span><span class="sep"></span><span class="ic">↶</span><span class="ic">↷</span><span class="right"><span class="btn">Tuner</span><span class="ic" style="margin:0">⚙</span></span></div></div></section>
+<section><h2>Clique direito numa cena e dicas</h2>
+<div class="row"><div class="menu"><div>Copy B to A</div><div>Copy B to C</div><div>Copy B to D</div><div>Copy B to all scenes</div></div>
+<span class="tip">Scene C (3)</span><span class="tip">Scene D (4). Same as A until you edit it.</span><span class="tip">Save the preset and its scenes (Cmd/Ctrl+S)</span></div></section>
+</main></body></html>

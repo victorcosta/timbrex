@@ -2,7 +2,7 @@
 
 Plano mestre do projeto. Os agentes pegam daqui a próxima tarefa aberta, na ordem, e ao concluir marcam `[x]` e preenchem as **Evidências**.
 
-**À espera do usuário:** ouvir a TBX-730 (Preset Tails) no app; foi aprovada antes do teste de ouvido.
+**À espera do usuário:** ouvir a TBX-730 (Preset Tails) no app, aprovada antes do teste de ouvido.
 
 **Aprovadas pelo usuário em 2026-12-22:** TBX-721 (Block Context Menu), TBX-722 (Block Selector; falta o leitor de tela), TBX-723 (UI Language), TBX-724 (Compact Chain), TBX-712 (drives clássicos), TBX-714 (chave 808/TS9), TBX-715 (excluir o Drive genérico), TBX-716 (Yellow Distortion), TBX-717 (Rato), TBX-718 (Cruncher), TBX-719 (Big Fuzz), TBX-720 (Boost), TBX-725 (New Preset) e TBX-728 (Drive Review).
 
@@ -895,6 +895,7 @@ Para cada um, o aceite mínimo é: teste com impulso e seno; sem NaN/Inf; sem es
 | Ao abrir | a cena em que o preset foi salvo | sempre a A |
 | Ponto de "modificado" | qualquer cena alterada acende; só trocar de cena, não | nenhuma |
 
+- **Reset Scene** (pedido e aprovado pelo usuário em 2026-12-24; ADR-010 §9): clique direito, com confirmação e desfazer. B, C e D voltam a seguir a A; na A fica desativado; a cena selecionada não muda. `Copy` por cima de uma cena editada pede a mesma confirmação.
 - **Automação da DAW** (opção 1 aprovada):
 
 | Opção | O que acontece | Risco |
@@ -912,6 +913,7 @@ Para cada um, o aceite mínimo é: teste com impulso e seno; sem NaN/Inf; sem es
 - **Aceite:**
   - [ ] ADR-010 aprovado, com as regras acima e a emenda do ADR-005 (versão 4)
   - [ ] B, C e D soam como a A até serem editadas; o exemplo do usuário (editar a B, voltar à A, abrir a C igual à A) passa em teste; desfazer a primeira edição devolve a ligação
+  - [ ] Reset Scene e `Copy` com confirmação, desfazer e refazer, sem trocar a cena selecionada; nada muda ao cancelar
   - [ ] cada cena guarda os seus ajustes ao ir e voltar, com a janela fechada, no arquivo e na sessão da DAW
   - [ ] presets e sessões das versões 0 a 3 abrem com o mesmo som; nada é descartado sem aviso
   - [ ] acrescentar, remover, trocar e reordenar seguem as regras nas quatro cenas, com desfazer e refazer

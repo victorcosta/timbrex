@@ -109,6 +109,18 @@ A mesma transição serve a presets de mesma cadeia, ponto deixado em aberto na 
 
 Quatro botões no lugar do A/B (`docs/design/preset-scenes.html`), com teclas 1 a 4 e clique direito para copiar. A cena que ainda segue a A tem borda tracejada, e a dica diz `Same as A until you edit it`. O Save grava as quatro.
 
+### 9. Reset Scene (aprovado pelo usuário em 2026-12-24)
+
+Clique direito numa cena → `Reset Scene`, com confirmação na `ConfirmBanner`.
+
+- **B, C e D:** a cena perde os ajustes próprios e volta a seguir a A (§2), como uma cena nova. Alternativa: cópia fixa da A, que já existe em `Copy A to B`.
+- **Cena A, ou cena que ainda segue a A:** desativado. A A não tem referência; pôr os blocos no padrão mudaria também as que a seguem. Voltar ao que está salvo é outra função, fora desta proposta.
+- **Cena selecionada:** não muda. O reset de outra cena não altera o som nem envia nada ao host. O da selecionada usa a transição do §7.
+- **Desfazer:** devolve os ajustes e a independência, sem trocar a cena selecionada. Vale também para `Copy`: a regra do §4 (ir para a cena da mudança) é só para ajustes de bloco.
+- **"Modificado":** acende pela comparação do §6, e apaga se o preset salvo já tinha a cena seguindo a A.
+- **Automação:** nada gravado é alterado. O reset usa os valores guardados da A, não os que a automação está tocando. Na cena selecionada, vale o risco do §5 em Write, Touch e Latch.
+- **`Copy` por cima de uma cena já editada:** pede a mesma confirmação, porque também substitui ajustes. Se os ajustes já são iguais, não pergunta.
+
 ## Opções descartadas para a troca
 
 - **Recarregar o preset, como o A/B:** cai no fade da saída inteira.

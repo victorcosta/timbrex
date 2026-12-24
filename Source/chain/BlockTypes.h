@@ -6,8 +6,20 @@
 
 #include <memory>
 #include <span>
+#include <vector>
 
 enum class BlockType { gate, amp, cab, delay, room, hall, plate, spring, cloud, compressor, eq, chorus, phaser, tremolo, wah, pitch, harmonizer, octaver, greenDrive, bbDrive, centauro, odc, rato, yellowDist, cruncher, rotary, bigFuzz, boost, dualDelay /* acrescentar no fim */ };
+
+/** O que o bloco faz com L e R, como sai do DSP (TBX-735). testSignalFlow mede cada tipo e confere. */
+enum class StereoRole
+{
+    keep,        // cada lado passa pelo mesmo efeito: mono sai mono, estéreo sai estéreo
+    widen,       // L e R separados, cada um com o seu efeito: sai estéreo mesmo de entrada mono
+    blend,       // como widen, mas os lados se misturam dentro do efeito
+    sum,         // soma L e R: sai mono
+    sumWiden,    // o efeito parte da soma e sai estéreo; o seco mantém os lados
+    sumEffect    // o efeito parte da soma e sai mono; só o seco mantém os lados
+};
 
 /**
     Um tipo de bloco (ADR-004 §1). Cada tipo tem até `maxInstances` instâncias, todas com os parâmetros
@@ -23,12 +35,35 @@ struct BlockTypeInfo
     // idPrefix = id da instância ("delay1"); namePrefix = nome da instância ("Delay 1").
     void (*addParameters) (juce::AudioProcessorParameterGroup&, const juce::String& idPrefix, const juce::String& namePrefix);
     std::unique_ptr<Block> (*create) (juce::AudioProcessorValueTreeState&, const juce::String& idPrefix);
+    StereoRole stereo;         // com os parâmetros padrão; stereoRoleNow() considera os atuais
 };
 
 std::span<const BlockTypeInfo> blockTypes();
 
 /** Os tipos que existiam quando as instâncias 3 e 4 entraram (TBX-702). Os seguintes entram com as 4 instâncias no fim da lista de parâmetros. */
 inline constexpr size_t numFirstTypes = 28;
+
+/** O papel da instância com os parâmetros de agora: o do Dual Delay muda com o Mode e as divisões. */
+StereoRole stereoRoleNow (const juce::AudioProcessorValueTreeState&, const juce::String& instanceId);
+
+/** O sinal na entrada e na saída de um bloco, naquele ponto da cadeia (TBX-735). */
+struct SignalFlow
+{
+    enum class Unchanged { no, off, noMix };   // o sinal passa como chegou: bloco desligado ou Mix em 0%
+
+    bool stereoIn = false, stereoOut = false;
+    bool mixesInput = false;                   // chegou estéreo e o efeito parte da soma de L e R
+    bool dry = true;                           // o som original também sai
+    bool monoOutput = false;                   // a saída do plugin é mono: só o lado esquerdo é ouvido
+    Unchanged unchanged = Unchanged::no;
+    StereoRole role = StereoRole::keep;
+
+    bool operator== (const SignalFlow&) const = default;
+};
+
+/** Um SignalFlow por bloco, na ordem. A cadeia começa mono: a guitarra entra pelo canal 1. Thread da interface.
+    shortcut: dos knobs, só olha Mix, Dry e as divisões do Dual Delay; um Chorus com Depth 0 aparece como estéreo. */
+std::vector<SignalFlow> signalFlow (const juce::AudioProcessorValueTreeState&, const juce::StringArray& chain, bool monoOutput);
 
 /** Tipo pelo id ("delay"); nullptr se não existe. */
 const BlockTypeInfo* findBlockType (const juce::String& typeId);

@@ -1266,35 +1266,35 @@ namespace
     std::unique_ptr<Block> make (AudioProcessorValueTreeState& s, const String& id) { return std::make_unique<T> (s, id); }
 
     const std::array<BlockTypeInfo, 29> types {{
-        { BlockType::gate,   "gate",   "Gate",     4, GateBlock::addParameters,   make<GateBlock> },
-        { BlockType::amp,    "amp",    "Amp",      4, AmpBlock::addParameters,    make<AmpBlock> },
-        { BlockType::cab,    "cab",    "Cab", 4, CabBlock::addParameters,    make<CabBlock> },
-        { BlockType::delay,  "delay",  "Delay",    4, DelayBlock::addParameters,  make<DelayBlock> },
-        { BlockType::room,   "room",   "Room",     4, ReverbBlock<::Reverb::Type::room>::addParameters,   make<ReverbBlock<::Reverb::Type::room>> },
-        { BlockType::hall,   "hall",   "Hall",     4, ReverbBlock<::Reverb::Type::hall>::addParameters,   make<ReverbBlock<::Reverb::Type::hall>> },
-        { BlockType::plate,  "plate",  "Plate",    4, ReverbBlock<::Reverb::Type::plate>::addParameters,  make<ReverbBlock<::Reverb::Type::plate>> },
-        { BlockType::spring, "spring", "Spring",   4, ReverbBlock<::Reverb::Type::spring>::addParameters, make<ReverbBlock<::Reverb::Type::spring>> },
-        { BlockType::cloud,  "cloud",  "Cloud",    4, ReverbBlock<::Reverb::Type::cloud>::addParameters,  make<ReverbBlock<::Reverb::Type::cloud>> },
-        { BlockType::compressor, "compressor", "Compressor",    4, CompressorBlock::addParameters, make<CompressorBlock> },
-        { BlockType::eq,         "eq",         "EQ",            4, EqBlock::addParameters,         make<EqBlock> },
-        { BlockType::chorus,     "chorus",     "Chorus",         4, ChorusBlock::addParameters,    make<ChorusBlock> },
-        { BlockType::phaser,     "phaser",     "Phaser",        4, PhaserBlock::addParameters,     make<PhaserBlock> },
-        { BlockType::tremolo,    "tremolo",    "Tremolo",       4, TremoloBlock::addParameters,    make<TremoloBlock> },
-        { BlockType::wah,        "wah",        "Wah",           4, WahBlock::addParameters,        make<WahBlock> },
-        { BlockType::pitch,      "pitch",      "Pitch",         4, PitchBlock::addParameters,      make<PitchBlock> },
-        { BlockType::harmonizer, "harmonizer", "Harmonizer",    4, HarmonizerBlock::addParameters, make<HarmonizerBlock> },
-        { BlockType::octaver,    "octaver",    "Octaver",       4, OctaverBlock::addParameters,    make<OctaverBlock> },
-        { BlockType::greenDrive, "greendrive", "Green Drive",   4, GreenDriveBlock::addParameters, make<GreenDriveBlock> },   // no fim: não muda a ordem dos parâmetros
-        { BlockType::bbDrive,    "bbdrive",    "BB Drive",      4, BBDriveBlock::addParameters,    make<BBDriveBlock> },
-        { BlockType::centauro,   "centauro",   "Centauro",      4, CentauroBlock::addParameters,   make<CentauroBlock> },
-        { BlockType::odc,        "odc",        "ODC",           4, ODCBlock::addParameters,        make<ODCBlock> },
-        { BlockType::rato,       "rato",       "Rato",          4, RatoBlock::addParameters,       make<RatoBlock> },
-        { BlockType::yellowDist, "yellowdist", "Yellow Distortion", 4, YellowDistBlock::addParameters, make<YellowDistBlock> },
-        { BlockType::cruncher,   "cruncher",   "Cruncher",      4, CruncherBlock::addParameters,   make<CruncherBlock> },
-        { BlockType::rotary,     "rotary",     "Rotary",        4, RotaryBlock::addParameters,     make<RotaryBlock> },
-        { BlockType::bigFuzz,    "bigfuzz",    "Big Fuzz",      4, BigFuzzBlock::addParameters,    make<BigFuzzBlock> },
-        { BlockType::boost,      "boost",      "Boost",         4, BoostBlock::addParameters,      make<BoostBlock> },
-        { BlockType::dualDelay,  "dualdelay",  "Dual Delay",    4, DualDelayBlock::addParameters,  make<DualDelayBlock> },
+        { BlockType::gate,   "gate",   "Gate",     4, GateBlock::addParameters,   make<GateBlock>, StereoRole::sum },
+        { BlockType::amp,    "amp",    "Amp",      4, AmpBlock::addParameters,    make<AmpBlock>, StereoRole::sum },
+        { BlockType::cab,    "cab",    "Cab", 4, CabBlock::addParameters,    make<CabBlock>, StereoRole::sum },
+        { BlockType::delay,  "delay",  "Delay",    4, DelayBlock::addParameters,  make<DelayBlock>, StereoRole::keep },
+        { BlockType::room,   "room",   "Room",     4, ReverbBlock<::Reverb::Type::room>::addParameters,   make<ReverbBlock<::Reverb::Type::room>>, StereoRole::blend },
+        { BlockType::hall,   "hall",   "Hall",     4, ReverbBlock<::Reverb::Type::hall>::addParameters,   make<ReverbBlock<::Reverb::Type::hall>>, StereoRole::blend },
+        { BlockType::plate,  "plate",  "Plate",    4, ReverbBlock<::Reverb::Type::plate>::addParameters,  make<ReverbBlock<::Reverb::Type::plate>>, StereoRole::sumWiden },
+        { BlockType::spring, "spring", "Spring",   4, ReverbBlock<::Reverb::Type::spring>::addParameters, make<ReverbBlock<::Reverb::Type::spring>>, StereoRole::sumEffect },
+        { BlockType::cloud,  "cloud",  "Cloud",    4, ReverbBlock<::Reverb::Type::cloud>::addParameters,  make<ReverbBlock<::Reverb::Type::cloud>>, StereoRole::widen },
+        { BlockType::compressor, "compressor", "Compressor",    4, CompressorBlock::addParameters, make<CompressorBlock>, StereoRole::keep },
+        { BlockType::eq,         "eq",         "EQ",            4, EqBlock::addParameters,         make<EqBlock>, StereoRole::keep },
+        { BlockType::chorus,     "chorus",     "Chorus",         4, ChorusBlock::addParameters,    make<ChorusBlock>, StereoRole::widen },
+        { BlockType::phaser,     "phaser",     "Phaser",        4, PhaserBlock::addParameters,     make<PhaserBlock>, StereoRole::widen },
+        { BlockType::tremolo,    "tremolo",    "Tremolo",       4, TremoloBlock::addParameters,    make<TremoloBlock>, StereoRole::keep },
+        { BlockType::wah,        "wah",        "Wah",           4, WahBlock::addParameters,        make<WahBlock>, StereoRole::keep },
+        { BlockType::pitch,      "pitch",      "Pitch",         4, PitchBlock::addParameters,      make<PitchBlock>, StereoRole::sumEffect },
+        { BlockType::harmonizer, "harmonizer", "Harmonizer",    4, HarmonizerBlock::addParameters, make<HarmonizerBlock>, StereoRole::sumEffect },
+        { BlockType::octaver,    "octaver",    "Octaver",       4, OctaverBlock::addParameters,    make<OctaverBlock>, StereoRole::sumEffect },
+        { BlockType::greenDrive, "greendrive", "Green Drive",   4, GreenDriveBlock::addParameters, make<GreenDriveBlock>, StereoRole::keep },   // no fim: não muda a ordem dos parâmetros
+        { BlockType::bbDrive,    "bbdrive",    "BB Drive",      4, BBDriveBlock::addParameters,    make<BBDriveBlock>, StereoRole::keep },
+        { BlockType::centauro,   "centauro",   "Centauro",      4, CentauroBlock::addParameters,   make<CentauroBlock>, StereoRole::keep },
+        { BlockType::odc,        "odc",        "ODC",           4, ODCBlock::addParameters,        make<ODCBlock>, StereoRole::keep },
+        { BlockType::rato,       "rato",       "Rato",          4, RatoBlock::addParameters,       make<RatoBlock>, StereoRole::keep },
+        { BlockType::yellowDist, "yellowdist", "Yellow Distortion", 4, YellowDistBlock::addParameters, make<YellowDistBlock>, StereoRole::keep },
+        { BlockType::cruncher,   "cruncher",   "Cruncher",      4, CruncherBlock::addParameters,   make<CruncherBlock>, StereoRole::keep },
+        { BlockType::rotary,     "rotary",     "Rotary",        4, RotaryBlock::addParameters,     make<RotaryBlock>, StereoRole::sumWiden },
+        { BlockType::bigFuzz,    "bigfuzz",    "Big Fuzz",      4, BigFuzzBlock::addParameters,    make<BigFuzzBlock>, StereoRole::keep },
+        { BlockType::boost,      "boost",      "Boost",         4, BoostBlock::addParameters,      make<BoostBlock>, StereoRole::keep },
+        { BlockType::dualDelay,  "dualdelay",  "Dual Delay",    4, DualDelayBlock::addParameters,  make<DualDelayBlock>, StereoRole::widen },
     }};
 }
 
@@ -1309,6 +1309,55 @@ juce::StringArray carriedParameters (const juce::String& fromType, const juce::S
     if (delays.contains (fromType) && delays.contains (toType))
         carried.addArray ({ "mix", "feedback", "lowpass", "highpass" });
     return carried;
+}
+
+StereoRole stereoRoleNow (const juce::AudioProcessorValueTreeState& state, const juce::String& instanceId)
+{
+    const auto* type = findBlockType (instanceId.trimCharactersAtEnd ("0123456789"));
+    if (type == nullptr)
+        return StereoRole::keep;
+    if (type->type == BlockType::dualDelay)
+    {
+        const auto value = [&] (const char* param) { return juce::roundToInt (state.getRawParameterValue (instanceId + param)->load()); };
+        if (value (".mode") == (int) DualDelay::Mode::pingPong)
+            return StereoRole::sumWiden;
+        if (value (".divl") == value (".divr"))   // os dois lados repetem juntos
+            return StereoRole::keep;
+    }
+    return type->stereo;
+}
+
+std::vector<SignalFlow> signalFlow (const juce::AudioProcessorValueTreeState& state, const juce::StringArray& chain, bool monoOutput)
+{
+    std::vector<SignalFlow> out;
+    bool stereo = false;
+    for (const auto& id : chain)
+    {
+        const auto value = [&] (const char* param, float missing)
+        {
+            const auto* p = state.getRawParameterValue (id + param);
+            return p != nullptr ? p->load() : missing;
+        };
+        const float mix = value (".mix", 0.5f);
+        SignalFlow f;
+        f.stereoIn = f.stereoOut = stereo;
+        f.monoOutput = monoOutput;
+        f.role = stereoRoleNow (state, id);
+        f.dry = mix < 1.0f && value (".dry", 1.0f) > 0.0f;   // o Octaver tem Dry no lugar do Mix
+        f.unchanged = value (".bypass", 0.0f) > 0.5f ? SignalFlow::Unchanged::off : mix <= 0.0f ? SignalFlow::Unchanged::noMix : SignalFlow::Unchanged::no;
+        if (f.unchanged == SignalFlow::Unchanged::no)
+        {
+            const bool sums = f.role == StereoRole::sum || f.role == StereoRole::sumWiden || f.role == StereoRole::sumEffect;
+            f.mixesInput = stereo && sums;
+            if (f.role == StereoRole::widen || f.role == StereoRole::blend || f.role == StereoRole::sumWiden)
+                f.stereoOut = ! monoOutput;
+            else if (f.role == StereoRole::sum || (f.role == StereoRole::sumEffect && ! f.dry))
+                f.stereoOut = false;
+        }
+        stereo = f.stereoOut;
+        out.push_back (f);
+    }
+    return out;
 }
 
 const BlockTypeInfo* findBlockType (const juce::String& typeId)

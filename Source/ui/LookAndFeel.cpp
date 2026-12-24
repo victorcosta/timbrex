@@ -370,3 +370,33 @@ void TimbrexLookAndFeel::drawListRow (juce::Graphics& g, int w, int h, bool sele
         g.fillRoundedRectangle (juce::Rectangle<int> (w, h).toFloat().reduced (2.0f, 1.0f), 8.0f);
     }
 }
+
+// Dicas: o padrão do JUCE é em negrito, centralizado e quase sem margem.
+static juce::TextLayout tooltipLayout (const juce::String& text)
+{
+    juce::AttributedString s;
+    s.append (text, Theme::font (Theme::Type::small), Theme::Colours::textPrimary);
+    juce::TextLayout layout;
+    layout.createLayout (s, 320.0f);
+    return layout;
+}
+
+juce::Rectangle<int> TimbrexLookAndFeel::getTooltipBounds (const juce::String& text, juce::Point<int> mouse, juce::Rectangle<int> parentArea)
+{
+    const auto layout = tooltipLayout (text);
+    const int w = juce::roundToInt (std::ceil (layout.getWidth())) + 2 * Theme::Space::m, h = juce::roundToInt (std::ceil (layout.getHeight())) + 2 * Theme::Space::s;
+    // do lado do mouse que tem mais espaço, para não o cobrir
+    return juce::Rectangle<int> (mouse.x > parentArea.getCentreX() ? mouse.x - w - Theme::Space::m : mouse.x + Theme::Space::xl,
+                                 mouse.y > parentArea.getCentreY() ? mouse.y - h - Theme::Space::s : mouse.y + Theme::Space::s, w, h)
+        .constrainedWithin (parentArea);
+}
+
+void TimbrexLookAndFeel::drawTooltip (juce::Graphics& g, const juce::String& text, int width, int height)
+{
+    const auto r = juce::Rectangle<int> (width, height).toFloat();
+    g.setColour (findColour (juce::TooltipWindow::backgroundColourId));
+    g.fillRoundedRectangle (r, Theme::Radius::control);
+    g.setColour (findColour (juce::TooltipWindow::outlineColourId));
+    g.drawRoundedRectangle (r.reduced (0.5f), Theme::Radius::control, 1.0f);
+    tooltipLayout (text).draw (g, r.reduced ((float) Theme::Space::m, (float) Theme::Space::s));
+}

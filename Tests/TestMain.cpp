@@ -4101,6 +4101,124 @@ namespace
         }
     }
 
+    // TBX-735: o que cada tipo declara fazer com L e R é o que sai dele -----------------------
+    void testSignalFlow (const juce::File& nam)
+    {
+        std::cout << "Mono e estéreo por bloco (TBX-735)" << std::endl;
+        constexpr double sr = 48000.0;
+        constexpr int block = 128;
+        const auto ir = makeTestIr();
+
+        TimbrexProcessor proc;
+        struct Energy { double left = 0.0, right = 0.0, difference = 0.0; double sum() const { return left + right; } };
+        const auto measure = [&] (const BlockTypeInfo& type, float gainL, float gainR)
+        {
+            auto b = type.create (proc.apvts, juce::String (type.id) + "1");
+            b->prepare ({ sr, (juce::uint32) block, 2 });
+            if (b->acceptsFile())
+                check (b->loadFile (juce::String (type.id) == "amp" ? nam : ir).isEmpty(), juce::String (type.id) + ": arquivo carregado");
+            ChainRunner runner;
+            auto chain = std::make_unique<Chain>();
+            chain->blocks[0] = b.get();
+            chain->size = 1;
+            runner.publish (std::move (chain));
+            runner.prepare ({ sr, (juce::uint32) block, 2 });
+
+            juce::AudioBuffer<float> buffer (2, block), scratch (2, block);
+            juce::Random random (7);
+            Energy e;
+            for (int pos = 0; pos < (int) (1.5 * sr); pos += block)
+            {
+                for (int i = 0; i < block; ++i)
+                {
+                    const float x = 0.4f * random.nextFloat() - 0.2f;
+                    buffer.setSample (0, i, gainL * x);
+                    buffer.setSample (1, i, gainR * x);
+                }
+                runner.process (buffer, scratch, {});
+                if (pos > (int) (0.5 * sr))
+                    for (int i = 0; i < block; ++i)
+                    {
+                        const double l = buffer.getSample (0, i), r = buffer.getSample (1, i);
+                        e.left += l * l;
+                        e.right += r * r;
+                        e.difference += (l - r) * (l - r);
+                    }
+            }
+            return e;
+        };
+        /** O papel medido, com o efeito audível (e o seco também, quando existe). */
+        const auto measuredRole = [&] (const BlockTypeInfo& type, bool fullWet)
+        {
+            const auto same = measure (type, 1.0f, 1.0f), leftOnly = measure (type, 1.0f, 0.0f), opposite = measure (type, 1.0f, -1.0f);
+            const bool widens = same.difference > 1.0e-4 * same.sum();
+            const bool separate = leftOnly.right < 1.0e-9 * leftOnly.left;
+            const bool sums = opposite.sum() < 1.0e-3 * same.sum();   // L = -R some na soma
+            if (sums)
+                return widens ? StereoRole::sumWiden : fullWet ? StereoRole::sumEffect : StereoRole::sum;
+            return widens ? (separate ? StereoRole::widen : StereoRole::blend) : StereoRole::keep;
+        };
+
+        for (const auto& type : blockTypes())
+        {
+            const juce::String id = juce::String (type.id) + "1";
+            const bool hasDry = findParam (proc, id + ".mix") != nullptr || findParam (proc, id + ".dry") != nullptr;
+            if (findParam (proc, id + ".mix") != nullptr)
+                setParam (proc, id + ".mix", 1.0f);
+            if (findParam (proc, id + ".dry") != nullptr)
+                setParam (proc, id + ".dry", 0.0f);
+            if (id == "gate1")
+                setParam (proc, "gate1.threshold", -100.0f);
+            check (measuredRole (type, hasDry) == type.stereo, id + ": o que sai confere com o declarado"_u);
+        }
+        const auto& dual = *findBlockType ("dualdelay");
+        setParam (proc, "dualdelay1.mode", 1.0f);
+        check (measuredRole (dual, false) == StereoRole::sumWiden && stereoRoleNow (proc.apvts, "dualdelay1") == StereoRole::sumWiden, "Dual Delay em Ping-Pong: parte da soma mono"_u);
+        setParam (proc, "dualdelay1.mode", 0.0f);
+        setParam (proc, "dualdelay1.divl", proc.apvts.getRawParameterValue ("dualdelay1.divr")->load());
+        check (measuredRole (dual, false) == StereoRole::keep && stereoRoleNow (proc.apvts, "dualdelay1") == StereoRole::keep, "Dual Delay com L = R: mantém os lados"_u);
+    }
+
+    // TBX-735: o formato do sinal ao longo da cadeia
+    void testSignalFlowInChain()
+    {
+        std::cout << "Mono e estéreo ao longo da cadeia (TBX-735)" << std::endl;
+        TimbrexProcessor proc;
+        const auto flow = [&] (const juce::StringArray& ids, bool monoOutput = false)
+        {
+            juce::String s;   // "1>2" por bloco; "*" = junta L e R; "=" = passa sem mudar
+            for (const auto& f : signalFlow (proc.apvts, ids, monoOutput))
+                s << (f.stereoIn ? 2 : 1) << ">" << (f.stereoOut ? 2 : 1) << (f.mixesInput ? "*" : "") << (f.unchanged != SignalFlow::Unchanged::no ? "=" : "") << " ";
+            return s.trimEnd();
+        };
+        const auto expect = [&] (const juce::StringArray& ids, const juce::String& wanted, const juce::String& what, bool monoOutput = false)
+        {
+            const auto got = flow (ids, monoOutput);
+            check (got == wanted, what + ": " + got);
+        };
+
+        expect ({}, "", "cadeia vazia");
+        expect ({ "amp1", "chorus1", "delay1" }, "1>1 1>2 2>2=", "o Chorus abre o estéreo; Delay com Mix em 0% passa"_u);
+        expect ({ "rotary1", "greendrive1", "amp1", "cab1" }, "1>2 2>2 2>1* 1>1", "o estéreo do Rotary termina no Amp"_u);
+        setParam (proc, "chorus1.bypass", 1.0f);
+        expect ({ "chorus1", "amp1" }, "1>1= 1>1", "Chorus desligado: o sinal segue mono"_u);
+        setParam (proc, "amp1.bypass", 1.0f);
+        expect ({ "rotary1", "amp1" }, "1>2 2>2=", "Amp desligado não junta os lados"_u);
+
+        setParam (proc, "dualdelay1.mix", 0.5f);
+        expect ({ "rotary1", "dualdelay1" }, "1>2 2>2", "Dual Delay em Dual"_u);
+        setParam (proc, "dualdelay1.mode", 1.0f);
+        expect ({ "rotary1", "dualdelay1" }, "1>2 2>2*", "Dual Delay em Ping-Pong"_u);
+
+        expect ({ "rotary1", "pitch1" }, "1>2 2>2*", "Pitch a 50%: o seco segue estéreo"_u);
+        setParam (proc, "pitch1.mix", 1.0f);
+        expect ({ "rotary1", "pitch1" }, "1>2 2>1*", "Pitch a 100%: sai mono"_u);
+        expect ({ "rotary1", "octaver1" }, "1>2 2>2*", "Octaver com o seco"_u);
+        setParam (proc, "octaver1.dry", 0.0f);
+        expect ({ "rotary1", "octaver1" }, "1>2 2>1*", "Octaver sem o seco: sai mono"_u);
+        expect ({ "rotary1", "dualdelay1" }, "1>1 1>1", "saída mono no host"_u, true);
+    }
+
     // TBX-720: o Boost antes e depois de outro bloco (o Green Drive): ligar, desligar e girar sem estalo, em qualquer ordem
     void testBoostInChain()
     {
@@ -6343,6 +6461,8 @@ int main (int argc, char** argv)
     testCruncherHeadroomParameter();
     testCruncherRevisedPresets();
     testBigFuzzVersionParameter();
+    testSignalFlow (wavenet);
+    testSignalFlowInChain();
     testReplaceBlock (wavenet);
     testLocalTransitionLevel();
     testLocalTransitionClicks (wavenet);

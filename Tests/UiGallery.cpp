@@ -3154,6 +3154,178 @@ namespace
         check (cardHeight() == Theme::Size::cardHeight, "de volta a 1280x800: cartões no tamanho padrão"_u);
     }
 
+    /** Clique de verdade, pela janela: passa por hit test, foco e mouse listeners, que triggerClick() e onSelect() pulam. */
+    void realClick (juce::Component& window, juce::Component& target, juce::Point<int> at)
+    {
+        auto* peer = window.getPeer();
+        const auto pos = window.getLocalPoint (&target, at).toFloat();
+        for (const auto mods : { juce::ModifierKeys(), juce::ModifierKeys (juce::ModifierKeys::leftButtonModifier), juce::ModifierKeys() })
+            peer->handleMouseEvent (juce::MouseInputSource::InputSourceType::mouse, pos, mods, juce::MouseInputSource::defaultPressure,
+                                    juce::MouseInputSource::defaultOrientation, juce::Time::currentTimeMillis());
+    }
+
+    // TBX-734: a chave do cartão só liga e desliga
+    void testToggleOnly()
+    {
+        std::cout << "Chave sem selecionar (TBX-734)\n";
+        resetPrefs (true);
+        for (const bool compact : { false, true })
+        {
+            const juce::String where = compact ? "compacto: " : "padrão: "_u;
+            Rig rig;
+            auto& proc = rig.proc;
+            auto editor = makeEditor (proc);
+            editor->setSize (compact ? 960 : 1280, compact ? 600 : 800);
+            editor->setAlwaysOnTop (true);   // o clique só chega à janela que está na frente
+            editor->addToDesktop (0);
+            editor->setVisible (true);
+            settleUi();
+            const auto on = [&] { return proc.apvts.getRawParameterValue ("delay1.bypass")->load() < 0.5f; };
+            auto& amp = *cardNamed (*editor, "Amp");
+            auto& delay = *cardNamed (*editor, "Delay");
+            auto& chave = delay.getFootswitch();
+            const auto clickSwitch = [&] { realClick (*editor, chave, chave.getLocalBounds().getCentre()); settleUi(); };
+
+            realClick (*editor, amp, { ui::BlockCard::padding + 20, ui::BlockCard::padding + 20 });
+            settleUi();
+            check (editor->getSelectedBlock() == "amp1" && amp.hasKeyboardFocus (false), where + "clicar no cartão seleciona e leva o foco"_u);
+
+            const bool before = on();
+            const auto* panel = findAll<ui::BlockPanel> (*editor)[0];
+            clickSwitch();
+            check (on() != before && delay.isBlockOn() == on(), where + "a chave muda o ligado/desligado"_u);
+            check (delay.getDescription().contains (on() ? ", on" : ", off") && std::abs (delay.getAlpha() - (on() ? 1.0f : 0.5f)) < 0.01f, where + "descrição e opacidade acompanham"_u);
+            check (editor->getSelectedBlock() == "amp1" && amp.isSelected() && ! delay.isSelected() && findAll<ui::BlockPanel> (*editor)[0] == panel, where + "a seleção e o painel não mudam"_u);
+            check (amp.hasKeyboardFocus (false), where + "o foco do teclado não muda"_u);
+
+            editor->undoRequested();
+            settleUi();
+            check (on() == before && editor->getSelectedBlock() == "amp1", where + "um desfazer volta a chave, sem mudar a seleção"_u);
+
+            editor->openBlockSelector();
+            settleUi();
+            clickSwitch();
+            check (editor->getBlockSelector() != nullptr && on() != before, where + "com o seletor aberto, a chave não o fecha"_u);
+            editor->closeBlockSelector();
+
+            if (auto* h = chave.getAccessibilityHandler())
+            {
+                h->getActions().invoke (juce::AccessibilityActionType::press);
+                settleUi();
+                check (on() == before && editor->getSelectedBlock() == "amp1", where + "leitor de tela: acionar a chave não seleciona"_u);
+            }
+            const bool now = on();
+            realClick (*editor, delay, { ui::BlockCard::padding + 20, ui::BlockCard::padding + 20 });
+            settleUi();
+            check (editor->getSelectedBlock() == "delay1" && on() == now, where + "clicar no cartão do Delay seleciona, sem mexer na chave"_u);
+            const bool own = on();
+            clickSwitch();
+            check (editor->getSelectedBlock() == "delay1" && on() != own, where + "a chave do bloco selecionado mantém a seleção"_u);
+        }
+    }
+
+    // TBX-735: indicador mono/estéreo no cartão
+    void testStereoIndicator (const juce::File& dir)
+    {
+        std::cout << "Indicador mono/estéreo (TBX-735)\n"_u;
+        resetPrefs (true);
+        Rig rig;
+        auto& proc = rig.proc;
+        const auto set = [&] (const juce::String& id, float value) { auto* p = proc.apvts.getParameter (id); p->setValueNotifyingHost (p->convertTo0to1 (value)); };
+        for (const auto& id : proc.getChain())
+            if (id != "amp1")
+                proc.removeBlock (id);
+        const auto rotary = proc.addBlock ("rotary"), yellow = proc.addBlock ("yellowdist"), dual = proc.addBlock ("dualdelay");
+        proc.moveBlock ("amp1", 3);
+        const auto chorus = proc.addBlock ("chorus");
+        set (dual + ".mix", 0.3f);
+        auto editor = makeEditor (proc);
+        editor->setSize (1280, 800);
+        editor->setAlwaysOnTop (true);
+        editor->addToDesktop (0);
+        editor->setVisible (true);
+        settleUi();
+
+        const auto badge = [&] (const juce::String& name) -> ui::SignalBadge& { return cardNamed (*editor, name)->getSignalBadge(); };
+        const auto tip = [&] (const juce::String& name) { return badge (name).getTooltip(); };
+        check (tip ("Rotary") == juce::String::fromUTF8 ("Mono In \xe2\x86\x92 Stereo Out"), "Rotary: " + tip ("Rotary"));
+        check (tip ("Yellow Distortion") == juce::String::fromUTF8 ("Stereo In \xe2\x86\x92 Stereo Out\nLeft and right stay separate."), "Yellow Distortion: " + tip ("Yellow Distortion"));
+        check (tip ("Amp") == juce::String::fromUTF8 ("Stereo In \xe2\x86\x92 Mono Out\nLeft and right are mixed to mono."), "Amp: " + tip ("Amp"));
+        check (cardNamed (*editor, "Amp")->getDescription().endsWith ("Stereo In, Mono Out. Left and right are mixed to mono."), "leitor de tela: "_u + cardNamed (*editor, "Amp")->getDescription());
+
+        set (dual + ".mode", 1.0f);
+        settleUi();
+        check (tip ("Dual Delay").endsWith ("\nThe effect starts from a mono mix. The dry signal stays stereo."), "Ping-Pong atualiza a dica: "_u + tip ("Dual Delay"));
+        savePng (*editor, dir.getChildFile ("indicador-1280x800.png"), 2.0f);
+        proc.setBlockEnabled (rotary, false);
+        settleUi();
+        check (tip ("Rotary").endsWith ("\nOff: the signal passes through unchanged.") && tip ("Yellow Distortion").startsWith ("Mono In") && tip ("Dual Delay").startsWith ("Mono In") && tip ("Amp").startsWith ("Stereo In"), "desligar o Rotary atualiza os seguintes, até o Dual Delay abrir o estéreo"_u);
+        set (chorus + ".mix", 0.0f);
+        settleUi();
+        check (tip ("Chorus").endsWith ("\nMix is 0%: the signal passes through unchanged."), "Mix em 0%: "_u + tip ("Chorus"));
+        proc.setBlockEnabled (rotary, true);
+        proc.moveBlock ("amp1", 0);
+        settleUi();
+        check (tip ("Amp").startsWith ("Mono In") && tip ("Rotary").startsWith ("Mono In"), "reordenar atualiza"_u);
+
+        // a dica aparece mesmo na tela
+        std::vector<juce::TooltipWindow*> windows;   // escondida até haver dica: findAll() só vê o que está visível
+        for (auto* c : editor->getChildren())
+            if (auto* w = dynamic_cast<juce::TooltipWindow*> (c))
+                windows.push_back (w);
+        check (windows.size() == 1, "o editor tem uma janela de dicas");
+
+        // as outras dicas do editor, que antes desta tarefa nunca apareciam
+        if (! windows.empty())
+            for (const auto& block : { juce::String ("amp1"), dual })
+            {
+                editor->selectBlock (block);
+                settleUi();
+                bool fit = true;
+                juce::StringArray seen;
+                for (auto* c : findAll<juce::Component> (*editor))
+                    if (auto* client = dynamic_cast<juce::TooltipClient*> (c); client != nullptr && client->getTooltip().isNotEmpty() && seen.addIfNotAlreadyThere (client->getTooltip()))
+                    {
+                        const auto centre = c->localPointToGlobal (c->getLocalBounds().getCentre());
+                        windows[0]->displayTip (centre, client->getTooltip());
+                        const auto box = windows[0]->getBounds();
+                        fit = fit && editor->getLocalBounds().contains (box) && ! box.contains (editor->getLocalPoint (nullptr, centre));
+                        if (client->getTooltip().startsWith ("Dual: "))
+                            savePng (*editor, dir.getChildFile ("dica-longa.png"), 2.0f);
+                    }
+                windows[0]->hideTip();
+                check (fit && seen.size() > 10, block + ": as dicas cabem na janela, sem cobrir o mouse ("_u + juce::String (seen.size()) + ")");
+                std::cout << "  info  " << seen.joinIntoString (" | ").replace ("\n", " / ") << "\n";
+            }
+
+        for (const bool compact : { false, true })
+        {
+            const juce::String where = compact ? "compacto: " : "padrão: "_u;
+            editor->setSize (compact ? 960 : 1280, compact ? 600 : 800);
+            settleUi();
+            bool clear = true;
+            for (auto* c : findAll<ui::BlockCard> (*editor))
+            {
+                const auto area = c->getSignalBadge().getGlyphBounds() + c->getSignalBadge().getPosition();
+                clear = clear && c->getLocalBounds().reduced (ui::BlockCard::padding).contains (area) && ! area.intersects (c->getTextBounds())
+                              && ! area.intersects (c->getFootswitch().getBounds().reduced (4));
+            }
+            check (clear, where + "o indicador não encosta no texto nem na chave e fica dentro do cartão"_u);
+            editor->selectBlock ("amp1");
+            auto& target = badge ("Rotary");
+            realClick (*editor, target, target.getLocalBounds().getCentre());
+            settleUi();
+            check (editor->getSelectedBlock() == rotary, where + "clicar no indicador seleciona o bloco"_u);
+            if (! windows.empty())
+            {
+                windows[0]->displayTip (badge ("Dual Delay").localPointToGlobal (badge ("Dual Delay").getLocalBounds().getCentre()), tip ("Dual Delay"));
+                check (windows[0]->isVisible() && editor->getLocalBounds().contains (windows[0]->getBounds()), where + "a dica cabe na janela"_u);
+                savePng (*editor, dir.getChildFile (compact ? "indicador-960x600.png" : "indicador-dica-1280x800.png"), 2.0f);
+                windows[0]->hideTip();
+            }
+        }
+    }
+
     void testDensePanels (const juce::File& dir)
     {
         std::cout << "Painéis com muitos knobs (TBX-311)\n"_u;
@@ -3604,6 +3776,8 @@ int main (int argc, char** argv)
     testLibrary (dir);
     testStatusMessages();
     testCompactChain (dir);
+    testToggleOnly();
+    testStereoIndicator (dir);
     testBlockSelector (dir);
     testCpuMeter (dir);
     testAcceptedPerSlot();

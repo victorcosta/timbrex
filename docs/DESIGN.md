@@ -121,12 +121,21 @@ Fonte **Inter** (licença OFL), embutida no binário via `juce_add_binary_data`.
 ### Footswitch (liga/desliga)
 - Botão redondo com LED. Ligado: LED na cor da categoria com brilho. Desligado: LED apagado, e o cartão inteiro fica com 50% de opacidade.
 - Atalho: Espaço liga/desliga o bloco selecionado.
+- No cartão, o clique na chave só liga ou desliga: não seleciona o bloco, não troca o painel e não leva o foco do teclado (TBX-734).
 
 ### Cartão de bloco
-- 132×176 px. Faixa de 4 px no topo na cor da categoria, ícone de linha (24 px), nome, valor-chave (ex.: nome da captura no amp, tempo no delay) e o footswitch.
+- 132×176 px. Faixa de 4 px no topo na cor da categoria, ícone de linha (24 px), nome, valor-chave (ex.: nome da captura no amp, tempo no delay), indicador mono/estéreo e o footswitch.
 - Estados: normal, hover (eleva 1 px e clareia a borda), selecionado (borda e halo da categoria), desligado (50%), arrastando (sombra maior, 3° de rotação, lugar de destino marcado com linha âmbar).
 - Aceita arquivo arrastado: `.nam` no amp, `.wav`/`.aiff` no gabinete. Ao passar com o arquivo, a borda fica tracejada em `accent` (vale mais que a seleção); sobre um cartão que não aceita aquele arquivo não há borda, e ao soltar o status explica a recusa.
 - Reordenar: o cartão arrastado segue o mouse na horizontal e uma linha âmbar, desenhada por cima, marca o vão de destino; soltar chama `moveBlock`. Sem linha = mesmo lugar. A cadeia rola sozinha perto das bordas.
+
+- **Indicador mono/estéreo** (TBX-735; maquete em `docs/design/stereo-indicator.html`): 28×10 px, logo acima do footswitch. Uma linha = mono, duas = estéreo, em `text.secondary`, com uma seta em `text.primary` no meio.
+  - Mostra o sinal real naquele ponto da cadeia, não o que o bloco saberia fazer. Desligado ou com Mix em 0%, o sinal passa como chegou.
+  - Linhas de entrada que se juntam na seta: o efeito parte da soma de L e R.
+  - A dica e a descrição acessível do cartão dizem o formato ("Stereo In → Mono Out") e, quando preciso, o motivo. Clicar nele seleciona o bloco.
+
+### Dicas (tooltips)
+- Caixa em `bg.hover` com borda `line` e raio 6, texto em `type.small`, à esquerda, até 320 px de largura. Abre para o lado do mouse com mais espaço, sem cobri-lo.
 
 ### Painel do Dual Delay
 - No cabeçalho, à esquerda do liga/desliga, duas linhas em `text.secondary`: de onde vem o andamento (`Manual tempo`, `Host tempo` ou `Host tempo … (last received)`) e o tempo real dos ecos. No Ping-Pong, `L 375 ms, then R +500 ms`, porque R conta a partir de L.
@@ -173,8 +182,8 @@ Fonte **Inter** (licença OFL), embutida no binário via `juce_add_binary_data`.
 
 | Ação | Como |
 |---|---|
-| Selecionar bloco | clique no cartão |
-| Ligar/desligar bloco | footswitch ou Espaço |
+| Selecionar bloco | clique no cartão, fora da chave |
+| Ligar/desligar bloco | footswitch (sem mudar a seleção) ou Espaço |
 | Reordenar | arrastar o cartão |
 | Adicionar bloco | ＋ no fim da cadeia: abre o seletor de blocos (Add Block) no lugar do painel, com categorias, modelos e busca (TBX-722, `docs/design/block-selector.html`) |
 | Trocar o modelo | clique no nome do bloco no painel (chevron): o mesmo seletor em Change Model; o bloco novo entra na mesma posição, num desfazer só |

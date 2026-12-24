@@ -102,7 +102,8 @@ public:
 
 struct BlockTypeInfo { BlockType type; const char* id; const char* displayName; int maxInstances;
                        void (*addParameters) (juce::AudioProcessorParameterGroup&, const juce::String& idPrefix, const juce::String& namePrefix);
-                       std::unique_ptr<Block> (*create) (juce::AudioProcessorValueTreeState&, const juce::String& idPrefix); };
+                       std::unique_ptr<Block> (*create) (juce::AudioProcessorValueTreeState&, const juce::String& idPrefix);
+                       StereoRole stereo; };   // o que faz com L e R; signalFlow() percorre a cadeia para o indicador do cartão (TBX-735)
 std::span<const BlockTypeInfo> blockTypes();   // BlockTypes.cpp: gate, amp, cab, delay, reverb (o M4 acrescenta no fim)
 ```
 

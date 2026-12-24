@@ -129,6 +129,7 @@ private:
     ui::PresetBrowser browser;
     ui::TunerOverlay tuner;
     ui::OnboardingOverlay onboarding;
+    juce::TooltipWindow tooltips { this };   // sem ela nenhuma dica (setTooltip) aparece
 
     juce::String selected;
     bool openedTuner = false;   // só fecha o afinador ao sair se foi este editor que abriu

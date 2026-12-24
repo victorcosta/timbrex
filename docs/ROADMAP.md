@@ -8,11 +8,11 @@ Plano mestre do projeto. Os agentes pegam daqui a próxima tarefa aberta, na ord
 
 **Aprovadas pelo usuário em 2026-12-23:** TBX-414 (Rotary), TBX-701 (orçamento de CPU, com o ADR-008), TBX-702 (medidor de recursos), TBX-726 (Delete Presets), TBX-703 (Dual Delay), TBX-727 (Local Block Transition, com as caudas naturais e o ADR-009), TBX-729 (Delay Echo Click) e TBX-732 (Capture Swap Click).
 
-**Aprovada pelo usuário em 2026-12-24:** TBX-733 (Test Downloads), com o app instalado no Windows.
+**Aprovadas pelo usuário em 2026-12-24:** TBX-733 (Test Downloads), com o app instalado no Windows, TBX-734 (Toggle Only) e TBX-735 (Stereo Indicator).
 
 **TBX-417 concluído** (EQ e Gain no Amp; cortes e Volume no Gabinete; aprovado no ouvido em 2026-12-21).
 
-**Próximas, nesta ordem** (decisão do usuário, 2026-12-21 a 2026-12-23): TBX-730 (Preset Tails) → TBX-708 (cadeia com caminhos paralelos) → TBX-709 (acoplamento da UI; atualizar o graphify antes de iniciar) → TBX-713 (amps modelados) → TBX-705 (oitavador polifônico) → TBX-706 (pitch bend). O TBX-704 (Cloud) já foi feito dentro do TBX-415 (reverbs de referência).
+**Próximas, nesta ordem** (decisão do usuário, 2026-12-21 a 2026-12-24): TBX-730 (Preset Tails) → TBX-708 (cadeia com caminhos paralelos) → TBX-709 (acoplamento da UI; atualizar o graphify antes de iniciar) → TBX-713 (amps modelados) → TBX-705 (oitavador polifônico) → TBX-706 (pitch bend). O TBX-704 (Cloud) já foi feito dentro do TBX-415 (reverbs de referência).
 
 Legenda de modelos: **Opus** (arquitetura, decisões difíceis) · **Sonnet** (DSP, UI, planejamento, revisão) · **Haiku** (código de tarefa bem definida, testes, CI). Modelo é preferência: se o Haiku travar duas vezes, suba para o Sonnet.
 
@@ -1580,6 +1580,54 @@ Comum aos pedais novos (TBX-716 a TBX-720): pedido do usuário (2026-12-21). Cad
   - [x] o app baixado abre no Windows seguindo o README
 - **Falta:** Mac com Intel, Linux (TBX-731), notarização (TBX-602).
 - **Evidências (2026-12-23):** merge `3bca326`, CI 51438423950 verde e pré-release `testing` publicada. Os dois links respondem sem login: `timbrex-macOS.zip` (11,6 MB, assinatura válida depois de baixar) e `timbrex-Windows.zip` (9,7 MB). No macOS 26.6.1, o pacote do CI do PR abriu depois de liberado em Privacidade e Segurança. No Windows, testado e aprovado pelo usuário em 2026-12-24.
+
+### TBX-734: Toggle Only
+- **Papel:** designer-ui + developer · **Depende de:** nada · **Relacionado a:** TBX-724 (Compact Chain), TBX-722 (Block Selector)
+- **Origem:** pedido do usuário (2026-12-24): a chave de um bloco na cadeia deve só ligar ou desligar, sem selecionar o bloco nem trocar o painel.
+- **Causa:** o `BlockCard` escuta o mouse dos filhos, para o hover, e o `mouseUp` dele chama `onSelect` também quando o clique foi na chave. O clique ainda leva o foco do teclado ao cartão. A galeria não pegou porque aciona a chave por `triggerClick`, sem mouse.
+- **Solução (aprovada pelo usuário em 2026-12-24):** o `mouseUp` do cartão ignora o que começou na chave, e a chave deixa de levar o foco ao ser clicada. Com isso, Espaço, Delete e Alt+setas continuam no bloco selecionado.
+- **Aceite:**
+  - [x] clicar na chave muda só o ligado/desligado; seleção, painel e foco do teclado ficam como estavam, nos cartões padrão e compacto
+  - [x] clicar no resto do cartão seleciona, como hoje; arrastar e clique direito também não mudam
+  - [x] com o seletor de blocos aberto, a chave não o fecha
+  - [x] teclado igual: Enter seleciona, Espaço liga/desliga; no leitor de tela, a chave não seleciona
+  - [x] um clique na chave = um desfazer, que também não muda a seleção; LED, opacidade e descrição acompanham, inclusive por automação
+  - [x] teste na galeria com eventos de mouse de verdade; `docs/DESIGN.md` §4 e §5 atualizados
+- **Evidências (2026-12-24):** `testToggleOnly` na galeria, com cliques que passam pela janela: 5 falhas por tamanho antes da correção, nenhuma depois. `ctest` 7 de 7.
+- **Aprovado pelo usuário (2026-12-24):** testado no app.
+
+### TBX-735: Stereo Indicator
+- **Papel:** designer-ui + dsp-engineer · **Depende de:** TBX-734 (Toggle Only), que mexe no mesmo clique do cartão · **Relacionado a:** TBX-708 (caminhos paralelos), que terá de definir o formato na união
+- **Origem:** pedido do usuário (2026-12-24): ver no cartão se o sinal entra e sai mono ou estéreo.
+- **Roteamento real** (código lido e saída medida em 2026-12-24, com sinal igual nos dois lados, só em L, só em R e invertido):
+
+| Grupo | Blocos | Com entrada mono | Com entrada estéreo |
+|---|---|---|---|
+| Soma em mono | Gate, Amp, Cab | mono | mono |
+| Mantém os lados | Delay, Compressor, EQ, Tremolo, Wah, Boost e os 8 drives | mono | estéreo, L e R separados |
+| Cria estéreo | Chorus, Phaser, Cloud, Room, Hall, Dual Delay em Dual | estéreo | estéreo; L e R entram separados (Room e Hall os misturam na cauda) |
+| Soma e cria estéreo | Rotary, Plate, Dual Delay em Ping-Pong | estéreo | o efeito parte da soma mono; o seco segue estéreo |
+| Efeito mono | Spring, Pitch, Harmonizer, Octaver | mono | seco estéreo + efeito mono; sem o seco, sai mono |
+
+  - A cadeia sempre começa mono: o app usa só o canal 1 da entrada, mesmo com entrada estéreo.
+  - Dual Delay em Dual com Division L = R e entrada mono: a saída é mono.
+  - Com saída mono no host, só o lado esquerdo é ouvido; o Dual Delay é o único que soma os ecos.
+- **Solução (aprovada pelo usuário em 2026-12-24; maquete: `docs/design/stereo-indicator.html`):** o indicador mostra o sinal real naquele ponto da cadeia, não o que o bloco saberia fazer. Desligado ou com Mix em 0%, o sinal passa como chegou. Linhas de entrada que se juntam na seta indicam soma em mono.
+- **Como:** o grupo de cada tipo em `BlockTypeInfo` e uma função pura que percorre a cadeia, na thread da interface. Não muda a thread de áudio, os parâmetros nem o formato de preset.
+- **Dicas:** o editor nunca criou um `TooltipWindow`, então nenhuma dica do app aparece hoje. Criar um faz aparecerem também as que já estão escritas.
+- **Aceite:**
+  - [x] o indicador certo nos 29 tipos, e atualizado ao mudar modo, Mix, liga/desliga, ordem, preset ou formato de saída
+  - [x] dica em inglês com o formato e, quando houver soma em mono, a explicação; a descrição acessível do cartão diz o mesmo
+  - [x] legível em 1280×800 e 960×600, sem encostar no nome, no valor ou na chave; não depende de cor
+  - [x] clicar no indicador seleciona o bloco; as dicas antigas conferidas na tela
+  - [x] teste que mede a saída de cada tipo e compara com o grupo declarado, para um bloco novo não entrar errado
+  - [x] galeria nos dois tamanhos e `docs/DESIGN.md` §4 atualizado
+- **Evidências (2026-12-24):**
+  - `StereoRole` em `BlockTypeInfo`, `signalFlow()` em `BlockTypes`, `SignalBadge` no cartão e `TooltipWindow` no editor. `ctest` 7 de 7.
+  - `testSignalFlow` mede os 29 tipos e o Dual Delay nos seus modos; `testSignalFlowInChain` confere ordem, liga/desliga, Mix e saída mono.
+  - `testStereoIndicator` na galeria, a 1280×800 e 960×600: posição, clique, atualização e as 24 dicas do editor com Amp e com Dual Delay, todas dentro da janela e sem cobrir o mouse. A caixa da dica ganhou estilo próprio, porque a do JUCE destoava.
+  - Limite conhecido: dos knobs, só Mix, Dry e as divisões do Dual Delay contam. Um Chorus com Depth 0 ainda aparece como estéreo.
+- **Aprovado pelo usuário (2026-12-24):** testado no app.
 
 ### TBX-713: Estudar a viabilidade de amps modelados (Fender, Vox e Dumble)
 - **Papel:** software-architect + dsp-engineer · **Relacionado a:** amp NAM (M1), TBX-712 (Drives clássicos)

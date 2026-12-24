@@ -55,6 +55,43 @@ struct TimbrexProcessorTestAccess
     static size_t heldChains (TimbrexProcessor& p) { return p.runner.getNumHeldChains(); }
     static int publishedSize (TimbrexProcessor& p) { return p.runner.getLastPublishedSize(); }
     static bool lastChainAdopted (TimbrexProcessor& p) { return p.runner.getActiveGeneration() == p.runner.getLastPublishedGeneration(); }
+    /** Logo depois do process(), na thread de áudio: 0 = a cadeia que toca está toda com os valores de `a`, 1 = de `b`, -1 = misturados. `free` fica de fora. */
+    static int sceneHeard (TimbrexProcessor& p, const TimbrexProcessor::SceneValues& a, const TimbrexProcessor::SceneValues& b, const juce::String& free)
+    {
+        bool isA = true, isB = true;
+        const auto& chain = *p.runner.active;
+        for (int i = 0; i < chain.size; ++i)
+        {
+            auto& block = *chain.blocks[(size_t) i];
+            if (chain.tail[(size_t) i] || block.id == free)
+                continue;
+            for (const auto* param : block.params)
+                for (const auto& [id, value] : a)
+                    if (param->source.load() == p.apvts.getRawParameterValue (id))
+                    {
+                        const auto matches = [&] (float normalised) { return std::abs (param->load() - p.apvts.getParameter (id)->convertFrom0to1 (normalised)) < 1.0e-3f * juce::jmax (1.0f, std::abs (param->load())); };
+                        isA = isA && matches (value);
+                        isB = isB && matches (b.at (id));
+                    }
+        }
+        return isA ? 0 : isB ? 1 : -1;
+    }
+    static uint64_t activeGeneration (TimbrexProcessor& p) { return p.runner.getActiveGeneration(); }
+    static bool prefilled (TimbrexProcessor& p, const juce::String& id) { return block (p, id)->prefilled; }
+    static int heardTailsEnding (TimbrexProcessor& p) { return (int) std::count_if (p.tails.begin(), p.tails.end(), [] (const auto& t) { return t.block->heard.load() && t.block->isTailEnding(); }); }
+    static bool volumeWaits (TimbrexProcessor& p) { return p.newVolumeAt.load() > p.runner.getActiveGeneration(); }
+    static float outputGain (TimbrexProcessor& p) { return p.outGain.getGainLinear(); }
+    /** Entre o fim do que o bloco novo ouviu do passado e o som de agora: no callback em que ele entra, só pode faltar o próprio callback. */
+    static juce::uint64 missedPast (TimbrexProcessor& p, const juce::String& id) { const auto& b = *block (p, id); return b.prefilled ? b.history->end() - b.heardUpTo : 1; }
+    static bool waiting (TimbrexProcessor& p) { return p.runner.pending.load() != nullptr; }
+    static float heard (TimbrexProcessor& p, const juce::String& id)   // thread de áudio: o valor que o bloco usou
+    {
+        const auto& chain = *p.runner.active;
+        for (int i = 0; i < chain.size; ++i)
+            for (const auto* param : chain.blocks[(size_t) i]->params)
+                if (param->source.load() == p.apvts.getRawParameterValue (id)) return param->load();
+        return -1.0f;
+    }
     static int tails (TimbrexProcessor& p) { const std::scoped_lock lock (p.chainMutex); return (int) p.tails.size(); }
     static int soundingTails (TimbrexProcessor& p) { const std::scoped_lock lock (p.chainMutex); return (int) std::count_if (p.tails.begin(), p.tails.end(), [] (const auto& t) { return ! t.block->isTailEnding(); }); }
     /** A cadeia publicada, com as caudas entre parênteses: "greendrive1 (delay1) eq1". */
@@ -2518,6 +2555,7 @@ namespace
             auto tremolo = findBlockType ("tremolo")->create (proc.apvts, "tremolo1");
             tremolo->prepare ({ sr, (juce::uint32) block, 2 });
             setParam (proc, "tremolo1.depth", 1.0f);
+            tremolo->pullParams();   // fora da cadeia ninguém traz o valor novo
             check (proc.apvts.getParameter ("tremolo1.sync") == nullptr && proc.apvts.getParameter ("tremolo1.division") == nullptr && proc.apvts.getParameter ("delay1.sync") == nullptr
                        && proc.apvts.getParameter ("delay1.pingpong") == nullptr, "parâmetros sync, division do tremolo, sync e pingpong do delay não existem mais"_u);
             auto cycles = [&] (double bpm)
@@ -2730,6 +2768,7 @@ namespace
             b->prepare (spec);
             runBlock (*b);
             setParam (proc, "rotary1.speed", 1.0f);   // muda com o bloco desligado; o runner chama reset() ao religar, antes do process
+            b->pullParams();   // fora da cadeia ninguém traz o valor novo
             b->reset();
             const float d = maxDiff (runBlock (*b), fast);
             check (d < 1.0e-5f, "Speed mudado com o bloco desligado: ao religar parte da velocidade nova (diferença "_u + juce::String (d, 6) + ")");
@@ -3423,6 +3462,462 @@ namespace
     }
 
     // TBX-730: ao trocar de preset, os delays e reverbs do fim da cadeia terminam de soar
+    // TBX-503: a troca de cena (ADR-010 §7) ---------------------------------------------------------------------------
+    juce::String sceneBlock (const char* type, const juce::String& params, bool off = false)
+    {
+        return "{ \"id\": \"" + juce::String (type) + "1\", \"type\": \"" + type + "\"" + (off ? ", \"bypass\": true" : "") + ", \"params\": { " + params + " } }";
+    }
+    std::unique_ptr<TimbrexProcessor> sceneProcessor (const juce::StringArray& blocks, double sr = 48000.0, int size = 128)
+    {
+        auto p = std::make_unique<TimbrexProcessor>();
+        p->prepareToPlay (sr, size);
+        p->loadPresetJson (R"({ "format": "timbrex", "version": 3, "global": { "inputGain": 0, "outputGain": 0 }, "chain": [ )" + blocks.joinIntoString (", ") + " ] }");
+        return p;
+    }
+
+    // Maior degrau entre duas amostras, sobre o pico: a quarta diferença quase apaga um som grave e contínuo e multiplica um degrau por 3.
+    float largestJump (const Stereo& y, int from, int to)
+    {
+        float jump = 0.0f, peak = 1.0e-6f;
+        for (const auto& c : y)
+            for (int i = from; i < to; ++i)
+            {
+                const auto* x = c.data() + i;
+                jump = juce::jmax (jump, std::abs (x[0] - 4.0f * x[-1] + 6.0f * x[-2] - 4.0f * x[-3] + x[-4]) / 3.0f);
+                peak = juce::jmax (peak, std::abs (x[0]));
+            }
+        return jump / peak;
+    }
+
+    void testSceneSwitch()
+    {
+        std::cout << "Troca de cena (TBX-503): som" << std::endl;
+        using Access = TimbrexProcessorTestAccess;
+        constexpr double sr = 48000.0;
+        constexpr int size = 128, at = 48000 / size, total = 144000 / size * size;
+        auto chord = makeChord (total, sr, 0.2f);
+        for (int i = 0; i < 9600; ++i)   // começa depois do fade de abertura do preset
+            chord[(size_t) i] *= juce::jlimit (0.0f, 1.0f, (float) (i - 4800) / 4800.0f);
+        const auto valuesOf = [] (const juce::StringArray& blocks) { return sceneProcessor (blocks)->getSceneValues(); };
+        const auto worst = [&] (const Stereo& x, const Stereo& y)
+        {
+            float w = 0.0f;
+            for (size_t ch = 0; ch < 2; ++ch)
+                for (size_t i = 0; i < x[ch].size(); ++i)
+                    w = juce::jmax (w, std::abs (x[ch][i] - y[ch][i]));
+            return w;
+        };
+
+        // O esperado, bloco a bloco: a entrada passa em 10 ms do bloco de antes ao novo, e os dois se somam.
+        const auto expected = [&] (const juce::StringArray& a, const juce::StringArray& b)
+        {
+            Stereo s { chord, chord };
+            for (int k = 0; k < a.size(); ++k)
+            {
+                TimbrexProcessor before;   // o de antes nasceu nos padrões e recebeu os ajustes depois, como ao abrir um preset
+                const auto after = sceneProcessor ({ b[k] });
+                const auto id = after->getChain()[0];
+                const auto& type = *findBlockType (preset::typeOf (id));
+                auto old = type.create (before.apvts, id), now = type.create (after->apvts, id);
+                for (auto* q : { old.get(), now.get() })
+                    q->prepare ({ sr, (juce::uint32) size, 2 });
+                before.loadPresetJson (sceneProcessor ({ a[k] })->getPresetJson());
+                old->pullParams();
+                juce::SmoothedValue<float> feed;
+                feed.reset (sr, 0.01);
+                feed.setCurrentAndTargetValue (1.0f);
+                juce::AudioBuffer<float> one (2, size), two (2, size);
+                for (int n = 0; n < total / size; ++n)
+                {
+                    if (n == at)
+                        feed.setTargetValue (0.0f);
+                    for (int i = 0; i < size; ++i)
+                    {
+                        const float f = feed.getNextValue();
+                        for (int ch = 0; ch < 2; ++ch)
+                        {
+                            const float x = s[(size_t) ch][(size_t) (n * size + i)];
+                            one.setSample (ch, i, f * x);
+                            two.setSample (ch, i, x - f * x);
+                        }
+                    }
+                    juce::dsp::AudioBlock<float> blockOne (one), blockTwo (two);
+                    juce::dsp::ProcessContextReplacing<float> ctxOne (blockOne), ctxTwo (blockTwo);
+                    if (old->isOn())            old->process (ctxOne, {});
+                    if (now->isOn() && n >= at) now->process (ctxTwo, {});
+                    for (int ch = 0; ch < 2; ++ch)
+                        for (int i = 0; i < size; ++i)
+                            s[(size_t) ch][(size_t) (n * size + i)] = one.getSample (ch, i) + two.getSample (ch, i);
+                }
+            }
+            return s;
+        };
+
+        const auto d1 = sceneBlock ("delay", R"("mix": 0.4, "time": 230, "feedback": 0.6)"), d2 = sceneBlock ("delay", R"("mix": 0.5, "time": 410, "feedback": 0.3)"),
+                   dDiv = sceneBlock ("delay", R"("mix": 0.4, "time": 230, "feedback": 0.6, "division": 6)"), dHigh = sceneBlock ("delay", R"("mix": 0.8, "time": 500, "feedback": 0.5)"),
+                   u1 = sceneBlock ("dualdelay", R"("mix": 0.4, "tempo": 200, "feedback": 0.5)"), u2 = sceneBlock ("dualdelay", R"("mix": 0.5, "tempo": 130, "feedback": 0.4, "mode": 1)"),
+                   h1 = sceneBlock ("hall", R"("mix": 0.3, "size": 0.4)"), h2 = sceneBlock ("hall", R"("mix": 0.5, "size": 0.9)"), hHigh = sceneBlock ("hall", R"("mix": 0.7, "size": 0.9)"),
+                   p1 = sceneBlock ("plate", R"("mix": 0.3)"), p2 = sceneBlock ("plate", R"("mix": 0.5, "size": 0.8)"),
+                   s1 = sceneBlock ("spring", R"("mix": 0.3)"), s2 = sceneBlock ("spring", R"("mix": 0.5, "spin": 0.9)"),
+                   r0 = sceneBlock ("room", R"("mix": 0.0)"), r1 = sceneBlock ("room", R"("mix": 0.5)");
+        const auto off = [] (const juce::String& b) { return b.replace (", \"params\"", ", \"bypass\": true, \"params\""); };
+        struct Case { const char* what; juce::StringArray a, b; };
+        const std::vector<Case> cases {
+            { "Delay: tempo e Mix", { d1 }, { d2 } }, { "Delay: figura", { d1 }, { dDiv } }, { "Delay: Mix 80 -> 40 %", { dHigh }, { d1 } }, { "Dual Delay: modo e tempo", { u1 }, { u2 } },
+            { "Hall", { h1 }, { h2 } }, { "Plate", { p1 }, { p2 } }, { "Spring", { s1 }, { s2 } }, { "Room: Mix 0 -> 50 %", { r0 }, { r1 } }, { "Room: Mix 50 -> 0 %", { r1 }, { r0 } },
+            { "Delay e Hall desligam", { d1, h1 }, { off (d1), off (h1) } }, { "Delay e Hall ligam", { off (d1), off (h1) }, { d1, h1 } },
+            { "quatro trocam juntos", { d1, u1, h1, p1 }, { d2, u2, h2, p2 } } };
+        for (const auto& c : cases)
+        {
+            auto p = sceneProcessor (c.a);
+            const auto to = valuesOf (c.b);
+            const auto y = renderEdit (*p, chord, size, at, [&] (auto& q) { q.switchTo (to); });
+            const float error = worst (y, expected (c.a, c.b)), click = clicksOverRegime (y, at * size - 4, at * size + 24000, at * size - 8, total - 8);
+            check (error < 0.01f && click <= 1.2f && Access::lastTransition (*p) != Transition::whole,
+                   juce::String::fromUTF8 (c.what) + ": o som de antes termina, o novo começa e o direto não cai (erro "_u + juce::String (error, 6) + ", salto " + juce::String (click, 2) + "x)");
+        }
+
+        // Mix acima de 50 %: o som direto abaixa, e os ecos novos já têm de estar lá.
+        for (const auto& c : std::vector<Case> { { "Delay e Hall em 80 e 70 %", { d1, h1 }, { dHigh, hHigh } }, { "Delay desligado -> 80 %", { off (d1) }, { dHigh } }, { "Hall desligado -> 70 %", { off (h1) }, { hHigh } } })
+        {
+            auto p = sceneProcessor (c.a), still = sceneProcessor (c.a), full = sceneProcessor (c.b);
+            const auto to = valuesOf (c.b);
+            const auto y = renderEdit (*p, chord, size, at, [&] (auto& q) { q.switchTo (to); }), ya = renderEdit (*still, chord, size, -1, {}), yb = renderEdit (*full, chord, size, -1, {});
+            float drop = 0.0f;
+            for (int i = at * size; i < at * size + 48000; i += 2400)
+            {
+                const auto level = [&] (const Stereo& s) { return juce::Decibels::gainToDecibels (rms (std::vector<float> (s[0].begin() + i, s[0].begin() + i + 2400))); };
+                drop = juce::jmax (drop, juce::jmin (level (ya), level (yb)) - level (y));
+            }
+            const float click = clicksOverRegime (y, at * size - 4, at * size + 24000, at * size - 8, total - 8);
+            check (drop < 3.0f && click <= 1.2f, juce::String::fromUTF8 (c.what) + ": maior queda "_u + juce::String (drop, 1) + " dB, salto " + juce::String (click, 2) + "x");
+        }
+
+        {   // presets de mesma cadeia: a mesma transição, e o eco de antes termina com os ajustes dele
+            auto p = sceneProcessor ({ d1, h1 }), q = sceneProcessor ({ d1, h1 });
+            const auto json = sceneProcessor ({ d2, h2 })->getPresetJson();
+            const auto to = valuesOf ({ d2, h2 });
+            const auto y = renderEdit (*p, chord, size, at, [&] (auto& r) { r.loadPresetJson (json); }), scene = renderEdit (*q, chord, size, at, [&] (auto& r) { r.switchTo (to); });
+            check (worst (y, scene) < 1.0e-6f && Access::tails (*p) == 2, "preset com a mesma cadeia: igual a trocar de cena, com duas caudas"_u);
+        }
+        {   // um bloco sem cauda depois: o eco também termina; e o volume do preset espera a cena
+            const auto tremolo = sceneBlock ("tremolo", R"("depth": 0.0)");
+            auto p = sceneProcessor ({ d1, tremolo });
+            auto louder = sceneProcessor ({ d2, tremolo });
+            setParam (*louder, ParamIDs::outputGain, 9.0f);
+            const auto json = louder->getPresetJson();
+            renderEdit (*p, chord, size, at, [&] (auto& r) { r.loadPresetJson (json); });
+            check (Access::tails (*p) == 1 && Access::soundingTails (*p) == 1, "preset com a mesma cadeia e um Tremolo no fim: o eco de antes termina de soar"_u);
+
+            auto q = sceneProcessor ({ d1, tremolo });
+            renderEdit (*q, std::vector<float> (chord.begin(), chord.begin() + 48000 / size * size), size, -1, {});
+            q->loadPresetJson (json);
+            check (Access::volumeWaits (*q), "o volume do preset novo só vale quando a cena entra"_u);
+            renderEdit (*q, std::vector<float> (9600 / size * size, 0.0f), size, -1, {});
+            check (! Access::volumeWaits (*q) && near (Access::outputGain (*q), juce::Decibels::decibelsToGain (9.0f)), "e depois vale"_u);
+        }
+        {   // bloco que saiu e voltou: toca com os valores de agora, não com os de quando saiu
+            auto p = sceneProcessor ({ sceneBlock ("rotary", R"("speed": 1)") });
+            renderEdit (*p, chord, size, -1, {});
+            p->removeBlock ("rotary1");
+            renderEdit (*p, chord, size, -1, {});
+            p->addBlock ("rotary");
+            juce::AudioBuffer<float> buffer (2, size);
+            juce::MidiBuffer midi;
+            buffer.clear();
+            p->processBlock (buffer, midi);
+            check (Access::heard (*p, "rotary1.speed") == 0.0f, "Rotary removido em Fast e acrescentado de novo: o primeiro callback já usa Slow"_u);
+        }
+        {   // ecos prontos sem emenda, com a cena esperando a anterior: o passado chega inteiro ao bloco novo
+            for (const auto& [rate, n] : { std::pair { 48000.0, 128 }, { 96000.0, 64 } })
+            {
+                auto p = sceneProcessor ({ h1, d1 }, rate, n);
+                const auto x = makeChord ((int) rate / n * n, rate, 0.2f);
+                renderEdit (*p, x, n, -1, {});
+                p->switchTo ({ { "hall1.mix", 0.45f } });   // os 10 ms desta fazem a próxima esperar
+                juce::AudioBuffer<float> buffer (2, n);
+                juce::MidiBuffer midi;
+                const auto play = [&] (int k) { for (int ch = 0; ch < 2; ++ch) buffer.copyFrom (ch, 0, x.data() + k * n, n); p->processBlock (buffer, midi); };
+                play (0);
+                p->switchTo ({ { "delay1.mix", 0.8f }, { "hall1.mix", 0.45f } });
+                int waited = 0;
+                while (! Access::lastChainAdopted (*p) && waited < 100)
+                    play (++waited);
+                check (waited > 1 && waited < 60 && Access::missedPast (*p, "delay1") == (juce::uint64) n, juce::String (rate, 0) + " Hz: a cena esperou "_u + juce::String (waited) + " callbacks e nada do passado se perdeu");
+            }
+        }
+        {   // duas cenas antes de o áudio pegar a primeira: a do meio nunca tocou
+            auto p = sceneProcessor ({ d1, u1, h1, p1 });
+            renderEdit (*p, std::vector<float> (chord.begin(), chord.begin() + 48000 / size * size), size, -1, {});
+            for (const auto& id : p->getChain())
+                Access::setLoad (*p, id, 0.001f, 0.0f);
+            const auto all = [&] (float mix) { auto v = p->getSceneValues(); for (auto& [id, value] : v) if (id.endsWith (".mix")) value = mix; return v; };
+            p->switchTo (all (0.9f));
+            p->switchTo (all (0.8f));
+            check (Access::prefilled (*p, "delay1") && Access::prefilled (*p, "hall1"), "a segunda também entra com os ecos prontos"_u);
+            check (Access::heardTailsEnding (*p) == 0, "e as caudas dos quatro que tocavam seguem inteiras"_u);
+        }
+        {   // quem muda no lugar não estala: cada parâmetro, de um extremo ao outro e de volta, de uma vez
+            juce::StringArray clicks;
+            int count = 0;
+            for (const auto& type : blockTypes())
+            {
+                const juce::String name (type.id);
+                if (juce::StringArray { "amp", "cab", "delay", "dualdelay", "room", "hall", "plate", "spring", "cloud" }.contains (name))
+                    continue;
+                TimbrexProcessor plain;
+                for (auto* param : plain.getParameters())
+                {
+                    auto* ranged = dynamic_cast<juce::RangedAudioParameter*> (param);
+                    if (ranged == nullptr || ! ranged->paramID.startsWith (name + "1.") || ranged->paramID.endsWith (".bypass") || ranged->paramID == "chorus1.delay")   // este desafina ao andar, como num pedal
+                        continue;
+                    for (const bool up : { true, false })
+                    {
+                        auto p = sceneProcessor ({ sceneBlock (type.id, "") });
+                        setParam (*p, ranged->paramID, ranged->convertFrom0to1 (up ? 0.0f : 1.0f));
+                        const auto y = renderEdit (*p, chord, size, at, [&] (auto& q) { q.switchTo ({ { ranged->paramID, up ? 1.0f : 0.0f } }); });
+                        ++count;
+                        if (! near (Access::heard (*p, ranged->paramID), ranged->convertFrom0to1 (up ? 1.0f : 0.0f)))
+                            clicks.add (ranged->paramID + " não mudou"_u);
+                        if (const float click = clicksOverRegime (y, at * size - 4, at * size + 24000, at * size - 8, total - 8); click > 1.2f)
+                            clicks.add (ranged->paramID + (up ? " sobe " : " desce ") + juce::String (click, 2) + "x");
+                    }
+                }
+            }
+            check (clicks.isEmpty(), juce::String (count) + " mudanças de parâmetro no lugar sem estalo "_u + clicks.joinIntoString (", "));
+        }
+        {   // em sequência, inclusive duas no mesmo callback e com a passagem anterior em andamento
+            const juce::StringArray a { d1, u1, h1, p1 }, b { dHigh, u2, hHigh, p2 };
+            const auto va = valuesOf (a), vb = valuesOf (b);
+            for (const int gap : { 0, 1, 2, 3, 4, 6, 12, 24 })   // cabem nas kTailSlots; com mais que isso em ~0,3 s o bloco muda no lugar
+            {
+                constexpr int scenes = 4;
+                auto p = sceneProcessor (a);
+                Stereo y { std::vector<float> ((size_t) total), std::vector<float> ((size_t) total) };
+                juce::AudioBuffer<float> buffer (2, size);
+                juce::MidiBuffer midi;
+                for (int n = 0; n < total / size; ++n)
+                {
+                    for (int k = 0; k < scenes; ++k)
+                        if (n == at + k * gap)
+                        {
+                            for (const auto& id : p->getChain())
+                                Access::setLoad (*p, id, 0.001f, 0.0f);
+                            p->switchTo (k % 2 == 0 ? vb : va);
+                        }
+                    for (int ch = 0; ch < 2; ++ch)
+                        buffer.copyFrom (ch, 0, chord.data() + n * size, size);
+                    p->processBlock (buffer, midi);
+                    Access::tick (*p);
+                    for (int ch = 0; ch < 2; ++ch)
+                        std::copy (buffer.getReadPointer (ch), buffer.getReadPointer (ch) + size, y[(size_t) ch].begin() + n * size);
+                }
+                // Com tantos ecos somados o som fica mais alto e anda mais por amostra: aqui a medida é o degrau.
+                const float click = largestJump (y, at * size - 4, at * size + scenes * gap * size + 24000);
+                check (click < 0.005f && Access::soundingTails (*p) <= maxTails, "quatro cenas, uma a cada "_u + juce::String (gap * size / 48.0, 1) + " ms: maior degrau " + juce::String (100.0f * click, 2) + " % do pico");
+            }
+        }
+    }
+
+    // Custo do callback na troca de cena, no ritmo do áudio, com amp, dois delays e dois reverbs (--bench-scenes [captura.nam]).
+    // Tempo de relógio: numa máquina ocupada o pior caso inclui as pausas do sistema.
+    void benchScenes (const juce::File& nam)
+    {
+        using Access = TimbrexProcessorTestAccess;
+        const auto blocks = [] (bool second) { return juce::StringArray {
+            sceneBlock ("gate", ""), sceneBlock ("greendrive", R"("drive": 0.5)", second), sceneBlock ("amp", ""), sceneBlock ("cab", ""),
+            sceneBlock ("delay", second ? R"("mix": 0.6, "time": 700)" : R"("mix": 0.3, "time": 300)"), sceneBlock ("dualdelay", second ? R"("mix": 0.6, "tempo": 90)" : R"("mix": 0.3, "tempo": 140)"),
+            sceneBlock ("hall", second ? R"("mix": 0.6, "size": 0.9)" : R"("mix": 0.2, "size": 0.4)"), sceneBlock ("plate", second ? R"("mix": 0.6)" : R"("mix": 0.2)") }; };
+        for (const auto& [rate, size] : { std::pair { 48000.0, 128 }, { 96000.0, 64 } })
+        {
+            auto p = sceneProcessor (blocks (false), rate, size);
+            p->loadBlockFile ("amp1", nam);
+            const auto a = p->getSceneValues(), b = sceneProcessor (blocks (true), rate, size)->getSceneValues();
+            const auto x = makeChord ((int) rate / size * size, rate, 0.2f);
+            std::atomic<bool> stop { false };
+            std::vector<float> steady, during;
+            steady.reserve (100000);
+            during.reserve (100000);
+            std::thread audio ([&, sr = rate, n = size]
+            {
+               #if JUCE_MAC
+                pthread_set_qos_class_self_np (QOS_CLASS_USER_INTERACTIVE, 0);
+               #endif
+                juce::AudioBuffer<float> buffer (2, n);
+                juce::MidiBuffer midi;
+                auto next = std::chrono::steady_clock::now();
+                uint64_t generation = 0;
+                int since = 1 << 20;
+                for (size_t pos = 0; ! stop.load(); pos = (pos + (size_t) n) % x.size())
+                {
+                    for (int ch = 0; ch < 2; ++ch)
+                        buffer.copyFrom (ch, 0, x.data() + pos, n);
+                    const auto start = juce::Time::getHighResolutionTicks();
+                    p->processBlock (buffer, midi);
+                    const auto load = (float) (juce::Time::highResolutionTicksToSeconds (juce::Time::getHighResolutionTicks() - start) * sr / n);
+                    if (const auto now = Access::activeGeneration (*p); now != generation) { generation = now; since = 0; }
+                    auto& where = Access::waiting (*p) || since * n < (int) (sr * 0.012) ? during : steady;
+                    if (where.size() < where.capacity())
+                        where.push_back (load);
+                    ++since;
+                    next += std::chrono::nanoseconds ((long long) (1.0e9 * n / sr));
+                    while (std::chrono::steady_clock::now() < next) {}
+                }
+            });
+            const auto settle = [&] (int ms) { for (int t = 0; t < ms; t += 20) { Access::tick (*p); juce::Thread::sleep (20); } };
+            settle (1500);
+            std::vector<float> response;
+            for (int i = 0; i < 40; ++i)
+            {
+                const auto start = juce::Time::getMillisecondCounterHiRes();
+                p->switchTo (i % 2 == 0 ? b : a);
+                while (! Access::lastChainAdopted (*p)) {}
+                response.push_back ((float) (juce::Time::getMillisecondCounterHiRes() - start) / 100.0f);
+                settle (300);
+            }
+            stop.store (true);
+            audio.join();
+            const auto at = [] (std::vector<float>& v, double q) { std::sort (v.begin(), v.end()); return v.empty() ? juce::String ("-") : juce::String (100.0f * v[(size_t) (q * (double) (v.size() - 1))], 1); };
+            std::cout << "  " << rate << " Hz / " << size << ", % do prazo: parado " << at (steady, 0.5) << " (p99,9 " << at (steady, 0.999) << ", pior " << at (steady, 1.0) << "), na troca "
+                      << at (during, 0.5) << " (p99 " << at (during, 0.99) << ", pior " << at (during, 1.0) << "); resposta em ms: " << at (response, 0.5) << " (pior " << at (response, 1.0) << ")" << std::endl;
+        }
+    }
+
+    void testSceneThreads()
+    {
+        std::cout << "Troca de cena (TBX-503): interface e audio ao mesmo tempo" << std::endl;
+        using Access = TimbrexProcessorTestAccess;
+        constexpr int size = 128;
+        const juce::StringArray a { sceneBlock ("greendrive", R"("drive": 0.2, "tone": 0.2, "level": 0.2)"), sceneBlock ("delay", R"("mix": 0.3, "time": 300, "feedback": 0.2)"),
+                                    sceneBlock ("eq", R"("b1gain": -6, "b2gain": -6, "b4gain": -6)"), sceneBlock ("hall", R"("mix": 0.2, "size": 0.4)"), sceneBlock ("tremolo", R"("depth": 0.5)") },
+                                b { sceneBlock ("greendrive", R"("drive": 0.8, "tone": 0.8, "level": 0.8)"), sceneBlock ("delay", R"("mix": 0.6, "time": 700, "feedback": 0.6)"),
+                                    sceneBlock ("eq", R"("b1gain": 6, "b2gain": 6, "b4gain": 6)"), sceneBlock ("hall", R"("mix": 0.6, "size": 0.9)"), sceneBlock ("tremolo", R"("depth": 0.5)") };
+        const auto va = sceneProcessor (a)->getSceneValues(), vb = sceneProcessor (b)->getSceneValues();
+        const auto chord = makeChord (48000 / size * size, 48000.0, 0.2f);
+        {   // nunca meia cena, e a automação (Depth do Tremolo) que chega depois da troca vale na hora
+            auto p = sceneProcessor (a);
+            renderEdit (*p, std::vector<float> (9600, 0.0f), size, -1, {});
+            std::atomic<bool> stop { false };
+            std::atomic<uint32_t> changes { 0 };   // ímpar = a interface está trocando a cena
+            std::atomic<int> half { 0 }, seenA { 0 }, seenB { 0 }, points { 0 }, lost { 0 };
+            auto* depth = p->apvts.getParameter ("tremolo1.depth");
+            std::thread audio ([&]
+            {
+                juce::AudioBuffer<float> buffer (2, size);
+                juce::MidiBuffer midi;
+                juce::Random rng (3);
+                while (! stop.load())
+                {
+                    buffer.clear();
+                    const auto before = changes.load();
+                    depth->setValueNotifyingHost (rng.nextFloat());
+                    const float point = depth->convertFrom0to1 (depth->getValue());
+                    p->processBlock (buffer, midi);
+                    const int is = Access::sceneHeard (*p, va, vb, "tremolo1");
+                    (is == 0 ? seenA : is == 1 ? seenB : half).fetch_add (1);
+                    if ((before & 1) == 0 && changes.load() == before)
+                    {
+                        points.fetch_add (1);
+                        const bool kept = std::abs (p->apvts.getRawParameterValue ("tremolo1.depth")->load() - point) < 1.0e-4f;
+                        if (! kept || (! Access::waiting (*p) && std::abs (Access::heard (*p, "tremolo1.depth") - point) > 1.0e-4f))
+                            lost.fetch_add (1);
+                    }
+                    std::this_thread::sleep_for (std::chrono::microseconds (50));
+                }
+            });
+            juce::Random rng (5);
+            for (int i = 0; i < 1000; ++i)
+            {
+                changes.fetch_add (1);
+                p->switchTo (i % 2 == 0 ? vb : va);
+                changes.fetch_add (1);
+                if (i % 4 == 0)
+                    Access::tick (*p);
+                if (rng.nextBool())
+                    juce::Thread::sleep (rng.nextInt (12));
+            }
+            stop.store (true);
+            audio.join();
+            check (half.load() == 0 && seenA.load() > 50 && seenB.load() > 50, "1000 cenas: nenhum callback com meia cena (A "_u + juce::String (seenA.load()) + ", B " + juce::String (seenB.load()) + ", meia " + juce::String (half.load()) + ")");
+            check (points.load() > 50 && lost.load() == 0, "automação fora do instante da troca: nenhum ponto perdido (de "_u + juce::String (points.load()) + ")");
+        }
+        {   // editar logo depois da cena, antes de o áudio pegá-la: nada soa pela metade até o silêncio da troca inteira
+            auto p = sceneProcessor (a);
+            renderEdit (*p, std::vector<float> (24000 / size * size, 0.0f), size, -1, {});
+            p->switchTo (vb);
+            p->addBlock ("boost", 0);
+            juce::AudioBuffer<float> buffer (2, size);
+            juce::MidiBuffer midi;
+            bool whole = true;
+            for (int n = 0; n < 40; ++n)
+            {
+                buffer.clear();
+                p->processBlock (buffer, midi);
+                whole = whole && Access::sceneHeard (*p, va, vb, "boost1") >= 0;
+            }
+            check (whole && Access::sceneHeard (*p, va, vb, "boost1") == 1 && Access::lastChainAdopted (*p), "cena e edição seguidas, no mesmo callback: a cena vale inteira"_u);
+        }
+        bool ok = true;
+        int scenes = 0, mostTails = 0;
+        for (int seed = 1; seed <= 6; ++seed)   // edições, presets e cenas ao acaso
+        {
+            auto p = sceneProcessor (a);
+            std::atomic<bool> stop { false }, finite { true };
+            AllocCounter::allocs.store (0);
+            AllocCounter::frees.store (0);
+            std::thread audio ([&]
+            {
+                juce::AudioBuffer<float> buffer (2, size);
+                juce::MidiBuffer midi;
+                for (size_t pos = 0; ! stop.load(); pos = (pos + size) % chord.size())
+                {
+                    for (int ch = 0; ch < 2; ++ch)
+                        buffer.copyFrom (ch, 0, chord.data() + pos, size);
+                    AllocCounter::active = true;
+                    p->processBlock (buffer, midi);
+                    AllocCounter::active = false;
+                    if (! std::isfinite (buffer.getRMSLevel (0, 0, size)))
+                        finite.store (false);
+                    std::this_thread::sleep_for (std::chrono::microseconds (100));
+                }
+            });
+            juce::Random rng (seed);
+            const juce::StringArray types { "delay", "dualdelay", "room", "hall", "plate", "spring", "cloud", "eq", "greendrive" };
+            const auto json = sceneProcessor (b)->getPresetJson();
+            for (int i = 0; i < 300; ++i)
+            {
+                const auto order = p->getChain();
+                switch (rng.nextInt (9))
+                {
+                    case 0: if (order.size() < 6) p->addBlock (types[rng.nextInt (types.size())]); break;
+                    case 1: if (! order.isEmpty()) p->removeBlock (order[rng.nextInt (order.size())]); break;
+                    case 2: if (! order.isEmpty()) p->moveBlock (order[0], rng.nextInt (order.size())); break;
+                    case 3: if (! order.isEmpty()) p->replaceBlock (order[rng.nextInt (order.size())], types[rng.nextInt (types.size())]); break;
+                    case 4: if (rng.nextInt (4) == 0) p->loadPresetJson (json, {}, rng.nextBool()); else p->undo(); break;
+                    default:
+                    {
+                        auto v = p->getSceneValues();
+                        for (auto& [id, value] : v)
+                            if (rng.nextInt (3) == 0)
+                                value = id.endsWith (".bypass") ? (float) rng.nextInt (2) : rng.nextFloat();
+                        p->switchTo (v);
+                        ++scenes;
+                    }
+                }
+                if (i % 3 == 0)
+                    Access::tick (*p);
+                mostTails = juce::jmax (mostTails, Access::tails (*p));
+                juce::Thread::sleep (rng.nextInt (6));
+            }
+            for (int i = 0; i < 100 || (i < 400 && Access::retiredTails (*p) > 0); ++i) { Access::tick (*p); juce::Thread::sleep (5); }
+            stop.store (true);
+            audio.join();
+            ok = ok && finite.load() && Access::soundingTails (*p) <= maxTails && Access::lastChainAdopted (*p) && Access::heldChains (*p) == 1 && Access::retiredTails (*p) == 0
+                 && AllocCounter::allocs.load() == 0 && AllocCounter::frees.load() == 0;
+        }
+        check (ok, juce::String (scenes) + " cenas no meio de 1800 ações ao acaso: sem alocar no áudio, sem sobras (até "_u + juce::String (mostTails) + " caudas)");
+    }
+
     void testPresetTails()
     {
         std::cout << "Caudas na troca de preset (TBX-730)" << std::endl;
@@ -6637,6 +7132,17 @@ int main (int argc, char** argv)
     testPrefs.deleteFile();
     ui::Preferences::useFile (testPrefs);
 
+    if (argc > 1 && juce::String (argv[1]) == "--scenes")   // só a troca de cena
+    {
+        ui::Preferences::set ("outputLimiter", "00");
+        testSceneSwitch();
+        testSceneThreads();
+        return failures == 0 ? 0 : 1;
+    }
+
+    if (argc > 1 && juce::String (argv[1]) == "--bench-scenes")
+        return benchScenes (argc > 2 ? juce::File::getCurrentWorkingDirectory().getChildFile (argv[2]) : modelsDir.getChildFile ("wavenet_a1_standard.nam")), 0;
+
     // --bench [seções] [captura.nam]: seções do TBX-701 ("12345" = todas, ver benchBudget); a captura (padrão: wavenet_a1_standard,
     // a arquitetura WaveNet padrão) é a do amp.
     if (argc > 1 && juce::String (argv[1]) == "--bench")
@@ -6704,6 +7210,8 @@ int main (int argc, char** argv)
     testTails();
     testPresetEchoClick (modelsDir);
     testPresetTails();
+    testSceneSwitch();
+    testSceneThreads();
     testCaptureSwapClick (modelsDir);
     testChainApi (wavenet);
     testBypassLatency (wavenet);

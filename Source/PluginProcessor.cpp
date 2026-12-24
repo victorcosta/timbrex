@@ -4,6 +4,8 @@
 #include "chain/BlockTypes.h"
 #include "ui/Preferences.h"
 
+#include <thread>
+
 namespace
 {
     const juce::StringArray defaultChain { "gate1", "amp1", "cab1", "delay1", "room1" };
@@ -214,7 +216,9 @@ void TimbrexProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
         for (auto& block : pool)
             if (block != nullptr)
             {
+                block->pullParams();
                 block->prepare (stereo);
+                block->createHistory (sampleRate);
                 block->restartLoad();
             }
     }
@@ -335,7 +339,10 @@ Block* TimbrexProcessor::obtainBlock (const juce::String& instanceId)
     auto block = type->create (apvts, instanceId);
     // Antes do primeiro prepareToPlay não há configuração; se um estiver em andamento noutra thread, ele prepara de novo com a nova.
     if (const double sr = currentSampleRate.load(); sr > 0.0)
+    {
         block->prepare ({ sr, (juce::uint32) blockSize.load(), 2 });
+        block->createHistory (sr);
+    }
     *slot = std::move (block);
     return slot->get();
 }
@@ -349,6 +356,9 @@ void TimbrexProcessor::publishChain (Transition transition)
     auto dropped = updateTails (transition);
     auto chain = std::make_unique<Chain>();
     chain->transition = transition;
+    if (publishedOrder != model.order)
+        orderSince = runner.getLastPublishedGeneration() + 1;
+    chain->orderSince = orderSince;
     const auto addTails = [&] (int before)
     {
         for (const auto& t : tails)
@@ -543,7 +553,8 @@ void TimbrexProcessor::limitTails()
         int sounding = 0;
         const Tail* oldest = nullptr;
         for (const auto& t : tails)
-            if (! t.block->isTailEnding())
+            // Desligado, só passa o som nos 10 ms de uma troca de cena; o que nunca tocou (duas cenas seguidas) acaba ao entrar na cadeia.
+            if (! t.block->isTailEnding() && t.block->isOn() && t.block->wasHeard())
             {
                 all.push_back (budgetItem (*t.block, true));
                 ++sounding;
@@ -786,6 +797,76 @@ void TimbrexProcessor::setBlockEnabled (const juce::String& instanceId, bool ena
         p->setValueNotifyingHost (enabled ? 0.0f : 1.0f);
         p->endChangeGesture();
     }
+}
+
+// ---------------------------------------------------------------------------
+// Cenas (ADR-010 §7)
+// ---------------------------------------------------------------------------
+TimbrexProcessor::SceneValues TimbrexProcessor::getSceneValues() const
+{
+    const std::scoped_lock lock (chainMutex);
+    SceneValues values;
+    for (auto* p : getParameters())
+        if (auto* ranged = dynamic_cast<juce::RangedAudioParameter*> (p); ranged != nullptr && model.order.contains (ranged->paramID.upToFirstOccurrenceOf (".", false, false)))
+            values[ranged->paramID] = ranged->getValue();
+    return values;
+}
+
+void TimbrexProcessor::switchTo (const SceneValues& values)
+{
+    jassert (juce::MessageManager::existsAndIsCurrentThread());
+    std::vector<std::pair<juce::RangedAudioParameter*, float>> writes;
+    juce::StringArray changed;
+    for (const auto& [id, value] : values)
+        if (auto* p = apvts.getParameter (id); p != nullptr && p->getValue() != value)
+        {
+            writes.emplace_back (p, value);
+            changed.addIfNotAlreadyThere (id.upToFirstOccurrenceOf (".", false, false));
+        }
+    if (writes.empty())
+        return;
+
+    if (values.count (ParamIDs::outputGain) > 0)   // um preset: o volume dele também espera a cena
+        newVolumeAt.store (runner.getLastPublishedGeneration() + 1);
+    runner.beginParams();   // até o endParams, o som segue com os valores de antes
+    for (const auto& [p, value] : writes)   // fora da trava: avisa o host
+        p->setValueNotifyingHost (value);
+    {
+        const std::scoped_lock lock (chainMutex);
+        std::vector<Block*> hearing;
+        const juce::dsp::ProcessSpec spec { currentSampleRate.load(), (juce::uint32) juce::jmax (1, blockSize.load()), 2 };
+        for (auto& slot : pool)
+        {
+            // Desligado ou em Mix 0 também dá lugar a um novo: ligar no lugar estala.
+            // shortcut: sem vaga entre as kTailSlots (trocas muito seguidas), muda no lugar; aumentar as vagas se alguém ouvir.
+            if (slot == nullptr || ! changed.contains (slot->id) || slot->getFillSeconds() <= 0.0 || ! model.order.contains (slot->id)
+                || ! audioRunning.load() || tails.size() >= (size_t) kTailSlots)
+                continue;
+            auto block = findBlockType (preset::typeOf (slot->id))->create (apvts, slot->id);   // já com os valores novos
+            block->prepare (spec);
+            block->takeOver (*slot);
+            // Um bloco que ainda não tocou não diz o que está soando: na dúvida, ouve.
+            if (block->getDryGain() < (slot->wasHeard() ? slot->getDryGain() : 1.0f))   // o som direto abaixa: sem os ecos prontos, o volume cairia até eles chegarem
+                hearing.push_back (block.get());
+            std::swap (slot, block);
+            block->freeze();
+            const int position = model.order.indexOf (block->id) + 1;
+            tails.insert (tails.begin(), { std::move (block), position, ++tailSerial });
+        }
+
+        const BlockContext context { hostBpm.load(), getTotalNumOutputChannels() == 1 };
+        std::vector<std::thread> helpers;   // cada um na sua thread, para a cena não esperar a soma deles
+        for (size_t i = 1; i < hearing.size(); ++i)
+            helpers.emplace_back ([&spec, &context, b = hearing[i]] { b->hearHistory (spec.sampleRate, (int) spec.maximumBlockSize, context); });
+        if (! hearing.empty())
+            hearing.front()->hearHistory (spec.sampleRate, (int) spec.maximumBlockSize, context);
+        for (auto& t : helpers)
+            t.join();
+        for (auto* b : hearing)   // o que tocou enquanto os outros terminavam
+            b->hearHistory (spec.sampleRate, (int) spec.maximumBlockSize, context);
+        publishChain (Transition::scene);   // sem folga de CPU, o limitTails encurta as caudas mais velhas
+    }
+    runner.endParams();
 }
 
 juce::String TimbrexProcessor::limiterPrefValue() const
@@ -1345,7 +1426,7 @@ preset::LoadResult TimbrexProcessor::applyPreset (const preset::Preset& src, con
 
     // 2. Valor final de todos os parâmetros: o do preset (limitado à faixa) ou o padrão, para a automação não herdar o preset anterior.
     // O afinador (tunerMute) e o limitador de saída não fazem parte do preset (são do app, não do som).
-    std::map<juce::String, float> target;   // id do parâmetro -> valor normalizado
+    SceneValues target;
     for (auto* p : getParameters())
         if (auto* ranged = dynamic_cast<juce::RangedAudioParameter*> (p);
             ranged != nullptr && ranged->paramID != ParamIDs::tunerMute && ranged->paramID != ParamIDs::limiter && ranged->paramID != ParamIDs::limiterMode)
@@ -1383,7 +1464,7 @@ preset::LoadResult TimbrexProcessor::applyPreset (const preset::Preset& src, con
     bool swaps = false;
     {
         const std::scoped_lock lock (chainMutex);
-        // Com a mesma cadeia e os mesmos arquivos nada sai: os blocos seguem com os ajustes novos. A não ser que o volume mude com a cauda de
+        // Com a mesma cadeia e os mesmos arquivos nada sai: só os ajustes mudam. A não ser que o volume mude com a cauda de
         // um preset anterior soando: ele só pode mudar sem levá-la junto no silêncio de uma troca.
         swaps = order != model.order || ! fresh.empty()
                 || (keepTails && hasPresetTails() && target[ParamIDs::outputGain] != apvts.getParameter (ParamIDs::outputGain)->getValue());
@@ -1391,9 +1472,13 @@ preset::LoadResult TimbrexProcessor::applyPreset (const preset::Preset& src, con
             carryPresetTails();
     }
 
-    for (const auto& [paramId, normalised] : target)   // fora da trava: avisa o host
-        if (auto* ranged = apvts.getParameter (paramId); ranged != nullptr && ranged->getValue() != normalised)
-            ranged->setValueNotifyingHost (normalised);
+    const auto tailsBefore = tailSerial;
+    if (keepTails && ! swaps)   // nada sai da cadeia: a troca é a de uma cena (ADR-010 §7)
+        switchTo (target);
+    else
+        for (const auto& [paramId, normalised] : target)   // fora da trava: avisa o host
+            if (auto* ranged = apvts.getParameter (paramId); ranged != nullptr && ranged->getValue() != normalised)
+                ranged->setValueNotifyingHost (normalised);
 
     // 4. Cadeia (mesma estrutura e mesmos arquivos: sem o vazio da troca).
     {
@@ -1410,8 +1495,8 @@ preset::LoadResult TimbrexProcessor::applyPreset (const preset::Preset& src, con
         {
             std::vector<Block*> leaving, passing;
             const int start = presetTailStart (leaving, passing);
-            for (auto& t : tails)   // a cadeia não troca, mas o som é outro: ficam só as do fim
-                if (! keepTails || (t.group == 0 && t.before < start))
+            for (auto& t : tails)   // a cadeia não troca, mas o som é outro: das que já havia, ficam só as do fim
+                if (! keepTails || (t.serial <= tailsBefore && t.group == 0 && t.before < start))
                     t.block->endTail (shortTailFade);
         }
 
@@ -1480,6 +1565,7 @@ bool TimbrexProcessor::swapIn (std::vector<FreshBlock>&& fresh)
         const auto id = f.block->id;
         if (! model.order.contains (id))   // o estado mudou enquanto o arquivo carregava
             continue;
+        f.block->pullParams();
         f.block->prepare ({ currentSampleRate.load(), (juce::uint32) blockSize.load(), 2 });
         std::erase_if (pendingClears, [&] (const PendingClear& c) { return c.id == id; });   // era do bloco que sai
 

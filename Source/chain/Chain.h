@@ -21,6 +21,7 @@ enum class Transition
     whole,     // fade da saída inteira, sem caudas
     preset,    // o mesmo fade, mas os delays e reverbs do fim da cadeia terminam de soar fora dele (TBX-730)
     single,    // local se um bloco entra ou sai
+    scene,     // mesma ordem, outros ajustes: tudo entra no começo de um callback, e os delays e reverbs que mudam dão lugar a blocos novos (ADR-010 §7)
     overlap    // local também se um bloco dá lugar a outro: os dois rodam juntos por ~20 ms, então precisam caber no prazo
 };
 
@@ -40,6 +41,8 @@ struct Chain
 
     uint64_t generation = 0;
     Transition transition = Transition::single;
+    uint64_t orderSince = 0;   // geração mais antiga com os mesmos ids nesta ordem (quem publica preenche)
+    uint64_t lastScene = 0;    // geração da última cadeia `scene` até aqui: se o áudio não a pegou, os valores do APVTS ainda não valem para o que toca
     uint64_t lastWhole = 0;    // geração da última cadeia `whole` ou `preset` publicada até aqui: se o áudio não a pegou, a troca segue sendo inteira
 };
 
@@ -57,6 +60,10 @@ struct Chain
       A cauda termina em silêncio, em 60 s ou por Block::endTail(); aí Block::isTailDone() e a interface publica a cadeia sem ela.
     - Preset (Transition::preset): no fade, os delays e reverbs do fim da cadeia têm a entrada levada a zero em vez da saída. Na troca eles
       viram um grupo de caudas (Chain::presetTails) e seguem de onde estavam.
+    - Cena (Transition::scene): entra no começo de um callback, sem fade. Cada delay ou reverb que mudou é um bloco novo, com o de antes logo depois
+      dele, como cauda: em 10 ms a entrada passa de um ao outro. Quem ouviu o passado (Block::hearHistory) recebe o som inteiro e entra pela saída.
+    - Parâmetros: no começo do process(), os blocos vivos recebem juntos os valores do APVTS. Entre beginParams() e endParams(), e enquanto uma cena
+      espera, seguem com os de antes. Nada depois regrava um parâmetro: a automação que chegar vale.
     - activeGeneration só avança quando a cadeia anterior parou de tocar (no fim da transição local): é ela que libera o GC
       e a limpeza do arquivo do bloco que saiu.
     - A thread de áudio nunca aloca nem libera: as cadeias são criadas e apagadas pela interface,
@@ -69,6 +76,9 @@ public:
     // Thread da interface
     void publish (std::unique_ptr<Chain>);
     void collectGarbage();
+    /** A interface vai mudar parâmetros que têm de valer juntos, e publicar a cena antes do endParams(). */
+    void beginParams() noexcept { paramWrites.fetch_add (1); }
+    void endParams() noexcept   { paramWrites.fetch_add (1); }
 
     // prepareToPlay (nunca roda junto com process): adota o pendente direto, sem fade
     void prepare (const juce::dsp::ProcessSpec&);
@@ -86,7 +96,14 @@ public:
     int getLastPublishedSize() const noexcept { return owned.empty() ? 0 : owned.back()->size; }   // thread da interface
 
 private:
-    void adopt (const BlockContext&) noexcept;
+    friend struct TimbrexProcessorTestAccess;   // Tests/: a cadeia que está tocando
+    bool adopt (const BlockContext&) noexcept;   // false = ficou para o próximo process()
+    bool fetchParams (const Chain&, uint32_t writes) noexcept;   // lê os valores sem aplicar; false = a interface está no meio de uma mudança, ou fez uma desde `writes`
+    static void commitParams (const Chain&) noexcept;
+    bool startScene (const BlockContext&, int numSamples) noexcept;   // true = pegou a cena, ou ela fica para o próximo process()
+    /** Os blocos que esperam com os ecos prontos ouvem o que tocou desde então, aos poucos para não pesar num callback só. true = em dia. */
+    bool catchUp (const Chain& next, int numSamples, const BlockContext&) noexcept;
+    void runScenePair (Block& entering, juce::dsp::AudioBlock<float> main, juce::dsp::AudioBlock<float> dry, const BlockContext&) noexcept;
     bool losesTails (const Chain& next) const noexcept;    // alguma cauda de preset que ainda soa não está em `next`
     int firstCarried (const Chain& next) const noexcept;   // onde começam, em `active`, os blocos que `next` tem como cauda de preset; -1 = nenhum
     void runPresetTails (juce::dsp::AudioBlock<float> main, juce::dsp::AudioBlock<float> dry, const BlockContext&) noexcept;
@@ -123,4 +140,10 @@ private:
     int changeLead = 0, changeAge = 0;                // amostras de preparo do que entra (10 ms, ou 0) e desde o começo
     juce::AudioBuffer<float> other;                   // o caminho do que entra, e a entrada das caudas
     double sampleRate = 48000.0;
+
+    // Cena
+    std::atomic<uint32_t> paramWrites { 0 };          // ímpar = a interface está no meio de uma mudança
+    uint64_t lastScene = 0;                           // só a interface
+    int sceneLeft = 0;                                // amostras que faltam da passagem de 10 ms
+    std::vector<float> entryCurve;                    // por amostra do pedaço: quanto do bloco novo já se ouve
 };

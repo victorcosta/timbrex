@@ -83,6 +83,14 @@ public:
     /** Liga/desliga pelo parâmetro "<id>.bypass" (rampa de 10 ms, automatizável). */
     void setBlockEnabled (const juce::String& instanceId, bool enabled);
 
+    // --- Cenas (TBX-503, ADR-010 §7): a troca no som. Os dados das quatro cenas ainda não existem -----
+    using SceneValues = std::map<juce::String, float>;   // id do parâmetro -> valor normalizado
+    /** Os parâmetros e o liga/desliga de todos os blocos da cadeia. */
+    SceneValues getSceneValues() const;
+    /** Muda tudo de uma vez, no começo de um callback, sem fade e sem estalo. O delay ou reverb que muda segue soando com os ajustes de antes, como cauda.
+        Só estes parâmetros mudam; não entra no desfazer. Thread da interface. */
+    void switchTo (const SceneValues&);
+
     // --- Arquivos dos blocos (amp: .nam; gabinete: IR) -------------------------------------
     /** Carrega o arquivo no bloco (desfazível). Vazio = ok, senão a mensagem de erro (o arquivo anterior fica).
         Com `gate`, aplica a regra do orçamento: em `confirm` e `over` nada muda e a mensagem não é vazia. */
@@ -189,6 +197,7 @@ private:
     uint64_t tailSerial = 0;
     struct RetiredTail { std::unique_ptr<Block> block; uint64_t generation; };
     std::vector<RetiredTail> retiredTails;                       // à espera de a cadeia sem elas ser adotada, para apagar
+    uint64_t orderSince = 0;                                     // geração mais antiga com a ordem publicada
     juce::StringArray publishedOrder;                            // model.order da última publishChain
     /** Atualiza as caudas para a cadeia que vai ser publicada; devolve as que ficam de fora. */
     std::vector<std::unique_ptr<Block>> updateTails (Transition);

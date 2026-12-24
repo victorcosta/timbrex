@@ -1,6 +1,6 @@
 # ADR-010: Cenas do preset
 
-- Status: accepted (aprovado pelo usuário em 2026-12-24; ainda não implementado, a transição do §7 foi provada em protótipo e escolhida pelo usuário no mesmo dia)
+- Status: accepted (aprovado pelo usuário em 2026-12-24; a transição do §7 foi provada em protótipo, escolhida pelo usuário no mesmo dia e integrada; faltam os dados, o formato e a interface)
 - Data: 2026-12-24
 - Tarefa: TBX-503 (Preset Scenes)
 - Relaciona: ADR-004 (ids e cadeia), ADR-005 (formato, que passa à versão 4), ADR-008 (orçamento), ADR-009 (transições e caudas)
@@ -158,7 +158,13 @@ Código fora da `develop`, em `.claude/worktrees/proto-503`, sem commit. Medido 
 - **Valores:** 3.000 trocas com o áudio rodando, nenhum callback com meia cena; nenhum ponto de automação perdido depois da troca. Nenhuma alocação no áudio, e nenhum aviso do ThreadSanitizer nem do AddressSanitizer.
 - **Mudança no §7:** a interface escreve os parâmetros pelo caminho normal do host **antes**, e o áudio segue com uma cópia dos valores antigos até a cena entrar. O inverso (aplicar no áudio e avisar depois) poderia gravar por cima da automação.
 - **Sem folga de CPU:** o bloco é trocado assim mesmo e a cauda mais velha encurta, porque mudar no lugar estala.
-- **A fazer na integração:** os dois casos no limite; `gate.threshold` e `eq.b5gain`; adaptar dois testes que usam o bloco sem a cadeia; revisão do código de áudio; medir num computador mais lento.
+- **Resolvido na integração (2026-12-24):**
+  - Os casos no limite eram só o som mais alto, com muitos ecos somados: medido o degrau entre amostras, ele fica em até 0,11 % do pico.
+  - `gate.threshold`: o ganho de antes e o novo se cruzam em 10 ms. `eq`: os coeficientes vão de um valor ao outro por amostra. 178 mudanças de parâmetro no lugar, de um extremo ao outro, sem estalo. O Delay do Chorus desafina ao andar, como num pedal, e fica fora dessa conta.
+  - Presets de mesma cadeia e mesmos arquivos usam a mesma transição.
+  - O que tocou enquanto a cena esperava é ouvido aos poucos, no máximo três callbacks de som por callback, para não pesar num só. Resposta da cena com ecos prontos: até 8 ms em 48k/128 e 9 ms em 96k/64 (`TimbrexTests --bench-scenes`), fora pausas do sistema.
+- **Limite:** há 16 vagas para caudas. Mais de quatro cenas em ~0,3 s, com quatro delays e reverbs mudando, fazem o bloco mudar no lugar, e isso pode estalar.
+- **Falta:** medir num computador mais lento.
 
 ## Consequências
 

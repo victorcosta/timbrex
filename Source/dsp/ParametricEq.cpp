@@ -40,6 +40,9 @@ void ParametricEq::prepare (const juce::dsp::ProcessSpec& spec)
     reset();
     untilUpdate = 0;
     updateCoefficients();
+    for (auto& b : bands)
+        b.filter.arrive();
+    moving = false;
 }
 
 void ParametricEq::reset() noexcept
@@ -109,12 +112,39 @@ void ParametricEq::process (juce::dsp::ProcessContextReplacing<float>& context) 
     {
         if (untilUpdate <= 0)
         {
-            if (isSmoothing())
+            if (moving)
+                for (auto& b : bands)
+                    b.filter.arrive();
+            moving = isSmoothing();
+            if (moving)
+            {
                 updateCoefficients();
+                for (auto& b : bands)
+                    b.filter.leave (controlInterval);
+            }
             untilUpdate = controlInterval;
         }
 
         const int n = juce::jmin (untilUpdate, total - pos);
+        if (moving)
+        {
+            for (int i = 0; i < n; ++i)
+            {
+                for (auto& b : bands)
+                    b.filter.advance();
+                for (int ch = 0; ch < channels; ++ch)
+                {
+                    auto& sample = block.getChannelPointer ((size_t) ch)[pos + i];
+                    double x = lowCutFilter.processSample (ch, sample);
+                    for (auto& b : bands)
+                        x = b.filter.process ((size_t) ch, x);
+                    sample = highCutFilter.processSample (ch, (float) x);
+                }
+            }
+            pos += n;
+            untilUpdate -= n;
+            continue;
+        }
         for (int ch = 0; ch < channels; ++ch)
         {
             auto* d = block.getChannelPointer ((size_t) ch) + pos;

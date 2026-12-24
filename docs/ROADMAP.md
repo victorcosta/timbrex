@@ -8,7 +8,7 @@ Plano mestre do projeto. Os agentes pegam daqui a próxima tarefa aberta, na ord
 
 **Aprovadas pelo usuário em 2026-12-23:** TBX-414 (Rotary), TBX-701 (orçamento de CPU, com o ADR-008), TBX-702 (medidor de recursos), TBX-726 (Delete Presets), TBX-703 (Dual Delay), TBX-727 (Local Block Transition, com as caudas naturais e o ADR-009), TBX-729 (Delay Echo Click) e TBX-732 (Capture Swap Click).
 
-**Aprovadas pelo usuário em 2026-12-24:** TBX-733 (Test Downloads), com o app instalado no Windows, TBX-734 (Toggle Only), TBX-735 (Stereo Indicator), TBX-730 (Preset Tails; falta o teste de ouvido) e o ADR-010 da TBX-503 (Preset Scenes; ainda não implementada).
+**Aprovadas pelo usuário em 2026-12-24:** TBX-733 (Test Downloads), com o app instalado no Windows, TBX-734 (Toggle Only), TBX-735 (Stereo Indicator), TBX-730 (Preset Tails; falta o teste de ouvido) e o ADR-010 da TBX-503 (Preset Scenes; etapa 1 no código, falta o teste de ouvido; etapa 2 em andamento).
 
 **TBX-417 concluído** (EQ e Gain no Amp; cortes e Volume no Gabinete; aprovado no ouvido em 2026-12-21).
 
@@ -910,7 +910,7 @@ Para cada um, o aceite mínimo é: teste com impulso e seno; sem NaN/Inf; sem es
   - Os ids dos parâmetros não mudam, então a automação que já existe continua no lugar.
 - **Transição:** parâmetros pelas rampas que já existem e liga/desliga em 10 ms, com os 6 casos medidos tratados. Delay e reverb que mudam ou desligam terminam de soar com os ajustes de antes, cada um no seu lugar, com os limites do ADR-009 (4 caudas, 60 s, 85 %). Falta uma transição para vários efeitos na mesma cadeia sem a queda do som direto; ela resolve também a troca entre presets de mesma cadeia, deixada em aberto na TBX-730 (Preset Tails).
 - **Interface (maquete: `docs/design/preset-scenes.html`):** quatro botões no lugar do A/B, com teclas 1 a 4 e clique direito para copiar uma cena para outra. O mesmo Save grava as quatro. A 960×600 a caixa do preset cede 68 px.
-- **Etapas:** (1) ADR-010, dados, formato e desfazer; (2) troca no áudio e caudas; (3) interface e retirada do A/B. Escolher cena por MIDI e por um parâmetro `Scene` no host fica para a TBX-501 (MIDI learn).
+- **Etapas:** (1) troca no áudio e caudas; (2) dados, formato e desfazer; (3) interface e retirada do A/B. Escolher cena por MIDI e por um parâmetro `Scene` no host fica para a TBX-501 (MIDI learn).
 - **O que se perde:** comparar duas cadeias diferentes na mesma janela. Passa a ser feito com dois presets.
 - **Aceite:**
   - [ ] ADR-010 aprovado, com as regras acima e a emenda do ADR-005 (versão 4)
@@ -925,7 +925,7 @@ Para cada um, o aceite mínimo é: teste com impulso e seno; sem NaN/Inf; sem es
   - [ ] interface conferida em 1280×800 e 960×600, com teclado e leitor de tela; `docs/DESIGN.md` atualizado
   - [ ] nenhuma alocação nem trava na thread de áudio; aprovado de ouvido pelo usuário
 - **Testes:** ida e volta do formato 4 e migração; edições ao acaso nas quatro cenas com desfazer; estalo e nível em cada par de cenas; 600 trocas com o áudio rodando, com ThreadSanitizer; galeria.
-- **Evidências:** protótipo da troca no áudio (2026-12-24, fora da `develop`), com resultados no ADR-010. Transição escolhida pelo usuário, testada com a guitarra: 10 ms + ecos prontos (ADR-010 §7). Falta integrar e o teste em DAW (Read, Write, Touch e Latch), que depende da interface.
+- **Evidências:** protótipo da troca no áudio (2026-12-24, fora da `develop`), com resultados no ADR-010. Transição escolhida pelo usuário, testada com a guitarra: 10 ms + ecos prontos (ADR-010 §7). Etapa 1 implementada em 2026-12-24 (`switchTo`), com commit autorizado pelo usuário antes do teste de ouvido. **Teste de ouvido pendente:** presets de mesma cadeia com Delay ou Reverb diferentes, sem corte nem estalo; Threshold do Gate com uma nota soando. Falta o teste em DAW (Read, Write, Touch e Latch), que depende da interface.
 
 ### TBX-506: Tempo global com tap tempo
 - **Modelo:** Opus (arquitetura) + Sonnet · **Papel:** software-architect + dsp-engineer + designer-ui
@@ -1608,7 +1608,7 @@ Comum aos pedais novos (TBX-716 a TBX-720): pedido do usuário (2026-12-21). Cad
   - `ctest` 7/7. 60 sequências de 600 edições ao acaso com o áudio rodando, sem falha. AddressSanitizer sem avisos; ThreadSanitizer com um aviso em código anterior a esta tarefa (`setLatencySamples` no timer e no `prepareToPlay`).
   - Revisão independente: três defeitos confirmados e corrigidos, com testes que falhavam antes (Chorus ou Phaser desligado depois do Delay religava na troca; salto de volume da cauda de um preset anterior; corte com A/B e uma edição seguidos).
 - **Aprovado pelo usuário (2026-12-24)**, sem ter ouvido ainda: a validação de ouvido ficou para depois.
-- **Fica como está:** entre presets com a mesma cadeia e os mesmos arquivos não há troca nem queda no som, como antes, e o eco acompanha os ajustes novos. Manter a cauda antiga nesse caso criaria a queda de ~30 ms da troca; a transição da TBX-503 (Preset Scenes) deve resolver sem ela.
+- **Presets com a mesma cadeia e os mesmos arquivos:** sem troca nem queda no som. Desde a etapa 1 da TBX-503 (Preset Scenes), o eco de antes termina com os ajustes dele, em vez de acompanhar os novos.
 
 ### TBX-731: Linux de volta ao CI
 - **Papel:** devops-engineer + dsp-engineer · **Relacionado a:** TBX-102 (CI no GitHub Actions), TBX-415 (reverbs de referência)

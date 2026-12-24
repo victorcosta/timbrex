@@ -1,6 +1,6 @@
 # ADR-010: Cenas do preset
 
-- Status: accepted (aprovado pelo usuário em 2026-12-24; ainda não implementado, e a transição do §7 depende do protótipo)
+- Status: accepted (aprovado pelo usuário em 2026-12-24; ainda não implementado, a transição do §7 foi provada em protótipo e escolhida pelo usuário no mesmo dia)
 - Data: 2026-12-24
 - Tarefa: TBX-503 (Preset Scenes)
 - Relaciona: ADR-004 (ids e cadeia), ADR-005 (formato, que passa à versão 4), ADR-008 (orçamento), ADR-009 (transições e caudas)
@@ -99,8 +99,9 @@ A cena chega inteira, no começo de um callback, junto com a cadeia publicada. N
 - **Parâmetros:** pelas rampas de cada bloco. Medido em 163 parâmetros, do padrão a um extremo: 157 sem estalo (até 1,2x o regime).
 - **Liga/desliga:** a rampa de 10 ms que já existe, em quantos blocos for preciso.
 - **Delay e reverb que mudam:** o bloco com os ajustes antigos vira cauda no mesmo lugar, e um novo entra. A entrada passa de um ao outro em 10 ms, e o som direto continua sem queda. Os que só desligam viram cauda também.
-- **Limites das caudas:** os do ADR-009 (4, 60 s e 85 %). Sem folga de CPU, o bloco muda pelas rampas, sem cauda.
+- **Limites das caudas:** os do ADR-009 (4, 60 s e 85 %). Sem folga de CPU, o bloco é trocado assim mesmo e a cauda mais velha encurta.
 - **Os 6 parâmetros que estalam:** `delay.time`, `delay.division`, `room.mix` e `hall.mix` devem se resolver com o bloco novo. `gate.threshold` e `eq.b5gain` precisam de correção própria.
+- **Ecos prontos (decidido pelo usuário em 2026-12-24):** se a cena nova abaixa o som direto (Mix acima de 50 %), o delay ou reverb novo processa antes, fora da thread de áudio, os últimos segundos do que entrou no bloco. Os ecos dele já existem na troca, e o volume não cai. A passagem continua em 10 ms.
 - **Trocas seguidas:** vale a última; espera-se o fim dos 10 ms em andamento.
 
 A mesma transição serve a presets de mesma cadeia, ponto deixado em aberto na TBX-730 (Preset Tails).
@@ -129,12 +130,35 @@ Clique direito numa cena → `Reset Scene`, com confirmação na `ConfirmBanner`
 
 ## A provar no protótipo, antes de integrar
 
-- [ ] som direto sem queda com vários delays e reverbs trocando juntos, inclusive com Mix acima de 50 %
-- [ ] pior callback da troca em 48k/128 e 96k/64
-- [ ] valores aplicados no áudio e depois avisados ao host sem perder automação que chegue no meio
+- [x] som direto sem queda com vários delays e reverbs trocando juntos, inclusive com Mix acima de 50 %: **resolvido com os ecos prontos, escolhidos pelo usuário com a guitarra** (resultados abaixo)
+- [x] pior callback da troca em 48k/128 e 96k/64
+- [x] valores aplicados no áudio e avisados ao host sem perder automação que chegue no meio
 - [ ] comportamento de uma DAW em Read, Write, Touch e Latch, em AU e VST3
 
 Se o primeiro ou o segundo falhar, a transição volta para decisão do usuário.
+
+### Resultados do protótipo (2026-12-24)
+
+Código fora da `develop`, em `.claude/worktrees/proto-503`, sem commit. Medido num Mac com Apple M5.
+
+- **Som direto:** passa do nível de uma cena ao da outra em 10 ms, sem ficar abaixo dos dois. Até quatro delays e reverbs trocando juntos saem iguais à soma calculada dos blocos de antes e novos (diferença até 0,008, vinda do Hall).
+- **Mix acima de 50 % (decidido):** a cena nova já abaixa o som direto, mas os ecos dela ainda não chegaram.
+  - **Decisão do usuário (2026-12-24):** a troca deve ser a mais rápida possível. O ponto de partida é a passagem de 10 ms; a descida do som direto em 600 ms foi descartada. Depois de comparar as três alternativas abaixo com a guitarra, ele escolheu **10 ms + ecos prontos**.
+  - Alternativas no app do protótipo, com guitarra sintetizada, delay em 75 % (500 ms) e Hall em 70 %:
+
+    | Alternativa | Queda contra o menor dos dois sons | Resposta da cena (48k/128, até) | Impacto |
+    |---|---|---|---|
+    | 10 ms | 11 dB, ~750 ms abaixo de -3 dB | 3 ms | nenhum custo a mais |
+    | 10 ms + ecos prontos | 0,8 dB | 7 ms (9 ms em 96k/64) | o efeito novo ouve antes o que acabou de ser tocado (2,5 s nos delays, 0,75 s nos reverbs), fora do áudio; ouvem-se ecos de notas da cena anterior com os ajustes da nova; ~2 MB por delay ou reverb em 48 kHz |
+    | 10 ms + direto em 150 ms | 10 dB, ~650 ms abaixo de -3 dB | 3 ms | ajuda pouco com delay; sobe 2 dB no começo |
+
+  - Os ecos prontos só entram quando a cena nova abaixa o som direto; as outras trocas ficam nos 10 ms simples.
+- **Estalos:** nenhum claro. Com ecos prontos, duas sequências de nove trocas (a cada 5 e a cada 64 ms) ficaram no limite do teste (1,20x e 1,21x, para 1,2x), a explicar na integração. Os cinco efeitos trocando juntos também deram 1,21x, mas ali o próprio sinal mede 1,20x. Bloco novo também para delay ou reverb que estava desligado ou em Mix 0: mudar no lugar deu 11x e 4,6x o regime.
+- **CPU, com amp capturado, dois delays e dois reverbs:** pior callback da troca com 23 % do prazo em 48k/128 e 61 % em 96k/64, dentro do que a cadeia parada também atinge. Do clique ao som: até 3,5 ms.
+- **Valores:** 3.000 trocas com o áudio rodando, nenhum callback com meia cena; nenhum ponto de automação perdido depois da troca. Nenhuma alocação no áudio, e nenhum aviso do ThreadSanitizer nem do AddressSanitizer.
+- **Mudança no §7:** a interface escreve os parâmetros pelo caminho normal do host **antes**, e o áudio segue com uma cópia dos valores antigos até a cena entrar. O inverso (aplicar no áudio e avisar depois) poderia gravar por cima da automação.
+- **Sem folga de CPU:** o bloco é trocado assim mesmo e a cauda mais velha encurta, porque mudar no lugar estala.
+- **A fazer na integração:** os dois casos no limite; `gate.threshold` e `eq.b5gain`; adaptar dois testes que usam o bloco sem a cadeia; revisão do código de áudio; medir num computador mais lento.
 
 ## Consequências
 

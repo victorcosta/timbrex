@@ -12,7 +12,9 @@ Plano mestre do projeto. Os agentes pegam daqui a próxima tarefa aberta, na ord
 
 **TBX-417 concluído** (EQ e Gain no Amp; cortes e Volume no Gabinete; aprovado no ouvido em 2026-12-21).
 
-**Próximas, nesta ordem** (decisão do usuário, 2026-12-21 a 2026-12-24): TBX-503 (Preset Scenes) → TBX-708 (cadeia com caminhos paralelos) → TBX-713 (amps modelados) → TBX-709 (acoplamento da UI; atualizar o graphify antes de iniciar) → TBX-705 (oitavador polifônico) → TBX-706 (pitch bend). O TBX-704 (Cloud) já foi feito dentro do TBX-415 (reverbs de referência).
+**Próximas, nesta ordem** (decisão do usuário, 2026-12-21 a 2026-12-24): TBX-503 (Preset Scenes) → TBX-604 (Release automática) → TBX-736 (Update Check) → TBX-708 (cadeia com caminhos paralelos) → TBX-713 (amps modelados) → TBX-709 (acoplamento da UI; atualizar o graphify antes de iniciar) → TBX-705 (oitavador polifônico) → TBX-706 (pitch bend) → TBX-603 (Instalador para Windows) → TBX-737 (Update Install) → … → TBX-602 (Assinatura e notarização no macOS), por último de tudo. O TBX-704 (Cloud) já foi feito dentro do TBX-415 (reverbs de referência).
+
+**Sem custo financeiro por enquanto (decisão do usuário, 2026-12-24):** nada que exija pagamento entra na fila agora. A TBX-602 (conta Apple Developer) fica por último, e a TBX-737 (Update Install) vem antes dela, sem assinatura paga.
 
 Legenda de modelos: **Opus** (arquitetura, decisões difíceis) · **Sonnet** (DSP, UI, planejamento, revisão) · **Haiku** (código de tarefa bem definida, testes, CI). Modelo é preferência: se o Haiku travar duas vezes, suba para o Sonnet.
 
@@ -923,7 +925,7 @@ Para cada um, o aceite mínimo é: teste com impulso e seno; sem NaN/Inf; sem es
   - [ ] interface conferida em 1280×800 e 960×600, com teclado e leitor de tela; `docs/DESIGN.md` atualizado
   - [ ] nenhuma alocação nem trava na thread de áudio; aprovado de ouvido pelo usuário
 - **Testes:** ida e volta do formato 4 e migração; edições ao acaso nas quatro cenas com desfazer; estalo e nível em cada par de cenas; 600 trocas com o áudio rodando, com ThreadSanitizer; galeria.
-- **Evidências:**
+- **Evidências:** protótipo da troca no áudio (2026-12-24, fora da `develop`), com resultados no ADR-010. Transição escolhida pelo usuário, testada com a guitarra: 10 ms + ecos prontos (ADR-010 §7). Falta integrar e o teste em DAW (Read, Write, Touch e Latch), que depende da interface.
 
 ### TBX-506: Tempo global com tap tempo
 - **Modelo:** Opus (arquitetura) + Sonnet · **Papel:** software-architect + dsp-engineer + designer-ui
@@ -943,7 +945,7 @@ Para cada um, o aceite mínimo é: teste com impulso e seno; sem NaN/Inf; sem es
 ## M6: Distribuição
 
 - [ ] **TBX-601: Ícone e identidade visual** (DESIGN.md §9). Sonnet (designer-ui).
-- [ ] **TBX-602: Assinatura e notarização no macOS** (precisa de conta Apple Developer). Haiku.
+- [ ] **TBX-602: Assinatura e notarização no macOS** (precisa de conta Apple Developer, que é paga: por último de tudo, decisão do usuário em 2026-12-24). Haiku.
 - [ ] **TBX-603: Instalador para Windows** (Inno Setup). Haiku.
 - [ ] **TBX-604: Release automática no GitHub ao criar tag** (publicar exige autorização). Haiku.
 - [ ] **TBX-605: README com GIF, prints e guia de uso.** Haiku.
@@ -1699,6 +1701,95 @@ Comum aos pedais novos (TBX-716 a TBX-720): pedido do usuário (2026-12-21). Cad
   - `testStereoIndicator` na galeria, a 1280×800 e 960×600: posição, clique, atualização e as 24 dicas do editor com Amp e com Dual Delay, todas dentro da janela e sem cobrir o mouse. A caixa da dica ganhou estilo próprio, porque a do JUCE destoava.
   - Limite conhecido: dos knobs, só Mix, Dry e as divisões do Dual Delay contam. Um Chorus com Depth 0 ainda aparece como estéreo.
 - **Aprovado pelo usuário (2026-12-24):** testado no app.
+
+### TBX-736: Update Check
+- **Situação:** aprovada pelo usuário (2026-12-24). Não iniciada.
+- **Papel:** developer + designer-ui · **Depende de:** TBX-604 (Release automática) · **Relacionado a:** TBX-733 (Test Downloads), TBX-731 (Linux de volta ao CI), TBX-737 (Update Install)
+- **Origem:** pedido do usuário (2026-12-24): descobrir pelo próprio app que há uma versão nova no GitHub.
+- **Plataformas:** macOS e Windows. Linux quando voltar ao CI (TBX-731); lá o HTTPS do JUCE exige `JUCE_USE_CURL=1`, hoje 0.
+- **Como é hoje (verificado em 2026-12-24):**
+  - A versão vem do `project(Timbrex VERSION 0.1.0)` do CMake e chega ao app como `JucePlugin_VersionString`. A interface não a mostra e ela nunca mudou.
+  - O GitHub só tem a pré-release `testing`, trocada a cada merge na `main`. Não há versão numerada, e `releases/latest` responde 404. Duas builds de teste têm o mesmo número, então não dá para saber qual é mais nova.
+  - Pacotes: `timbrex-macOS.zip` (app, VST3 e AU, só Apple Silicon) e `timbrex-Windows.zip` (app e VST3), instalados à mão e sem assinatura da Apple nem da Microsoft.
+  - A API pública responde sem login: 60 consultas por hora por endereço IP. A resposta 304 também gasta uma, então o ETag não ajuda.
+- **Alternativas:**
+
+  | | Benefício | Risco e limite | Complexidade |
+  |---|---|---|---|
+  | 1. Avisar e abrir a release | funciona já, sem assinatura e sem dependência nova | o usuário baixa e instala à mão | baixa |
+  | 2. Baixar pelo app, instalar à mão | poupa escolher o arquivo | quase o mesmo trabalho para o usuário; o app passa a responder por integridade, disco e download interrompido | média |
+  | 3. Baixar e instalar pelo app | um clique | exige chave de assinatura própria, instalador, recuperação e uma solução por sistema | alta |
+
+- **Recomendação:** alternativa 1 aqui; alternativa 3 na TBX-737 (Update Install). A 2 não compensa como etapa própria.
+- **Proposta:**
+  - **Onde:** menu Settings, com a versão instalada e "Check for updates…", no app e nos plugins. O resultado abre num painel no estilo do app.
+  - **Painel:** versão instalada, versão disponível, notas em texto simples, "View on GitHub" e "Close". O app não baixa nada.
+  - **Consulta automática:** só no app standalone, no máximo uma vez por dia, alguns segundos depois de a janela abrir. Se houver versão nova, só um ponto discreto no botão Settings: nada abre sozinho. Falha automática é silenciosa. Pode ser desligada em "Check for updates automatically". Nos plugins, só a pedido.
+  - **Origem:** `GET /repos/victorcosta/timbrex/releases/latest`, que já ignora rascunhos e pré-releases. Uma futura opção de pré-releases usaria a lista `/releases`, sem a `testing`.
+  - **Comparação:** números da tag `vX.Y.Z`, não texto (0.10.0 é maior que 0.9.0). Tag fora do formato conta como falha da consulta.
+  - **Execução:** thread própria, com tempo limite e tamanho máximo de resposta; nada na thread de áudio nem na abertura. Fechar o editor ou o plugin cancela a consulta.
+  - **Segurança:** só HTTPS; o botão só abre endereços de `https://github.com/victorcosta/timbrex/releases/`. O pedido não leva dado do usuário além do que toda conexão expõe (IP).
+  - **Dependências:** nenhuma nova; `juce::URL` e `juce::JSON` bastam.
+- **O que a TBX-604 (Release automática) precisa garantir:**
+  - tag `vX.Y.Z` igual à versão do CMake, conferida no CI; release normal, não pré-release
+  - notas de versão, com as principais mudanças primeiro
+  - nome dos arquivos com sistema e arquitetura (ex.: `timbrex-0.2.0-macOS-arm64.zip`)
+  - arquivos que não mudam depois de publicados. As *immutable releases* do GitHub fazem isso, mas, ligadas no repositório, valem para toda release nova; conferir antes o efeito na `testing`
+- **Textos:** "You're up to date" · "Version X is available" · "No released version yet" (404) · "Couldn't check for updates. Check your internet connection." · "GitHub is limiting requests. Try again later." (403 ou 429)
+- **Aceite:**
+  - [ ] a versão instalada aparece no app e nos plugins, e é a mesma do pacote
+  - [ ] cada situação acima mostra o texto certo; "View on GitHub" abre a release certa
+  - [ ] sem internet, com o GitHub fora do ar ou lento: a interface não trava e a consulta termina no tempo limite
+  - [ ] a automática roda no máximo uma vez por dia, também depois de falhar, nunca nos plugins e nunca se desligada
+  - [ ] abrir o app leva o mesmo tempo com e sem rede, e nenhum callback de áudio passa do prazo por causa da consulta
+  - [ ] teclado, leitor de tela, 1280×800 e 960×600 conforme `docs/DESIGN.md`
+- **Testes:**
+  - unitários, com respostas gravadas e sem rede: versão igual, maior, menor e 0.10 × 0.9; tag inválida; JSON quebrado, vazio ou cortado; 403, 404, 429 e 500; notas ausentes ou enormes; endereço de fora do repositório
+  - servidor local que demora ou corta a conexão; fechar o editor no meio da consulta
+  - galeria com cada estado do painel; à mão, sem Wi-Fi, no Mac e no Windows, no app e numa DAW
+- **Riscos:** muitos usuários no mesmo IP (escola, empresa) dividem o limite de 60 por hora; quem está nas builds de teste, sem número próprio, só é avisado de versões numeradas maiores que a sua.
+- **Decidido (proposta aceita em 2026-12-24):** consulta automática ligada de fábrica, só no app; notas de versão em inglês, como a interface.
+- **Evidências:**
+
+### TBX-737: Update Install
+- **Situação:** aprovada pelo usuário (2026-12-24), **antes** da assinatura do macOS e sem custo. Não iniciada. Exige ADR próprio aprovado, por causa da dependência nova e da segurança.
+- **Papel:** software-architect + devops-engineer · **Risco:** alto (troca executáveis na máquina do usuário)
+- **Depende de:** TBX-736 (Update Check), TBX-603 (Instalador para Windows; o Inno Setup é gratuito). **Não** depende da TBX-602 (Assinatura e notarização no macOS)
+- **Objetivo:** baixar e instalar a versão nova pelo app standalone, com o consentimento do usuário.
+- **Sem assinatura paga, o que muda:**
+  - **Origem do arquivo:** garantida por uma chave própria e gratuita (EdDSA, do Sparkle e do WinSparkle). O app só instala o que foi assinado com ela, então release adulterada é recusada. A assinatura da Apple não é o que protege a atualização; ela evita os avisos do sistema.
+  - **Primeira instalação:** continua à mão e com o aviso do macOS e do Windows, como hoje. As atualizações feitas pelo app não devem repetir o aviso (a confirmar).
+  - **Microfone no Mac:** a assinatura ad hoc muda a cada build, e o macOS pode pedir a permissão de novo a cada atualização (a confirmar). Se pedir, avisar na tela de atualização.
+  - **Sparkle com assinatura ad hoc:** a [documentação](https://sparkle-project.org/documentation/) trata a assinatura da Apple como recomendada, não obrigatória, mas avisa que o sistema pode não carregar o Sparkle num app ad hoc com *hardened runtime*. Primeiro passo da tarefa: um protótipo que atualize um app ad hoc de uma versão para outra. Se falhar, a tarefa volta para decisão do usuário.
+  - **Quando a TBX-602 vier:** trocar de ad hoc para a assinatura da Apple não pode quebrar a atualização de quem já instalou; manter a mesma chave EdDSA nessa versão.
+- **Standalone e plugins:**
+  - só o standalone instala; o plugin consulta e abre a página, porque está carregado pela DAW
+  - um instalador por sistema atualiza app e plugins juntos, para não ficarem em versões diferentes
+  - com uma DAW aberta, o arquivo do plugin está em uso: avisar e deixar o usuário fechar a DAW. O Timbrex nunca a fecha. O plugin novo vale depois de reabrir a DAW
+  - a instalação só começa por escolha do usuário, ao sair do app; nunca com o som tocando sem confirmação
+- **Por sistema (licença e manutenção conferidas em 2026-12-24):**
+
+  | Sistema | Candidata | Situação |
+  |---|---|---|
+  | macOS | [Sparkle](https://github.com/sparkle-project/Sparkle) 2.11.1, licença permissiva tipo MIT, ativa | assinatura EdDSA própria e instaladores `.pkg`. A série atual exige macOS 12; o Timbrex aceita o 11. A 2.9.6 aceita o 10.13 |
+  | Windows | [WinSparkle](https://github.com/vslavik/winsparkle) 0.9.4, MIT, ativa | mesma assinatura e mesmo formato do Sparkle; executa o instalador da TBX-603 |
+  | Linux | nenhuma por enquanto | sem pacote publicado (TBX-731); continua só o aviso da TBX-736. O [AppImageUpdate](https://github.com/AppImageCommunity/AppImageUpdate) só teria uso com AppImage |
+  | Os três | [Velopack](https://github.com/velopack/velopack) 1.2.161, MIT, ativa | descartada por ora: troca só a pasta do app, sem cuidar de VST3 e AU, e não confere a assinatura do pacote no Mac ([issue 975](https://github.com/velopack/velopack/issues/975)) |
+
+- **Assinatura no Windows:** o plano gratuito da [SignPath Foundation](https://signpath.org/terms.html) recusa componentes com licença comercial dupla, e o JUCE tem uma. Perguntar antes de contar com ele. A alternativa é paga e fica fora por enquanto: sem ela, o SmartScreen pode avisar na instalação.
+- **Dados do usuário:** presets e biblioteca (`Documentos/Timbrex/Biblioteca`) e preferências (`Timbrex.ui.settings`) ficam fora do app. O instalador não pode tocá-los. Voltar a uma versão antiga pode perder campos de presets salvos na nova (ADR-005).
+- **Recuperação:** baixar para uma pasta temporária, conferir a assinatura e só então trocar. Se algo falhar, a versão instalada continua funcionando, e a página da release serve de saída manual.
+- **Aceite:**
+  - [ ] atualiza app e plugins de uma versão publicada para a seguinte, no Mac e no Windows, com presets, biblioteca e preferências intactos
+  - [ ] nada é baixado, instalado, fechado ou reaberto sem o usuário confirmar
+  - [ ] nada exige conta ou serviço pago
+  - [ ] arquivo corrompido, com assinatura errada ou de versão menor é recusado
+  - [ ] rede caindo, disco cheio, sem permissão, senha recusada ou app encerrado no meio: a versão antiga continua abrindo e a mensagem diz o que fazer
+  - [ ] com uma DAW usando o plugin, avisa e não troca o arquivo em uso
+- **Testes:** duas versões de teste numa origem separada; cada falha do aceite provocada de propósito; Mac e Windows limpos, com e sem conta de administrador; Logic ou GarageBand e Reaper abertos durante a atualização.
+- **Riscos:** perder a chave de assinatura impede novas atualizações, e vazá-la permite publicar versão falsa; guardar cópia fora do GitHub e definir no ADR quem assina.
+- **Decisão do usuário, no ADR:** deixar de aceitar o macOS 11 ou usar a série antiga do Sparkle.
+- **Evidências:**
 
 ### TBX-713: Estudar a viabilidade de amps modelados (Fender, Vox e Dumble)
 - **Papel:** software-architect + dsp-engineer · **Relacionado a:** amp NAM (M1), TBX-712 (Drives clássicos)

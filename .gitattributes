@@ -1,0 +1,2 @@
+# Os scripts rodam também no CI do Windows, onde o Git trocaria o fim de linha.
+*.sh text eol=lf

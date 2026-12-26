@@ -71,6 +71,16 @@ No VS Code, as tarefas **Timbrex: configurar / compilar / testar / abrir app** j
 
 > No Linux, instale antes: `libasound2-dev libfreetype-dev libfontconfig1-dev libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxcomposite-dev libxext-dev`.
 
+### Publicar uma versão
+
+1. Suba o número em `project(Timbrex VERSION X.Y.Z)`, no `CMakeLists.txt`.
+2. No `CHANGELOG.md`, troque `[Unreleased]` por `[X.Y.Z] - AAAA-MM-DD`. O texto é em inglês e vira as notas da versão.
+3. Com isso na `main` e o CI verde, crie a tag: `git tag vX.Y.Z && git push origin vX.Y.Z`.
+4. O CI confere a tag, testa e deixa a versão em **rascunho** nas [releases](https://github.com/victorcosta/timbrex/releases), com o pacote universal do Mac e o do Windows.
+5. Baixe e teste os dois pacotes. Só então publique o rascunho: a partir daí o app avisa quem usa a versão anterior.
+
+Uma versão publicada não muda. Para corrigir, publique outro número.
+
 ## Onde achar capturas e IRs
 
 - Capturas NAM: [TONE3000](https://www.tone3000.com/)

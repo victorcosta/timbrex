@@ -1,7 +1,16 @@
 # Changelog
 
-## [Não lançado]
-### Adicionado
-- Projeto inicial: app standalone e plugin VST3/AU com JUCE 8.
-- Amp por captura NAM (A1 e A2), IR de gabinete, noise gate, delay, reverb, ganho de entrada e volume.
-- Testes de linha de comando com capturas de exemplo do NAM.
+<!-- Em inglês, como a interface: a seção de cada versão vira as notas da release, e o app as mostra na consulta de atualização.
+     Ao fechar uma versão, troque "Unreleased" por "[X.Y.Z] - AAAA-MM-DD", com as principais mudanças primeiro. Passo a passo no README, "Publicar uma versão". -->
+
+## [Unreleased]
+
+- Four scenes per preset (A, B, C and D), with instant switching. B, C and D follow A until you edit them.
+- Switching presets and scenes lets the previous delays and reverbs ring out.
+- Amp with Neural Amp Modeler captures (A1 and A2) and cabinet with impulse responses, each with its own controls.
+- Drives modeled from the circuits: Green Drive, BB Drive, Centauro, ODC, Rato, Yellow Distortion, Cruncher, Big Fuzz and Boost.
+- Delay, Dual Delay and five reverbs: Room, Hall, Plate, Spring and Cloud.
+- Gate, compressor, parametric EQ, chorus and flanger, phaser, tremolo, rotary, wah, pitch, harmonizer and octaver.
+- Preset browser, capture and IR library, tuner, undo and redo, output limiter and CPU meter.
+- Standalone app and VST3 on macOS and Windows, and AU on macOS.
+- Check for updates from the Settings menu.

@@ -57,7 +57,12 @@ public:
     void openOnboarding();
     bool isOnboardingOpen() const { return onboarding.isVisible(); }
 
-    // --- Presets, A/B e desfazer (TBX-307) ---
+    // --- Cenas (TBX-503, ADR-010 §8 e §9) ---
+    void selectScene (int scene);
+    /** Clique direito numa cena: Copy para as outras e Reset Scene. */
+    juce::PopupMenu buildSceneMenu (int scene);
+
+    // --- Presets e desfazer (TBX-307) ---
     ui::PresetSession& getPresetSession() { return session; }
     ui::PresetBrowser& getPresetBrowser() { return browser; }
     void openPresetBrowser (bool saveMode);
@@ -87,6 +92,12 @@ private:
     void deletePreset (const ui::PresetSession::Entry&);
     void saveAs (const juce::String& name, const juce::String& folder);
     void syncPresetBar();
+    /** Pergunta antes de substituir ajustes de cena; se eles mudarem com a faixa aberta, o "sim" não vale. */
+    void askAboutScenes (const juce::String& question, const juce::String& action, std::function<void()> yes);
+    void copySceneRequested (int from, const std::vector<int>& to);
+    void resetSceneRequested (int scene);
+    /** "Undone", e a cena em que foi, se o desfazer trocou de cena. */
+    void showUndone (const juce::String& text, int sceneBefore);
     void syncChain();
     void stepScale (int direction);
     void closeOnboarding();

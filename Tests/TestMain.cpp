@@ -3097,7 +3097,7 @@ namespace
         endsAfter ("acrescentar um bloco", [] (auto& p) { p.addBlock ("chorus"); }, true);
         endsAfter ("carregar um preset", [&] (auto& p) { p.loadPresetJson (chainPreset (R"({ "id": "eq1", "type": "eq" })")); }, true);   // TBX-730
         endsAfter ("preset com a mesma cadeia", [&] (auto& p) { p.loadPresetJson (chainPreset ("")); }, true);
-        endsAfter ("comparar A/B com a mesma cadeia", [&] (auto& p) { p.loadPresetJson (chainPreset (""), {}, false); }, false);
+        endsAfter ("sem caudas (estado do host), com a mesma cadeia", [&] (auto& p) { p.loadPresetJson (chainPreset (""), {}, false); }, false);
         endsAfter ("New Preset", [] (auto& p) { p.addBlock ("eq"); p.newPreset(); }, false);
         endsAfter ("carga acima de 85 %", [] (auto& p) { p.addBlock ("eq"); Access::setLoad (p, "eq1", 0.95f, 0.0f); p.addBlock ("chorus"); }, false);
         endsAfter ("prepareToPlay", [&] (auto& p) { p.prepareToPlay (sr, block); }, false);
@@ -3882,11 +3882,11 @@ namespace
             p->selectScene (1);
             setParam (*p, "delay1.mix", 0.3f);
             p->selectScene (0);
-            p->copyScene (1, 0);
+            p->copyScene (1, { 0 });
             check (p->getScene() == 0 && near (mix (*p), 0.3f) && near (at (*p, 2, "delay1.mix"), 0.3f), "Copy B to A: muda a A e as que a seguem"_u);
             p->undo();
             check (p->getScene() == 2 && near (mix (*p), 0.1f), "desfazer o Copy não troca de cena"_u);
-            p->copyScene (0, 3);
+            p->copyScene (0, { 3 });
             check (! p->sceneFollowsA (3), "Copy A to D fixa a D"_u);
             p->resetScene (1);
             check (p->getScene() == 2 && p->sceneFollowsA (1) && near (at (*p, 1, "delay1.mix"), 0.1f), "Reset Scene: a B volta a seguir a A"_u);
@@ -4065,7 +4065,7 @@ namespace
                         case 1: if (chain.size() > 1) p->removeBlock (pick); break;
                         case 2: if (pick.isNotEmpty()) p->replaceBlock (pick, types[rng.nextInt (types.size())]); break;
                         case 3: if (pick.isNotEmpty()) p->moveBlock (pick, rng.nextInt (chain.size())); break;
-                        case 4: p->copyScene (rng.nextInt (4), rng.nextInt (4)); break;
+                        case 4: p->copyScene (rng.nextInt (4), { rng.nextInt (4), rng.nextInt (4) }); break;
                         case 5: p->resetScene (rng.nextInt (4)); break;
                         case 6: if (pick.isNotEmpty()) p->setBlockEnabled (pick, rng.nextBool()); break;
                         default:
@@ -4333,10 +4333,10 @@ namespace
             const float level = rms (std::vector<float> (y.begin() + 14400, y.end()));
             check (had && (level > 1.0e-5f) == last, last ? "removido antes da troca, no fim da cadeia: a cauda continua ("_u + juce::String (level, 6) + ")" : "removido antes da troca, com um EQ depois: a cauda termina ("_u + juce::String (level, 6) + ")");
         }
-        rings ("comparar A/B", delay, false, [&] (auto& p) { p.loadPresetJson (preset (drive), {}, false); });
+        rings ("sem caudas", delay, false, [&] (auto& p) { p.loadPresetJson (preset (drive), {}, false); });
         rings ("estado do host", delay, false, [&] (auto& p) { const auto json = preset (drive); p.setStateInformation (json.toRawUTF8(), (int) json.getNumBytesAsUTF8()); });
         rings ("carga acima de 85 %", delay, false, [&] (auto& p) { p.loadPresetJson (preset (eq)); Access::setLoad (p, "eq1", 0.95f, 0.0f); p.addBlock ("chorus"); });
-        rings ("preset e, antes de o áudio trocar, A/B", delay, false, [&] (auto& p) { p.loadPresetJson (preset (drive)); p.loadPresetJson (preset (eq), {}, false); });
+        rings ("preset e, antes de o áudio trocar, outro sem caudas", delay, false, [&] (auto& p) { p.loadPresetJson (preset (drive)); p.loadPresetJson (preset (eq), {}, false); });
         rings ("dois presets seguidos, antes de o áudio trocar", delay, true, [&] (auto& p) { p.loadPresetJson (preset (drive)); p.loadPresetJson (preset (other)); });
         rings ("editar depois da troca", delay, true, [&] (auto& p) { p.loadPresetJson (preset (drive)); p.replaceBlock ("greendrive1", "rato"); p.addBlock ("chorus"); });
 
@@ -4350,7 +4350,7 @@ namespace
                 for (size_t ch = 0; ch < 2; ++ch)
                     first[ch].insert (first[ch].end(), second[ch].begin(), second[ch].end());
                 const float click = clicksOverRegime (first, (750 - wait) * block - 4, 750 * block + 24000, (750 - wait) * block - 8, (int) first[0].size() - 8);
-                check (click <= 1.2f, juce::String (compare ? "A/B " : "outro preset ") + juce::String (wait) + " callbacks depois do primeiro: maior salto "_u + juce::String (click, 2) + "x o regime");
+                check (click <= 1.2f, juce::String (compare ? "sem caudas, " : "outro preset, ") + juce::String (wait) + " callbacks depois do primeiro: maior salto "_u + juce::String (click, 2) + "x o regime");
             }
 
         for (const double volume : { -12.0, 6.0 })   // o volume de saída é do preset: a cauda fica no de antes
@@ -4406,13 +4406,13 @@ namespace
             const float error = worst (y, ref, at * block + 4800);
             check (error < 1.0e-4f, (busy ? "com uma edição pendente, "_u : "mesma cadeia, "_u) + "+9 dB: a cauda do preset anterior não muda de nível (erro "_u + juce::String (error, 6) + ")");
         }
-        {   // A/B e uma edição antes de o áudio pegar: a cauda do preset anterior some no fade, sem corte
+        {   // um preset sem caudas e uma edição antes de o áudio pegar: a cauda do preset anterior some no fade, sem corte
             auto p = make (delay + ", " + hall);
             renderEdit (*p, chord, block, at * 3, load (eq));
             std::vector<float> x (48000 / block * block, 0.0f);
             const auto y = renderEdit (*p, x, block, 100, [&] (auto& q) { q.loadPresetJson (preset (drive), {}, false); q.addBlock ("chorus"); });
             const float before = maxStep (y[0], 4800, 100 * block - 8), after = maxStep (y[0], 100 * block - 8, 100 * block + 4800);
-            check (before > 1.0e-5f && after <= 1.2f * before, "A/B e uma edição seguidos, com a cauda soando: maior salto "_u + juce::String (after / before, 2) + "x o regime");
+            check (before > 1.0e-5f && after <= 1.2f * before, "preset sem caudas e uma edição seguidos, com a cauda soando: maior salto "_u + juce::String (after / before, 2) + "x o regime");
         }
         {   // cinco de uma vez: quatro seguem inteiras
             auto p = make (delay + ", " + dual + ", " + room + ", " + plate + ", " + hall);
@@ -4436,25 +4436,11 @@ namespace
                 renderEdit (*p, silence, block, -1, {});
             check (Access::tails (*p) == 0 && Access::retiredTails (*p) == 0 && Access::heldChains (*p) == 1, "as caudas do preset acabam e os blocos são apagados"_u);
         }
-        {   // na interface: escolher um preset mantém a cauda, comparar A/B não
-            for (const bool compare : { false, true })
-            {
-                auto p = make (delay);
-                ui::PresetSession session (*p);
-                const auto visible = ui::PresetSession::visibleFactory();
-                const float level = later (*p, [&] (auto& q)
-                {
-                    if (compare)
-                    {
-                        q.replaceBlock ("delay1", "eq");   // A e B ficam diferentes: só o Delay que volta teria cauda
-                        session.selectSlot (1);
-                        session.selectSlot (0);
-                    }
-                    else
-                        session.load (visible.front());
-                });
-                check ((level > 1.0e-4f) == ! compare, compare ? "comparar A/B na interface: sem cauda"_u : "carregar preset na interface: com cauda"_u);
-            }
+        {   // na interface: escolher um preset mantém a cauda
+            auto p = make (delay);
+            ui::PresetSession session (*p);
+            const auto visible = ui::PresetSession::visibleFactory();
+            check (later (*p, [&] (auto&) { session.load (visible.front()); }) > 1.0e-4f, "carregar preset na interface: com cauda"_u);
         }
     }
 
@@ -6230,13 +6216,6 @@ namespace
             check (reopened.isOpen (entry (reopened, "Reaberto")) && reopened.remove (entry (reopened, "Reaberto")).isEmpty() && reopened.getName() == "Untitled" && ! reopened.isModified(),
                    "sessão nova: excluir o preset de mesmo nome que está na barra também vira 'Untitled'"_u);
         }
-
-        // --- A/B ---
-        check (s.saveAs ("AB", {}).isEmpty(), "(salvo)");
-        tweak (0.3f);
-        check (s.selectSlot (1).ok, "(B)");
-        check (s.remove (entry (s, "AB")).isEmpty() && s.getName() == "Untitled" && ! s.isModified(), "A/B: excluir com B (sem mudanças) ativo"_u);
-        check (s.selectSlot (0).ok && s.getName() == "Untitled" && s.isModified() && near (param (p, "room1.mix"), 0.3f) && ! s.canSaveInPlace(), "A continua lá, como Untitled"_u);
 
         // --- desfazer um New não ressuscita o excluído ---
         for (const bool factory : { false, true })

@@ -995,10 +995,15 @@ void TimbrexProcessor::editScenes (const std::function<void (Scenes&)>& change)
     performUndoable ([this, after] { return applyScenes (after, getScene()); }, [this, before] { return applyScenes (before, getScene()); });
 }
 
-void TimbrexProcessor::copyScene (int from, int to)
+void TimbrexProcessor::copyScene (int from, const std::vector<int>& to)
 {
-    if (from != to)
-        editScenes ([from, to] (Scenes& s) { s.own[(size_t) to] = SceneValues (s.values (from)); });
+    editScenes ([from, &to] (Scenes& s)
+    {
+        const SceneValues source = s.values (from);
+        for (const int scene : to)
+            if (scene != from)
+                s.own[(size_t) scene] = source;
+    });
 }
 
 void TimbrexProcessor::resetScene (int scene)

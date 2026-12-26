@@ -8,7 +8,7 @@ Plano mestre do projeto. Os agentes pegam daqui a próxima tarefa aberta, na ord
 
 **Aprovadas pelo usuário em 2026-12-23:** TBX-414 (Rotary), TBX-701 (orçamento de CPU, com o ADR-008), TBX-702 (medidor de recursos), TBX-726 (Delete Presets), TBX-703 (Dual Delay), TBX-727 (Local Block Transition, com as caudas naturais e o ADR-009), TBX-729 (Delay Echo Click) e TBX-732 (Capture Swap Click).
 
-**Aprovadas pelo usuário em 2026-12-24:** TBX-733 (Test Downloads), com o app instalado no Windows, TBX-734 (Toggle Only), TBX-735 (Stereo Indicator), TBX-730 (Preset Tails; falta o teste de ouvido) e o ADR-010 da TBX-503 (Preset Scenes; etapas 1 e 2 no código, falta o teste de ouvido da 1; etapa 3 em andamento).
+**Aprovadas pelo usuário em 2026-12-24:** TBX-733 (Test Downloads), com o app instalado no Windows, TBX-734 (Toggle Only), TBX-735 (Stereo Indicator), TBX-730 (Preset Tails; falta o teste de ouvido) e o ADR-010 da TBX-503 (Preset Scenes; as três etapas no código; testes pendentes listados na seção dela).
 
 **TBX-417 concluído** (EQ e Gain no Amp; cortes e Volume no Gabinete; aprovado no ouvido em 2026-12-21).
 
@@ -913,19 +913,27 @@ Para cada um, o aceite mínimo é: teste com impulso e seno; sem NaN/Inf; sem es
 - **Etapas:** (1) troca no áudio e caudas; (2) dados, formato e desfazer; (3) interface e retirada do A/B. Escolher cena por MIDI e por um parâmetro `Scene` no host fica para a TBX-501 (MIDI learn).
 - **O que se perde:** comparar duas cadeias diferentes na mesma janela. Passa a ser feito com dois presets.
 - **Aceite:**
-  - [ ] ADR-010 aprovado, com as regras acima e a emenda do ADR-005 (versão 4)
-  - [ ] B, C e D soam como a A até serem editadas; o exemplo do usuário (editar a B, voltar à A, abrir a C igual à A) passa em teste; desfazer a primeira edição devolve a ligação
-  - [ ] Reset Scene e `Copy` com confirmação, desfazer e refazer, sem trocar a cena selecionada; nada muda ao cancelar
-  - [ ] cada cena guarda os seus ajustes ao ir e voltar, com a janela fechada, no arquivo e na sessão da DAW
-  - [ ] presets e sessões das versões 0 a 3 abrem com o mesmo som; nada é descartado sem aviso
-  - [ ] acrescentar, remover, trocar e reordenar seguem as regras nas quatro cenas, com desfazer e refazer
-  - [ ] troca de cena sem estalo (até 1,2x o regime), sem queda do som direto e sem cena pela metade, também com vários blocos ligando juntos
-  - [ ] caudas dentro dos limites; pior callback da troca medido em 48k/128 e 96k/64
+  - [x] ADR-010 aprovado, com as regras acima e a emenda do ADR-005 (versão 4)
+  - [x] B, C e D soam como a A até serem editadas; o exemplo do usuário (editar a B, voltar à A, abrir a C igual à A) passa em teste; desfazer a primeira edição devolve a ligação
+  - [x] Reset Scene e `Copy` com confirmação, desfazer e refazer, sem trocar a cena selecionada; nada muda ao cancelar
+  - [x] cada cena guarda os seus ajustes ao ir e voltar, com a janela fechada, no arquivo e na sessão da DAW
+  - [x] presets e sessões das versões 0 a 3 abrem com o mesmo som; nada é descartado sem aviso
+  - [x] acrescentar, remover, trocar e reordenar seguem as regras nas quatro cenas, com desfazer e refazer
+  - [x] troca de cena sem estalo (até 1,2x o regime), sem queda do som direto e sem cena pela metade, também com vários blocos ligando juntos
+  - [x] caudas dentro dos limites; pior callback da troca medido em 48k/128 e 96k/64
   - [ ] automação já existente não muda; regra conferida em AU e VST3 numa DAW
   - [ ] interface conferida em 1280×800 e 960×600, com teclado e leitor de tela; `docs/DESIGN.md` atualizado
   - [ ] nenhuma alocação nem trava na thread de áudio; aprovado de ouvido pelo usuário
 - **Testes:** ida e volta do formato 4 e migração; edições ao acaso nas quatro cenas com desfazer; estalo e nível em cada par de cenas; 600 trocas com o áudio rodando, com ThreadSanitizer; galeria.
-- **Evidências:** protótipo da troca no áudio (2026-12-24, fora da `develop`), com resultados no ADR-010. Transição escolhida pelo usuário, testada com a guitarra: 10 ms + ecos prontos (ADR-010 §7). Etapa 1 implementada em 2026-12-24 (`switchTo`), com commit autorizado pelo usuário antes do teste de ouvido. **Teste de ouvido pendente:** presets de mesma cadeia com Delay ou Reverb diferentes, sem corte nem estalo; Threshold do Gate com uma nota soando. Etapa 2 (dados, formato versão 4 e desfazer) implementada em 2026-12-24. Falta o teste em DAW (Read, Write, Touch e Latch), que depende da interface.
+- **Evidências:** protótipo da troca no áudio (2026-12-24, fora da `develop`), com resultados no ADR-010. Transição escolhida pelo usuário, testada com a guitarra: 10 ms + ecos prontos (ADR-010 §7). Etapa 1 implementada em 2026-12-24 (`switchTo`), com commit autorizado pelo usuário antes do teste de ouvido. Etapa 2 (dados, formato versão 4 e desfazer) em 2026-12-24 e etapa 3 (interface e retirada do A/B) em 2026-12-25, as duas com commit autorizado antes dos testes do usuário.
+- **Testes pendentes** (o usuário fará depois):
+  - [ ] cenas tocando: timbre na A, editar a B, a C soa como a A, salvar e reabrir o preset
+  - [ ] presets de mesma cadeia com Delay ou Reverb diferentes, sem corte nem estalo
+  - [ ] Threshold do Gate com uma nota soando, sem estalo
+  - [ ] AU no GarageBand: a automação retoma depois da troca de cena; ver se a DAW grava a troca como automação (Read, Write, Touch e Latch, onde houver)
+  - [ ] VST3 noutra DAW, com os mesmos passos
+  - [ ] leitor de tela (VoiceOver) nos botões e no menu de cena
+  - [ ] CPU da troca num computador mais lento (`TimbrexTests --bench-scenes`)
 
 ### TBX-506: Tempo global com tap tempo
 - **Modelo:** Opus (arquitetura) + Sonnet · **Papel:** software-architect + dsp-engineer + designer-ui

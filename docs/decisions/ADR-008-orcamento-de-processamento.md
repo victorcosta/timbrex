@@ -294,7 +294,7 @@ Amp e cab sem arquivo custam zero (o sinal só passa); a regra vale ao **carrega
   - Edições pequenas somam: o valor aceito não sobe com elas, só com um novo "sim".
   - O valor aceito **desce com a cadeia**: tirar um bloco não deixa crédito para outro.
   - A oscilação da medida não mexe nele: só uma mudança na cadeia ou nos arquivos.
-  - Ele é esquecido se, na hora da edição, a cadeia estiver abaixo de 80 %, e também ao trocar de preset, de lado A/B, de taxa ou de buffer.
+  - Ele é esquecido se, na hora da edição, a cadeia estiver abaixo de 80 %, e também ao trocar de preset, de lado A/B, de taxa ou de buffer. (O A/B saiu na TBX-503: as quatro cenas usam a mesma cadeia, e o "sim" vale para todas.)
   - Toda edição sem pergunta acima de 70 % ainda mostra o aviso na barra de status.
 - **Pergunta velha não age:** se a cadeia, os arquivos, o preset ou o áudio mudarem, ela fecha.
 - **Trava opcional:** Settings, "Block edits above 100% estimated CPU", desligada por padrão. É preferência do app, fora de presets e sessões.

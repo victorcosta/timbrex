@@ -93,8 +93,8 @@ public:
     bool sceneFollowsA (int scene) const;
     /** Os ajustes guardados das duas são diferentes (o Copy por cima perderia alguma coisa). */
     bool scenesDiffer (int a, int b) const;
-    /** `to` fica com os ajustes de `from`, independente da A. Desfazível; a cena atual não muda. */
-    void copyScene (int from, int to);
+    /** As cenas `to` ficam com os ajustes de `from`, independentes da A. Um passo só de desfazer; a cena atual não muda. */
+    void copyScene (int from, const std::vector<int>& to);
     /** B, C ou D volta a seguir a A. Desfazível; a cena atual não muda. */
     void resetScene (int scene);
 
@@ -133,7 +133,7 @@ public:
     /** Nome do preset carregado/salvo (barra superior); vazio = sem título. */
     juce::String getPresetName() const;
     void setPresetName (const juce::String& name);
-    /** O preset de agora como texto do arquivo .timbrex (o mesmo do estado do host); serve para A/B. */
+    /** O preset de agora como texto do arquivo .timbrex (o mesmo do estado do host). */
     juce::String getPresetJson() const;
     /** O mesmo, sempre na cena A: para comparar presets, porque só trocar de cena não modifica nada. */
     juce::String getPresetJsonInSceneA() const;
@@ -142,7 +142,7 @@ public:
     bool isPresetFromNewerVersion() const;
     /** Carrega um preset. Falha (ok = false) sem mudar nada com JSON inválido; o resto vira `warnings`.
         `presetFolder`: onde procurar o arquivo de captura em último caso. Limpa o histórico de desfazer.
-        `keepTails`: os delays e reverbs do fim da cadeia terminam de soar (TBX-730); false para comparar sons e abrir sessão. */
+        `keepTails`: os delays e reverbs do fim da cadeia terminam de soar (TBX-730); false ao abrir sessão. */
     preset::LoadResult loadPresetJson (const juce::String& json, const juce::File& presetFolder = {}, bool keepTails = true);
     preset::LoadResult loadPreset (const juce::File& file);
     /** Preset novo: cadeia vazia e sem nome; o ganho de entrada e o volume de saída ficam. Uma ação só de desfazer, e o histórico de antes continua.

@@ -1,6 +1,6 @@
 # ADR-010: Cenas do preset
 
-- Status: accepted (aprovado pelo usuário em 2026-12-24; a transição do §7 foi provada em protótipo, escolhida pelo usuário no mesmo dia e integrada; dados, formato e desfazer também; falta a interface)
+- Status: accepted (aprovado pelo usuário em 2026-12-24; a transição do §7 foi provada em protótipo, escolhida pelo usuário no mesmo dia e integrada, com dados, formato, desfazer e interface; faltam os testes do usuário e numa DAW)
 - Data: 2026-12-24
 - Tarefa: TBX-503 (Preset Scenes)
 - Relaciona: ADR-004 (ids e cadeia), ADR-005 (formato, que passa à versão 4), ADR-008 (orçamento), ADR-009 (transições e caudas)

@@ -18,7 +18,7 @@ Janela padrão de 1280×800 na tela (escala 100%), redimensionável, com escala 
 
 ```
 ┌──────────────────────────────────────────────────────────────────────────┐
-│ BARRA SUPERIOR (56)  logo · ◀ preset ▶ · novo · salvar · A/B · ↶ ↷ · afinador · ⚙ │
+│ BARRA SUPERIOR (56)  logo · ◀ preset ▶ · novo · salvar · ABCD · ↶ ↷ · afinador · ⚙ │
 ├────┬──────────────────────────────────────────────────────┬─────┬────────┤
 │ IN │  CADEIA (240)                                        │ VOL │  OUT   │
 │ ▮  │  [Gate]──[Drive]──[Amp NAM]──[Cab]───────[Delay]──＋  │  ◠  │   ▮    │
@@ -30,7 +30,7 @@ Janela padrão de 1280×800 na tela (escala 100%), redimensionável, com escala 
 └──────────────────────────────────────────────────────────────────────────┘
 ```
 
-- **Barra superior:** marca, seletor de preset (setas para anterior e próximo; clique no nome abre o navegador), indicador de modificado (ponto âmbar), New (preset novo), salvar, comparação A/B, desfazer/refazer, afinador e configurações de áudio.
+- **Barra superior:** marca, seletor de preset (setas para anterior e próximo; clique no nome abre o navegador), indicador de modificado (ponto âmbar), New (preset novo), salvar, as quatro cenas do preset (A, B, C e D), desfazer/refazer, afinador e configurações de áudio.
 - **Cadeia:** cartões de bloco ligados por um "cabo". O medidor de entrada fica na ponta esquerda. Na ponta direita, o **volume de saída** (`outputGain`, knob S com rótulo "Volume" numa coluna estreita, categoria Dynamics; no host o parâmetro se chama "Output Volume") fica imediatamente antes do medidor OUT — último controle pelo qual o sinal passa, sempre visível, sem precisar selecionar um bloco. O botão ＋ no fim da faixa (e entre blocos, ao passar o mouse) adiciona um bloco.
 - **Cadeia compacta (TBX-724):** com a janela abaixo de 700 px de altura lógica (ex.: 960×600, ou 1280×800 com escala de 125%), a cadeia passa de 240 para 104 px. Os cartões ficam com 64 px de altura: ícone de 16 px e nome na 1ª linha, valor-chave na 2ª (com reticências), footswitch à direita, faixa da categoria no topo; os medidores encolhem para 56 px. Seleção, footswitch, arraste, clique direito, teclado e leitor de tela continuam iguais. A altura que sobra vai para o painel do bloco.
 - **Painel do bloco:** controles do bloco selecionado, em tamanho confortável. No amp e no gabinete, o lado direito vira o navegador de arquivos (capturas `.nam`, IRs `.wav`).
@@ -118,6 +118,13 @@ Fonte **Inter** (licença OFL), embutida no binário via `juce_add_binary_data`.
 - Desabilitado (parâmetro que não vale no modo atual, ex.: Feedback do chorus): trilho, arco e ponteiro apagados, sem resposta ao mouse.
 - Faixa sem efeito (quando o limite real depende de outro controle, ex.: atraso do chorus 5 a 30 ms e do flanger 0,2 a 10 ms): essa parte do trilho fica tracejada, o arco que a cobre fica apagado e o valor mostra "(limite)" quando é cortado.
 
+### Botões de cena (TBX-503, `docs/design/preset-scenes.html`)
+- Quatro botões de 34×32 px colados, na barra superior, no lugar do antigo A/B. Selecionada: texto em `accent`, fundo `bg.hover` e traço de 2 px embaixo.
+- **Borda tracejada** e letra em `text.muted`: a cena ainda segue a A. Somem na primeira edição. A dica e o nome acessível dizem o mesmo em palavras.
+- O clique não leva o foco do teclado: Espaço continua ligando e desligando o bloco selecionado.
+- Menu: `Copy X to Y`, `Copy X to all scenes` e `Reset Scene` (desativado na A e em quem a segue). Se alguma cena editada seria substituída, a `ConfirmBanner` pergunta e diz qual.
+- Desfazer um ajuste de outra cena vai para ela e avisa: "Undone in Scene B".
+
 ### Footswitch (liga/desliga)
 - Botão redondo com LED. Ligado: LED na cor da categoria com brilho. Desligado: LED apagado, e o cartão inteiro fica com 50% de opacidade.
 - Atalho: Espaço liga/desliga o bloco selecionado.
@@ -194,7 +201,8 @@ Fonte **Inter** (licença OFL), embutida no binário via `juce_add_binary_data`.
 | Excluir preset | Delete/Backspace na lista do navegador, lixeira da linha ou clique direito → **Delete**; sempre com confirmação (TBX-726) |
 | Desfazer / refazer | Cmd/Ctrl+Z / Shift+Cmd/Ctrl+Z |
 | Tuner | T |
-| Comparar A/B | botão A/B; mantém duas versões do preset atual |
+| Trocar de cena | botões A a D, ou teclas 1 a 4 |
+| Copiar ou resetar uma cena | clique direito no botão dela, Shift+F10 com ele em foco, ou o menu do leitor de tela |
 | Reordenar sem o mouse | Alt+← / Alt+→ com o bloco selecionado |
 | Escala da interface | Cmd/Ctrl + (aumenta), − (diminui), 0 (100%) |
 | Selecionar / ligar com o cartão em foco | Enter seleciona; Espaço liga/desliga |

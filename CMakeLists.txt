@@ -197,6 +197,7 @@ set(TIMBREX_UI_SOURCES
     Source/ui/components/IconButton.cpp
     Source/ui/components/Meter.cpp
     Source/ui/components/BlockCard.cpp
+    Source/ui/components/SceneButton.cpp
     Source/ui/panels/TopBar.cpp
     Source/ui/panels/ChainView.cpp
     Source/ui/panels/BlockPanel.cpp

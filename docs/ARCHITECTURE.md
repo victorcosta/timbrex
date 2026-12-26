@@ -127,6 +127,8 @@ std::span<const BlockTypeInfo> blockTypes();   // BlockTypes.cpp: gate, amp, cab
 - **Desfazer/refazer:** `juce::UndoManager` do processor (ver TBX-207). Ações estruturais são `UndoableAction` de duas funções (`performUndoable`), uma transação cada; parâmetros por gesto (`GestureTracker`). Só a thread da interface mexe no histórico; carregar preset ou estado do host o limpa.
 - **Novo tipo de bloco (M4):** classe de DSP isolada em `Source/dsp/`, um adaptador `Block` em `BlockTypes.cpp` (como `DelayBlock`), uma linha na tabela `types`, no fim, e uma em `Budget.cpp`; os parâmetros são `BlockParam` criados com `param (*this, ...)`, e um delay ou reverb diz quanto do passado ouve (`getFillSeconds`); o `versionHint` dos parâmetros sobe. Nomes de parâmetro com acento usam `"..."_u`.
 
+- **Versão nova (TBX-736):** `update::Checker` (`Source/app/UpdateCheck.*`) pergunta ao GitHub Releases numa thread própria, com tempo limite, tamanho máximo e cancelamento ao fechar a janela. Só avisa. O endereço aberto é montado pelo app, a partir do número da versão, e não vem da resposta. O pedido se identifica só como "Timbrex". Consulta automática só no app, no máximo uma por dia (preferências `updateChecks`, `lastUpdateCheck` e `updateFound`).
+
 ## 6. Presets `.timbrex` (TBX-206, ADR-005)
 
 Arquivo de texto UTF-8, JSON, caminhos sempre com `/`. Escrito e lido por `Source/presets/PresetFormat.*` (`juce::JSON`, sem dependência nova); o mesmo JSON é o estado do host (`getStateInformation`). Versão atual: **4** (2: um bloco por tipo de reverb; 3: o Drive genérico virou Green Drive, ADR-005; 4: cenas, ADR-010 §6).

@@ -118,6 +118,12 @@ Fonte **Inter** (licença OFL), embutida no binário via `juce_add_binary_data`.
 - Desabilitado (parâmetro que não vale no modo atual, ex.: Feedback do chorus): trilho, arco e ponteiro apagados, sem resposta ao mouse.
 - Faixa sem efeito (quando o limite real depende de outro controle, ex.: atraso do chorus 5 a 30 ms e do flanger 0,2 a 10 ms): essa parte do trilho fica tracejada, o arco que a cobre fica apagado e o valor mostra "(limite)" quando é cortado.
 
+### Painel Updates (TBX-736)
+- Abre em Settings → "Check for updates...", sob o botão: versão instalada, versão mais nova, mensagem, notas em texto simples e os botões "View on GitHub", "Check Again" e "Close". Não baixa nada.
+- 400 px de largura. Clicar fora ou Escape fecha e devolve o foco ao Settings. "View on GitHub" só é âmbar quando há versão nova.
+- **Ponto âmbar de 7 px** no canto do Settings: a última consulta achou uma versão mais nova. Fica até ela ser instalada. A dica e o nome acessível dizem qual é.
+- A consulta automática (só no app, uma por dia) nunca abre nada nem mostra erro.
+
 ### Botões de cena (TBX-503, `docs/design/preset-scenes.html`)
 - Quatro botões de 34×32 px colados, na barra superior, no lugar do antigo A/B. Selecionada: texto em `accent`, fundo `bg.hover` e traço de 2 px embaixo.
 - **Borda tracejada** e letra em `text.muted`: a cena ainda segue a A. Somem na primeira edição. A dica e o nome acessível dizem o mesmo em palavras.

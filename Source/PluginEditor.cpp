@@ -45,6 +45,17 @@ TimbrexEditor::TimbrexEditor (TimbrexProcessor& p)
         deviceDropouts.reset();
         cpuPanel.set (readCpu());
     };
+    updatePanel.onClose = [this] { topBar.getSettingsButton().grabKeyboardFocus(); };
+    updatePanel.onCheck = [this] { checkForUpdates(); };
+    updatePanel.onOpenPage = [] (const juce::String& page) { juce::URL (page).launchInDefaultBrowser(); };
+    updates.onResult = [this] (const update::Result& r)
+    {
+        using State = update::Result::State;
+        if (r.state == State::available || r.state == State::upToDate || r.state == State::noRelease)   // uma falha não apaga o que já se sabia
+            ui::Preferences::setUpdateFound (r.state == State::available ? r.latest.toString() : juce::String());
+        syncUpdate();
+        updatePanel.showResult (r);
+    };
     tuner.onClose = [this] { setTunerOpen (false); };
     topBar.onSettings = [this]
     {
@@ -92,6 +103,7 @@ TimbrexEditor::TimbrexEditor (TimbrexProcessor& p)
     addAndMakeVisible (status);
     addChildComponent (confirm);
     addChildComponent (cpuPanel);
+    addChildComponent (updatePanel);
     addChildComponent (browser);
     addChildComponent (tuner);
     addChildComponent (onboarding);
@@ -113,8 +125,11 @@ TimbrexEditor::TimbrexEditor (TimbrexProcessor& p)
     if (! ui::Preferences::isOnboardingDone())
         openOnboarding();
     syncPresetBar();
+    syncUpdate();
     timerCallback();
     startTimerHz (30);
+    // depois de abrir, para não disputar com a carga do preset e do áudio
+    juce::Timer::callAfterDelay (5000, [safe = SafePointer<TimbrexEditor> (this)] { if (safe != nullptr) safe->checkForUpdatesIfDue(); });
 }
 
 TimbrexEditor::~TimbrexEditor()
@@ -478,6 +493,29 @@ void TimbrexEditor::saveAs (const juce::String& name, const juce::String& folder
     syncPresetBar();
 }
 
+void TimbrexEditor::syncUpdate()
+{
+    const auto found = update::Version::parse (ui::Preferences::getUpdateFound());
+    topBar.setUpdate (found && *found > update::installed() ? found->toString() : juce::String());   // já instalada: some
+}
+
+void TimbrexEditor::checkForUpdates()
+{
+    updatePanel.showChecking();
+    if (! updatePanel.isVisible())   // "Check Again" não tira o foco do botão
+        updatePanel.open (getLocalArea (&topBar.getSettingsButton(), topBar.getSettingsButton().getLocalBounds()));
+    updates.start();
+}
+
+void TimbrexEditor::checkForUpdatesIfDue()
+{
+    const auto now = juce::Time::currentTimeMillis();
+    if (processor.wrapperType != juce::AudioProcessor::wrapperType_Standalone || ! ui::Preferences::getUpdateChecks() || ! update::isDue (now, ui::Preferences::getLastUpdateCheck()))
+        return;
+    ui::Preferences::setLastUpdateCheck (now);   // antes: uma falha também conta como a do dia
+    updates.start();
+}
+
 void TimbrexEditor::showUndone (const juce::String& text, int sceneBefore)
 {
     const int scene = processor.getScene();
@@ -649,6 +687,12 @@ juce::PopupMenu TimbrexEditor::buildSettingsMenu()
     menu.addSeparator();
     menu.addItem ("Calibrate the input and redo the first run", true, false,
                   [safe = SafePointer<TimbrexEditor> (this)] { if (safe != nullptr) safe->openOnboarding(); });
+    menu.addSeparator();
+    menu.addItem ("Timbrex " + update::installed().toString(), false, false, nullptr);
+    menu.addItem ("Check for updates...", [safe = SafePointer<TimbrexEditor> (this)] { if (safe != nullptr) safe->checkForUpdates(); });
+    if (! ui::isPlugin (processor))   // o plugin só consulta a pedido
+        menu.addItem ("Check for updates automatically", true, ui::Preferences::getUpdateChecks(),
+                      [] { ui::Preferences::setUpdateChecks (! ui::Preferences::getUpdateChecks()); });
     return menu;
 }
 
@@ -816,6 +860,8 @@ void TimbrexEditor::resized()
     confirm.setBounds (r.reduced (Theme::Space::xxl, Theme::Space::xl).removeFromBottom (ui::ConfirmBanner::height));
     if (cpuPanel.isVisible())
         cpuPanel.setAnchor (getLocalArea (&status.getCpuMeter(), status.getCpuMeter().getLocalBounds()));
+    if (updatePanel.isVisible())
+        updatePanel.setAnchor (getLocalArea (&topBar.getSettingsButton(), topBar.getSettingsButton().getLocalBounds()));
     browser.setBounds (getLocalBounds());
     tuner.setBounds (getLocalBounds());
     onboarding.setBounds (getLocalBounds());

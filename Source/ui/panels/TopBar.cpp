@@ -125,7 +125,7 @@ TopBar::TopBar()
     undo.onClick = [this] { if (onUndo) onUndo(); };
     redo.onClick = [this] { if (onRedo) onRedo(); };
     setUndoState (false, false);
-    settings.setTooltip ("Settings: interface scale, first run. Audio: in the app, use Options in the window bar.");
+    setUpdate ({});
     settings.onClick = [this] { if (onSettings) onSettings(); };
 
     for (auto* c : std::initializer_list<juce::Component*> { &preset, &prevPreset, &nextPreset, &newPreset, &save, &scenes[0], &scenes[1], &scenes[2], &scenes[3], &undo, &redo, &tuner, &settings })
@@ -174,6 +174,14 @@ void TopBar::resized()
     undo.setBounds (centred (r.removeFromLeft (Size::iconButton), Size::iconButton));
     r.removeFromLeft (Space::xs);
     redo.setBounds (centred (r.removeFromLeft (Size::iconButton), Size::iconButton));
+}
+
+void TopBar::setUpdate (const juce::String& version)
+{
+    const auto news = version.isEmpty() ? juce::String() : "Version " + version + " is available";
+    settings.setDot (version.isNotEmpty());
+    settings.setTitle (version.isEmpty() ? juce::String ("Settings") : "Settings, " + news);
+    settings.setTooltip ((version.isEmpty() ? juce::String() : news + ". ") + "Settings: interface scale, updates, first run. Audio: in the app, use Options in the window bar.");
 }
 
 void TopBar::setPreset (const juce::String& name, bool modified) { preset.set (name, modified); }

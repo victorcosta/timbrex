@@ -7,6 +7,7 @@
 #include <juce_audio_formats/juce_audio_formats.h>
 #include <juce_gui_basics/juce_gui_basics.h>
 
+#include "OneShotServer.h"
 #include "PluginEditor.h"
 #include "PluginProcessor.h"
 #include "Text.h"
@@ -2992,6 +2993,7 @@ namespace
             window->setSize (1280, 800);
             window->setAlwaysOnTop (true);   // o clique só chega à janela que está na frente, e com o app em primeiro plano
             window->addToDesktop (0);
+            window->setTopLeftPosition (-400, 220);   // os botões longe do canto em que o sistema põe as notificações: o que estiver por cima leva o clique
             window->setVisible (true);
             juce::Process::makeForegroundProcess();
             settle();
@@ -3000,7 +3002,8 @@ namespace
             window->grabKeyboardFocus();
             realClick (*window, *scenes[1], centre);
             settle();
-            check (live.proc.getScene() == 1 && ! scenes[1]->hasKeyboardFocus (true), "clique do mouse: troca de cena sem levar o foco do teclado");
+            check (live.proc.getScene() == 1 && ! scenes[1]->hasKeyboardFocus (true), "clique do mouse: troca de cena sem levar o foco do teclado (botão em "_u + scenes[1]->getScreenBounds().toString()
+                       + ", tela " + juce::Desktop::getInstance().getDisplays().getPrimaryDisplay()->totalArea.toString() + (juce::Process::isForegroundProcess() ? ")" : ", app em segundo plano)"));
             int asked = -1;   // o menu em si some se o app não estiver na frente
             findAll<ui::TopBar> (*window)[0]->onSceneMenu = [&] (int scene) { asked = scene; };
             realClick (*window, *scenes[2], centre, juce::ModifierKeys::rightButtonModifier);
@@ -3041,6 +3044,137 @@ namespace
         editor->setSize (1280, 800);
         settle();
         savePng (*editor, dir.getChildFile ("cenas-1280.png"), 1.0f);
+    }
+
+    // TBX-736: consulta de versão nova
+    void testUpdatesUi (const juce::File& dir)
+    {
+        std::cout << "Consulta de atualização (TBX-736)\n";
+        using State = update::Result::State;
+        update::useAddress ("http://127.0.0.1:1/latest");   // nada da galeria vai à internet
+        resetPrefs (true);
+        const auto settle = [] { settleUi(); };
+        Rig rig;
+        auto editor = makeEditor (rig.proc);
+        editor->setSize (1280, 800);
+        settle();
+        auto& panel = editor->getUpdatePanel();
+        auto& gear = findAll<ui::TopBar> (*editor)[0]->getSettingsButton();
+        const auto menuItem = [&] (const juce::String& text) -> std::optional<juce::PopupMenu::Item>
+        {
+            auto menu = editor->buildSettingsMenu();
+            for (juce::PopupMenu::MenuItemIterator it (menu); it.next();)
+                if (it.getItem().text == text)
+                    return it.getItem();
+            return {};
+        };
+
+        const auto installed = menuItem ("Timbrex " + update::installed().toString());
+        check (installed && ! installed->isEnabled, "menu Settings: mostra a versão instalada"_u);
+        check (menuItem ("Check for updates...") && menuItem ("Check for updates automatically") && menuItem ("Check for updates automatically")->isTicked, "no app: consulta a pedido, e a automática ligada de fábrica"_u);
+        {
+            juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_VST3);
+            Rig plugin;
+            juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Undefined);
+            auto window = makeEditor (plugin.proc);
+            juce::StringArray items;
+            auto menu = window->buildSettingsMenu();
+            for (juce::PopupMenu::MenuItemIterator it (menu); it.next();)
+                items.add (it.getItem().text);
+            check (items.contains ("Check for updates...") && ! items.contains ("Check for updates automatically"), "no plugin: só a pedido"_u);
+        }
+        check (! gear.hasDot() && gear.getTitle() == "Settings", "sem versão nova: sem ponto"_u);
+
+        menuItem ("Check for updates...")->action();
+        check (panel.isVisible() && panel.getMessage() == "Checking for updates...", "abre o painel já consultando"_u);
+        savePng (*editor, dir.getChildFile ("atualizacao-consultando.png"), 1.0f);
+        for (int i = 0; i < 100 && panel.getMessage().startsWith ("Checking"); ++i)
+            settle();
+        check (panel.getMessage() == "Couldn't check for updates. Check your internet connection." && ! gear.hasDot(), "sem internet: diz o que conferir e deixa tentar de novo"_u);
+        savePng (*editor, dir.getChildFile ("atualizacao-sem-internet.png"), 1.0f);
+
+        juce::String opened;
+        panel.onOpenPage = [&] (const juce::String& page) { opened = page; };
+        panel.getPageButton().onClick();
+        check (opened == update::releasesPage, "View on GitHub sem versão nova: a página das releases"_u);
+
+        for (const auto state : { State::upToDate, State::noRelease, State::limited, State::failed })
+        {
+            panel.showResult ({ state, update::installed(), {} });
+            check (panel.getMessage() == update::Result { state, {}, {} }.message() && panel.getNotes().isEmpty() && panel.getDescription().contains (panel.getMessage()), "estado: '"_u + panel.getMessage() + "'");
+        }
+        panel.showResult ({ State::upToDate, update::installed(), {} });
+        savePng (*editor, dir.getChildFile ("atualizacao-em-dia.png"), 1.0f);
+
+        juce::String notes ("• Four scenes per preset (A, B, C and D), with instant switching.\n• Switching presets and scenes lets the previous delays and reverbs ring out."_u);
+        for (int i = 0; i < 20; ++i)
+            notes << "\n" << juce::String::fromUTF8 ("•") << " Another change, number " << (i + 1);
+        panel.showResult ({ State::available, { 9, 1, 0 }, notes });
+        check (panel.getMessage() == "Version 9.1.0 is available" && panel.getNotes().contains ("Four scenes") && panel.getDescription().contains ("latest version 9.1.0"), "versão nova: número e notas, também para o leitor de tela"_u);
+        panel.getPageButton().onClick();
+        check (opened == juce::String (update::releasesPage) + "/tag/v9.1.0", "View on GitHub abre a página dela"_u);
+        savePng (*editor, dir.getChildFile ("atualizacao-disponivel-1280.png"), 1.0f);
+        editor->setSize (960, 600);
+        settle();
+        check (editor->getLocalBounds().contains (panel.getBox()), "cabe em 960x600"_u);
+        savePng (*editor, dir.getChildFile ("atualizacao-disponivel-960.png"), 1.0f);
+        const int scene = rig.proc.getScene();
+        const bool kept = panel.keyPressed (juce::KeyPress ('2', {}, '2'));
+        check (kept && panel.isVisible() && rig.proc.getScene() == scene, "as teclas do app não agem por baixo do painel"_u);
+        panel.keyPressed (juce::KeyPress (juce::KeyPress::escapeKey));
+        check (! panel.isVisible(), "Escape fecha"_u);
+
+        {   // do servidor até o ponto; e uma falha depois não apaga o que se sabia
+            OneShotServer server ([] (auto& s) { OneShotServer::send (s, OneShotServer::http ("200 OK", R"({ "tag_name": "v9.2.0", "body": "- New" })")); });
+            update::useAddress (server.address());
+            editor->checkForUpdates();
+            for (int i = 0; i < 100 && panel.getMessage().startsWith ("Checking"); ++i)
+                settle();
+            check (panel.getMessage() == "Version 9.2.0 is available" && panel.getNotes() == "• New"_u && gear.hasDot() && ui::Preferences::getUpdateFound() == "9.2.0", "consulta de verdade: painel, ponto e preferência"_u);
+            update::useAddress ("http://127.0.0.1:1/latest");
+            panel.getCheckButton().onClick();
+            for (int i = 0; i < 100 && panel.getMessage().startsWith ("Checking"); ++i)
+                settle();
+            check (panel.getMessage().startsWith ("Couldn't") && gear.hasDot(), "falhar depois não apaga o ponto"_u);
+            panel.close();
+        }
+
+        // o ponto no Settings: o que a última consulta achou, até instalar
+        ui::Preferences::setUpdateFound ("9.1.0");
+        {
+            auto again = makeEditor (rig.proc);
+            auto& button = findAll<ui::TopBar> (*again)[0]->getSettingsButton();
+            check (button.hasDot() && button.getTitle() == "Settings, Version 9.1.0 is available" && button.getTooltip().startsWith ("Version 9.1.0 is available"), "versão nova: ponto no Settings, com nome e dica"_u);
+            settle();
+            savePng (*again, dir.getChildFile ("atualizacao-ponto.png"), 1.0f);
+        }
+        ui::Preferences::setUpdateFound (update::installed().toString());
+        check (! findAll<ui::TopBar> (*makeEditor (rig.proc))[0]->getSettingsButton().hasDot(), "depois de instalada, o ponto some"_u);
+
+        // a automática: só no app
+        resetPrefs (true);
+        juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Standalone);
+        Rig app;
+        juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_VST3);
+        Rig dawPlugin;
+        juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Undefined);
+        makeEditor (dawPlugin.proc)->checkForUpdatesIfDue();
+        check (ui::Preferences::getLastUpdateCheck() == 0, "o plugin nunca consulta sozinho"_u);
+        editor = makeEditor (app.proc);
+        ui::Preferences::setUpdateChecks (false);
+        editor->checkForUpdatesIfDue();
+        check (ui::Preferences::getLastUpdateCheck() == 0, "desligada nas preferências: não consulta"_u);
+        ui::Preferences::setUpdateChecks (true);
+        editor->checkForUpdatesIfDue();
+        const auto first = ui::Preferences::getLastUpdateCheck();
+        juce::Thread::sleep (5);
+        for (int i = 0; i < 20; ++i)
+            settle();
+        editor->checkForUpdatesIfDue();
+        check (first > 0 && ui::Preferences::getLastUpdateCheck() == first && ! editor->getUpdatePanel().isVisible() && findAll<ui::StatusBar> (*editor)[0]->getMessage().indexOf ("update") < 0,
+               "automática: uma por dia, mesmo depois de falhar, e em silêncio"_u);
+        update::useAddress ({});
+        resetPrefs (true);
     }
 
     void testBudgetUi (const juce::File& dir)
@@ -3927,6 +4061,7 @@ int main (int argc, char** argv)
     testStereoIndicator (dir);
     testBlockSelector (dir);
     testCpuMeter (dir);
+    testUpdatesUi (dir);
     testScenesUi (dir);
     testBudgetUi (dir);
     testDensePanels (dir);

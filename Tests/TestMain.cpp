@@ -15,6 +15,7 @@
 #include "dsp/Tuner.h"
 #include "dsp/Resampler.h"
 #include "PluginProcessor.h"
+#include "app/UpdateCheck.h"
 #include "ui/Preferences.h"
 #include "ui/PresetSession.h"
 #include "ui/components/Knob.h"
@@ -45,6 +46,7 @@
  #include <pthread.h>
 #endif
 
+#include "OneShotServer.h"
 #include "AllocCounter.h"   // TBX-203: substitui new/delete; ligado só durante o process()
 #include "TimeLimit.h"
 
@@ -3804,6 +3806,108 @@ namespace
         return q.getChain() == p.getChain();
     }
 
+    // TBX-736 -----------------------------------------------------------------------------------------------------------
+    void testUpdateCheck()
+    {
+        std::cout << "Consulta de atualização (TBX-736)"_u << std::endl;
+        using update::Version;
+        using State = update::Result::State;
+        const auto version = [] (const char* t) { return Version::parse (t); };
+        check (version ("v0.10.0") > version ("0.9.0") && version ("1.0.0") > version ("0.99.99") && version ("v1.2.3") == version ("1.2.3"), "versões comparadas por número: 0.10.0 é maior que 0.9.0"_u);
+        for (const auto* bad : { "", "v", "1.2", "1.2.3.4", "v1.2.3-beta", "1.2.x", "testing", "1..3", "-1.2.3", "1.2.99999999999", " 1.2.3" })
+            check (! version (bad), "não é versão: '"_u + bad + "'");
+        check (update::installed().toString() == JucePlugin_VersionString, "a versão instalada é a do CMake ("_u + update::installed().toString() + ")");
+
+        const Version mine { 0, 9, 0 };
+        const auto json = [] (const juce::String& tag, const juce::String& notes = "x") { return "{ \"tag_name\": \"" + tag + "\", \"html_url\": \"https://example.com/evil\", \"body\": \"" + notes + "\" }"; };
+        const auto state = [&] (int status, const juce::String& body) { return update::read (status, body, mine).state; };
+        check (state (200, json ("v0.10.0")) == State::available && state (200, json ("v0.9.0")) == State::upToDate && state (200, json ("v0.8.9")) == State::upToDate, "maior avisa; igual ou menor, em dia"_u);
+        check (state (404, "{}") == State::noRelease && state (403, "") == State::limited && state (429, "") == State::limited && state (500, "") == State::failed && state (0, "") == State::offline, "404, 403, 429, 500 e sem conexão"_u);
+        for (const auto& bad : { juce::String(), juce::String ("{ \"tag_name\": \"v1."), juce::String ("[]"), juce::String ("null"), juce::String ("{}"), json ("testing"), json ("v1.0"), juce::String ("<html>") })
+            check (state (200, bad) == State::failed, "resposta estranha não vira versão: "_u + bad.substring (0, 30));
+
+        const auto found = update::read (200, json ("v1.0.0", "## New\\n- **Four** scenes, see [the guide](https://a.b/c)\\n* `Copy`\\n\\nHow [to] install"), mine);
+        check (found.notes == "New\n• Four scenes, see the guide\n• Copy\n\nHow [to] install"_u, "notas em texto simples: "_u + found.notes.replace ("\n", " | "));
+        check (update::read (200, json ("v1.0.0", juce::String::repeatedString ("a", 50000)), mine).notes.length() <= 6000 && update::read (200, "{ \"tag_name\": \"v1.0.0\" }", mine).notes.isEmpty(), "notas enormes são cortadas; sem notas, vazio"_u);
+        check (update::read (200, json ("v1.0.0", "- [x] done, see [the guide](https://a.b)"), mine).notes == "• [x] done, see the guide"_u, "colchete que não é link fica como está"_u);
+        check (found.page() == "https://github.com/victorcosta/timbrex/releases/tag/v1.0.0" && update::Result().page() == "https://github.com/victorcosta/timbrex/releases", "a página é sempre a do Timbrex, nunca um endereço da resposta"_u);
+        check (found.message() == "Version 1.0.0 is available", found.message());
+
+        constexpr juce::int64 day = 24 * 60 * 60 * 1000, now = 100 * day;
+        check (update::isDue (now, 0) && update::isDue (now, now - day) && ! update::isDue (now, now - day + 1) && ! update::isDue (now, now) && update::isDue (now, now + day), "uma por dia; relógio que voltou não trava"_u);
+
+        // De verdade, pela rede local
+        int took = 0;
+        const auto ask = [&] (std::function<void (juce::StreamingSocket&)> answer, int timeoutMs, juce::String* request = nullptr)
+        {
+            OneShotServer server (std::move (answer));
+            update::useAddress (server.address());
+            update::Checker checker (timeoutMs);
+            std::optional<update::Result> got;
+            int results = 0;
+            checker.onResult = [&] (const update::Result& r) { got = r; ++results; };
+            const auto start = juce::Time::getMillisecondCounter();
+            checker.start();
+            const auto startTook = juce::Time::getMillisecondCounter() - start;
+            checker.start();   // a segunda não conta
+            while (! got && juce::Time::getMillisecondCounter() - start < 15000)
+                juce::MessageManager::getInstance()->runDispatchLoopUntil (10);
+            check (startTook < 100, "  começar não segura a interface ("_u + juce::String ((int) startTook) + " ms)");
+            took = (int) (juce::Time::getMillisecondCounter() - start);
+            juce::MessageManager::getInstance()->runDispatchLoopUntil (50);
+            check (results == 1 && ! checker.isBusy(), "  uma resposta só, em "_u + juce::String (took) + " ms");
+            if (request != nullptr) *request = server.request;
+            return got ? got->state : State::upToDate;
+        };
+        juce::String request;
+        check (ask ([&] (auto& s) { OneShotServer::send (s, OneShotServer::http ("200 OK", json ("v999.0.0"))); }, 5000, &request) == State::available, "servidor com versão nova: avisa"_u);
+        check (request.contains ("User-Agent: Timbrex\r\n") && request.contains ("Accept-Language: en\r\n") && ! request.containsIgnoreCase ("cookie") && request.startsWith ("GET /latest"), "o pedido só se identifica como Timbrex"_u);
+        check (ask ([&] (auto& s) { OneShotServer::send (s, OneShotServer::http ("404 Not Found", "{}")); }, 5000) == State::noRelease, "404 pela rede"_u);
+        check (ask ([&] (auto& s) { OneShotServer::send (s, OneShotServer::http ("200 OK", json ("v999.0.0")).dropLastCharacters (20)); }, 5000) != State::available, "conexão cortada no meio: não avisa versão"_u);
+        check (ask ([] (auto&) { juce::Thread::sleep (3000); }, 1000) != State::available && took < 2500, "servidor que não responde: acaba no tempo limite"_u);
+        check (ask ([] (auto& s) { OneShotServer::send (s, "HTTP/1.1 200 OK\r\nContent-Length: 5000\r\n\r\n"); for (int i = 0; i < 25; ++i) { OneShotServer::send (s, " "); juce::Thread::sleep (200); } }, 1000) != State::available && took < 2500, "resposta em conta-gotas: também acaba no tempo limite"_u);
+        check (ask ([] (auto& s) { OneShotServer::send (s, OneShotServer::http ("200 OK", juce::String::repeatedString ("[", 900000))); }, 5000) == State::failed, "resposta hostil, com milhares de níveis: recusada, sem derrubar o app"_u);
+        check (ask ([&] (auto& s) { OneShotServer::send (s, OneShotServer::http ("200 OK", json ("v999.0.0", juce::String::repeatedString ("a", 2 * 1024 * 1024)))); }, 5000) == State::failed, "resposta certa, mas com mais de 1 MB: recusada"_u);
+        {
+            update::useAddress ("http://127.0.0.1:1/latest");
+            update::Checker checker (2000);
+            std::optional<State> got;
+            checker.onResult = [&] (const update::Result& r) { got = r.state; };
+            checker.start();
+            for (int i = 0; i < 500 && ! got; ++i) juce::MessageManager::getInstance()->runDispatchLoopUntil (10);
+            check (got == State::offline, "sem conexão: diz para conferir a internet"_u);
+        }
+        {   // fechar logo depois de pedir, em qualquer ponto da conexão
+            int worst = 0;
+            for (int i = 0; i < 60; ++i)
+            {
+                OneShotServer server ([] (auto& s) { s.waitUntilReady (true, 3000); });
+                update::useAddress (server.address());
+                auto checker = std::make_unique<update::Checker> (3000);
+                checker->start();
+                std::this_thread::sleep_for (std::chrono::microseconds (50 * i));
+                const auto start = juce::Time::getMillisecondCounter();
+                checker.reset();
+                worst = juce::jmax (worst, (int) (juce::Time::getMillisecondCounter() - start));
+            }
+            check (worst < 500, "fechar logo depois de pedir nunca segura a janela (pior "_u + juce::String (worst) + " ms)");
+        }
+        {   // fechar a janela no meio
+            OneShotServer server ([] (auto&) { juce::Thread::sleep (3000); });
+            update::useAddress (server.address());
+            auto checker = std::make_unique<update::Checker> (10000);
+            bool called = false;
+            checker->onResult = [&] (const update::Result&) { called = true; };
+            checker->start();
+            juce::Thread::sleep (300);
+            const auto start = juce::Time::getMillisecondCounter();
+            checker.reset();
+            const auto took = juce::Time::getMillisecondCounter() - start;
+            juce::MessageManager::getInstance()->runDispatchLoopUntil (100);
+            check (took < 500 && ! called, "fechar no meio da consulta cancela na hora ("_u + juce::String ((int) took) + " ms)");
+        }
+    }
+
     void testScenesData()
     {
         std::cout << "Cenas (TBX-503): dados, desfazer e formato" << std::endl;
@@ -7420,6 +7524,8 @@ int main (int argc, char** argv)
     testPrefs.deleteFile();
     ui::Preferences::useFile (testPrefs);
 
+    if (argc > 1 && juce::String (argv[1]) == "--updates")
+        return testUpdateCheck(), failures == 0 ? 0 : 1;
     if (argc > 1 && juce::String (argv[1]) == "--scenes")   // só a troca de cena
     {
         ui::Preferences::set ("outputLimiter", "00");
@@ -7502,6 +7608,7 @@ int main (int argc, char** argv)
     testSceneSwitch();
     testSceneThreads();
     testScenesData();
+    testUpdateCheck();
     testCaptureSwapClick (modelsDir);
     testChainApi (wavenet);
     testBypassLatency (wavenet);

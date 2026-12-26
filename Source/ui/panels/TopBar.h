@@ -36,7 +36,9 @@ public:
     juce::String getPresetName() const { return preset.getButtonText(); }
     bool isModified() const { return preset.modified; }
     void setTunerOpen (bool open) { tuner.setToggleState (open, juce::dontSendNotification); }
-    juce::Component& getSettingsButton() { return settings; }
+    IconButton& getSettingsButton() { return settings; }
+    /** Ponto no Settings: há uma versão nova ("0.3.0"; vazio = nenhuma). */
+    void setUpdate (const juce::String& version);
 
     void paint (juce::Graphics&) override;
     void resized() override;

@@ -955,9 +955,24 @@ Para cada um, o aceite mínimo é: teste com impulso e seno; sem NaN/Inf; sem es
 - [ ] **TBX-601: Ícone e identidade visual** (DESIGN.md §9). Sonnet (designer-ui).
 - [ ] **TBX-602: Assinatura e notarização no macOS** (precisa de conta Apple Developer, que é paga: por último de tudo, decisão do usuário em 2026-12-24). Haiku.
 - [ ] **TBX-603: Instalador para Windows** (Inno Setup). Haiku.
-- [ ] **TBX-604: Release automática no GitHub ao criar tag** (publicar exige autorização). Haiku.
+- [ ] **TBX-604: Release automática no GitHub ao criar tag** (publicar exige autorização; detalhada abaixo). Haiku.
 - [ ] **TBX-605: README com GIF, prints e guia de uso.** Haiku.
 - [ ] **TBX-606: (Opcional) Baixar capturas do TONE3000 dentro do app** (verificar API e termos; ADR antes). Opus.
+
+### TBX-604: Release automática
+- **Papel:** devops-engineer · **Relacionado a:** TBX-733 (Test Downloads), TBX-736 (Update Check), TBX-602 (Assinatura e notarização), TBX-603 (Instalador para Windows)
+- **Solução (2026-12-26):** uma tag `vX.Y.Z` roda os mesmos testes da `main`, gera os pacotes e deixa a versão em **rascunho** no GitHub. Publicar é à mão, depois de testar os pacotes. Passo a passo no README, "Publicar uma versão".
+- **Conferências antes de compilar:** a tag tem o formato certo, é a versão do CMake, tem notas no `CHANGELOG.md` (em inglês) e está na `main`.
+- **Pacotes:** `timbrex-X.Y.Z-macOS-universal.zip` (Apple Silicon e Intel) e `timbrex-X.Y.Z-Windows-x64.zip`. A pré-release `testing` continua só com Apple Silicon, para o CI não dobrar de tempo.
+- **Versão publicada não muda:** o fluxo recusa refazer uma já publicada. *Immutable releases* fica desligado; se for ligado, conferir antes o efeito na `testing`.
+- **Aceite:**
+  - [x] tag errada, fora da `main` ou sem notas para antes de compilar
+  - [x] pacote do Mac universal, com os testes passando também na parte Intel (Rosetta)
+  - [ ] primeira tag de verdade: rascunho com as notas e os dois pacotes
+  - [ ] pacotes do rascunho testados no Mac e no Windows antes de publicar
+  - [ ] o README passa a apontar para a versão publicada
+- **Decisão do usuário:** número da primeira versão. Proposta: 0.2.0, porque as builds de teste já saíram como 0.1.0 e não seriam avisadas de uma 0.1.0.
+- **Evidências:** `actionlint` e `shellcheck` sem avisos; a conferência da tag foi testada com tags certas e erradas. O fluxo no GitHub só roda de verdade com a primeira tag.
 
 ---
 
@@ -1711,7 +1726,7 @@ Comum aos pedais novos (TBX-716 a TBX-720): pedido do usuário (2026-12-21). Cad
 - **Aprovado pelo usuário (2026-12-24):** testado no app.
 
 ### TBX-736: Update Check
-- **Situação:** aprovada pelo usuário (2026-12-24). Não iniciada.
+- **Situação:** aprovada pelo usuário (2026-12-24) e implementada em 2026-12-26, à espera da aprovação dele.
 - **Papel:** developer + designer-ui · **Depende de:** TBX-604 (Release automática) · **Relacionado a:** TBX-733 (Test Downloads), TBX-731 (Linux de volta ao CI), TBX-737 (Update Install)
 - **Origem:** pedido do usuário (2026-12-24): descobrir pelo próprio app que há uma versão nova no GitHub.
 - **Plataformas:** macOS e Windows. Linux quando voltar ao CI (TBX-731); lá o HTTPS do JUCE exige `JUCE_USE_CURL=1`, hoje 0.
@@ -1745,10 +1760,10 @@ Comum aos pedais novos (TBX-716 a TBX-720): pedido do usuário (2026-12-21). Cad
   - arquivos que não mudam depois de publicados. As *immutable releases* do GitHub fazem isso, mas, ligadas no repositório, valem para toda release nova; conferir antes o efeito na `testing`
 - **Textos:** "You're up to date" · "Version X is available" · "No released version yet" (404) · "Couldn't check for updates. Check your internet connection." · "GitHub is limiting requests. Try again later." (403 ou 429)
 - **Aceite:**
-  - [ ] a versão instalada aparece no app e nos plugins, e é a mesma do pacote
-  - [ ] cada situação acima mostra o texto certo; "View on GitHub" abre a release certa
-  - [ ] sem internet, com o GitHub fora do ar ou lento: a interface não trava e a consulta termina no tempo limite
-  - [ ] a automática roda no máximo uma vez por dia, também depois de falhar, nunca nos plugins e nunca se desligada
+  - [x] a versão instalada aparece no app e nos plugins, e é a mesma do pacote
+  - [x] cada situação acima mostra o texto certo; "View on GitHub" abre a release certa
+  - [x] sem internet, com o GitHub fora do ar ou lento: a interface não trava e a consulta termina no tempo limite
+  - [x] a automática roda no máximo uma vez por dia, também depois de falhar, nunca nos plugins e nunca se desligada
   - [ ] abrir o app leva o mesmo tempo com e sem rede, e nenhum callback de áudio passa do prazo por causa da consulta
   - [ ] teclado, leitor de tela, 1280×800 e 960×600 conforme `docs/DESIGN.md`
 - **Testes:**
@@ -1757,7 +1772,7 @@ Comum aos pedais novos (TBX-716 a TBX-720): pedido do usuário (2026-12-21). Cad
   - galeria com cada estado do painel; à mão, sem Wi-Fi, no Mac e no Windows, no app e numa DAW
 - **Riscos:** muitos usuários no mesmo IP (escola, empresa) dividem o limite de 60 por hora; quem está nas builds de teste, sem número próprio, só é avisado de versões numeradas maiores que a sua.
 - **Decidido (proposta aceita em 2026-12-24):** consulta automática ligada de fábrica, só no app; notas de versão em inglês, como a interface.
-- **Evidências:**
+- **Evidências (2026-12-26):** `testUpdateCheck` com servidor local (resposta certa, 404, conexão cortada, servidor mudo, em conta-gotas, resposta enorme ou hostil, sem conexão, janela fechada em qualquer ponto) e `testUpdatesUi` na galeria. Consulta real ao GitHub: "No released version yet", certo, porque ainda não há versão publicada. Faltam: o aviso com uma versão de verdade, o Windows, uma DAW e o VoiceOver.
 
 ### TBX-737: Update Install
 - **Situação:** aprovada pelo usuário (2026-12-24), **antes** da assinatura do macOS e sem custo. Não iniciada. Exige ADR próprio aprovado, por causa da dependência nova e da segurança.

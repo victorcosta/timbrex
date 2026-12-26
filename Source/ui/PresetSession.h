@@ -45,7 +45,7 @@ public:
     juce::String getName() const;   // "Sem título" quando o preset não tem nome
     const std::optional<Entry>& getCurrent() const { return current; }
     /** O preset de agora é diferente do último carregado ou salvo. */
-    bool isModified() const { return processor.getPresetJson() != baseline; }
+    bool isModified() const { return processor.getPresetJsonInSceneA() != baseline; }
 
     /** Carrega; ok = false deixa tudo como estava. Os de fábrica mantêm o ganho de entrada e o volume de saída de agora. */
     preset::LoadResult load (const Entry&);

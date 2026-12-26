@@ -2,6 +2,7 @@
 
 #include <juce_core/juce_core.h>
 
+#include <array>
 #include <optional>
 #include <utility>
 #include <vector>
@@ -13,7 +14,7 @@
 */
 namespace preset
 {
-    inline constexpr int currentVersion = 3;   // 2: um bloco por tipo de reverb (TBX-415); 3: sem o Drive genérico (TBX-715). As antigas migram na leitura
+    inline constexpr int currentVersion = 4;   // 2: um bloco por tipo de reverb (TBX-415); 3: sem o Drive genérico (TBX-715); 4: cenas (TBX-503). As antigas migram na leitura
 
     /** Arquivo de um bloco. `library`: relativo à pasta de biblioteca, sempre com '/'; `absolute`: reserva. Um dos dois basta. */
     struct FileRef
@@ -22,11 +23,15 @@ namespace preset
         bool isEmpty() const { return library.isEmpty() && absolute.isEmpty(); }
     };
 
-    struct Block
+    struct Settings
     {
-        juce::String id, type;                                  // "delay1", "delay"
         bool bypass = false;
         std::vector<std::pair<juce::String, double>> params;    // unidades reais, na ordem em que são escritos
+    };
+
+    struct Block : Settings
+    {
+        juce::String id, type;                                  // "delay1", "delay"
         FileRef file;
     };
 
@@ -34,7 +39,9 @@ namespace preset
     {
         juce::String name;
         std::optional<double> inputGain, outputGain;            // dB; ausente = padrão do parâmetro
-        std::vector<Block> chain;                               // ordem do sinal
+        std::vector<Block> chain;                               // ordem do sinal, com os ajustes da cena atual
+        int scene = 0;                                          // a cena atual: 0 = A
+        std::array<std::optional<std::vector<Settings>>, 4> scenes;   // os ajustes de cada bloco de `chain`, na mesma ordem; vazia = segue a A. A própria A vazia = os de `chain`
         int version = currentVersion;                           // lido do arquivo; maior que currentVersion = preset de versão mais nova
     };
 

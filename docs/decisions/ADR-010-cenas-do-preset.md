@@ -1,6 +1,6 @@
 # ADR-010: Cenas do preset
 
-- Status: accepted (aprovado pelo usuário em 2026-12-24; a transição do §7 foi provada em protótipo, escolhida pelo usuário no mesmo dia e integrada; faltam os dados, o formato e a interface)
+- Status: accepted (aprovado pelo usuário em 2026-12-24; a transição do §7 foi provada em protótipo, escolhida pelo usuário no mesmo dia e integrada; dados, formato e desfazer também; falta a interface)
 - Data: 2026-12-24
 - Tarefa: TBX-503 (Preset Scenes)
 - Relaciona: ADR-004 (ids e cadeia), ADR-005 (formato, que passa à versão 4), ADR-008 (orçamento), ADR-009 (transições e caudas)
@@ -63,7 +63,7 @@ Descartada: a ligação por parâmetro, em que a B guardaria só as diferenças.
 
 ### 4. Desfazer
 
-Cada ação guarda a cena em que foi feita. Desfazer vai para essa cena e desfaz ali. Trocar de cena não é um passo. Carregar um preset limpa o histórico, como hoje.
+Cada ajuste de bloco guarda a cena em que foi feito. Desfazer vai para essa cena e desfaz ali. Mudanças na cadeia, `Copy` e `Reset` (§9) desfazem nas quatro, sem trocar a cena atual. Trocar de cena não é um passo; no meio de um arraste, cada cena fica com a sua parte dele. Carregar um preset limpa o histórico, como hoje.
 
 ### 5. Automação
 
@@ -86,7 +86,7 @@ A automação manda no que se ouve e não altera a cena guardada.
 }
 ```
 
-- Cena ausente em `scenes` segue a A. Aqui, C e D.
+- Cena ausente em `scenes` segue a A. Aqui, C e D. Se B, C e D seguem a A, `scenes` não é gravado.
 - `chain` repete a cena atual, para uma versão antiga do Timbrex abrir com o mesmo som e o aviso de sempre. Na leitura da versão 4 vale `scenes`.
 - **Versões 0 a 3:** a A recebe os valores do arquivo, e as outras a seguem. O som é o mesmo.
 - O preset abre na cena em que foi salvo. A sessão da DAW usa o mesmo formato.

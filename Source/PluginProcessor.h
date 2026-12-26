@@ -8,6 +8,7 @@
 #include "chain/Budget.h"
 #include "chain/Chain.h"
 #include "chain/ChainModel.h"
+#include "chain/Scenes.h"
 #include "dsp/OutputLimiter.h"
 #include "dsp/Tuner.h"
 #include "presets/PresetFormat.h"
@@ -83,9 +84,21 @@ public:
     /** Liga/desliga pelo parâmetro "<id>.bypass" (rampa de 10 ms, automatizável). */
     void setBlockEnabled (const juce::String& instanceId, bool enabled);
 
-    // --- Cenas (TBX-503, ADR-010 §7): a troca no som. Os dados das quatro cenas ainda não existem -----
-    using SceneValues = std::map<juce::String, float>;   // id do parâmetro -> valor normalizado
-    /** Os parâmetros e o liga/desliga de todos os blocos da cadeia. */
+    // --- Cenas (TBX-503, ADR-010). 0 = A. Thread da interface --------------------------------
+    // Uma edição feita na interface (um gesto de parâmetro) vai para a cena atual; a automação do host só muda o que soa.
+    int getScene() const;
+    /** Troca de cena. Não é um passo de desfazer. */
+    void selectScene (int scene);
+    /** B, C ou D nunca editada: soa como a A e muda com ela. */
+    bool sceneFollowsA (int scene) const;
+    /** Os ajustes guardados das duas são diferentes (o Copy por cima perderia alguma coisa). */
+    bool scenesDiffer (int a, int b) const;
+    /** `to` fica com os ajustes de `from`, independente da A. Desfazível; a cena atual não muda. */
+    void copyScene (int from, int to);
+    /** B, C ou D volta a seguir a A. Desfazível; a cena atual não muda. */
+    void resetScene (int scene);
+
+    /** Os parâmetros e o liga/desliga de todos os blocos da cadeia, como soam agora (com automação). */
     SceneValues getSceneValues() const;
     /** Muda tudo de uma vez, no começo de um callback, sem fade e sem estalo. O delay ou reverb que muda segue soando com os ajustes de antes, como cauda.
         Só estes parâmetros mudam; não entra no desfazer. Thread da interface. */
@@ -120,8 +133,10 @@ public:
     /** Nome do preset carregado/salvo (barra superior); vazio = sem título. */
     juce::String getPresetName() const;
     void setPresetName (const juce::String& name);
-    /** O preset de agora como texto do arquivo .timbrex (o mesmo do estado do host); serve para A/B e "modificado". */
+    /** O preset de agora como texto do arquivo .timbrex (o mesmo do estado do host); serve para A/B. */
     juce::String getPresetJson() const;
+    /** O mesmo, sempre na cena A: para comparar presets, porque só trocar de cena não modifica nada. */
+    juce::String getPresetJsonInSceneA() const;
     /** O preset de agora veio de uma versão mais nova do formato: salvar por cima perde o que esta versão não entendeu (ADR-005 §3).
         A UI avisa antes de salvar. Também em preset::LoadResult::newerVersion. Volta a false depois de salvar. */
     bool isPresetFromNewerVersion() const;
@@ -146,8 +161,8 @@ public:
     juce::UndoManager& getUndoManager() noexcept { return undoManager; }
     bool canUndo() const { return undoManager.canUndo(); }
     bool canRedo() const { return undoManager.canRedo(); }
-    bool undo() { return undoManager.undo(); }
-    bool redo() { return undoManager.redo(); }
+    bool undo();   // no meio de um arraste, desfaz o próprio arraste
+    bool redo();
 
     double getCurrentSampleRate() const { return currentSampleRate.load(); }
 
@@ -246,7 +261,18 @@ private:
     std::optional<juce::File> dropPendingClears (const juce::String& instanceId);
     int chainLatency() const;
 
-    preset::Preset capturePreset() const;
+    preset::Preset capturePreset (std::optional<int> inScene = {}) const;   // vazio = a cena atual
+    /** Põe as cenas `next`, com `nextScene` como a atual, e leva ao som só o que muda nele. `knob`: se for só ele, muda como quem mexe no controle. */
+    bool applyScenes (const Scenes& next, int nextScene, const juce::String& knob = {});   // false = a cadeia não é mais a delas
+    /** Muda as cenas num passo de desfazer que não troca a cena atual. */
+    void editScenes (const std::function<void (Scenes&)>& change);
+    Scenes copyScenes() const;
+    Scenes scenes;           // com chainMutex
+    int currentScene = 0;    // com chainMutex
+    std::atomic<int> hostStates { 0 };   // estados que o host aplicou por outra thread
+    /** Os parâmetros de um bloco, com os valores de `values` (os que faltam, no padrão). Fora da trava: avisa o host. */
+    void writeBlock (const juce::String& instanceId, const SceneValues& values);
+    std::vector<juce::RangedAudioParameter*> parametersOf (const juce::String& instanceId) const;
     preset::LoadResult applyPreset (const preset::Preset&, const juce::File& presetFolder, bool keepTails, bool clearHistory = true);
     using WantedFiles = std::vector<std::pair<juce::String, preset::FileRef>>;   // id -> referência; vazia = sem arquivo
     /** Um bloco novo, já com o arquivo do preset, para entrar no lugar do que está tocando com outro arquivo. */

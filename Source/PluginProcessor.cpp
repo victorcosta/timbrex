@@ -39,6 +39,13 @@ namespace
         bool skipFirst;
     };
 
+    /** O valor do parâmetro, ou o padrão se falta. */
+    float valueIn (const SceneValues& values, const juce::RangedAudioParameter& p)
+    {
+        const auto it = values.find (p.paramID);
+        return it != values.end() ? it->second : p.getDefaultValue();
+    }
+
     bool validInstanceId (const BlockTypeInfo& type, const juce::String& id)
     {
         const juce::String prefix (type.id);
@@ -66,7 +73,13 @@ public:
             p->removeListener (this);
     }
 
-    void parameterValueChanged (int, float) override {}
+    /** Durante um gesto, o que a pessoa escreveu. A automação chega pela thread de áudio e não é dela. */
+    void parameterValueChanged (int index, float value) override
+    {
+        if (juce::MessageManager::existsAndIsCurrentThread())
+            if (const auto it = open.find (index); it != open.end())
+                it->second.to = value;
+    }
 
     void parameterGestureChanged (int index, bool starting) override
     {
@@ -77,23 +90,78 @@ public:
         if (starting)
         {
             owner.undoManager.beginNewTransaction();
-            startValues[index] = p->getValue();
+            open[index] = { p->getValue(), {} };
             return;
         }
 
-        const auto it = startValues.find (index);
-        if (it == startValues.end())
-            return;
-        const float from = it->second, to = p->getValue();
-        startValues.erase (it);
-        if (! juce::approximatelyEqual (from, to))
-            owner.undoManager.perform (new Action ([p, to] { p->setValueNotifyingHost (to); return true; },
-                                                   [p, from] { p->setValueNotifyingHost (from); return true; }, true));
+        if (const auto it = open.find (index); it != open.end())
+        {
+            const auto gesture = it->second;
+            open.erase (it);
+            finish (p, gesture);
+        }
+    }
+
+    /** Troca de cena ou desfazer no meio de um gesto: o que foi feito até aqui fica como estava, e o resto do gesto é outro. */
+    void split (const std::function<void()>& change)
+    {
+        const auto gestures = open;
+        restart();
+        for (const auto& [index, gesture] : gestures)
+            finish (owner.getParameters()[index], gesture);
+        change();
+        if (! open.empty())
+            owner.undoManager.beginNewTransaction();
+        restart();
+    }
+
+    /** Os gestos abertos recomeçam do valor de agora (um preset entrou, por exemplo). */
+    void restart()
+    {
+        for (auto& [index, gesture] : open)
+            gesture = { owner.getParameters()[index]->getValue(), {} };
     }
 
 private:
+    struct Gesture { float from; std::optional<float> to; };   // sem `to`: não mexeu
+
+    void finish (juce::AudioProcessorParameter* p, const Gesture& gesture)
+    {
+        if (! gesture.to || juce::approximatelyEqual (gesture.from, *gesture.to))
+            return;
+        const float from = gesture.from, to = *gesture.to;
+
+        auto& o = owner;
+        if (auto* ranged = dynamic_cast<juce::RangedAudioParameter*> (p))
+        {
+            const std::scoped_lock lock (o.chainMutex);
+            if (const auto& values = o.scenes.values (o.currentScene); values.count (ranged->paramID) > 0)   // de um bloco da cadeia: é da cena
+            {
+                // Só o ajuste, e não as cenas inteiras: são muitos no histórico. Desfazer e refazer vão para a cena dele (ADR-010 §4).
+                const auto change = [&o, id = ranged->paramID, scene = o.currentScene, states = o.hostStates.load()] (float value, bool followAgain)
+                {
+                    if (states != o.hostStates.load())
+                        return false;
+                    auto next = o.copyScenes();
+                    if (followAgain)
+                        next.own[(size_t) scene].reset();
+                    else
+                        next.edit (scene)[id] = value;
+                    return o.applyScenes (next, scene, id);
+                };
+                const float stored = values.at (ranged->paramID);
+                const bool followed = o.scenes.followsA (o.currentScene);
+                o.scenes.edit (o.currentScene)[ranged->paramID] = to;
+                o.undoManager.perform (new Action ([change, to] { return change (to, false); }, [change, stored, followed] { return change (stored, followed); }, true));
+                return;
+            }
+        }
+        o.undoManager.perform (new Action ([p, to] { p->setValueNotifyingHost (to); return true; },
+                                           [p, from] { p->setValueNotifyingHost (from); return true; }, true));
+    }
+
     TimbrexProcessor& owner;
-    std::map<int, float> startValues;
+    std::map<int, Gesture> open;
 };
 
 TimbrexProcessor::TimbrexProcessor()
@@ -117,6 +185,7 @@ TimbrexProcessor::TimbrexProcessor()
     {
         const std::scoped_lock lock (chainMutex);
         model.order = defaultChain;
+        scenes.own[0] = getSceneValues();
         publishChain();
     }
 
@@ -586,8 +655,25 @@ juce::StringArray TimbrexProcessor::getChain() const
 
 bool TimbrexProcessor::performUndoable (std::function<bool()> doIt, std::function<bool()> undoIt, bool alreadyDone)
 {
+    // O host pode trocar o estado por outra thread antes de o histórico ser limpo: o que é de antes não vale mais.
+    const auto valid = [this, states = hostStates.load()] (std::function<bool()> action)
+    { return [this, states, act = std::move (action)] { return states == hostStates.load() && act(); }; };
     undoManager.beginNewTransaction();
-    return undoManager.perform (new Action (std::move (doIt), std::move (undoIt), alreadyDone));
+    return undoManager.perform (new Action (valid (std::move (doIt)), valid (std::move (undoIt)), alreadyDone));
+}
+
+bool TimbrexProcessor::undo()
+{
+    bool ok = false;
+    gestureTracker->split ([&] { ok = undoManager.undo(); });
+    return ok;
+}
+
+bool TimbrexProcessor::redo()
+{
+    bool ok = false;
+    gestureTracker->split ([&] { ok = undoManager.redo(); });
+    return ok;
 }
 
 juce::String TimbrexProcessor::addBlock (const juce::String& typeId, int index)
@@ -605,12 +691,26 @@ juce::String TimbrexProcessor::addBlock (const juce::String& typeId, int index)
         return {};
 
     // Os parâmetros da instância voltam ao padrão ao entrar; desfazer devolve os de antes (a instância pode ter sido de outro bloco).
-    std::vector<std::pair<juce::RangedAudioParameter*, float>> before;
-    for (auto* p : getParameters())
-        if (auto* ranged = dynamic_cast<juce::RangedAudioParameter*> (p); ranged != nullptr && ranged->paramID.startsWith (id + "."))
-            before.emplace_back (ranged, ranged->getValue());
+    SceneValues before;
+    for (auto* p : parametersOf (id))
+        before[p->paramID] = p->getValue();
 
-    auto doIt = [this, id, index, before]
+    // Nas cenas (ADR-010 §3): os mesmos valores em todas; ligado na atual (e nas que a seguem, se é a A), desligado nas outras.
+    Scenes was, now;
+    {
+        const std::scoped_lock lock (chainMutex);
+        was = now = scenes;
+        now.edit (currentScene);
+        for (int i = 0; i < Scenes::count; ++i)
+            if (auto& own = now.own[(size_t) i])
+            {
+                for (auto* p : parametersOf (id))
+                    (*own)[p->paramID] = p->getDefaultValue();
+                (*own)[id + ".bypass"] = i == currentScene ? 0.0f : 1.0f;
+            }
+    }
+
+    auto doIt = [this, id, index, now]
     {
         {
             const std::scoped_lock lock (chainMutex);
@@ -620,25 +720,25 @@ juce::String TimbrexProcessor::addBlock (const juce::String& typeId, int index)
         // A instância reaproveitada entra sem o arquivo da vez anterior. Com o áudio rodando só limpa o que a cadeia
         // ativa já largou; o resto fica fora da cadeia (publishChain) e sai pelo timer, depois da troca.
         flushPendingClears (id, audioRunning.load());
-        for (const auto& [p, value] : before)   // fora da trava: avisa o host. O reset() do bloco acontece ao entrar na cadeia.
-            p->setValueNotifyingHost (p->getDefaultValue());
+        writeBlock (id, now.values (getScene()));   // o reset() do bloco acontece ao entrar na cadeia
 
         const std::scoped_lock lock (chainMutex);
+        scenes = now;
         model.insert (id, index);
         publishChain();
         return true;
     };
-    auto undoIt = [this, id, before]
+    auto undoIt = [this, id, was, before]
     {
         {
             const std::scoped_lock lock (chainMutex);
             if (! model.remove (id))
                 return false;
+            scenes = was;
             publishChain();
             clearBlockFileAfterSwap (id);
         }
-        for (const auto& [p, value] : before)
-            p->setValueNotifyingHost (value);
+        writeBlock (id, before);
         return true;
     };
     return performUndoable (doIt, undoIt) ? id : juce::String();
@@ -648,24 +748,28 @@ bool TimbrexProcessor::removeBlock (const juce::String& instanceId)
 {
     int index = -1;
     BlockFile saved;
+    Scenes was, now;
     {
         const std::scoped_lock lock (chainMutex);
         index = model.order.indexOf (instanceId);
         if (index < 0)
             return false;
         saved = getBlockFileState (instanceId);
+        was = now = scenes;
+        now.removeBlock (instanceId);
     }
 
-    auto doIt = [this, instanceId]
+    auto doIt = [this, instanceId, now]
     {
         const std::scoped_lock lock (chainMutex);
         if (! model.remove (instanceId))
             return false;
+        scenes = now;
         publishChain();
         clearBlockFileAfterSwap (instanceId);
         return true;
     };
-    auto undoIt = [this, instanceId, index, saved]
+    auto undoIt = [this, instanceId, index, saved, was]
     {
         {
             const std::scoped_lock lock (chainMutex);
@@ -676,8 +780,10 @@ bool TimbrexProcessor::removeBlock (const juce::String& instanceId)
             restoreBlockFile (instanceId, saved);   // antes de entrar na cadeia: o arquivo volta sem o amp passar seco
         else
             flushPendingClears (instanceId, audioRunning.load());   // a limpeza da remoção não pode ficar pendente com o bloco de volta
+        writeBlock (instanceId, was.values (getScene()));            // a cena atual pode ser outra
 
         const std::scoped_lock lock (chainMutex);
+        scenes = was;
         model.insert (instanceId, index);
         publishChain();
         return true;
@@ -707,20 +813,27 @@ juce::String TimbrexProcessor::replaceBlock (const juce::String& oldId, const ju
     if (newId.isEmpty())
         return {};
 
-    // Como no addBlock, os parâmetros da instância nova voltam ao padrão (desfazer devolve os de antes); depois entram os que passam.
-    std::vector<std::pair<juce::RangedAudioParameter*, float>> before, entering;
-    for (auto* p : getParameters())
-        if (auto* ranged = dynamic_cast<juce::RangedAudioParameter*> (p); ranged != nullptr && ranged->paramID.startsWith (newId + "."))
-            before.emplace_back (ranged, ranged->getValue());
-    for (const auto& [p, value] : before)
-        entering.emplace_back (p, p->getDefaultValue());
-    for (const auto& suffix : carriedParameters (preset::typeOf (oldId), typeId))
-        if (auto* from = apvts.getParameter (oldId + "." + suffix))
-            for (auto& [p, value] : entering)
-                if (p->paramID == newId + "." + suffix)
-                    value = p->convertTo0to1 (from->convertFrom0to1 (from->getValue()));
+    // Como no addBlock, os parâmetros da instância nova voltam ao padrão (desfazer devolve os de antes); depois entram os que passam, em cada cena.
+    SceneValues before;
+    for (auto* p : parametersOf (newId))
+        before[p->paramID] = p->getValue();
+    Scenes was, now;
+    {
+        const std::scoped_lock lock (chainMutex);
+        was = now = scenes;
+        now.removeBlock (oldId);
+        const auto carried = carriedParameters (preset::typeOf (oldId), typeId);
+        for (int i = 0; i < Scenes::count; ++i)
+            if (auto& own = now.own[(size_t) i])
+                for (auto* p : parametersOf (newId))
+                {
+                    const auto suffix = p->paramID.substring (newId.length() + 1);
+                    const auto* from = carried.contains (suffix) ? apvts.getParameter (oldId + "." + suffix) : nullptr;
+                    (*own)[p->paramID] = from != nullptr ? p->convertTo0to1 (from->convertFrom0to1 (valueIn (*was.own[(size_t) i], *from))) : p->getDefaultValue();
+                }
+    }
 
-    auto doIt = [this, oldId, newId, index, entering]
+    auto doIt = [this, oldId, newId, index, now]
     {
         {
             const std::scoped_lock lock (chainMutex);
@@ -728,10 +841,10 @@ juce::String TimbrexProcessor::replaceBlock (const juce::String& oldId, const ju
                 return false;
         }
         flushPendingClears (newId, audioRunning.load());
-        for (const auto& [p, value] : entering)   // fora da trava: avisa o host
-            p->setValueNotifyingHost (value);
+        writeBlock (newId, now.values (getScene()));
 
         const std::scoped_lock lock (chainMutex);
+        scenes = now;
         const auto transition = replaceTransition (oldId, newId, enteringItem (newId, 0.0f));
         model.remove (oldId);
         model.insert (newId, index);
@@ -739,7 +852,7 @@ juce::String TimbrexProcessor::replaceBlock (const juce::String& oldId, const ju
         clearBlockFileAfterSwap (oldId);
         return true;
     };
-    auto undoIt = [this, oldId, newId, index, saved, before]
+    auto undoIt = [this, oldId, newId, index, saved, was, before]
     {
         {
             const std::scoped_lock lock (chainMutex);
@@ -750,8 +863,10 @@ juce::String TimbrexProcessor::replaceBlock (const juce::String& oldId, const ju
             restoreBlockFile (oldId, saved);   // antes de entrar na cadeia: o arquivo volta sem o amp passar seco
         else
             flushPendingClears (oldId, audioRunning.load());
+        writeBlock (oldId, was.values (getScene()));   // a cena atual pode ser outra
         {
             const std::scoped_lock lock (chainMutex);
+            scenes = was;
             const auto* back = findBlock (oldId);   // já com o arquivo
             const auto transition = replaceTransition (newId, oldId, enteringItem (oldId, back != nullptr ? back->getFileLoad() : 0.0f));
             model.remove (newId);
@@ -759,8 +874,7 @@ juce::String TimbrexProcessor::replaceBlock (const juce::String& oldId, const ju
             publishChain (transition);
             clearBlockFileAfterSwap (newId);
         }
-        for (const auto& [p, value] : before)
-            p->setValueNotifyingHost (value);
+        writeBlock (newId, before);
         return true;
     };
     return performUndoable (doIt, undoIt) ? newId : juce::String();
@@ -802,7 +916,98 @@ void TimbrexProcessor::setBlockEnabled (const juce::String& instanceId, bool ena
 // ---------------------------------------------------------------------------
 // Cenas (ADR-010 §7)
 // ---------------------------------------------------------------------------
-TimbrexProcessor::SceneValues TimbrexProcessor::getSceneValues() const
+std::vector<juce::RangedAudioParameter*> TimbrexProcessor::parametersOf (const juce::String& instanceId) const
+{
+    std::vector<juce::RangedAudioParameter*> out;
+    for (auto* p : getParameters())   // ordem de declaração do tipo
+        if (auto* ranged = dynamic_cast<juce::RangedAudioParameter*> (p); ranged != nullptr && ranged->paramID.startsWith (instanceId + "."))
+            out.push_back (ranged);
+    return out;
+}
+
+void TimbrexProcessor::writeBlock (const juce::String& instanceId, const SceneValues& values)
+{
+    for (auto* p : parametersOf (instanceId))
+        p->setValueNotifyingHost (valueIn (values, *p));
+}
+
+int TimbrexProcessor::getScene() const
+{
+    const std::scoped_lock lock (chainMutex);
+    return currentScene;
+}
+
+bool TimbrexProcessor::sceneFollowsA (int scene) const
+{
+    const std::scoped_lock lock (chainMutex);
+    return scenes.followsA (scene);
+}
+
+bool TimbrexProcessor::scenesDiffer (int a, int b) const
+{
+    const std::scoped_lock lock (chainMutex);
+    return scenes.values (a) != scenes.values (b);
+}
+
+void TimbrexProcessor::selectScene (int scene)
+{
+    if (scene == getScene())
+        return;
+    gestureTracker->split ([this, scene] { applyScenes (copyScenes(), scene); });
+}
+
+Scenes TimbrexProcessor::copyScenes() const
+{
+    const std::scoped_lock lock (chainMutex);
+    return scenes;
+}
+
+bool TimbrexProcessor::applyScenes (const Scenes& next, int nextScene, const juce::String& knob)
+{
+    SceneValues writes;
+    {
+        const std::scoped_lock lock (chainMutex);
+        const auto& will = next.values (nextScene);
+        for (const auto& id : model.order)
+            if (will.count (id + ".bypass") == 0)   // o estado do host mudou a cadeia por baixo do histórico
+                return false;
+        const auto& was = scenes.values (currentScene);
+        for (const auto& [id, value] : will)   // na mesma cena, só o que muda: o resto pode estar com a automação
+            if (const auto it = was.find (id); nextScene != currentScene || it == was.end() || it->second != value)
+                writes[id] = value;
+        scenes = next;
+        currentScene = nextScene;
+    }
+    if (writes.size() == 1 && writes.begin()->first == knob)   // como mexer no controle
+        apvts.getParameter (knob)->setValueNotifyingHost (writes.begin()->second);
+    else
+        switchTo (writes);
+    return true;
+}
+
+void TimbrexProcessor::editScenes (const std::function<void (Scenes&)>& change)
+{
+    const auto before = copyScenes();
+    auto after = before;
+    change (after);
+    if (after == before)
+        return;
+    performUndoable ([this, after] { return applyScenes (after, getScene()); }, [this, before] { return applyScenes (before, getScene()); });
+}
+
+void TimbrexProcessor::copyScene (int from, int to)
+{
+    if (from != to)
+        editScenes ([from, to] (Scenes& s) { s.own[(size_t) to] = SceneValues (s.values (from)); });
+}
+
+void TimbrexProcessor::resetScene (int scene)
+{
+    if (scene > 0)   // a A é a referência
+        editScenes ([scene] (Scenes& s) { s.own[(size_t) scene].reset(); });
+}
+
+SceneValues TimbrexProcessor::getSceneValues() const
 {
     const std::scoped_lock lock (chainMutex);
     SceneValues values;
@@ -1270,36 +1475,48 @@ void TimbrexProcessor::setPresetName (const juce::String& name)
     presetName = name;
 }
 
-preset::Preset TimbrexProcessor::capturePreset() const
+preset::Preset TimbrexProcessor::capturePreset (std::optional<int> inScene) const
 {
-    // A fonte é o ChainModel (o que o usuário montou), não a cadeia que está tocando.
+    // A fonte é o que o usuário montou (ChainModel e Scenes), não o que está tocando.
     preset::Preset p;
     const auto library = presetManager.getLibraryFolder();   // lê a preferência antes da trava
     const std::scoped_lock lock (chainMutex);
     p.name = presetName;
     p.inputGain = preset::shortestFloat (pInputGain->load());
     p.outputGain = preset::shortestFloat (pOutputGain->load());
+    p.scene = inScene.value_or (currentScene);
+    for (int i = 0; i < Scenes::count; ++i)
+        if (! scenes.followsA (i))
+            p.scenes[(size_t) i].emplace();
 
     for (const auto& id : model.order)
     {
+        const auto parameters = parametersOf (id);
+        const auto settingsIn = [&] (int scene)
+        {
+            preset::Settings settings;
+            const auto& values = scenes.values (scene);
+            for (const auto* param : parameters)   // na ordem de declaração do tipo: o arquivo sai sempre igual
+            {
+                const double value = preset::shortestFloat (param->convertFrom0to1 (valueIn (values, *param)));
+                if (const auto name = param->paramID.substring (id.length() + 1); name == "bypass")
+                    settings.bypass = value > 0.5;
+                else
+                    settings.params.emplace_back (name, value);
+            }
+            return settings;
+        };
+
         preset::Block b;
+        static_cast<preset::Settings&> (b) = settingsIn (p.scene);
         b.id = id;
         b.type = preset::typeOf (id);
-        const auto prefix = id + ".";
-        for (auto* param : getParameters())   // ordem de declaração do tipo: o arquivo sai sempre igual
-            if (auto* ranged = dynamic_cast<juce::RangedAudioParameter*> (param); ranged != nullptr && ranged->paramID.startsWith (prefix))
-            {
-                const auto name = ranged->paramID.substring (prefix.length());
-                const double value = preset::shortestFloat (apvts.getRawParameterValue (ranged->paramID)->load());
-                if (name == "bypass")
-                    b.bypass = value > 0.5;
-                else
-                    b.params.emplace_back (name, value);
-            }
-
         if (const auto it = blockFiles.find (id); it != blockFiles.end())
             b.file = it->second.file != juce::File() ? presetManager.makeRef (it->second.file, library) : it->second.missing;   // ausente: a referência original
         p.chain.push_back (std::move (b));
+        for (int i = 0; i < Scenes::count; ++i)
+            if (auto& settings = p.scenes[(size_t) i])
+                settings->push_back (settingsIn (i));
     }
     return p;
 }
@@ -1313,6 +1530,11 @@ bool TimbrexProcessor::isPresetFromNewerVersion() const
 juce::String TimbrexProcessor::getPresetJson() const
 {
     return preset::toJson (capturePreset());
+}
+
+juce::String TimbrexProcessor::getPresetJsonInSceneA() const
+{
+    return preset::toJson (capturePreset (0));
 }
 
 preset::LoadResult TimbrexProcessor::loadPresetJson (const juce::String& json, const juce::File& presetFolder, bool keepTails)
@@ -1370,6 +1592,7 @@ juce::String TimbrexProcessor::savePreset (const juce::File& file)
 
 void TimbrexProcessor::newPreset (std::function<void (bool)> onSwitch)
 {
+    gestureTracker->split ([] {});   // um arraste em andamento entra antes
     auto before = capturePreset();
     if (isPresetFromNewerVersion())
         before.version = preset::currentVersion + 1;   // desfazer devolve também essa marca
@@ -1432,20 +1655,39 @@ preset::LoadResult TimbrexProcessor::applyPreset (const preset::Preset& src, con
             ranged != nullptr && ranged->paramID != ParamIDs::tunerMute && ranged->paramID != ParamIDs::limiter && ranged->paramID != ParamIDs::limiterMode)
             target[ranged->paramID] = ranged->getDefaultValue();
 
-    auto setReal = [&] (const juce::String& paramId, double value)
+    const auto setReal = [this] (SceneValues& values, const juce::String& paramId, double value)
     {
-        if (auto* ranged = apvts.getParameter (paramId); ranged != nullptr && target.count (paramId) > 0)
-            target[paramId] = ranged->convertTo0to1 ((float) value);   // limita e arredonda à faixa
+        if (auto* ranged = apvts.getParameter (paramId); ranged != nullptr && values.count (paramId) > 0)
+            values[paramId] = ranged->convertTo0to1 (ranged->convertFrom0to1 (ranged->convertTo0to1 ((float) value)));   // limita e arredonda à faixa, como o parâmetro fará
     };
-    if (src.inputGain)  setReal (ParamIDs::inputGain, *src.inputGain);
-    if (src.outputGain) setReal (ParamIDs::outputGain, *src.outputGain);
-    for (const auto& slot : slots)
+    if (src.inputGain)  setReal (target, ParamIDs::inputGain, *src.inputGain);
+    if (src.outputGain) setReal (target, ParamIDs::outputGain, *src.outputGain);
+
+    Scenes loaded;
+    loaded.own[0].reset();
+    const auto readScene = [&] (const auto& settingsOf)   // settingsOf (posição em src.chain)
     {
-        setReal (slot.id + ".bypass", slot.src->bypass ? 1.0 : 0.0);
-        for (const auto& [name, value] : slot.src->params)
-            if (name != "bypass")   // parâmetro desconhecido: setReal ignora
-                setReal (slot.id + "." + name, value);
-    }
+        SceneValues values;
+        for (const auto& slot : slots)
+        {
+            for (auto* p : parametersOf (slot.id))
+                values[p->paramID] = p->getDefaultValue();
+            const preset::Settings& settings = settingsOf ((size_t) (slot.src - src.chain.data()));
+            setReal (values, slot.id + ".bypass", settings.bypass ? 1.0 : 0.0);
+            for (const auto& [name, value] : settings.params)
+                if (name != "bypass")   // parâmetro desconhecido: setReal ignora
+                    setReal (values, slot.id + "." + name, value);
+        }
+        return values;
+    };
+    for (size_t i = 0; i < src.scenes.size(); ++i)
+        if (const auto& settings = src.scenes[i])
+            loaded.own[i] = readScene ([&] (size_t block) -> const preset::Settings& { return (*settings)[block]; });
+    if (! loaded.own[0])   // sem cenas próprias (ou de antes da versão 4): a A é o que está na cadeia
+        loaded.own[0] = readScene ([&] (size_t block) -> const preset::Settings& { return src.chain[block]; });
+    const int scene = juce::jlimit (0, Scenes::count - 1, src.scene);
+    for (const auto& [id, value] : loaded.values (scene))
+        target[id] = value;
 
     juce::StringArray order;
     WantedFiles wanted;
@@ -1460,6 +1702,8 @@ preset::LoadResult TimbrexProcessor::applyPreset (const preset::Preset& src, con
     std::vector<FreshBlock> fresh;
     if (isMessageThread)
         fresh = loadFreshBlocks (wanted, presetFolder);
+    else
+        ++hostStates;   // o que está no histórico é do estado de antes
     keepTails = keepTails && isMessageThread;
     bool swaps = false;
     {
@@ -1484,6 +1728,8 @@ preset::LoadResult TimbrexProcessor::applyPreset (const preset::Preset& src, con
     {
         const std::scoped_lock lock (chainMutex);
         presetName = src.name;
+        scenes = loaded;
+        currentScene = scene;
         newerVersion = src.version > preset::currentVersion;
         if (swaps || order != model.order)
         {
@@ -1509,6 +1755,7 @@ preset::LoadResult TimbrexProcessor::applyPreset (const preset::Preset& src, con
     if (isMessageThread)
     {
         result.warnings.addArray (applyPresetFiles (wanted, presetFolder));
+        gestureTracker->restart();   // um knob seguro não leva o valor de antes para o preset novo
         if (clearHistory)
             undoManager.clearUndoHistory();
     }
@@ -1525,6 +1772,7 @@ preset::LoadResult TimbrexProcessor::applyPreset (const preset::Preset& src, con
                         self->publishChain (Transition::whole);
                 }
                 self->applyPresetFiles (wanted, presetFolder);
+                self->gestureTracker->restart();
                 self->undoManager.clearUndoHistory();
             }
         });

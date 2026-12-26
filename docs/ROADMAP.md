@@ -8,7 +8,7 @@ Plano mestre do projeto. Os agentes pegam daqui a próxima tarefa aberta, na ord
 
 **Aprovadas pelo usuário em 2026-12-23:** TBX-414 (Rotary), TBX-701 (orçamento de CPU, com o ADR-008), TBX-702 (medidor de recursos), TBX-726 (Delete Presets), TBX-703 (Dual Delay), TBX-727 (Local Block Transition, com as caudas naturais e o ADR-009), TBX-729 (Delay Echo Click) e TBX-732 (Capture Swap Click).
 
-**Aprovadas pelo usuário em 2026-12-24:** TBX-733 (Test Downloads), com o app instalado no Windows, TBX-734 (Toggle Only), TBX-735 (Stereo Indicator), TBX-730 (Preset Tails; falta o teste de ouvido) e o ADR-010 da TBX-503 (Preset Scenes; etapa 1 no código, falta o teste de ouvido; etapa 2 em andamento).
+**Aprovadas pelo usuário em 2026-12-24:** TBX-733 (Test Downloads), com o app instalado no Windows, TBX-734 (Toggle Only), TBX-735 (Stereo Indicator), TBX-730 (Preset Tails; falta o teste de ouvido) e o ADR-010 da TBX-503 (Preset Scenes; etapas 1 e 2 no código, falta o teste de ouvido da 1; etapa 3 em andamento).
 
 **TBX-417 concluído** (EQ e Gain no Amp; cortes e Volume no Gabinete; aprovado no ouvido em 2026-12-21).
 
@@ -925,7 +925,7 @@ Para cada um, o aceite mínimo é: teste com impulso e seno; sem NaN/Inf; sem es
   - [ ] interface conferida em 1280×800 e 960×600, com teclado e leitor de tela; `docs/DESIGN.md` atualizado
   - [ ] nenhuma alocação nem trava na thread de áudio; aprovado de ouvido pelo usuário
 - **Testes:** ida e volta do formato 4 e migração; edições ao acaso nas quatro cenas com desfazer; estalo e nível em cada par de cenas; 600 trocas com o áudio rodando, com ThreadSanitizer; galeria.
-- **Evidências:** protótipo da troca no áudio (2026-12-24, fora da `develop`), com resultados no ADR-010. Transição escolhida pelo usuário, testada com a guitarra: 10 ms + ecos prontos (ADR-010 §7). Etapa 1 implementada em 2026-12-24 (`switchTo`), com commit autorizado pelo usuário antes do teste de ouvido. **Teste de ouvido pendente:** presets de mesma cadeia com Delay ou Reverb diferentes, sem corte nem estalo; Threshold do Gate com uma nota soando. Falta o teste em DAW (Read, Write, Touch e Latch), que depende da interface.
+- **Evidências:** protótipo da troca no áudio (2026-12-24, fora da `develop`), com resultados no ADR-010. Transição escolhida pelo usuário, testada com a guitarra: 10 ms + ecos prontos (ADR-010 §7). Etapa 1 implementada em 2026-12-24 (`switchTo`), com commit autorizado pelo usuário antes do teste de ouvido. **Teste de ouvido pendente:** presets de mesma cadeia com Delay ou Reverb diferentes, sem corte nem estalo; Threshold do Gate com uma nota soando. Etapa 2 (dados, formato versão 4 e desfazer) implementada em 2026-12-24. Falta o teste em DAW (Read, Write, Touch e Latch), que depende da interface.
 
 ### TBX-506: Tempo global com tap tempo
 - **Modelo:** Opus (arquitetura) + Sonnet · **Papel:** software-architect + dsp-engineer + designer-ui

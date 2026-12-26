@@ -17,6 +17,7 @@
 #include "PluginProcessor.h"
 #include "ui/Preferences.h"
 #include "ui/PresetSession.h"
+#include "ui/components/Knob.h"
 #include "chain/BlockTypes.h"
 
 #include <juce_audio_formats/juce_audio_formats.h>
@@ -56,7 +57,7 @@ struct TimbrexProcessorTestAccess
     static int publishedSize (TimbrexProcessor& p) { return p.runner.getLastPublishedSize(); }
     static bool lastChainAdopted (TimbrexProcessor& p) { return p.runner.getActiveGeneration() == p.runner.getLastPublishedGeneration(); }
     /** Logo depois do process(), na thread de áudio: 0 = a cadeia que toca está toda com os valores de `a`, 1 = de `b`, -1 = misturados. `free` fica de fora. */
-    static int sceneHeard (TimbrexProcessor& p, const TimbrexProcessor::SceneValues& a, const TimbrexProcessor::SceneValues& b, const juce::String& free)
+    static int sceneHeard (TimbrexProcessor& p, const SceneValues& a, const SceneValues& b, const juce::String& free)
     {
         bool isA = true, isB = true;
         const auto& chain = *p.runner.active;
@@ -672,11 +673,20 @@ namespace
         return file;
     }
 
-    void setParam (TimbrexProcessor& proc, const juce::String& id, float value)
+    /** Como a automação do host: muda o que soa, sem ser uma edição da cena. */
+    void automate (TimbrexProcessor& proc, const juce::String& id, float value)
     {
         auto* p = proc.apvts.getParameter (id);
         if (p == nullptr) { check (false, "parâmetro existe: "_u + id); return; }
         p->setValueNotifyingHost (p->convertTo0to1 (value));
+    }
+
+    /** Como a interface: um gesto (edição da cena e passo de desfazer). */
+    void setParam (TimbrexProcessor& proc, const juce::String& id, float value)
+    {
+        if (auto* p = proc.apvts.getParameter (id)) p->beginChangeGesture();
+        automate (proc, id, value);
+        if (auto* p = proc.apvts.getParameter (id)) p->endChangeGesture();
     }
 
     float param (TimbrexProcessor& proc, const juce::String& id) { return proc.apvts.getRawParameterValue (id)->load(); }
@@ -2864,7 +2874,7 @@ namespace
                 if (auto* q = dynamic_cast<juce::RangedAudioParameter*> (p); q->paramID.startsWith ("dualdelay1."))
                     same = same && std::abs (findParam (other, q->paramID)->getValue() - q->getValue()) < 1.0e-4f && std::abs (findParam (third, q->paramID)->getValue() - q->getValue()) < 1.0e-4f;
             check (same, "preset e estado do host: os 10 parâmetros voltam iguais"_u);
-            check (proc.getPresetJson().contains ("\"version\": 3"), "o formato do preset não mudou"_u);
+            check (proc.getPresetJson().contains ("\"version\": " + juce::String (preset::currentVersion)), "gravado na versão atual"_u);
         }
         {   // saída mono: com entrada mono e com entrada estéreo o lado R também é ouvido
             for (const bool stereoIn : { false, true })
@@ -3783,6 +3793,305 @@ namespace
         }
     }
 
+    /** Sem automação, o que soa é a cena atual: reabrir o preset dá os mesmos parâmetros. */
+    bool sameSound (TimbrexProcessor& p)
+    {
+        TimbrexProcessor q;
+        q.loadPresetJson (p.getPresetJson());
+        for (const auto& [id, value] : p.getSceneValues())
+            if (std::abs (q.apvts.getParameter (id)->getValue() - value) > 1.0e-5f)
+                return false;
+        return q.getChain() == p.getChain();
+    }
+
+    void testScenesData()
+    {
+        std::cout << "Cenas (TBX-503): dados, desfazer e formato" << std::endl;
+        const auto mix = [] (TimbrexProcessor& p) { return param (p, "delay1.mix"); };
+        const auto at = [&] (TimbrexProcessor& p, int scene, const char* id) { p.selectScene (scene); return param (p, id); };
+        const auto make = [] { auto p = sceneProcessor ({ sceneBlock ("delay", R"("mix": 0.1)"), sceneBlock ("room", R"("mix": 0.2)") }); return p; };
+        {   // o exemplo do usuário
+            auto p = make();
+            p->selectScene (1);
+            check (near (mix (*p), 0.1f) && p->sceneFollowsA (1) && ! p->canUndo(), "a B começa igual à A; trocar de cena não é passo de desfazer"_u);
+            setParam (*p, "delay1.mix", 0.3f);
+            check (! p->sceneFollowsA (1) && near (at (*p, 0, "delay1.mix"), 0.1f), "editar a B não muda a A"_u);
+            setParam (*p, "room1.mix", 0.5f);
+            check (near (at (*p, 2, "room1.mix"), 0.5f) && near (mix (*p), 0.1f) && p->sceneFollowsA (2), "a C, nunca editada, segue a A"_u);
+            check (near (at (*p, 1, "room1.mix"), 0.2f) && near (mix (*p), 0.3f), "a B, editada, guarda os ajustes inteiros dela"_u);
+            p->selectScene (3);
+            p->undo();   // o Room da A
+            check (p->getScene() == 0 && near (param (*p, "room1.mix"), 0.2f), "desfazer vai para a cena da mudança"_u);
+            p->undo();   // o Delay da B
+            check (p->getScene() == 1 && p->sceneFollowsA (1) && near (mix (*p), 0.1f), "desfazer a primeira edição devolve a ligação com a A"_u);
+            p->redo();
+            check (p->getScene() == 1 && ! p->sceneFollowsA (1) && near (mix (*p), 0.3f), "refazer também"_u);
+        }
+        {   // liga/desliga é da cena; ganho de entrada e volume são do preset
+            auto p = make();
+            p->selectScene (1);
+            setParam (*p, ParamIDs::outputGain, 3.0f);
+            check (p->sceneFollowsA (1), "o volume de saída não torna a cena independente"_u);
+            p->setBlockEnabled ("delay1", false);
+            check (param (*p, "delay1.bypass") > 0.5f && at (*p, 0, "delay1.bypass") < 0.5f && near (param (*p, ParamIDs::outputGain), 3.0f), "desligar na B não desliga na A, e o volume é o mesmo"_u);
+            p->undo();
+            p->selectScene (2);
+            p->undo();
+            check (p->getScene() == 2 && near (param (*p, ParamIDs::outputGain), 0.0f), "desfazer o volume não troca de cena"_u);
+        }
+        {   // automação: manda no som, não muda a cena
+            auto p = make();
+            const auto before = p->getPresetJson();
+            automate (*p, "delay1.mix", 0.9f);
+            check (p->getPresetJson() == before && p->sceneFollowsA (1), "automação não altera a cena nem o preset"_u);
+            p->selectScene (1);
+            check (near (mix (*p), 0.1f), "e ao trocar de cena valem os ajustes guardados"_u);
+        }
+        {   // cadeia
+            auto p = make();
+            p->selectScene (1);
+            setParam (*p, "delay1.mix", 0.3f);
+            p->selectScene (0);
+            p->addBlock ("hall");
+            check (at (*p, 0, "hall1.bypass") < 0.5f && at (*p, 2, "hall1.bypass") < 0.5f && at (*p, 1, "hall1.bypass") > 0.5f && p->sceneFollowsA (2), "bloco posto na A: ligado nela e nas que a seguem, desligado na B"_u);
+            p->selectScene (3);
+            p->addBlock ("eq");
+            check (! p->sceneFollowsA (3) && at (*p, 3, "eq1.bypass") < 0.5f && at (*p, 0, "eq1.bypass") > 0.5f && at (*p, 1, "eq1.bypass") > 0.5f && at (*p, 2, "eq1.bypass") > 0.5f, "posto na D, que seguia a A: ligado só nela, que fica independente"_u);
+            p->undo();
+            check (p->sceneFollowsA (3) && ! p->getChain().contains ("eq1"), "desfazer tira o bloco e devolve a ligação"_u);
+
+            p->selectScene (1);
+            setParam (*p, "hall1.mix", 0.6f);
+            p->selectScene (0);
+            const auto json = p->getPresetJson();
+            p->removeBlock ("hall1");
+            check (! p->getPresetJson().contains ("hall1"), "removido, sai das quatro"_u);
+            p->selectScene (1);
+            p->undo();
+            check (p->getScene() == 1 && near (param (*p, "hall1.mix"), 0.6f) && at (*p, 0, "hall1.mix") < 0.01f && p->getPresetJson() == json, "desfazer devolve os ajustes de cada cena, sem trocar de cena"_u);
+
+            const auto id = p->replaceBlock ("hall1", "plate");
+            check (id == "plate1" && near (at (*p, 1, "plate1.mix"), 0.6f) && at (*p, 1, "plate1.bypass") > 0.5f && at (*p, 0, "plate1.mix") < 0.01f && at (*p, 0, "plate1.bypass") < 0.5f, "trocar o modelo: cada cena mantém o Mix e o liga/desliga"_u);
+            p->undo();
+            check (p->getPresetJson() == json, "desfazer a troca de modelo devolve as quatro"_u);
+            p->moveBlock ("hall1", 0);
+            check (near (at (*p, 1, "hall1.mix"), 0.6f) && at (*p, 0, "hall1.mix") < 0.01f, "reordenar não muda os ajustes"_u);
+        }
+        {   // Copy e Reset
+            auto p = make();
+            p->selectScene (1);
+            setParam (*p, "delay1.mix", 0.3f);
+            p->selectScene (0);
+            p->copyScene (1, 0);
+            check (p->getScene() == 0 && near (mix (*p), 0.3f) && near (at (*p, 2, "delay1.mix"), 0.3f), "Copy B to A: muda a A e as que a seguem"_u);
+            p->undo();
+            check (p->getScene() == 2 && near (mix (*p), 0.1f), "desfazer o Copy não troca de cena"_u);
+            p->copyScene (0, 3);
+            check (! p->sceneFollowsA (3), "Copy A to D fixa a D"_u);
+            p->resetScene (1);
+            check (p->getScene() == 2 && p->sceneFollowsA (1) && near (at (*p, 1, "delay1.mix"), 0.1f), "Reset Scene: a B volta a seguir a A"_u);
+            p->undo();
+            check (p->getScene() == 1 && ! p->sceneFollowsA (1) && near (mix (*p), 0.3f), "desfazer o Reset devolve os ajustes e a independência"_u);
+            const auto json = p->getPresetJson();
+            p->resetScene (0);
+            check (p->getPresetJson() == json, "a A não tem reset"_u);
+            check (p->scenesDiffer (0, 1) && ! p->scenesDiffer (0, 3), "Copy só precisa perguntar se os ajustes são diferentes"_u);
+        }
+        {   // arrastar um knob e trocar de cena no meio
+            auto p = make();
+            auto* knob = p->apvts.getParameter ("delay1.mix");
+            knob->beginChangeGesture();
+            knob->setValueNotifyingHost (knob->convertTo0to1 (0.4f));
+            p->selectScene (1);
+            knob->setValueNotifyingHost (knob->convertTo0to1 (0.7f));
+            knob->endChangeGesture();
+            check (near (at (*p, 1, "delay1.mix"), 0.7f) && near (at (*p, 0, "delay1.mix"), 0.4f) && near (at (*p, 2, "delay1.mix"), 0.4f), "gesto no meio da troca: cada cena fica com a sua parte"_u);
+        }
+        {   // formato
+            auto p = make();
+            p->setPresetName ("Teste");
+            const auto plain = juce::JSON::parse (p->getPresetJson());
+            check (plain["version"] == juce::var (4) && ! plain.hasProperty ("scenes") && plain["scene"] == juce::var ("A"), "versão 4; sem cenas próprias, o arquivo não traz `scenes`"_u);
+            p->selectScene (1);
+            setParam (*p, "delay1.mix", 0.3f);
+            p->setBlockEnabled ("room1", false);
+            p->selectScene (3);
+            setParam (*p, "delay1.mix", 0.8f);
+            const auto text = p->getPresetJson();
+            const auto json = juce::JSON::parse (text);
+            check (json["scene"] == juce::var ("D") && json["scenes"].hasProperty ("A") && json["scenes"].hasProperty ("B") && ! json["scenes"].hasProperty ("C") && json["scenes"].hasProperty ("D"), "`scenes` traz a A e as editadas; a C, que segue a A, fica de fora"_u);
+            check (near ((float) (double) json["chain"][0]["params"]["mix"], 0.8f) && near ((float) (double) json["scenes"]["B"]["delay1"]["params"]["mix"], 0.3f) && (bool) json["scenes"]["B"]["room1"]["bypass"], "`chain` repete a cena atual, para uma versão antiga abrir com o mesmo som"_u);
+
+            for (const bool host : { false, true })   // arquivo e sessão da DAW
+            {
+                TimbrexProcessor q;
+                if (host) { juce::MemoryBlock data; p->getStateInformation (data); q.setStateInformation (data.getData(), (int) data.getSize()); }
+                else check (q.loadPresetJson (text).warnings.isEmpty(), "  sem avisos");
+                check (q.getScene() == 3 && q.getPresetJson() == text && near (mix (q), 0.8f) && q.sceneFollowsA (2) && near (at (q, 1, "delay1.mix"), 0.3f) && param (q, "room1.bypass") > 0.5f && near (at (q, 2, "delay1.mix"), 0.1f),
+                       host ? "sessão da DAW: ida e volta das quatro cenas"_u : "arquivo: ida e volta das quatro cenas"_u);
+            }
+
+            TimbrexProcessor old;   // versões anteriores: a A recebe tudo e as outras a seguem
+            for (const char* version : { "1", "2", "3" })
+            {
+                const auto r = old.loadPresetJson (juce::String (R"({ "format": "timbrex", "version": )") + version + R"(, "chain": [ { "id": "delay1", "type": "delay", "params": { "mix": 0.45 } } ] })");
+                check (r.ok && r.warnings.isEmpty() && old.getScene() == 0 && near (at (old, 3, "delay1.mix"), 0.45f) && old.sceneFollowsA (1) && old.sceneFollowsA (2) && old.sceneFollowsA (3), "versão "_u + version + ": a A com os valores do arquivo, as outras a seguem");
+            }
+            const auto load = [&] (const juce::String& extra)
+            {
+                return old.loadPresetJson (R"({ "format": "timbrex", "version": 4, )" + extra + R"(, "chain": [ { "id": "delay1", "type": "delay", "params": { "mix": 0.45 } }, { "id": "eq1", "type": "eq" } ] })");
+            };
+            auto r1 = load (R"("scene": "B", "scenes": { "A": { "delay1": { "params": { "mix": 0.1 } } }, "B": { "delay1": { "bypass": true, "params": { "mix": 7, "nada": 1 } }, "sumiu1": {} } })");
+            check (r1.ok && old.getScene() == 1 && near (mix (old), 1.0f) && param (old, "delay1.bypass") > 0.5f && near (at (old, 0, "delay1.mix"), 0.1f), "na leitura vale `scenes`; fora da faixa é limitado, e o que não existe é ignorado"_u);
+            r1 = load (R"("scene": "Z", "scenes": 5)");
+            check (r1.ok && ! r1.warnings.isEmpty() && old.getScene() == 0 && near (mix (old), 0.45f) && old.sceneFollowsA (1), "`scenes` estragado: abre com o `chain` e avisa"_u);
+            r1 = load (R"("scene": "C", "scenes": { "C": { "delay1": { "params": { "mix": 0.9 } } } })");
+            check (r1.ok && ! r1.warnings.isEmpty() && near (mix (old), 0.9f) && near (at (old, 0, "delay1.mix"), 0.45f), "sem a A no arquivo: ela fica com o `chain`, com aviso"_u);
+        }
+        {   // "modificado" e New Preset
+            auto p = make();
+            ui::PresetSession session (*p);
+            p->selectScene (1);
+            check (! session.isModified(), "trocar de cena não acende o ponto"_u);
+            setParam (*p, "delay1.mix", 0.3f);
+            p->selectScene (0);
+            check (session.isModified(), "editar outra cena acende"_u);
+            p->undo();
+            check (! session.isModified(), "desfazer apaga"_u);
+            p->redo();
+            const auto json = p->getPresetJson();
+            p->newPreset();
+            check (p->getScene() == 0 && p->getChain().isEmpty() && p->sceneFollowsA (1), "New Preset: sem cenas"_u);
+            p->undo();
+            check (p->getPresetJson() == json, "desfazer o New Preset devolve as quatro"_u);
+        }
+        {   // o controle de verdade: setas e valor digitado também são edições da cena
+            auto p = make();
+            const auto before = p->getPresetJson();
+            ui::Knob knob ("Mix");
+            juce::AudioProcessorValueTreeState::SliderAttachment attachment (p->apvts, "delay1.mix", knob);
+            knob.keyPressed (juce::KeyPress (juce::KeyPress::upKey));
+            const float byKeys = param (*p, "delay1.mix");
+            check (byKeys > 0.1f && p->getPresetJson() != before && p->canUndo(), "setas do teclado: o ajuste fica na cena e pode ser desfeito"_u);
+            p->undo();
+            check (p->getPresetJson() == before, "  desfazer devolve"_u);
+            for (auto* child : knob.getChildren())
+                if (auto* editor = dynamic_cast<juce::TextEditor*> (child))
+                {
+                    editor->setText ("0.8", false);
+                    editor->onReturnKey();
+                }
+            check (near (param (*p, "delay1.mix"), 0.8f) && p->getPresetJson() != before && p->canUndo(), "valor digitado: idem"_u);
+        }
+        const auto begin = [] (TimbrexProcessor& p, const char* id) { p.apvts.getParameter (id)->beginChangeGesture(); };
+        const auto end = [] (TimbrexProcessor& p, const char* id) { p.apvts.getParameter (id)->endChangeGesture(); };
+        {   // desfazer no meio de um arraste
+            auto p = make();
+            p->selectScene (1);
+            setParam (*p, "room1.mix", 0.6f);
+            p->selectScene (0);
+            begin (*p, "delay1.mix");
+            automate (*p, "delay1.mix", 0.5f);
+            p->undo();
+            check (p->getScene() == 0 && near (mix (*p), 0.1f), "Cmd+Z no meio do arraste desfaz o próprio arraste"_u);
+            end (*p, "delay1.mix");
+            check (p->canRedo() && ! p->sceneFollowsA (1) && near (at (*p, 1, "room1.mix"), 0.6f), "e soltar sem mexer mais não grava nada"_u);
+        }
+        {   // automação com o knob seguro: só o que a pessoa mexeu é dela
+            auto p = make();
+            const auto before = p->getPresetJson();
+            begin (*p, "delay1.mix");
+            std::thread ([&] { automate (*p, "delay1.mix", 0.9f); }).join();   // o host, na thread de áudio
+            end (*p, "delay1.mix");
+            check (p->getPresetJson() == before && ! p->canUndo(), "clicar e soltar sem mexer, com automação no meio: nada entra na cena"_u);
+        }
+        {   // Reset da cena atual com um só ajuste diferente: a transição das cenas, e não o bloco mudando no lugar
+            auto p = make();
+            p->selectScene (1);
+            setParam (*p, "delay1.time", 700.0f);
+            renderEdit (*p, makeChord (24000 / 128 * 128, 48000.0, 0.2f), 128, -1, {});
+            p->resetScene (1);
+            check (TimbrexProcessorTestAccess::tails (*p) == 1, "Reset da cena atual: o eco de antes vira cauda"_u);
+        }
+        {   // o host troca a cadeia noutra thread e um desfazer chega antes de o histórico ser limpo
+            auto p = make();
+            p->addBlock ("hall");
+            const auto json = sceneProcessor ({ sceneBlock ("hall", R"("mix": 0.7)"), sceneBlock ("eq", "") })->getPresetJson();
+            std::thread ([&] { p->setStateInformation (json.toRawUTF8(), (int) json.getNumBytesAsUTF8()); }).join();
+            p->undo();
+            check (p->getPresetJson() == json, "histórico de antes do estado do host: não mexe no estado novo"_u);
+        }
+        {   // preset aberto com um gesto em andamento
+            auto p = make();
+            const auto json = sceneProcessor ({ sceneBlock ("delay", R"("mix": 0.7)") })->getPresetJson();
+            begin (*p, "delay1.mix");
+            automate (*p, "delay1.mix", 0.4f);
+            p->loadPresetJson (json);
+            end (*p, "delay1.mix");
+            check (p->getPresetJson() == json && ! p->canUndo(), "soltar o knob depois de abrir um preset não muda o preset"_u);
+        }
+        {   // New Preset com um knob seguro: o arraste entra antes
+            auto p = make();
+            begin (*p, "delay1.mix");
+            automate (*p, "delay1.mix", 0.5f);
+            p->newPreset();
+            end (*p, "delay1.mix");
+            p->undo();
+            check (near (mix (*p), 0.5f), "New Preset no meio de um arraste: desfazer devolve o arraste"_u);
+        }
+        {   // id repetido num arquivo editado à mão
+            TimbrexProcessor q;
+            q.loadPresetJson (R"({ "format": "timbrex", "version": 4, "scene": "A", "chain": [ { "id": "delay1", "type": "delay", "params": { "mix": 0.1 } }, { "id": "delay1", "type": "delay", "params": { "mix": 0.7 } } ],
+                                   "scenes": { "A": { "delay1": { "params": { "mix": 0.1 } } }, "B": { "delay1": { "params": { "mix": 0.2 } } } } })");
+            check (near (param (q, "delay2.mix"), 0.7f), "id repetido: o segundo bloco fica com os ajustes dele"_u);
+        }
+        {   // ao acaso nas quatro cenas: desfazer tudo volta ao começo, refazer tudo volta ao fim
+            bool ok = true;
+            for (int seed = 1; seed <= 20; ++seed)
+            {
+                auto p = make();
+                p->getUndoManager().setMaxNumberOfStoredUnits (1000000, 1000);
+                juce::Random rng (seed);
+                const juce::StringArray types { "delay", "room", "hall", "plate", "eq", "greendrive", "dualdelay" };
+                const auto text = [&] { const int s = p->getScene(); p->selectScene (0); const auto t = p->getPresetJson(); p->selectScene (s); return t; };
+                const auto first = text();
+                for (int i = 0; i < 60; ++i)
+                {
+                    const auto chain = p->getChain();
+                    const auto pick = chain.isEmpty() ? juce::String() : chain[rng.nextInt (chain.size())];
+                    switch (rng.nextInt (9))
+                    {
+                        case 0: p->addBlock (types[rng.nextInt (types.size())], rng.nextInt (chain.size() + 1)); break;
+                        case 1: if (chain.size() > 1) p->removeBlock (pick); break;
+                        case 2: if (pick.isNotEmpty()) p->replaceBlock (pick, types[rng.nextInt (types.size())]); break;
+                        case 3: if (pick.isNotEmpty()) p->moveBlock (pick, rng.nextInt (chain.size())); break;
+                        case 4: p->copyScene (rng.nextInt (4), rng.nextInt (4)); break;
+                        case 5: p->resetScene (rng.nextInt (4)); break;
+                        case 6: if (pick.isNotEmpty()) p->setBlockEnabled (pick, rng.nextBool()); break;
+                        default:
+                        {   // qualquer parâmetro de um bloco da cadeia
+                            const auto sounding = p->getSceneValues();
+                            if (auto it = sounding.begin(); ! sounding.empty())
+                            {
+                                std::advance (it, rng.nextInt ((int) sounding.size()));
+                                setParam (*p, it->first, p->apvts.getParameter (it->first)->convertFrom0to1 (rng.nextFloat()));
+                            }
+                        }
+                    }
+                    if (rng.nextInt (3) == 0) p->selectScene (rng.nextInt (4));
+                    if (rng.nextInt (6) == 0) { const auto now = text(); if (p->undo()) { p->selectScene (rng.nextInt (4)); p->redo(); ok = ok && text() == now; } }
+                    ok = ok && sameSound (*p);
+                }
+                const auto last = text();
+                while (p->canUndo()) { ok = p->undo() && ok; ok = ok && sameSound (*p); if (rng.nextInt (3) == 0) p->selectScene (rng.nextInt (4)); }
+                ok = ok && text() == first;
+                while (p->canRedo()) { ok = p->redo() && ok; if (rng.nextInt (3) == 0) p->selectScene (rng.nextInt (4)); }
+                ok = ok && text() == last;
+            }
+            check (ok, "1200 ações ao acaso nas quatro cenas: desfazer e refazer tudo devolve o começo e o fim, e o som é sempre o da cena"_u);
+        }
+    }
+
     void testSceneThreads()
     {
         std::cout << "Troca de cena (TBX-503): interface e audio ao mesmo tempo" << std::endl;
@@ -4447,7 +4756,7 @@ namespace
             check (near (param (u, "rato1.mode"), 1.0f) && ! u.canRedo(), "refazer volta ao Modern"_u);
             u.undo();
             u.getUndoManager().clearUndoHistory();
-            setParam (u, "rato1.mode", 1.0f);   // automação do host
+            automate (u, "rato1.mode", 1.0f);   // automação do host
             check (near (param (u, "rato1.mode"), 1.0f) && ! u.canUndo(), "automação da chave não entra no histórico"_u);
         }
 
@@ -4654,7 +4963,7 @@ namespace
             check (near (param (u, "cruncher1.headroom"), 2.0f) && ! u.canRedo(), "refazer volta ao 100W"_u);
             u.undo();
             u.getUndoManager().clearUndoHistory();
-            setParam (u, "cruncher1.headroom", 0.0f);   // automação do host
+            automate (u, "cruncher1.headroom", 0.0f);   // automação do host
             check (near (param (u, "cruncher1.headroom"), 0.0f) && ! u.canUndo(), "automação da chave não entra no histórico"_u);
         }
 
@@ -4809,7 +5118,7 @@ namespace
             check (near (param (u, "bigfuzz1.version"), 1.0f) && ! u.canRedo(), "refazer volta ao Ram's Head"_u);
             u.undo();
             u.getUndoManager().clearUndoHistory();
-            setParam (u, "bigfuzz1.version", 0.0f);   // automação do host
+            automate (u, "bigfuzz1.version", 0.0f);   // automação do host
             check (near (param (u, "bigfuzz1.version"), 0.0f) && ! u.canUndo(), "automação da chave não entra no histórico"_u);
         }
 
@@ -5206,7 +5515,7 @@ namespace
         const auto chain = a.getChain();
         for (auto* p : a.getParameters())   // valores quaisquer em todos os parâmetros do preset (inclusive os de faixa curva e as escolhas)
             if (auto* r = dynamic_cast<juce::RangedAudioParameter*> (p); r != nullptr && r->paramID != ParamIDs::tunerMute && isInChainOrGlobal (r->paramID, chain))
-                r->setValueNotifyingHost (rng.nextFloat());
+                setParam (a, r->paramID, r->convertFrom0to1 (rng.nextFloat()));
         // O que manda no nível fica fixo (fora do padrão, para a ida e volta do global continuar testada): o sorteio
         // muda a cada parâmetro novo e podia baixar a saída a ponto de esconder uma regressão.
         setParam (a, ParamIDs::inputGain, 3.0f);
@@ -5421,7 +5730,7 @@ namespace
             const auto& delayTime = p.apvts.getParameter ("delay1.time")->getNormalisableRange();
             const auto& delayFb = p.apvts.getParameter ("delay1.feedback")->getNormalisableRange();
             const auto result = p.loadPresetJson (
-                R"({ "format": "timbrex", "version": 4, "futuro": true, "chain": [
+                R"({ "format": "timbrex", "version": 5, "futuro": true, "chain": [
                      { "id": "delay1", "type": "delay", "params": { "time": 99999, "feedback": -5, "inexistente": 3 } },
                      { "id": "flanger9000", "type": "flanger9000" },
                      { "id": "delay1", "type": "delay", "params": { "mix": 0.5 } },
@@ -5541,7 +5850,7 @@ namespace
             const double got = levelDb (p);
             check (std::abs (got - (-6.35)) < 2.0, "dois drives: nível "_u + juce::String (got, 1) + " dB, era -6.4 dB");
             const auto saved = p.getPresetJson();
-            check (! saved.contains ("\"drive\",") && juce::JSON::parse (saved)["version"] == juce::var (3), "salvar grava a versão 3, sem o bloco drive"_u);
+            check (! saved.contains ("\"drive\",") && juce::JSON::parse (saved)["version"] == juce::var (preset::currentVersion), "salvar grava a versão atual, sem o bloco drive"_u);
         }
         {   // id ocupado: o Green Drive que já existia fica com o dele
             TimbrexProcessor p;
@@ -5991,10 +6300,10 @@ namespace
             check (near (param (p, "delay1.mix"), 0.7f) && ! p.canRedo(), "refazer volta ao valor final"_u);
             p.undo();
             gesture ("delay1.mix", {});   // clicou e soltou sem mexer
-            setParam (p, "delay1.mix", 0.9f);   // automação do host
+            automate (p, "delay1.mix", 0.9f);   // automação do host
             p.getUndoManager().clearUndoHistory();
             check (! p.canUndo(), "clique sem mexer e automação não entram no histórico"_u);
-            setParam (p, "delay1.mix", start);
+            automate (p, "delay1.mix", start);
 
             gesture ("delay1.time", { 100.0f, 200.0f });
             gesture ("delay1.feedback", { 0.5f });
@@ -6187,10 +6496,10 @@ namespace
                 const auto r = p.loadPresetJson (R"({ "format": "timbrex", "version": )" + juce::String (v) + R"(, "chain": [] })");
                 check (! r.ok && r.error.isNotEmpty(), "version "_u + v + " recusada"_u);
             }
-            const auto r = p.loadPresetJson (R"({ "format": "timbrex", "version": 4, "chain": [] })");
+            const auto r = p.loadPresetJson (R"({ "format": "timbrex", "version": 5, "chain": [] })");
             check (r.ok && r.newerVersion && p.isPresetFromNewerVersion(), "versão mais nova: LoadResult::newerVersion e isPresetFromNewerVersion()"_u);
             check (p.loadPresetJson (p.getPresetJson()).newerVersion == false && ! p.isPresetFromNewerVersion(), "preset da versão atual: sem a marca"_u);
-            p.loadPresetJson (R"({ "format": "timbrex", "version": 4, "chain": [] })");
+            p.loadPresetJson (R"({ "format": "timbrex", "version": 5, "chain": [] })");
             const auto f = tmp.dir.getChildFile ("novo.timbrex");
             check (p.savePreset (f).isEmpty() && ! p.isPresetFromNewerVersion() && juce::JSON::parse (f.loadFileAsString())["version"] == juce::var (preset::currentVersion), "salvar grava a versão atual e tira a marca"_u);
         }
@@ -7135,6 +7444,7 @@ int main (int argc, char** argv)
     if (argc > 1 && juce::String (argv[1]) == "--scenes")   // só a troca de cena
     {
         ui::Preferences::set ("outputLimiter", "00");
+        testScenesData();
         testSceneSwitch();
         testSceneThreads();
         return failures == 0 ? 0 : 1;
@@ -7212,6 +7522,7 @@ int main (int argc, char** argv)
     testPresetTails();
     testSceneSwitch();
     testSceneThreads();
+    testScenesData();
     testCaptureSwapClick (modelsDir);
     testChainApi (wavenet);
     testBypassLatency (wavenet);

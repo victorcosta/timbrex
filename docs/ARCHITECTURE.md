@@ -121,6 +121,7 @@ std::span<const BlockTypeInfo> blockTypes();   // BlockTypes.cpp: gate, amp, cab
 - **Remoção diferida do arquivo:** `removeBlock` (e o estado carregado sem arquivo para um bloco) guarda `{id, geração publicada}`; o timer limpa o bloco quando `getActiveGeneration() >= geração`. Sem áudio a geração não avança, então `addBlock` (daquele id), `loadBlockFile` (daquele id) e `prepareToPlay` (todos) limpam o que ficou pendente. `clearBlockFile` (botão da interface, bloco que continua na cadeia) segue imediato.
 - **Andamento do host:** o `processBlock` lê `getPlayHead()->getPosition()->getBpm()` (sem alocar) e passa em `BlockContext::hostBpm` o último BPM válido; 0 se o host nunca informou (standalone). `getHostTempo()` diz à interface o valor e se ele é atual. Só o Dual Delay lê: com Sync ligado segue o host e, sem BPM, o Tempo dele. O tempo global (TBX-506) entra como mais uma fonte. `BlockContext::monoOutput` avisa que só o canal 0 é ouvido, para o bloco que põe coisas diferentes em L e R somar os lados.
 - **API do processor (thread da interface):** `getChain()`, `addBlock (typeId, index = -1)` (instância livre de menor número, parâmetros no padrão; vazio sem vaga), `removeBlock (id)` (tira o arquivo do estado já; o `clearFile()` do bloco fica pendente até a cadeia sem ele ser adotada, para o fim do arquivo não entrar antes do fade-out e estalar), `moveBlock (id, newIndex)`, `setBlockEnabled (id, bool)`, `loadBlockFile/clearBlockFile/getBlockFile (id, ...)`.
+- **Cenas (ADR-010 §1 a §4):** `Scenes` (`chain/Scenes.h`, sob o `chainMutex`) guarda os ajustes das quatro cenas; B, C ou D sem ajustes próprios segue a A. O APVTS é o que soa, e `Scenes` o que se salva: só gesto da interface muda a cena atual, automação não. **Controle novo que mude um parâmetro de bloco tem de usar gesto**, senão o ajuste não é salvo. `selectScene` e o desfazer passam por `applyScenes`, que chama `switchTo`.
 - **Estado:** o JSON do preset (§6), com `global` e `name`. `setStateInformation` reconhece o estado antigo em XML (cabeçalho do `copyXmlToBinary`: versão 0 do M0/M1 ou o provisório do M2 com `chain` e `file_<id>`) e converte. Os valores finais de todos os parâmetros são calculados antes e gravados uma vez cada (o áudio não vê valor intermediário; o que o preset não traz volta ao padrão, exceto `tunerMute`); estrutura igual não troca a cadeia (sem o vazio de 20 ms). Os arquivos carregam na thread da interface (`callAsync` se o host chamou de outra). O estado de arquivo de cada bloco (`blockFiles`: carregado ou "ausente") fica no processor, não no APVTS.
 - **Readição rápida:** remover e readicionar o mesmo id antes da troca ser adotada não pode limpar a captura na hora (o bloco ainda toca na cadeia ativa). Com o áudio rodando, `publishChain` deixa o bloco readicionado fora da cadeia enquanto houver limpeza pendente ainda não adotada; `flushPendingClears` (timer) limpa e republica a cadeia com o bloco. Sem áudio, a limpeza é imediata. Carregar arquivo num bloco com limpeza pendente descarta a pendência (o modelo novo substitui o antigo sem estalo); se for o mesmo arquivo (desfazer uma remoção), ele não é recarregado.
 - **Desfazer/refazer:** `juce::UndoManager` do processor (ver TBX-207). Ações estruturais são `UndoableAction` de duas funções (`performUndoable`), uma transação cada; parâmetros por gesto (`GestureTracker`). Só a thread da interface mexe no histórico; carregar preset ou estado do host o limpa.
@@ -128,7 +129,7 @@ std::span<const BlockTypeInfo> blockTypes();   // BlockTypes.cpp: gate, amp, cab
 
 ## 6. Presets `.timbrex` (TBX-206, ADR-005)
 
-Arquivo de texto UTF-8, JSON, caminhos sempre com `/`. Escrito e lido por `Source/presets/PresetFormat.*` (`juce::JSON`, sem dependência nova); o mesmo JSON é o estado do host (`getStateInformation`). Versão atual: **3** (2: um bloco por tipo de reverb; 3: o Drive genérico virou Green Drive, ADR-005).
+Arquivo de texto UTF-8, JSON, caminhos sempre com `/`. Escrito e lido por `Source/presets/PresetFormat.*` (`juce::JSON`, sem dependência nova); o mesmo JSON é o estado do host (`getStateInformation`). Versão atual: **4** (2: um bloco por tipo de reverb; 3: o Drive genérico virou Green Drive, ADR-005; 4: cenas, ADR-010 §6).
 
 | Campo | Tipo | Obrigatório | Significado |
 |---|---|---|---|
@@ -136,7 +137,9 @@ Arquivo de texto UTF-8, JSON, caminhos sempre com `/`. Escrito e lido por `Sourc
 | `version` | inteiro | sim | versão do formato |
 | `name` | string | não | nome do preset |
 | `global` | objeto | não | `inputGain`, `outputGain` em dB (cada preset traz o seu ganho e volume) |
-| `chain` | lista | sim | blocos na ordem do sinal |
+| `chain` | lista | sim | blocos na ordem do sinal, com os ajustes da cena atual |
+| `scene` | string | não | cena em que o preset foi salvo, `"A"` a `"D"` |
+| `scenes` | objeto | não | `{ "A": { "delay1": { "bypass", "params" } } }`; cena ausente segue a A; sem `scenes`, as quatro são o `chain` |
 
 Bloco: `id` (`delay1`), `type` (`delay`), `bypass` (bool, padrão `false`), `params` (`{ "time": 380.0 }`, unidades reais), `file` (`library`: relativo à biblioteca; `absolute`: reserva; um dos dois basta). Exemplo completo no ADR-005.
 

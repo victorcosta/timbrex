@@ -142,10 +142,11 @@ juce::String PresetSession::getName() const
 void PresetSession::adopt (const std::optional<Entry>& e, bool resetSlots)
 {
     current = e;
-    baseline = processor.getPresetJson();
+    baseline = processor.getPresetJsonInSceneA();
     if (resetSlots)
     {
-        slots = { baseline, baseline };
+        const auto json = processor.getPresetJson();
+        slots = { json, json };
         slot = 0;
     }
 }
@@ -188,7 +189,7 @@ void PresetSession::untitle()
     const bool modified = isModified();
     current.reset();
     processor.setPresetName ({});
-    baseline = modified ? unnamed (baseline) : processor.getPresetJson();
+    baseline = modified ? unnamed (baseline) : processor.getPresetJsonInSceneA();
 }
 
 juce::String PresetSession::remove (const Entry& e)

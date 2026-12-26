@@ -92,7 +92,7 @@ inline juce::String blockDisplayName (const juce::String& instanceId)
 }
 
 /** "Mono In → Stereo Out" (TBX-735). */
-inline juce::String signalFormat (const SignalFlow& f, const juce::String& separator = " \u2192 "_u)
+inline juce::String signalFormat (const SignalFlow& f, const juce::String& separator = " → "_u)
 {
     return (f.stereoIn ? "Stereo In" : "Mono In") + separator + (f.stereoOut ? "Stereo Out" : "Mono Out");
 }

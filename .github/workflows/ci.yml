@@ -3,6 +3,7 @@ name: CI
 on:
   push:
     branches: [main]
+    tags: ["v*"]   # versão numerada (TBX-604): os mesmos testes, e a release fica em rascunho
   pull_request:
 
 permissions:
@@ -24,7 +25,13 @@ jobs:
           # jobs: compilações em paralelo. Cada módulo do JUCE usa muita RAM; sem limite o
           # Linux morria por falta de memória e o macOS (7 GB) ficava horas em swap.
           # macOS 11 é o primeiro com Apple Silicon; sem isto o app só abre na versão do runner.
-          - { name: macOS,   os: macos-latest,   jobs: 2, configure: "-DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0" }
+          # Só a versão numerada é universal (Apple Silicon e Intel): dobra o tempo e a memória da compilação.
+          - name: macOS
+            os: macos-latest
+            jobs: 2
+            configure: >-
+              "-DCMAKE_OSX_ARCHITECTURES=${{ startsWith(github.ref, 'refs/tags/') && 'arm64;x86_64' || 'arm64' }}"
+              -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0
           # MultiThreaded: runtime do Visual C++ dentro do binário, para abrir num PC sem o pacote da Microsoft.
           - { name: Windows, os: windows-latest, jobs: 3, configure: "-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded" }
           # Linux fora por enquanto: o Spring dá NaN compilado com o GCC (TBX-731). Os passos dele, abaixo, já servem para a volta.
@@ -32,6 +39,14 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+
+      - name: Conferir a tag
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: bash
+        run: |
+          sh .github/scripts/release-notes.sh "$GITHUB_REF_NAME"
+          git fetch --quiet --unshallow origin "+refs/heads/main:refs/remotes/origin/main"
+          git merge-base --is-ancestor HEAD origin/main || { echo "::error::A tag não está na main"; exit 1; }
 
       - name: Dependências do Linux
         if: runner.os == 'Linux'
@@ -47,7 +62,6 @@ jobs:
           key: deps-${{ runner.os }}-${{ hashFiles('CMakeLists.txt') }}
 
       - name: Configurar
-        # macOS: só arm64 no CI (o universal dobra tempo e memória); o release universal é o TBX-604.
         run: cmake -B build -DCMAKE_BUILD_TYPE=Release -DTIMBREX_BUILD_TESTS=ON ${{ matrix.configure }}
 
       - name: Compilar
@@ -124,3 +138,37 @@ jobs:
             gh release create testing --prerelease --target "$GITHUB_SHA" --title "Build de teste" --notes "$notes"
           fi
           gh release upload testing dist/timbrex-macOS.zip dist/timbrex-Windows.zip --clobber
+
+  # Versão numerada: a tag vX.Y.Z deixa a release pronta em rascunho. Publicar é à mão, depois de testar os pacotes.
+  # Sem --clobber: uma versão publicada nunca muda.
+  release:
+    name: Preparar a versão
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Criar o rascunho
+        run: |
+          version=${GITHUB_REF_NAME#v}
+          sh .github/scripts/release-notes.sh "$GITHUB_REF_NAME" > notes.md
+          printf '\nHow to install: https://github.com/%s#baixar\n' "$GITHUB_REPOSITORY" >> notes.md
+          mv dist/timbrex-macOS.zip "dist/timbrex-$version-macOS-universal.zip"
+          mv dist/timbrex-Windows.zip "dist/timbrex-$version-Windows-x64.zip"
+
+          if draft=$(gh release view "$GITHUB_REF_NAME" --json isDraft --jq .isDraft 2> /dev/null); then
+            [ "$draft" = true ] || { echo "::error::A versão $version já foi publicada: use outro número"; exit 1; }
+            gh release delete "$GITHUB_REF_NAME" --yes   # rascunho de uma execução anterior; a tag fica
+          fi
+          gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "Timbrex $version" --notes-file notes.md \
+            "dist/timbrex-$version-macOS-universal.zip" "dist/timbrex-$version-Windows-x64.zip"

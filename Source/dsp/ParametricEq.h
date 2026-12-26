@@ -7,7 +7,7 @@
 /** EQ paramétrico: low cut, 5 bandas (1 = low shelf, 2 a 4 = peaking, 5 = high shelf) e high cut.
     Os cortes são `StateVariableTPTFilter` (12 dB/oct, Q de Butterworth), que aguenta frequência em movimento. Estéreo (`isMono() == false`), sem latência.
     Os parâmetros são suavizados e os coeficientes recalculados a cada 32 amostras
-    enquanto algum valor se move (bandas: biquad TDF2 em double; sem alocação em `process`). */
+    enquanto algum valor se move, indo de um ao outro por amostra (bandas: biquad TDF2 em double; sem alocação em `process`). */
 class ParametricEq
 {
 public:
@@ -33,13 +33,23 @@ private:
     struct Biquad
     {
         double b0 = 1.0, b1 = 0.0, b2 = 0.0, a1 = 0.0, a2 = 0.0;
+        std::array<double, 5> target { 1.0, 0.0, 0.0, 0.0, 0.0 }, step {};
         std::array<double, maxChannels> z1 {}, z2 {};
 
         void setCoefficients (const std::array<double, 6>& c) noexcept
         {
             const double inv = 1.0 / c[3];
-            b0 = c[0] * inv; b1 = c[1] * inv; b2 = c[2] * inv; a1 = c[4] * inv; a2 = c[5] * inv;
+            target = { c[0] * inv, c[1] * inv, c[2] * inv, c[4] * inv, c[5] * inv };
         }
+        void arrive() noexcept { b0 = target[0]; b1 = target[1]; b2 = target[2]; a1 = target[3]; a2 = target[4]; }
+        /** Vai até o alvo em `samples` passos. Entre dois filtros estáveis, os do caminho também são. */
+        void leave (int samples) noexcept
+        {
+            const std::array<double, 5> now { b0, b1, b2, a1, a2 };
+            for (size_t i = 0; i < now.size(); ++i)
+                step[i] = (target[i] - now[i]) / samples;
+        }
+        void advance() noexcept { b0 += step[0]; b1 += step[1]; b2 += step[2]; a1 += step[3]; a2 += step[4]; }
         void reset() noexcept { z1.fill (0.0); z2.fill (0.0); }
         double process (size_t ch, double x) noexcept
         {
@@ -66,4 +76,5 @@ private:
     double sampleRate = 48000.0;
     int numChannels = 0;
     int untilUpdate = 0;
+    bool moving = false;   // os coeficientes estão a caminho do alvo
 };

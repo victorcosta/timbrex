@@ -77,7 +77,12 @@ Cada bloco:
 - Versão 2 (TBX-415, ADR-007): o bloco `reverb` com seletor de tipo virou um bloco por tipo (`room`, `hall`, `plate`, `spring`, `cloud`). `migrateV1toV2` troca `reverbN` de tipo t por `<t>N`, com os mesmos parâmetros; vale também para o estado antigo em XML.
 - Versão 3 (TBX-715, decisão do usuário de 2026-12-21): o Drive genérico (bloco `drive`: `mode`, `gain`, `tone`, `level`) saiu; o substituto é o Green Drive. Ver abaixo.
 - Nome antigo aceito em qualquer versão (TBX-728, 2026-12-22): `cruncherrevN` abre como `cruncherN`, com os mesmos parâmetros (instância livre se o número já estiver em uso; sem vaga, pulado com aviso). Só existiu em compilações de teste; não sobe a versão do formato.
-- Mudança prevista: cenas do TBX-503 (versão 4, com migração "sem cenas → uma cena com os valores atuais").
+- Versão 4 (TBX-503, ADR-010 §6, aprovada pelo usuário em 2026-12-24): quatro cenas. Entram `scene` (`"A"` a `"D"`, a cena em que o preset foi salvo) e `scenes`, com `bypass` e `params` por id de bloco.
+  - `chain` traz os ajustes da cena atual, para uma versão antiga abrir com o mesmo som. Na leitura vale `scenes`.
+  - Cena ausente em `scenes` segue a A. Se as três seguem, `scenes` não é gravado: a A é o `chain`.
+  - Arquivo 1 a 3 não precisa de migração: a A recebe os ajustes do `chain` e as outras a seguem.
+  - Bloco que falta numa cena fica com os ajustes do `chain`. `scenes` ilegível, ou sem a A, abre com o `chain` e avisa.
+  - Os valores gravados são os da cena, não os que a automação do host está tocando.
 
 ### Versão 3: `drive` vira `greendrive` (TBX-715)
 

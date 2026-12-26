@@ -8,9 +8,9 @@
 namespace ui
 {
 
-/** O preset de agora na interface (TBX-307): lista de presets (fábrica e pasta do usuário), "modificado", A/B,
+/** O preset de agora na interface (TBX-307): lista de presets (fábrica e pasta do usuário), "modificado",
     salvar e vizinho anterior/próximo. Só a thread da interface. O estado vive no editor: ao fechar e reabrir a janela
-    do plugin o "modificado" e o A/B recomeçam do preset que está carregado. */
+    do plugin o "modificado" recomeça do preset que está carregado. */
 class PresetSession
 {
 public:
@@ -45,7 +45,7 @@ public:
     juce::String getName() const;   // "Sem título" quando o preset não tem nome
     const std::optional<Entry>& getCurrent() const { return current; }
     /** O preset de agora é diferente do último carregado ou salvo. */
-    bool isModified() const { return processor.getPresetJson() != baseline; }
+    bool isModified() const { return processor.getPresetJsonInSceneA() != baseline; }
 
     /** Carrega; ok = false deixa tudo como estava. Os de fábrica mantêm o ganho de entrada e o volume de saída de agora. */
     preset::LoadResult load (const Entry&);
@@ -59,7 +59,7 @@ public:
     /** Trocável nos testes, para não deixar arquivo na Lixeira de verdade. */
     std::function<bool (const juce::File&)> moveToTrash = [] (const juce::File& f) { return f.moveToTrash(); };
 
-    /** Preset novo, com a cadeia vazia. Desfazer devolve também o preset atual, o "modificado" e o A/B. */
+    /** Preset novo, com a cadeia vazia. Desfazer devolve também o preset atual e o "modificado". */
     void newPreset();
     /** Anterior (-1) ou próximo (+1) na mesma pasta do atual (fábrica: entre os de fábrica), dando a volta. */
     std::optional<Entry> neighbour (int direction) const;
@@ -71,13 +71,9 @@ public:
     juce::String saveAs (const juce::String& name, const juce::String& folder);
     juce::File targetFile (const juce::String& name, const juce::String& folder) const;
 
-    // --- A/B: duas memórias do preset atual, troca instantânea (carregar um preset zera as duas) ---
-    int getSlot() const { return slot; }
-    preset::LoadResult selectSlot (int newSlot);
-
 private:
-    /** O preset de agora vira o "último carregado ou salvo"; `resetSlots`: as duas memórias do A/B passam a ser ele também. */
-    void adopt (const std::optional<Entry>&, bool resetSlots);
+    /** O preset de agora vira o "último carregado ou salvo". */
+    void adopt (const std::optional<Entry>&);
     /** O preset de agora perde o arquivo e o nome; o som e o "modificado" ficam como estão. */
     void untitle();
 
@@ -85,8 +81,6 @@ private:
     std::vector<Entry> entries;
     std::optional<Entry> current;
     juce::String baseline;
-    std::array<juce::String, 2> slots;
-    int slot = 0;
 
     JUCE_DECLARE_WEAK_REFERENCEABLE (PresetSession)   // o histórico de desfazer vive no processor e pode sobreviver ao editor
 };

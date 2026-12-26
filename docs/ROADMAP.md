@@ -2,15 +2,19 @@
 
 Plano mestre do projeto. Os agentes pegam daqui a próxima tarefa aberta, na ordem, e ao concluir marcam `[x]` e preenchem as **Evidências**.
 
-**À espera do usuário:** nada no momento.
+**À espera do usuário:** ouvir a TBX-730 (Preset Tails) no app, aprovada antes do teste de ouvido.
 
 **Aprovadas pelo usuário em 2026-12-22:** TBX-721 (Block Context Menu), TBX-722 (Block Selector; falta o leitor de tela), TBX-723 (UI Language), TBX-724 (Compact Chain), TBX-712 (drives clássicos), TBX-714 (chave 808/TS9), TBX-715 (excluir o Drive genérico), TBX-716 (Yellow Distortion), TBX-717 (Rato), TBX-718 (Cruncher), TBX-719 (Big Fuzz), TBX-720 (Boost), TBX-725 (New Preset) e TBX-728 (Drive Review).
 
 **Aprovadas pelo usuário em 2026-12-23:** TBX-414 (Rotary), TBX-701 (orçamento de CPU, com o ADR-008), TBX-702 (medidor de recursos), TBX-726 (Delete Presets), TBX-703 (Dual Delay), TBX-727 (Local Block Transition, com as caudas naturais e o ADR-009), TBX-729 (Delay Echo Click) e TBX-732 (Capture Swap Click).
 
+**Aprovadas pelo usuário em 2026-12-24:** TBX-733 (Test Downloads), com o app instalado no Windows, TBX-734 (Toggle Only), TBX-735 (Stereo Indicator), TBX-730 (Preset Tails; falta o teste de ouvido) e o ADR-010 da TBX-503 (Preset Scenes; as três etapas no código; testes pendentes listados na seção dela).
+
 **TBX-417 concluído** (EQ e Gain no Amp; cortes e Volume no Gabinete; aprovado no ouvido em 2026-12-21).
 
-**Próximas, nesta ordem** (decisão do usuário, 2026-12-21 a 2026-12-23): TBX-730 (Preset Tails) → TBX-708 (cadeia com caminhos paralelos) → TBX-709 (acoplamento da UI; atualizar o graphify antes de iniciar) → TBX-713 (amps modelados) → TBX-705 (oitavador polifônico) → TBX-706 (pitch bend). O TBX-704 (Cloud) já foi feito dentro do TBX-415 (reverbs de referência).
+**Próximas, nesta ordem** (decisão do usuário, 2026-12-21 a 2026-12-24): TBX-503 (Preset Scenes) → TBX-604 (Release automática) → TBX-736 (Update Check) → TBX-708 (cadeia com caminhos paralelos) → TBX-713 (amps modelados) → TBX-709 (acoplamento da UI; atualizar o graphify antes de iniciar) → TBX-705 (oitavador polifônico) → TBX-706 (pitch bend) → TBX-603 (Instalador para Windows) → TBX-737 (Update Install) → … → TBX-602 (Assinatura e notarização no macOS), por último de tudo. O TBX-704 (Cloud) já foi feito dentro do TBX-415 (reverbs de referência).
+
+**Sem custo financeiro por enquanto (decisão do usuário, 2026-12-24):** nada que exija pagamento entra na fila agora. A TBX-602 (conta Apple Developer) fica por último, e a TBX-737 (Update Install) vem antes dela, sem assinatura paga.
 
 Legenda de modelos: **Opus** (arquitetura, decisões difíceis) · **Sonnet** (DSP, UI, planejamento, revisão) · **Haiku** (código de tarefa bem definida, testes, CI). Modelo é preferência: se o Haiku travar duas vezes, suba para o Sonnet.
 
@@ -856,9 +860,80 @@ Para cada um, o aceite mínimo é: teste com impulso e seno; sem NaN/Inf; sem es
 
 - [ ] **TBX-501: MIDI learn** (clique direito no knob → "Aprender MIDI"). Sonnet.
 - [ ] **TBX-502: Pedal de expressão** (mapeia CC para qualquer parâmetro, com faixa mín./máx.). Haiku.
-- [ ] **TBX-503: Cenas por preset** (até 4 variações trocadas sem corte de som). Sonnet.
+- [ ] **TBX-503: Preset Scenes** (quatro cenas por preset no lugar do A/B; proposta detalhada abaixo).
 - [ ] **TBX-504: Modo palco** (tela simplificada, nome do preset e cenas em tamanho grande). Sonnet (designer-ui).
 - [ ] **TBX-505: Looper** (gravar, sobrepor, desfazer camada). Sonnet.
+
+### TBX-503: Preset Scenes
+- **Papel:** software-architect + dsp-engineer + designer-ui · **Risco:** alto (formato de preset e thread de áudio): ADR-010 aprovado antes do código
+- **Depende de:** TBX-730 (Preset Tails) · **Relacionado a:** TBX-501 (MIDI learn), TBX-504 (Modo palco), TBX-708 (caminhos paralelos), TBX-727 (Local Block Transition), ADR-004, ADR-005, ADR-008, ADR-009
+- **Origem:** previsto no M5 e detalhado pelo usuário (2026-12-24): quatro cenas (A, B, C e D) sobre uma única cadeia, no lugar do A/B. Outra cadeia = outro preset.
+- **Estado:** as dez regras foram aprovadas pelo usuário em 2026-12-24, e a primeira foi revista a pedido dele. O ADR-010 (`docs/decisions/ADR-010-cenas-do-preset.md`) foi aprovado no mesmo dia. Nada implementado.
+- **Posição (aprovada):** depois da TBX-730 (Preset Tails) e antes da TBX-708 (caminhos paralelos). Usa as caudas da primeira, e a segunda também muda o formato do preset, então já nasce com cenas.
+- **Hoje (código lido em 2026-12-24):**
+  - O A/B são dois textos de preset em `PresetSession`, na janela do editor. Não vai para o arquivo nem para a sessão da DAW, e some ao fechar a janela. Cada troca recarrega o preset inteiro e apaga o desfazer.
+  - Logo, nenhum arquivo ou sessão antiga guarda duas cadeias: não há o que migrar do A/B.
+  - Bloco desligado já conta na latência e na estimativa de CPU, e não roda. Trocar de cena não muda a latência nem passa do pior caso já estimado.
+  - O plugin não recebe MIDI (`NEEDS_MIDI_INPUT FALSE`).
+- **Medido (acorde, cada parâmetro do padrão a um extremo de uma vez, 27 tipos, sem Amp e Cab):** 157 de 163 mudam sem estalo (até 1,2x o regime). A tratar ou explicar: `gate.threshold` 19x, `delay.time` 17x, `room.mix` 4,6x, `delay.division` 4,2x, `eq.b5gain` 2,7x e `hall.mix` 2,2x.
+- **Arquitetura proposta:**
+  - As cenas ficam no `TimbrexProcessor`: valores e liga/desliga por id de bloco. A cena atual vive nos parâmetros, como hoje; as outras, guardadas. Fechar a janela não perde nada.
+  - A troca chega inteira à thread de áudio, no começo de um callback, sem alocar nem travar. A interface e o host são avisados depois. Aplicar parâmetro por parâmetro pela interface deixaria ouvir a cena pela metade.
+  - Formato versão 4: `chain` continua com a cena atual, para versões antigas abrirem com o mesmo som, e ganha `scenes` e `scene`. Preset antigo abre com a cena A igual ao som de hoje, e as outras a seguem.
+  - Memória: alguns KB por preset.
+- **Fluxo pedido pelo usuário (2026-12-24):** o timbre nasce na A; B, C e D começam iguais a ela; editar uma cena só muda essa cena; a C começa igual à A mesmo depois de a B ser editada.
+- **Regras** (aprovadas em 2026-12-24):
+
+| Assunto | Recomendação | Alternativa |
+|---|---|---|
+| Cena ainda não editada | segue a A: soa igual a ela, inclusive quando a A muda. Na primeira edição copia a A e fica independente (ADR-010 §2) | cópia fixa da A, feita na criação do preset ou na primeira visita |
+| Bloco acrescentado | mesmos valores em todas; ligado na cena atual (se for a A, também nas que a seguem), desligado nas outras | ligado em todas |
+| Bloco removido | sai das quatro; desfazer devolve os ajustes das quatro | nenhuma |
+| Modelo trocado | cada cena mantém o liga/desliga e o que tem o mesmo papel (`carriedParameters`); o resto no padrão | tudo no padrão |
+| Reordenar | nada muda: os ajustes seguem o id do bloco | nenhuma |
+| Captura e IR | compartilhadas; para dois amps, dois blocos Amp ligados em cenas diferentes | arquivo por cena, com carga e memória das quatro |
+| Volume de saída e ganho de entrada | do preset, iguais nas quatro; o volume do solo vem do Output do Amp, do Volume do Cab ou de um Boost | Volume também por cena |
+| Desfazer | vale nas quatro; volta para a cena em que a mudança foi feita. Trocar de cena não é um passo | histórico por cena |
+| Ao abrir | a cena em que o preset foi salvo | sempre a A |
+| Ponto de "modificado" | qualquer cena alterada acende; só trocar de cena, não | nenhuma |
+
+- **Reset Scene** (pedido e aprovado pelo usuário em 2026-12-24; ADR-010 §9): clique direito, com confirmação e desfazer. B, C e D voltam a seguir a A; na A fica desativado; a cena selecionada não muda. `Copy` por cima de uma cena editada pede a mesma confirmação.
+- **Automação da DAW** (opção 1 aprovada):
+
+| Opção | O que acontece | Risco |
+|---|---|---|
+| 1. A automação manda no que se ouve e não altera a cena guardada (recomendada) | a cena só guarda o que foi mexido na interface; onde há automação, a DAW retoma no ponto seguinte | mudança feita pelos controles genéricos da DAW soa, mas não fica na cena |
+| 2. Tudo o que mudar entra na cena, como hoje no preset | mais simples | tocar a música altera as cenas e acende o "modificado" |
+| 3. Parâmetro automatizado fica fora das cenas | sem conflito | o plugin não tem como saber com segurança o que está automatizado |
+
+  - Em Write, Touch ou Latch, a DAW pode gravar os valores da troca de cena como automação. A testar em DAW antes de fechar a regra.
+  - Os ids dos parâmetros não mudam, então a automação que já existe continua no lugar.
+- **Transição:** parâmetros pelas rampas que já existem e liga/desliga em 10 ms, com os 6 casos medidos tratados. Delay e reverb que mudam ou desligam terminam de soar com os ajustes de antes, cada um no seu lugar, com os limites do ADR-009 (4 caudas, 60 s, 85 %). Falta uma transição para vários efeitos na mesma cadeia sem a queda do som direto; ela resolve também a troca entre presets de mesma cadeia, deixada em aberto na TBX-730 (Preset Tails).
+- **Interface (maquete: `docs/design/preset-scenes.html`):** quatro botões no lugar do A/B, com teclas 1 a 4 e clique direito para copiar uma cena para outra. O mesmo Save grava as quatro. A 960×600 a caixa do preset cede 68 px.
+- **Etapas:** (1) troca no áudio e caudas; (2) dados, formato e desfazer; (3) interface e retirada do A/B. Escolher cena por MIDI e por um parâmetro `Scene` no host fica para a TBX-501 (MIDI learn).
+- **O que se perde:** comparar duas cadeias diferentes na mesma janela. Passa a ser feito com dois presets.
+- **Aceite:**
+  - [x] ADR-010 aprovado, com as regras acima e a emenda do ADR-005 (versão 4)
+  - [x] B, C e D soam como a A até serem editadas; o exemplo do usuário (editar a B, voltar à A, abrir a C igual à A) passa em teste; desfazer a primeira edição devolve a ligação
+  - [x] Reset Scene e `Copy` com confirmação, desfazer e refazer, sem trocar a cena selecionada; nada muda ao cancelar
+  - [x] cada cena guarda os seus ajustes ao ir e voltar, com a janela fechada, no arquivo e na sessão da DAW
+  - [x] presets e sessões das versões 0 a 3 abrem com o mesmo som; nada é descartado sem aviso
+  - [x] acrescentar, remover, trocar e reordenar seguem as regras nas quatro cenas, com desfazer e refazer
+  - [x] troca de cena sem estalo (até 1,2x o regime), sem queda do som direto e sem cena pela metade, também com vários blocos ligando juntos
+  - [x] caudas dentro dos limites; pior callback da troca medido em 48k/128 e 96k/64
+  - [ ] automação já existente não muda; regra conferida em AU e VST3 numa DAW
+  - [ ] interface conferida em 1280×800 e 960×600, com teclado e leitor de tela; `docs/DESIGN.md` atualizado
+  - [ ] nenhuma alocação nem trava na thread de áudio; aprovado de ouvido pelo usuário
+- **Testes:** ida e volta do formato 4 e migração; edições ao acaso nas quatro cenas com desfazer; estalo e nível em cada par de cenas; 600 trocas com o áudio rodando, com ThreadSanitizer; galeria.
+- **Evidências:** protótipo da troca no áudio (2026-12-24, fora da `develop`), com resultados no ADR-010. Transição escolhida pelo usuário, testada com a guitarra: 10 ms + ecos prontos (ADR-010 §7). Etapa 1 implementada em 2026-12-24 (`switchTo`), com commit autorizado pelo usuário antes do teste de ouvido. Etapa 2 (dados, formato versão 4 e desfazer) em 2026-12-24 e etapa 3 (interface e retirada do A/B) em 2026-12-25, as duas com commit autorizado antes dos testes do usuário.
+- **Testes pendentes** (o usuário fará depois):
+  - [ ] cenas tocando: timbre na A, editar a B, a C soa como a A, salvar e reabrir o preset
+  - [ ] presets de mesma cadeia com Delay ou Reverb diferentes, sem corte nem estalo
+  - [ ] Threshold do Gate com uma nota soando, sem estalo
+  - [ ] AU no GarageBand: a automação retoma depois da troca de cena; ver se a DAW grava a troca como automação (Read, Write, Touch e Latch, onde houver)
+  - [ ] VST3 noutra DAW, com os mesmos passos
+  - [ ] leitor de tela (VoiceOver) nos botões e no menu de cena
+  - [ ] CPU da troca num computador mais lento (`TimbrexTests --bench-scenes`)
 
 ### TBX-506: Tempo global com tap tempo
 - **Modelo:** Opus (arquitetura) + Sonnet · **Papel:** software-architect + dsp-engineer + designer-ui
@@ -878,11 +953,26 @@ Para cada um, o aceite mínimo é: teste com impulso e seno; sem NaN/Inf; sem es
 ## M6: Distribuição
 
 - [ ] **TBX-601: Ícone e identidade visual** (DESIGN.md §9). Sonnet (designer-ui).
-- [ ] **TBX-602: Assinatura e notarização no macOS** (precisa de conta Apple Developer). Haiku.
+- [ ] **TBX-602: Assinatura e notarização no macOS** (precisa de conta Apple Developer, que é paga: por último de tudo, decisão do usuário em 2026-12-24). Haiku.
 - [ ] **TBX-603: Instalador para Windows** (Inno Setup). Haiku.
-- [ ] **TBX-604: Release automática no GitHub ao criar tag** (publicar exige autorização). Haiku.
+- [ ] **TBX-604: Release automática no GitHub ao criar tag** (publicar exige autorização; detalhada abaixo). Haiku.
 - [ ] **TBX-605: README com GIF, prints e guia de uso.** Haiku.
 - [ ] **TBX-606: (Opcional) Baixar capturas do TONE3000 dentro do app** (verificar API e termos; ADR antes). Opus.
+
+### TBX-604: Release automática
+- **Papel:** devops-engineer · **Relacionado a:** TBX-733 (Test Downloads), TBX-736 (Update Check), TBX-602 (Assinatura e notarização), TBX-603 (Instalador para Windows)
+- **Solução (2026-12-26):** uma tag `vX.Y.Z` roda os mesmos testes da `main`, gera os pacotes e deixa a versão em **rascunho** no GitHub. Publicar é à mão, depois de testar os pacotes. Passo a passo no README, "Publicar uma versão".
+- **Conferências antes de compilar:** a tag tem o formato certo, é a versão do CMake, tem notas no `CHANGELOG.md` (em inglês) e está na `main`.
+- **Pacotes:** `timbrex-X.Y.Z-macOS-universal.zip` (Apple Silicon e Intel) e `timbrex-X.Y.Z-Windows-x64.zip`. A pré-release `testing` continua só com Apple Silicon, para o CI não dobrar de tempo.
+- **Versão publicada não muda:** o fluxo recusa refazer uma já publicada. *Immutable releases* fica desligado; se for ligado, conferir antes o efeito na `testing`.
+- **Aceite:**
+  - [x] tag errada, fora da `main` ou sem notas para antes de compilar
+  - [x] pacote do Mac universal, com os testes passando também na parte Intel (Rosetta)
+  - [ ] primeira tag de verdade: rascunho com as notas e os dois pacotes
+  - [ ] pacotes do rascunho testados no Mac e no Windows antes de publicar
+  - [ ] o README passa a apontar para a versão publicada
+- **Decisão do usuário:** número da primeira versão. Proposta: 0.2.0, porque as builds de teste já saíram como 0.1.0 e não seriam avisadas de uma 0.1.0.
+- **Evidências:** `actionlint` e `shellcheck` sem avisos; a conferência da tag foi testada com tags certas e erradas. O fluxo no GitHub só roda de verdade com a primeira tag.
 
 ---
 
@@ -1530,10 +1620,18 @@ Comum aos pedais novos (TBX-716 a TBX-720): pedido do usuário (2026-12-21). Cad
 - **Proposta (ADR-009 §6):** a cauda passa para o preset novo só quando depois do bloco há apenas delays e reverbs, que vão juntos; é somada na saída, fora do fade. Com amp, drive, EQ ou outro bloco depois, continua o fade.
 - **Posição (usuário, 2026-12-23):** logo depois da TBX-729 (Delay Echo Click), porque as duas mexem na troca de preset.
 - **Aceite:**
-  - [ ] a cauda continua ao trocar entre presets que terminam em delays e reverbs, sem estalo nem salto de nível; nos outros casos, o comportamento de hoje
-  - [ ] A/B e abertura de sessão continuam sem cauda; limites de 60 s, 4 caudas e 85 % respeitados
-  - [ ] nenhuma alocação nem trava na thread de áudio; aprovado de ouvido pelo usuário
-- **Evidências:**
+  - [x] a cauda continua ao trocar entre presets que terminam em delays e reverbs, sem estalo nem salto de nível; nos outros casos, o comportamento de hoje
+  - [x] A/B e abertura de sessão continuam sem cauda; limites de 60 s, 4 caudas e 85 % respeitados
+  - [ ] nenhuma alocação nem trava na thread de áudio (feito); aprovado de ouvido pelo usuário
+- **Solução:** ADR-009 §8. Vale também para o New Preset.
+- **Evidências (2026-12-24):**
+  - `testPresetTails`: a saída é a troca de antes mais a cauda que os efeitos fariam sozinhos (maior erro: 2e-6) em Delay, Dual Delay, Hall, Plate, Spring, Room e Delay → Hall. O Cloud não entra na comparação, porque é aleatório.
+  - Sem estalo com uma segunda troca de preset ou A/B em cada fase da primeira: maior salto 1,04x o regime.
+  - Volume de saída diferente entre os presets: a cauda não muda de nível.
+  - `ctest` 7/7. 60 sequências de 600 edições ao acaso com o áudio rodando, sem falha. AddressSanitizer sem avisos; ThreadSanitizer com um aviso em código anterior a esta tarefa (`setLatencySamples` no timer e no `prepareToPlay`).
+  - Revisão independente: três defeitos confirmados e corrigidos, com testes que falhavam antes (Chorus ou Phaser desligado depois do Delay religava na troca; salto de volume da cauda de um preset anterior; corte com A/B e uma edição seguidos).
+- **Aprovado pelo usuário (2026-12-24)**, sem ter ouvido ainda: a validação de ouvido ficou para depois.
+- **Presets com a mesma cadeia e os mesmos arquivos:** sem troca nem queda no som. Desde a etapa 1 da TBX-503 (Preset Scenes), o eco de antes termina com os ajustes dele, em vez de acompanhar os novos.
 
 ### TBX-731: Linux de volta ao CI
 - **Papel:** devops-engineer + dsp-engineer · **Relacionado a:** TBX-102 (CI no GitHub Actions), TBX-415 (reverbs de referência)
@@ -1572,10 +1670,148 @@ Comum aos pedais novos (TBX-716 a TBX-720): pedido do usuário (2026-12-21). Cad
 - **Solução:** a cada merge na `main` com o CI verde, o job `publish` troca os arquivos da pré-release `testing`, com links fixos no README. Os artefatos do Actions pedem login no GitHub e expiram.
 - **Achado nos artefatos:** a assinatura do Mac saía inválida ("está danificado"), o app exigia macOS 26 e o do Windows dependia do runtime do Visual C++. Agora: assinatura ad hoc, macOS 11 em diante e runtime embutido.
 - **Aceite:**
-  - [ ] CI verde, com `timbrex-macOS.zip` e `timbrex-Windows.zip`
-  - [ ] depois do merge, os dois links do README baixam sem login
-  - [ ] o app baixado abre no Mac e no Windows seguindo o README
+  - [x] CI verde, com `timbrex-macOS.zip` e `timbrex-Windows.zip`
+  - [x] depois do merge, os dois links do README baixam sem login
+  - [x] o app baixado abre no Mac seguindo o README
+  - [x] o app baixado abre no Windows seguindo o README
 - **Falta:** Mac com Intel, Linux (TBX-731), notarização (TBX-602).
+- **Evidências (2026-12-23):** merge `3bca326`, CI 51438423950 verde e pré-release `testing` publicada. Os dois links respondem sem login: `timbrex-macOS.zip` (11,6 MB, assinatura válida depois de baixar) e `timbrex-Windows.zip` (9,7 MB). No macOS 26.6.1, o pacote do CI do PR abriu depois de liberado em Privacidade e Segurança. No Windows, testado e aprovado pelo usuário em 2026-12-24.
+
+### TBX-734: Toggle Only
+- **Papel:** designer-ui + developer · **Depende de:** nada · **Relacionado a:** TBX-724 (Compact Chain), TBX-722 (Block Selector)
+- **Origem:** pedido do usuário (2026-12-24): a chave de um bloco na cadeia deve só ligar ou desligar, sem selecionar o bloco nem trocar o painel.
+- **Causa:** o `BlockCard` escuta o mouse dos filhos, para o hover, e o `mouseUp` dele chama `onSelect` também quando o clique foi na chave. O clique ainda leva o foco do teclado ao cartão. A galeria não pegou porque aciona a chave por `triggerClick`, sem mouse.
+- **Solução (aprovada pelo usuário em 2026-12-24):** o `mouseUp` do cartão ignora o que começou na chave, e a chave deixa de levar o foco ao ser clicada. Com isso, Espaço, Delete e Alt+setas continuam no bloco selecionado.
+- **Aceite:**
+  - [x] clicar na chave muda só o ligado/desligado; seleção, painel e foco do teclado ficam como estavam, nos cartões padrão e compacto
+  - [x] clicar no resto do cartão seleciona, como hoje; arrastar e clique direito também não mudam
+  - [x] com o seletor de blocos aberto, a chave não o fecha
+  - [x] teclado igual: Enter seleciona, Espaço liga/desliga; no leitor de tela, a chave não seleciona
+  - [x] um clique na chave = um desfazer, que também não muda a seleção; LED, opacidade e descrição acompanham, inclusive por automação
+  - [x] teste na galeria com eventos de mouse de verdade; `docs/DESIGN.md` §4 e §5 atualizados
+- **Evidências (2026-12-24):** `testToggleOnly` na galeria, com cliques que passam pela janela: 5 falhas por tamanho antes da correção, nenhuma depois. `ctest` 7 de 7.
+- **Aprovado pelo usuário (2026-12-24):** testado no app.
+
+### TBX-735: Stereo Indicator
+- **Papel:** designer-ui + dsp-engineer · **Depende de:** TBX-734 (Toggle Only), que mexe no mesmo clique do cartão · **Relacionado a:** TBX-708 (caminhos paralelos), que terá de definir o formato na união
+- **Origem:** pedido do usuário (2026-12-24): ver no cartão se o sinal entra e sai mono ou estéreo.
+- **Roteamento real** (código lido e saída medida em 2026-12-24, com sinal igual nos dois lados, só em L, só em R e invertido):
+
+| Grupo | Blocos | Com entrada mono | Com entrada estéreo |
+|---|---|---|---|
+| Soma em mono | Gate, Amp, Cab | mono | mono |
+| Mantém os lados | Delay, Compressor, EQ, Tremolo, Wah, Boost e os 8 drives | mono | estéreo, L e R separados |
+| Cria estéreo | Chorus, Phaser, Cloud, Room, Hall, Dual Delay em Dual | estéreo | estéreo; L e R entram separados (Room e Hall os misturam na cauda) |
+| Soma e cria estéreo | Rotary, Plate, Dual Delay em Ping-Pong | estéreo | o efeito parte da soma mono; o seco segue estéreo |
+| Efeito mono | Spring, Pitch, Harmonizer, Octaver | mono | seco estéreo + efeito mono; sem o seco, sai mono |
+
+  - A cadeia sempre começa mono: o app usa só o canal 1 da entrada, mesmo com entrada estéreo.
+  - Dual Delay em Dual com Division L = R e entrada mono: a saída é mono.
+  - Com saída mono no host, só o lado esquerdo é ouvido; o Dual Delay é o único que soma os ecos.
+- **Solução (aprovada pelo usuário em 2026-12-24; maquete: `docs/design/stereo-indicator.html`):** o indicador mostra o sinal real naquele ponto da cadeia, não o que o bloco saberia fazer. Desligado ou com Mix em 0%, o sinal passa como chegou. Linhas de entrada que se juntam na seta indicam soma em mono.
+- **Como:** o grupo de cada tipo em `BlockTypeInfo` e uma função pura que percorre a cadeia, na thread da interface. Não muda a thread de áudio, os parâmetros nem o formato de preset.
+- **Dicas:** o editor nunca criou um `TooltipWindow`, então nenhuma dica do app aparece hoje. Criar um faz aparecerem também as que já estão escritas.
+- **Aceite:**
+  - [x] o indicador certo nos 29 tipos, e atualizado ao mudar modo, Mix, liga/desliga, ordem, preset ou formato de saída
+  - [x] dica em inglês com o formato e, quando houver soma em mono, a explicação; a descrição acessível do cartão diz o mesmo
+  - [x] legível em 1280×800 e 960×600, sem encostar no nome, no valor ou na chave; não depende de cor
+  - [x] clicar no indicador seleciona o bloco; as dicas antigas conferidas na tela
+  - [x] teste que mede a saída de cada tipo e compara com o grupo declarado, para um bloco novo não entrar errado
+  - [x] galeria nos dois tamanhos e `docs/DESIGN.md` §4 atualizado
+- **Evidências (2026-12-24):**
+  - `StereoRole` em `BlockTypeInfo`, `signalFlow()` em `BlockTypes`, `SignalBadge` no cartão e `TooltipWindow` no editor. `ctest` 7 de 7.
+  - `testSignalFlow` mede os 29 tipos e o Dual Delay nos seus modos; `testSignalFlowInChain` confere ordem, liga/desliga, Mix e saída mono.
+  - `testStereoIndicator` na galeria, a 1280×800 e 960×600: posição, clique, atualização e as 24 dicas do editor com Amp e com Dual Delay, todas dentro da janela e sem cobrir o mouse. A caixa da dica ganhou estilo próprio, porque a do JUCE destoava.
+  - Limite conhecido: dos knobs, só Mix, Dry e as divisões do Dual Delay contam. Um Chorus com Depth 0 ainda aparece como estéreo.
+- **Aprovado pelo usuário (2026-12-24):** testado no app.
+
+### TBX-736: Update Check
+- **Situação:** aprovada pelo usuário (2026-12-24) e implementada em 2026-12-26, à espera da aprovação dele.
+- **Papel:** developer + designer-ui · **Depende de:** TBX-604 (Release automática) · **Relacionado a:** TBX-733 (Test Downloads), TBX-731 (Linux de volta ao CI), TBX-737 (Update Install)
+- **Origem:** pedido do usuário (2026-12-24): descobrir pelo próprio app que há uma versão nova no GitHub.
+- **Plataformas:** macOS e Windows. Linux quando voltar ao CI (TBX-731); lá o HTTPS do JUCE exige `JUCE_USE_CURL=1`, hoje 0.
+- **Como é hoje (verificado em 2026-12-24):**
+  - A versão vem do `project(Timbrex VERSION 0.1.0)` do CMake e chega ao app como `JucePlugin_VersionString`. A interface não a mostra e ela nunca mudou.
+  - O GitHub só tem a pré-release `testing`, trocada a cada merge na `main`. Não há versão numerada, e `releases/latest` responde 404. Duas builds de teste têm o mesmo número, então não dá para saber qual é mais nova.
+  - Pacotes: `timbrex-macOS.zip` (app, VST3 e AU, só Apple Silicon) e `timbrex-Windows.zip` (app e VST3), instalados à mão e sem assinatura da Apple nem da Microsoft.
+  - A API pública responde sem login: 60 consultas por hora por endereço IP. A resposta 304 também gasta uma, então o ETag não ajuda.
+- **Alternativas:**
+
+  | | Benefício | Risco e limite | Complexidade |
+  |---|---|---|---|
+  | 1. Avisar e abrir a release | funciona já, sem assinatura e sem dependência nova | o usuário baixa e instala à mão | baixa |
+  | 2. Baixar pelo app, instalar à mão | poupa escolher o arquivo | quase o mesmo trabalho para o usuário; o app passa a responder por integridade, disco e download interrompido | média |
+  | 3. Baixar e instalar pelo app | um clique | exige chave de assinatura própria, instalador, recuperação e uma solução por sistema | alta |
+
+- **Recomendação:** alternativa 1 aqui; alternativa 3 na TBX-737 (Update Install). A 2 não compensa como etapa própria.
+- **Proposta:**
+  - **Onde:** menu Settings, com a versão instalada e "Check for updates…", no app e nos plugins. O resultado abre num painel no estilo do app.
+  - **Painel:** versão instalada, versão disponível, notas em texto simples, "View on GitHub" e "Close". O app não baixa nada.
+  - **Consulta automática:** só no app standalone, no máximo uma vez por dia, alguns segundos depois de a janela abrir. Se houver versão nova, só um ponto discreto no botão Settings: nada abre sozinho. Falha automática é silenciosa. Pode ser desligada em "Check for updates automatically". Nos plugins, só a pedido.
+  - **Origem:** `GET /repos/victorcosta/timbrex/releases/latest`, que já ignora rascunhos e pré-releases. Uma futura opção de pré-releases usaria a lista `/releases`, sem a `testing`.
+  - **Comparação:** números da tag `vX.Y.Z`, não texto (0.10.0 é maior que 0.9.0). Tag fora do formato conta como falha da consulta.
+  - **Execução:** thread própria, com tempo limite e tamanho máximo de resposta; nada na thread de áudio nem na abertura. Fechar o editor ou o plugin cancela a consulta.
+  - **Segurança:** só HTTPS; o botão só abre endereços de `https://github.com/victorcosta/timbrex/releases/`. O pedido não leva dado do usuário além do que toda conexão expõe (IP).
+  - **Dependências:** nenhuma nova; `juce::URL` e `juce::JSON` bastam.
+- **O que a TBX-604 (Release automática) precisa garantir:**
+  - tag `vX.Y.Z` igual à versão do CMake, conferida no CI; release normal, não pré-release
+  - notas de versão, com as principais mudanças primeiro
+  - nome dos arquivos com sistema e arquitetura (ex.: `timbrex-0.2.0-macOS-arm64.zip`)
+  - arquivos que não mudam depois de publicados. As *immutable releases* do GitHub fazem isso, mas, ligadas no repositório, valem para toda release nova; conferir antes o efeito na `testing`
+- **Textos:** "You're up to date" · "Version X is available" · "No released version yet" (404) · "Couldn't check for updates. Check your internet connection." · "GitHub is limiting requests. Try again later." (403 ou 429)
+- **Aceite:**
+  - [x] a versão instalada aparece no app e nos plugins, e é a mesma do pacote
+  - [x] cada situação acima mostra o texto certo; "View on GitHub" abre a release certa
+  - [x] sem internet, com o GitHub fora do ar ou lento: a interface não trava e a consulta termina no tempo limite
+  - [x] a automática roda no máximo uma vez por dia, também depois de falhar, nunca nos plugins e nunca se desligada
+  - [ ] abrir o app leva o mesmo tempo com e sem rede, e nenhum callback de áudio passa do prazo por causa da consulta
+  - [ ] teclado, leitor de tela, 1280×800 e 960×600 conforme `docs/DESIGN.md`
+- **Testes:**
+  - unitários, com respostas gravadas e sem rede: versão igual, maior, menor e 0.10 × 0.9; tag inválida; JSON quebrado, vazio ou cortado; 403, 404, 429 e 500; notas ausentes ou enormes; endereço de fora do repositório
+  - servidor local que demora ou corta a conexão; fechar o editor no meio da consulta
+  - galeria com cada estado do painel; à mão, sem Wi-Fi, no Mac e no Windows, no app e numa DAW
+- **Riscos:** muitos usuários no mesmo IP (escola, empresa) dividem o limite de 60 por hora; quem está nas builds de teste, sem número próprio, só é avisado de versões numeradas maiores que a sua.
+- **Decidido (proposta aceita em 2026-12-24):** consulta automática ligada de fábrica, só no app; notas de versão em inglês, como a interface.
+- **Evidências (2026-12-26):** `testUpdateCheck` com servidor local (resposta certa, 404, conexão cortada, servidor mudo, em conta-gotas, resposta enorme ou hostil, sem conexão, janela fechada em qualquer ponto) e `testUpdatesUi` na galeria. Consulta real ao GitHub: "No released version yet", certo, porque ainda não há versão publicada. Faltam: o aviso com uma versão de verdade, o Windows, uma DAW e o VoiceOver.
+
+### TBX-737: Update Install
+- **Situação:** aprovada pelo usuário (2026-12-24), **antes** da assinatura do macOS e sem custo. Não iniciada. Exige ADR próprio aprovado, por causa da dependência nova e da segurança.
+- **Papel:** software-architect + devops-engineer · **Risco:** alto (troca executáveis na máquina do usuário)
+- **Depende de:** TBX-736 (Update Check), TBX-603 (Instalador para Windows; o Inno Setup é gratuito). **Não** depende da TBX-602 (Assinatura e notarização no macOS)
+- **Objetivo:** baixar e instalar a versão nova pelo app standalone, com o consentimento do usuário.
+- **Sem assinatura paga, o que muda:**
+  - **Origem do arquivo:** garantida por uma chave própria e gratuita (EdDSA, do Sparkle e do WinSparkle). O app só instala o que foi assinado com ela, então release adulterada é recusada. A assinatura da Apple não é o que protege a atualização; ela evita os avisos do sistema.
+  - **Primeira instalação:** continua à mão e com o aviso do macOS e do Windows, como hoje. As atualizações feitas pelo app não devem repetir o aviso (a confirmar).
+  - **Microfone no Mac:** a assinatura ad hoc muda a cada build, e o macOS pode pedir a permissão de novo a cada atualização (a confirmar). Se pedir, avisar na tela de atualização.
+  - **Sparkle com assinatura ad hoc:** a [documentação](https://sparkle-project.org/documentation/) trata a assinatura da Apple como recomendada, não obrigatória, mas avisa que o sistema pode não carregar o Sparkle num app ad hoc com *hardened runtime*. Primeiro passo da tarefa: um protótipo que atualize um app ad hoc de uma versão para outra. Se falhar, a tarefa volta para decisão do usuário.
+  - **Quando a TBX-602 vier:** trocar de ad hoc para a assinatura da Apple não pode quebrar a atualização de quem já instalou; manter a mesma chave EdDSA nessa versão.
+- **Standalone e plugins:**
+  - só o standalone instala; o plugin consulta e abre a página, porque está carregado pela DAW
+  - um instalador por sistema atualiza app e plugins juntos, para não ficarem em versões diferentes
+  - com uma DAW aberta, o arquivo do plugin está em uso: avisar e deixar o usuário fechar a DAW. O Timbrex nunca a fecha. O plugin novo vale depois de reabrir a DAW
+  - a instalação só começa por escolha do usuário, ao sair do app; nunca com o som tocando sem confirmação
+- **Por sistema (licença e manutenção conferidas em 2026-12-24):**
+
+  | Sistema | Candidata | Situação |
+  |---|---|---|
+  | macOS | [Sparkle](https://github.com/sparkle-project/Sparkle) 2.11.1, licença permissiva tipo MIT, ativa | assinatura EdDSA própria e instaladores `.pkg`. A série atual exige macOS 12; o Timbrex aceita o 11. A 2.9.6 aceita o 10.13 |
+  | Windows | [WinSparkle](https://github.com/vslavik/winsparkle) 0.9.4, MIT, ativa | mesma assinatura e mesmo formato do Sparkle; executa o instalador da TBX-603 |
+  | Linux | nenhuma por enquanto | sem pacote publicado (TBX-731); continua só o aviso da TBX-736. O [AppImageUpdate](https://github.com/AppImageCommunity/AppImageUpdate) só teria uso com AppImage |
+  | Os três | [Velopack](https://github.com/velopack/velopack) 1.2.161, MIT, ativa | descartada por ora: troca só a pasta do app, sem cuidar de VST3 e AU, e não confere a assinatura do pacote no Mac ([issue 975](https://github.com/velopack/velopack/issues/975)) |
+
+- **Assinatura no Windows:** o plano gratuito da [SignPath Foundation](https://signpath.org/terms.html) recusa componentes com licença comercial dupla, e o JUCE tem uma. Perguntar antes de contar com ele. A alternativa é paga e fica fora por enquanto: sem ela, o SmartScreen pode avisar na instalação.
+- **Dados do usuário:** presets e biblioteca (`Documentos/Timbrex/Biblioteca`) e preferências (`Timbrex.ui.settings`) ficam fora do app. O instalador não pode tocá-los. Voltar a uma versão antiga pode perder campos de presets salvos na nova (ADR-005).
+- **Recuperação:** baixar para uma pasta temporária, conferir a assinatura e só então trocar. Se algo falhar, a versão instalada continua funcionando, e a página da release serve de saída manual.
+- **Aceite:**
+  - [ ] atualiza app e plugins de uma versão publicada para a seguinte, no Mac e no Windows, com presets, biblioteca e preferências intactos
+  - [ ] nada é baixado, instalado, fechado ou reaberto sem o usuário confirmar
+  - [ ] nada exige conta ou serviço pago
+  - [ ] arquivo corrompido, com assinatura errada ou de versão menor é recusado
+  - [ ] rede caindo, disco cheio, sem permissão, senha recusada ou app encerrado no meio: a versão antiga continua abrindo e a mensagem diz o que fazer
+  - [ ] com uma DAW usando o plugin, avisa e não troca o arquivo em uso
+- **Testes:** duas versões de teste numa origem separada; cada falha do aceite provocada de propósito; Mac e Windows limpos, com e sem conta de administrador; Logic ou GarageBand e Reaper abertos durante a atualização.
+- **Riscos:** perder a chave de assinatura impede novas atualizações, e vazá-la permite publicar versão falsa; guardar cópia fora do GitHub e definir no ADR quem assina.
+- **Decisão do usuário, no ADR:** deixar de aceitar o macOS 11 ou usar a série antiga do Sparkle.
 - **Evidências:**
 
 ### TBX-713: Estudar a viabilidade de amps modelados (Fender, Vox e Dumble)

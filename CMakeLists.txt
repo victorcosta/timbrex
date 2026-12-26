@@ -189,6 +189,7 @@ set_target_properties(TimbrexAssets PROPERTIES POSITION_INDEPENDENT_CODE ON)
 set(TIMBREX_UI_SOURCES
     Source/ui/Theme.cpp
     Source/ui/Preferences.cpp
+    Source/app/UpdateCheck.cpp
     Source/ui/PresetSession.cpp
     Source/ui/LibraryIndex.cpp
     Source/ui/LookAndFeel.cpp
@@ -197,6 +198,7 @@ set(TIMBREX_UI_SOURCES
     Source/ui/components/IconButton.cpp
     Source/ui/components/Meter.cpp
     Source/ui/components/BlockCard.cpp
+    Source/ui/components/SceneButton.cpp
     Source/ui/panels/TopBar.cpp
     Source/ui/panels/ChainView.cpp
     Source/ui/panels/BlockPanel.cpp
@@ -206,6 +208,7 @@ set(TIMBREX_UI_SOURCES
     Source/ui/panels/Onboarding.cpp
     Source/ui/panels/PresetBrowser.cpp
     Source/ui/panels/BlockSelector.cpp
+    Source/ui/panels/UpdatePanel.cpp
     Source/ui/panels/LibraryBrowser.cpp
 )
 
@@ -325,6 +328,7 @@ if(TIMBREX_BUILD_TESTS)
         JUCE_WEB_BROWSER=0
         JUCE_USE_CURL=0
         JucePlugin_Name="Timbrex"
+        JucePlugin_VersionString="${PROJECT_VERSION}"
         JUCE_MODAL_LOOPS_PERMITTED=1
         TIMBREX_EXAMPLE_MODELS="${NAM_DIR}/example_models"
     )
@@ -394,6 +398,7 @@ if(TIMBREX_BUILD_TESTS)
     target_include_directories(TimbrexUiGallery PRIVATE Source)
     target_compile_definitions(TimbrexUiGallery PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_MODAL_LOOPS_PERMITTED=1
         JucePlugin_Name="Timbrex"
+        JucePlugin_VersionString="${PROJECT_VERSION}"
         TIMBREX_EXAMPLE_MODELS="${NAM_DIR}/example_models"
     )
     target_link_libraries(TimbrexUiGallery PRIVATE

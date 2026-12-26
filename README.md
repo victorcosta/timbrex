@@ -35,7 +35,7 @@ São builds de teste, geradas a cada mudança na `main` que passa nos testes. Pa
 - Capturas `.nam` (WaveNet, LSTM, A2/SlimmableContainer, inclusive do TONE3000), com reamostragem para a taxa da interface e volume equilibrado entre capturas
 - IRs de gabinete (`.wav`/`.aiff`)
 - Cadeia de blocos para montar, reordenar (arrastando) e ligar/desligar: gate, drive, compressor, EQ paramétrico, chorus/flanger, phaser, tremolo, wah, delay, delay duplo com uma figura rítmica por lado e reverb
-- Presets `.timbrex` com navegador, busca, A/B e 5 presets de fábrica; desfazer e refazer
+- Presets `.timbrex` com navegador, busca, quatro cenas por preset e 5 presets de fábrica; desfazer e refazer
 - Afinador cromático, calibração de entrada na primeira abertura e CPU/latência na barra de status
 - App standalone e plugin VST3 / AU, com o estado salvo no projeto do seu DAW
 
@@ -70,6 +70,16 @@ Só os arquivos alterados são recompilados, então cada volta leva poucos segun
 No VS Code, as tarefas **Timbrex: configurar / compilar / testar / abrir app** já estão prontas (Cmd+Shift+B compila; F5 abre com o depurador).
 
 > No Linux, instale antes: `libasound2-dev libfreetype-dev libfontconfig1-dev libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxcomposite-dev libxext-dev`.
+
+### Publicar uma versão
+
+1. Suba o número em `project(Timbrex VERSION X.Y.Z)`, no `CMakeLists.txt`.
+2. No `CHANGELOG.md`, troque `[Unreleased]` por `[X.Y.Z] - AAAA-MM-DD`. O texto é em inglês e vira as notas da versão.
+3. Com isso na `main` e o CI verde, crie a tag: `git tag vX.Y.Z && git push origin vX.Y.Z`.
+4. O CI confere a tag, testa e deixa a versão em **rascunho** nas [releases](https://github.com/victorcosta/timbrex/releases), com o pacote universal do Mac e o do Windows.
+5. Baixe e teste os dois pacotes. Só então publique o rascunho: a partir daí o app avisa quem usa a versão anterior.
+
+Uma versão publicada não muda. Para corrigir, publique outro número.
 
 ## Onde achar capturas e IRs
 

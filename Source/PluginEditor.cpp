@@ -45,6 +45,17 @@ TimbrexEditor::TimbrexEditor (TimbrexProcessor& p)
         deviceDropouts.reset();
         cpuPanel.set (readCpu());
     };
+    updatePanel.onClose = [this] { topBar.getSettingsButton().grabKeyboardFocus(); };
+    updatePanel.onCheck = [this] { checkForUpdates(); };
+    updatePanel.onOpenPage = [] (const juce::String& page) { juce::URL (page).launchInDefaultBrowser(); };
+    updates.onResult = [this] (const update::Result& r)
+    {
+        using State = update::Result::State;
+        if (r.state == State::available || r.state == State::upToDate || r.state == State::noRelease)   // uma falha não apaga o que já se sabia
+            ui::Preferences::setUpdateFound (r.state == State::available ? r.latest.toString() : juce::String());
+        syncUpdate();
+        updatePanel.showResult (r);
+    };
     tuner.onClose = [this] { setTunerOpen (false); };
     topBar.onSettings = [this]
     {
@@ -65,14 +76,10 @@ TimbrexEditor::TimbrexEditor (TimbrexProcessor& p)
     topBar.onSave = [this] { saveRequested(); };
     topBar.onUndo = [this] { undoRequested(); };
     topBar.onRedo = [this] { redoRequested(); };
-    topBar.onSlot = [this] (int slot)
+    topBar.onScene = [this] (int scene) { selectScene (scene); };
+    topBar.onSceneMenu = [this] (int scene)
     {
-        const auto result = session.selectSlot (slot);
-        acceptedPeak = 0.0f;   // o "sim" era para a cadeia do outro lado
-        if (! result.ok)
-            showMessage (result.error, true);
-        syncChain();
-        syncPresetBar();
+        buildSceneMenu (scene).showMenuAsync (juce::PopupMenu::Options().withTargetComponent (topBar.getSceneButton (scene)).withDeletionCheck (*this));
     };
     browser.onOpenEntry = [this] (const ui::PresetSession::Entry& e) { requestLoadPreset (e); };
     browser.onConfirmDiscard = [this] (const ui::PresetSession::Entry& e) { loadPresetNow (e); };
@@ -96,6 +103,7 @@ TimbrexEditor::TimbrexEditor (TimbrexProcessor& p)
     addAndMakeVisible (status);
     addChildComponent (confirm);
     addChildComponent (cpuPanel);
+    addChildComponent (updatePanel);
     addChildComponent (browser);
     addChildComponent (tuner);
     addChildComponent (onboarding);
@@ -117,8 +125,11 @@ TimbrexEditor::TimbrexEditor (TimbrexProcessor& p)
     if (! ui::Preferences::isOnboardingDone())
         openOnboarding();
     syncPresetBar();
+    syncUpdate();
     timerCallback();
     startTimerHz (30);
+    // depois de abrir, para não disputar com a carga do preset e do áudio
+    juce::Timer::callAfterDelay (5000, [safe = SafePointer<TimbrexEditor> (this)] { if (safe != nullptr) safe->checkForUpdatesIfDue(); });
 }
 
 TimbrexEditor::~TimbrexEditor()
@@ -361,12 +372,15 @@ void TimbrexEditor::syncChain()
 }
 
 // ---------------------------------------------------------------------------
-// Presets, A/B e desfazer (TBX-307)
+// Presets e desfazer (TBX-307)
 // ---------------------------------------------------------------------------
 void TimbrexEditor::syncPresetBar()
 {
     topBar.setPreset (session.getName(), session.isModified());
-    topBar.setSlot (session.getSlot());
+    std::array<bool, Scenes::count> follows {};
+    for (int i = 0; i < Scenes::count; ++i)
+        follows[(size_t) i] = processor.sceneFollowsA (i);
+    topBar.setScenes (processor.getScene(), follows);
     topBar.setUndoState (processor.canUndo(), processor.canRedo());
 }
 
@@ -479,20 +493,142 @@ void TimbrexEditor::saveAs (const juce::String& name, const juce::String& folder
     syncPresetBar();
 }
 
+void TimbrexEditor::syncUpdate()
+{
+    const auto found = update::Version::parse (ui::Preferences::getUpdateFound());
+    topBar.setUpdate (found && *found > update::installed() ? found->toString() : juce::String());   // já instalada: some
+}
+
+void TimbrexEditor::checkForUpdates()
+{
+    updatePanel.showChecking();
+    if (! updatePanel.isVisible())   // "Check Again" não tira o foco do botão
+        updatePanel.open (getLocalArea (&topBar.getSettingsButton(), topBar.getSettingsButton().getLocalBounds()));
+    updates.start();
+}
+
+void TimbrexEditor::checkForUpdatesIfDue()
+{
+    const auto now = juce::Time::currentTimeMillis();
+    if (processor.wrapperType != juce::AudioProcessor::wrapperType_Standalone || ! ui::Preferences::getUpdateChecks() || ! update::isDue (now, ui::Preferences::getLastUpdateCheck()))
+        return;
+    ui::Preferences::setLastUpdateCheck (now);   // antes: uma falha também conta como a do dia
+    updates.start();
+}
+
+void TimbrexEditor::showUndone (const juce::String& text, int sceneBefore)
+{
+    const int scene = processor.getScene();
+    showMessage (scene == sceneBefore ? text : text + " in Scene " + ui::SceneButton::letter (scene), false);
+}
+
 void TimbrexEditor::undoRequested()
 {
+    const int scene = processor.getScene();
     if (processor.undo())
-        showMessage ("Undone", false);
+        showUndone ("Undone", scene);
     syncChain();
     syncPresetBar();
 }
 
 void TimbrexEditor::redoRequested()
 {
+    const int scene = processor.getScene();
     if (processor.redo())
-        showMessage ("Redone", false);
+        showUndone ("Redone", scene);
     syncChain();
     syncPresetBar();
+}
+
+// ---------------------------------------------------------------------------
+// Cenas (TBX-503, ADR-010 §8 e §9)
+// ---------------------------------------------------------------------------
+void TimbrexEditor::selectScene (int scene)
+{
+    if (scene != processor.getScene())
+    {
+        if (dynamic_cast<juce::TextEditor*> (juce::Component::getCurrentlyFocusedComponent()) != nullptr)
+            grabKeyboardFocus();   // fecha o campo de valor de um knob: o texto dele é da cena de antes
+        processor.selectScene (scene);
+        showMessage ("Scene " + ui::SceneButton::letter (scene) + (processor.sceneFollowsA (scene) ? ": same as A until you edit it" : ""), false);
+    }
+    syncChain();
+    syncPresetBar();
+}
+
+juce::PopupMenu TimbrexEditor::buildSceneMenu (int scene)
+{
+    const auto from = "Copy " + ui::SceneButton::letter (scene) + " to ";
+    const bool follows = processor.sceneFollowsA (scene);
+    juce::PopupMenu menu;
+    std::vector<int> others;
+    for (int to = 0; to < Scenes::count; ++to)
+        if (to != scene && ! (to == 0 && follows))   // quem segue a A já é igual a ela
+        {
+            others.push_back (to);
+            menu.addItem (from + ui::SceneButton::letter (to), [this, scene, to] { copySceneRequested (scene, { to }); });
+        }
+    if (others.size() == 3)
+        menu.addItem (from + "all scenes", [this, scene, others] { copySceneRequested (scene, others); });
+    menu.addSeparator();
+    menu.addItem ("Reset Scene", scene > 0 && ! follows, false, [this, scene] { resetSceneRequested (scene); });
+    return menu;
+}
+
+void TimbrexEditor::askAboutScenes (const juce::String& question, const juce::String& action, std::function<void()> yes)
+{
+    confirmState = editState();
+    confirm.ask (question, "The current settings will be replaced. You can undo this.", action, false,
+                 [this, asked = processor.getPresetJsonInSceneA(), yes = std::move (yes)]
+    {
+        if (asked != processor.getPresetJsonInSceneA())   // a pergunta era sobre outros ajustes
+            return showMessage ("The scenes changed in the meantime. Try again.", true);
+        yes();
+    });
+}
+
+void TimbrexEditor::copySceneRequested (int from, const std::vector<int>& to)
+{
+    const auto names = [] (const std::vector<int>& list)   // "B, C and D"
+    {
+        juce::String text;
+        for (size_t i = 0; i < list.size(); ++i)
+            text << (i == 0 ? "" : i + 1 == list.size() ? " and " : ", ") << ui::SceneButton::letter (list[i]);
+        return text;
+    };
+    std::vector<int> lost;   // já editadas, com ajustes diferentes
+    for (const int scene : to)
+        if (! processor.sceneFollowsA (scene) && processor.scenesDiffer (from, scene))
+            lost.push_back (scene);
+
+    const auto copy = [this, from, to, names]
+    {
+        std::vector<int> followers;   // a A leva junto quem a segue
+        if (std::find (to.begin(), to.end(), 0) != to.end() && processor.scenesDiffer (from, 0))
+            for (int scene = 1; scene < Scenes::count; ++scene)
+                if (processor.sceneFollowsA (scene) && std::find (to.begin(), to.end(), scene) == to.end())
+                    followers.push_back (scene);
+        processor.copyScene (from, to);
+        syncChain();
+        syncPresetBar();
+        showMessage ("Scene " + ui::SceneButton::letter (from) + " copied to " + (to.size() == 3 ? "all scenes" : names (to))
+                         + (followers.empty() ? "" : ". Also changed: " + names (followers) + ", same as A"), false);
+    };
+    if (lost.empty())
+        return copy();
+    askAboutScenes ((lost.size() == 1 ? "Replace Scene " : "Replace Scenes ") + names (lost) + " with a copy of Scene " + ui::SceneButton::letter (from) + "?", "Replace", copy);
+}
+
+void TimbrexEditor::resetSceneRequested (int scene)
+{
+    const auto name = "Scene " + ui::SceneButton::letter (scene);
+    askAboutScenes ("Reset " + name + " to match Scene A?", "Reset Scene", [this, scene, name]
+    {
+        processor.resetScene (scene);
+        syncChain();
+        syncPresetBar();
+        showMessage (name + " reset to match Scene A", false);
+    });
 }
 
 void TimbrexEditor::setUiScale (float s)
@@ -551,6 +687,12 @@ juce::PopupMenu TimbrexEditor::buildSettingsMenu()
     menu.addSeparator();
     menu.addItem ("Calibrate the input and redo the first run", true, false,
                   [safe = SafePointer<TimbrexEditor> (this)] { if (safe != nullptr) safe->openOnboarding(); });
+    menu.addSeparator();
+    menu.addItem ("Timbrex " + update::installed().toString(), false, false, nullptr);
+    menu.addItem ("Check for updates...", [safe = SafePointer<TimbrexEditor> (this)] { if (safe != nullptr) safe->checkForUpdates(); });
+    if (! ui::isPlugin (processor))   // o plugin só consulta a pedido
+        menu.addItem ("Check for updates automatically", true, ui::Preferences::getUpdateChecks(),
+                      [] { ui::Preferences::setUpdateChecks (! ui::Preferences::getUpdateChecks()); });
     return menu;
 }
 
@@ -645,6 +787,8 @@ bool TimbrexEditor::keyPressed (const juce::KeyPress& k)
         return false;
     }
 
+    if (const auto c = k.getTextCharacter(); c >= '1' && c <= '4' && ! mods.isAltDown() && ! mods.isCtrlDown() && ! browser.isOpen() && ! tuner.isVisible())
+        return selectScene ((int) (c - '1')), true;
     if (const auto c = k.getTextCharacter (); (c == 't' || c == 'T') && ! mods.isAltDown() && ! mods.isCtrlDown())
         return setTunerOpen (! tuner.isVisible()), true;
 
@@ -716,6 +860,8 @@ void TimbrexEditor::resized()
     confirm.setBounds (r.reduced (Theme::Space::xxl, Theme::Space::xl).removeFromBottom (ui::ConfirmBanner::height));
     if (cpuPanel.isVisible())
         cpuPanel.setAnchor (getLocalArea (&status.getCpuMeter(), status.getCpuMeter().getLocalBounds()));
+    if (updatePanel.isVisible())
+        updatePanel.setAnchor (getLocalArea (&topBar.getSettingsButton(), topBar.getSettingsButton().getLocalBounds()));
     browser.setBounds (getLocalBounds());
     tuner.setBounds (getLocalBounds());
     onboarding.setBounds (getLocalBounds());

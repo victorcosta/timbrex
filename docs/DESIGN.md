@@ -18,7 +18,7 @@ Janela padrão de 1280×800 na tela (escala 100%), redimensionável, com escala 
 
 ```
 ┌──────────────────────────────────────────────────────────────────────────┐
-│ BARRA SUPERIOR (56)  logo · ◀ preset ▶ · novo · salvar · A/B · ↶ ↷ · afinador · ⚙ │
+│ BARRA SUPERIOR (56)  logo · ◀ preset ▶ · novo · salvar · ABCD · ↶ ↷ · afinador · ⚙ │
 ├────┬──────────────────────────────────────────────────────┬─────┬────────┤
 │ IN │  CADEIA (240)                                        │ VOL │  OUT   │
 │ ▮  │  [Gate]──[Drive]──[Amp NAM]──[Cab]───────[Delay]──＋  │  ◠  │   ▮    │
@@ -30,7 +30,7 @@ Janela padrão de 1280×800 na tela (escala 100%), redimensionável, com escala 
 └──────────────────────────────────────────────────────────────────────────┘
 ```
 
-- **Barra superior:** marca, seletor de preset (setas para anterior e próximo; clique no nome abre o navegador), indicador de modificado (ponto âmbar), New (preset novo), salvar, comparação A/B, desfazer/refazer, afinador e configurações de áudio.
+- **Barra superior:** marca, seletor de preset (setas para anterior e próximo; clique no nome abre o navegador), indicador de modificado (ponto âmbar), New (preset novo), salvar, as quatro cenas do preset (A, B, C e D), desfazer/refazer, afinador e configurações de áudio.
 - **Cadeia:** cartões de bloco ligados por um "cabo". O medidor de entrada fica na ponta esquerda. Na ponta direita, o **volume de saída** (`outputGain`, knob S com rótulo "Volume" numa coluna estreita, categoria Dynamics; no host o parâmetro se chama "Output Volume") fica imediatamente antes do medidor OUT — último controle pelo qual o sinal passa, sempre visível, sem precisar selecionar um bloco. O botão ＋ no fim da faixa (e entre blocos, ao passar o mouse) adiciona um bloco.
 - **Cadeia compacta (TBX-724):** com a janela abaixo de 700 px de altura lógica (ex.: 960×600, ou 1280×800 com escala de 125%), a cadeia passa de 240 para 104 px. Os cartões ficam com 64 px de altura: ícone de 16 px e nome na 1ª linha, valor-chave na 2ª (com reticências), footswitch à direita, faixa da categoria no topo; os medidores encolhem para 56 px. Seleção, footswitch, arraste, clique direito, teclado e leitor de tela continuam iguais. A altura que sobra vai para o painel do bloco.
 - **Painel do bloco:** controles do bloco selecionado, em tamanho confortável. No amp e no gabinete, o lado direito vira o navegador de arquivos (capturas `.nam`, IRs `.wav`).
@@ -118,15 +118,37 @@ Fonte **Inter** (licença OFL), embutida no binário via `juce_add_binary_data`.
 - Desabilitado (parâmetro que não vale no modo atual, ex.: Feedback do chorus): trilho, arco e ponteiro apagados, sem resposta ao mouse.
 - Faixa sem efeito (quando o limite real depende de outro controle, ex.: atraso do chorus 5 a 30 ms e do flanger 0,2 a 10 ms): essa parte do trilho fica tracejada, o arco que a cobre fica apagado e o valor mostra "(limite)" quando é cortado.
 
+### Painel Updates (TBX-736)
+- Abre em Settings → "Check for updates...", sob o botão: versão instalada, versão mais nova, mensagem, notas em texto simples e os botões "View on GitHub", "Check Again" e "Close". Não baixa nada.
+- 400 px de largura. Clicar fora ou Escape fecha e devolve o foco ao Settings. "View on GitHub" só é âmbar quando há versão nova.
+- **Ponto âmbar de 7 px** no canto do Settings: a última consulta achou uma versão mais nova. Fica até ela ser instalada. A dica e o nome acessível dizem qual é.
+- A consulta automática (só no app, uma por dia) nunca abre nada nem mostra erro.
+
+### Botões de cena (TBX-503, `docs/design/preset-scenes.html`)
+- Quatro botões de 34×32 px colados, na barra superior, no lugar do antigo A/B. Selecionada: texto em `accent`, fundo `bg.hover` e traço de 2 px embaixo.
+- **Borda tracejada** e letra em `text.muted`: a cena ainda segue a A. Somem na primeira edição. A dica e o nome acessível dizem o mesmo em palavras.
+- O clique não leva o foco do teclado: Espaço continua ligando e desligando o bloco selecionado.
+- Menu: `Copy X to Y`, `Copy X to all scenes` e `Reset Scene` (desativado na A e em quem a segue). Se alguma cena editada seria substituída, a `ConfirmBanner` pergunta e diz qual.
+- Desfazer um ajuste de outra cena vai para ela e avisa: "Undone in Scene B".
+
 ### Footswitch (liga/desliga)
 - Botão redondo com LED. Ligado: LED na cor da categoria com brilho. Desligado: LED apagado, e o cartão inteiro fica com 50% de opacidade.
 - Atalho: Espaço liga/desliga o bloco selecionado.
+- No cartão, o clique na chave só liga ou desliga: não seleciona o bloco, não troca o painel e não leva o foco do teclado (TBX-734).
 
 ### Cartão de bloco
-- 132×176 px. Faixa de 4 px no topo na cor da categoria, ícone de linha (24 px), nome, valor-chave (ex.: nome da captura no amp, tempo no delay) e o footswitch.
+- 132×176 px. Faixa de 4 px no topo na cor da categoria, ícone de linha (24 px), nome, valor-chave (ex.: nome da captura no amp, tempo no delay), indicador mono/estéreo e o footswitch.
 - Estados: normal, hover (eleva 1 px e clareia a borda), selecionado (borda e halo da categoria), desligado (50%), arrastando (sombra maior, 3° de rotação, lugar de destino marcado com linha âmbar).
 - Aceita arquivo arrastado: `.nam` no amp, `.wav`/`.aiff` no gabinete. Ao passar com o arquivo, a borda fica tracejada em `accent` (vale mais que a seleção); sobre um cartão que não aceita aquele arquivo não há borda, e ao soltar o status explica a recusa.
 - Reordenar: o cartão arrastado segue o mouse na horizontal e uma linha âmbar, desenhada por cima, marca o vão de destino; soltar chama `moveBlock`. Sem linha = mesmo lugar. A cadeia rola sozinha perto das bordas.
+
+- **Indicador mono/estéreo** (TBX-735; maquete em `docs/design/stereo-indicator.html`): 28×10 px, logo acima do footswitch. Uma linha = mono, duas = estéreo, em `text.secondary`, com uma seta em `text.primary` no meio.
+  - Mostra o sinal real naquele ponto da cadeia, não o que o bloco saberia fazer. Desligado ou com Mix em 0%, o sinal passa como chegou.
+  - Linhas de entrada que se juntam na seta: o efeito parte da soma de L e R.
+  - A dica e a descrição acessível do cartão dizem o formato ("Stereo In → Mono Out") e, quando preciso, o motivo. Clicar nele seleciona o bloco.
+
+### Dicas (tooltips)
+- Caixa em `bg.hover` com borda `line` e raio 6, texto em `type.small`, à esquerda, até 320 px de largura. Abre para o lado do mouse com mais espaço, sem cobri-lo.
 
 ### Painel do Dual Delay
 - No cabeçalho, à esquerda do liga/desliga, duas linhas em `text.secondary`: de onde vem o andamento (`Manual tempo`, `Host tempo` ou `Host tempo … (last received)`) e o tempo real dos ecos. No Ping-Pong, `L 375 ms, then R +500 ms`, porque R conta a partir de L.
@@ -173,8 +195,8 @@ Fonte **Inter** (licença OFL), embutida no binário via `juce_add_binary_data`.
 
 | Ação | Como |
 |---|---|
-| Selecionar bloco | clique no cartão |
-| Ligar/desligar bloco | footswitch ou Espaço |
+| Selecionar bloco | clique no cartão, fora da chave |
+| Ligar/desligar bloco | footswitch (sem mudar a seleção) ou Espaço |
 | Reordenar | arrastar o cartão |
 | Adicionar bloco | ＋ no fim da cadeia: abre o seletor de blocos (Add Block) no lugar do painel, com categorias, modelos e busca (TBX-722, `docs/design/block-selector.html`) |
 | Trocar o modelo | clique no nome do bloco no painel (chevron): o mesmo seletor em Change Model; o bloco novo entra na mesma posição, num desfazer só |
@@ -185,7 +207,8 @@ Fonte **Inter** (licença OFL), embutida no binário via `juce_add_binary_data`.
 | Excluir preset | Delete/Backspace na lista do navegador, lixeira da linha ou clique direito → **Delete**; sempre com confirmação (TBX-726) |
 | Desfazer / refazer | Cmd/Ctrl+Z / Shift+Cmd/Ctrl+Z |
 | Tuner | T |
-| Comparar A/B | botão A/B; mantém duas versões do preset atual |
+| Trocar de cena | botões A a D, ou teclas 1 a 4 |
+| Copiar ou resetar uma cena | clique direito no botão dela, Shift+F10 com ele em foco, ou o menu do leitor de tela |
 | Reordenar sem o mouse | Alt+← / Alt+→ com o bloco selecionado |
 | Escala da interface | Cmd/Ctrl + (aumenta), − (diminui), 0 (100%) |
 | Selecionar / ligar com o cartão em foco | Enter seleciona; Espaço liga/desliga |

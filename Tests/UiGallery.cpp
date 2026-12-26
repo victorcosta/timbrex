@@ -7,6 +7,7 @@
 #include <juce_audio_formats/juce_audio_formats.h>
 #include <juce_gui_basics/juce_gui_basics.h>
 
+#include "OneShotServer.h"
 #include "PluginEditor.h"
 #include "PluginProcessor.h"
 #include "Text.h"
@@ -1404,7 +1405,7 @@ namespace
     }
 
     // -----------------------------------------------------------------------
-    // TBX-307: navegador de presets, presets de fábrica, A/B, modificado, desfazer e arquivo não encontrado
+    // TBX-307: navegador de presets, presets de fábrica, modificado, desfazer e arquivo não encontrado
     float renderRms (TimbrexProcessor& proc, double seconds)
     {
         static int phase = 0;
@@ -1847,7 +1848,7 @@ namespace
 
     void testPresets (const juce::File& dir)
     {
-        std::cout << "Presets, A/B, desfazer e arquivo não encontrado (TBX-307)\n";
+        std::cout << "Presets, desfazer e arquivo não encontrado (TBX-307)\n";
         const auto settle = [] { settleUi(); };
         const juce::ModifierKeys cmd (juce::ModifierKeys::commandModifier), cmdShift (juce::ModifierKeys::commandModifier | juce::ModifierKeys::shiftModifier);
         libraryDir.deleteRecursively();
@@ -2067,54 +2068,6 @@ namespace
         editor->keyPressed (key (juce::KeyPress::rightKey));
         check (editor->isPresetBrowserOpen() && browser.hasPending() && proc.getPresetName() == "Meu Teste", "→ com mudanças não salvas abre o navegador pedindo confirmação");
         browser.keyPressed (key (juce::KeyPress::escapeKey));
-
-        // --- A/B ---
-        session.load (ui::PresetSession::factoryEntry (0));   // Limpo Brilhante
-        settle();
-        auto* abA = textBtn (*topBar, "A");
-        auto* abB = textBtn (*topBar, "B");
-        check (abA != nullptr && abB != nullptr && abA->isEnabled() && abB->isEnabled() && abA->getToggleState(), "A/B habilitados, com A ativo");
-        const auto baselineJson = proc.getPresetJson();
-        // O som tem transitório (portão, compressor) e modulação (chorus): janela de aquecimento e média de várias janelas
-        const auto steadyRms = [&]
-        {
-            settle();
-            renderRms (proc, 0.6);
-            float sum = 0.0f;
-            for (int i = 0; i < 4; ++i)
-                sum += renderRms (proc, 0.6);
-            return sum / 4.0f;
-        };
-        const float rmsBase = steadyRms();
-        // versão A (modificada). O reverb tem o nível do original com guitarra (TBX-415), então o mix dele quase não muda o RMS:
-        // o volume de saída muda (o gabinete sem IR passa o sinal intacto), e o A/B tem de trazer o som de volta
-        tweak (ParamIDs::outputGain, 0.9f);
-        tweak ("eq1.b5gain", 0.9f);
-        const auto jsonA = proc.getPresetJson();
-        const float rmsA = steadyRms();
-        check (jsonA != baselineJson && topBar->isModified(), "A modificada: ponto aceso");
-        abB->onClick();
-        settle();
-        const float rmsB = steadyRms();
-        check (proc.getPresetJson() == baselineJson && abB->getToggleState() && ! topBar->isModified() && proc.getPresetName() == "Bright Clean",
-               "B começa igual ao preset carregado: o JSON volta ao original, o nome fica, sem ponto");
-        check (std::abs (rmsA - rmsB) > 0.25f * rmsB && std::abs (rmsB - rmsBase) < 0.12f * rmsBase,
-               "A/B troca o som: RMS A " + juce::String (rmsA, 4) + " x B " + juce::String (rmsB, 4) + " (carregado " + juce::String (rmsBase, 4) + ")");
-        tweak ("delay1.time", 0.2f);   // versão B
-        const auto jsonB = proc.getPresetJson();
-        abA->onClick();
-        settle();
-        check (proc.getPresetJson() == jsonA && abA->getToggleState() && jsonA != jsonB, "voltar a A restaura a versão A (JSON idêntico) e B ficou guardada");
-        abB->onClick();
-        settle();
-        check (proc.getPresetJson() == jsonB && session.getSlot() == 1, "e B de novo restaura a B");
-        savePng (*editor, dir.getChildFile ("preset-ab.png"), 1.0f);
-        session.load (ui::PresetSession::factoryEntry (2));   // carregar zera as duas memórias
-        settle();
-        const auto afterLoad = proc.getPresetJson();
-        check (session.getSlot() == 0 && abA->getToggleState() && session.getCurrent()->factory == 2 && session.selectSlot (1).ok && proc.getPresetJson() == afterLoad,
-               "carregar outro preset volta para A com as duas memórias iguais ao carregado");
-        session.selectSlot (0);
 
         // --- desfazer e refazer ---
         session.load (ui::PresetSession::factoryEntry (0));
@@ -2833,59 +2786,395 @@ namespace
         panel.close();
     }
 
-    // O "sim" dado de um lado do A/B não vale do outro (ADR-008, Revisão §1)
-    void testAcceptedPerSlot()
+    /** Clique de verdade, pela janela: passa por hit test, foco e mouse listeners, que triggerClick() e onSelect() pulam. */
+    void realClick (juce::Component& window, juce::Component& target, juce::Point<int> at, int button = juce::ModifierKeys::leftButtonModifier)
     {
-        std::cout << "Confirmacao de CPU por lado do A/B (TBX-702)\n";
-        using Access = TimbrexProcessorTestAccess;
+        auto* peer = window.getPeer();
+        const auto pos = window.getLocalPoint (&target, at).toFloat();
+        for (const auto mods : { juce::ModifierKeys(), juce::ModifierKeys (button), juce::ModifierKeys() })
+            peer->handleMouseEvent (juce::MouseInputSource::InputSourceType::mouse, pos, mods, juce::MouseInputSource::defaultPressure,
+                                    juce::MouseInputSource::defaultOrientation, juce::Time::currentTimeMillis());
+    }
+
+    // TBX-503: os quatro botões de cena, com teclas, menu, confirmação e desfazer
+    void testScenesUi (const juce::File& dir)
+    {
+        std::cout << "Cenas na barra superior (TBX-503)\n";
         const auto settle = [] { settleUi(); };
         Rig rig;
         auto& proc = rig.proc;
         proc.prepareToPlay (48000.0, 128);
         auto editor = makeEditor (proc);
+        editor->setSize (960, 600);
+        settle();
+        auto& bar = *findAll<ui::TopBar> (*editor)[0];
+        const auto buttons = findAll<ui::SceneButton> (bar);
+        auto& banner = editor->getConfirmBanner();
+        const auto value = [&] (const char* id) { return proc.apvts.getRawParameterValue (id)->load(); };
+        const auto turn = [&] (const char* id, float real) { auto* p = proc.apvts.getParameter (id); p->beginChangeGesture(); p->setValueNotifyingHost (p->convertTo0to1 (real)); p->endChangeGesture(); settle(); };
+        const auto press = [&] (char c) { editor->keyPressed (juce::KeyPress (c, {}, (juce::juce_wchar) c)); settle(); };
+        const auto selected = [&] { for (int i = 0; i < 4; ++i) if (buttons[(size_t) i]->getToggleState()) return i; return -1; };
+        const auto message = [&] { return findAll<ui::StatusBar> (*editor)[0]->getMessage(); };
+        // os itens do menu: texto, "!" = desativado
+        const auto items = [&] (int scene)
+        {
+            juce::StringArray out;
+            auto menu = editor->buildSceneMenu (scene);
+            for (juce::PopupMenu::MenuItemIterator it (menu); it.next();)
+                out.add (it.getItem().isSeparator ? "-" : it.getItem().text + (it.getItem().isEnabled ? "" : "!"));
+            return out.joinIntoString ("|");
+        };
+        const auto choose = [&] (int scene, const juce::String& text)
+        {
+            auto menu = editor->buildSceneMenu (scene);
+            bool found = false;
+            for (juce::PopupMenu::MenuItemIterator it (menu); it.next();)
+                if (it.getItem().text == text && it.getItem().isEnabled)
+                {
+                    found = true;
+                    it.getItem().action();
+                }
+            check (found, "  (menu: " + text + ")");
+            settle();
+        };
+
+        check (buttons.size() == 4 && selected() == 0 && ! buttons[0]->followsA() && buttons[1]->followsA() && buttons[3]->followsA(), "quatro cenas, com a A selecionada e as outras seguindo a A");
+        check (buttons[1]->getTitle() == "Scene B, same as A" && buttons[1]->getTooltip().contains ("(2)") && buttons[1]->getTooltip().contains ("Same as A until you edit it") && buttons[0]->getTitle() == "Scene A", "nome acessível e dica dizem a tecla e que a cena segue a A");
+        {
+            const auto readA = buttons[0]->createAccessibilityHandler(), readB = buttons[1]->createAccessibilityHandler();
+            check (readA->getCurrentState().isChecked() && ! readB->getCurrentState().isChecked() && readB->getActions().contains (juce::AccessibilityActionType::showMenu), "leitor de tela: qual está escolhida, e a ação de menu");
+        }
+        for (auto* b : findAll<juce::TextButton> (bar))
+            check (b->getButtonText() != "A" && b->getButtonText() != "B", "o A/B saiu");
+        savePng (*editor, dir.getChildFile ("cenas-960.png"), 1.0f);
+
+        buttons[1]->onClick();
+        settle();
+        check (selected() == 1 && proc.getScene() == 1 && message().contains ("Scene B") && ! bar.isModified(), "clique: vai para a B, sem acender o ponto ('" + message() + "')");
+        turn ("delay1.mix", 0.4f);
+        check (! buttons[1]->followsA() && buttons[1]->getTitle() == "Scene B" && bar.isModified(), "editar a B: a borda tracejada some e o ponto acende");
+        press ('3');
+        check (selected() == 2 && value ("delay1.mix") < 0.01f && buttons[2]->followsA(), "tecla 3: vai para a C, igual à A");
+        press ('2');
+        check (selected() == 1 && std::abs (value ("delay1.mix") - 0.4f) < 0.01f, "tecla 2: a B guardou o ajuste");
+        {   // cartão e painel acompanham
+            const auto shows = [&] (const char* text) { const auto cards = findAll<ui::BlockCard> (*editor); return std::any_of (cards.begin(), cards.end(), [&] (auto* c) { return (c->getTitle() + c->getDescription()).contains (text); }); };
+            editor->selectBlock ("delay1");
+            settle();
+            const auto knob = [&] { for (auto* k : findAll<ui::Knob> (*editor)) if (k->getTitle() == "Mix") return k->getValue(); return -1.0; };
+            const bool inB = shows ("40%") && std::abs (knob() - 0.4) < 0.01;
+            press ('3');
+            check (inB && ! shows ("40%") && knob() < 0.01, "o cartão e o knob do painel mostram o valor de cada cena");
+            press ('2');
+        }
+
+        check (items (1) == "Copy B to A|Copy B to C|Copy B to D|Copy B to all scenes|-|Reset Scene", "menu da B editada: " + items (1));
+        check (items (3) == "Copy D to B|Copy D to C|-|Reset Scene!", "menu da D, que segue a A: " + items (3));
+        check (items (0) == "Copy A to B|Copy A to C|Copy A to D|Copy A to all scenes|-|Reset Scene!", "menu da A: " + items (0));
+
+        press ('1');
+        const auto before = proc.getPresetJson();
+        choose (1, "Reset Scene");
+        check (banner.isVisible() && banner.getText() == "Reset Scene B to match Scene A?" && proc.getPresetJson() == before, "Reset pergunta antes: " + banner.getText());
+        savePng (*editor, dir.getChildFile ("cenas-reset-960.png"), 1.0f);
+        banner.getCancelButton().onClick();
+        settle();
+        check (! banner.isVisible() && proc.getPresetJson() == before && ! proc.sceneFollowsA (1), "Cancel: nada muda");
+        choose (1, "Reset Scene");
+        banner.getYesButton().onClick();
+        settle();
+        check (selected() == 0 && buttons[1]->followsA() && message() == "Scene B reset to match Scene A" && ! bar.isModified(), "confirmado: a B volta a seguir a A, a A segue selecionada e o ponto apaga");
+        editor->undoRequested();
+        settle();
+        check (selected() == 0 && ! buttons[1]->followsA() && message() == "Undone", "desfazer o reset devolve a B, sem trocar de cena");
+
+        choose (0, "Copy A to C");
+        check (! banner.isVisible() && ! buttons[2]->followsA() && message() == "Scene A copied to C", "copiar para uma cena que seguia a A não pergunta");
+        choose (0, "Copy A to C");
+        check (! banner.isVisible(), "nem quando os ajustes já são iguais");
+        choose (0, "Copy A to all scenes");
+        check (banner.isVisible() && banner.getText() == "Replace Scene B with a copy of Scene A?", "copiar por cima de uma editada pergunta, e diz qual: " + banner.getText());
+        banner.getYesButton().onClick();
+        settle();
+        check (! proc.scenesDiffer (0, 1) && ! proc.sceneFollowsA (3) && message() == "Scene A copied to all scenes", "confirmado: copiada para todas");
+        editor->undoRequested();
+        settle();
+        check (proc.scenesDiffer (0, 1) && proc.sceneFollowsA (3), "um desfazer só devolve as três");
+        choose (1, "Copy B to A");
+        banner.getYesButton().onClick();
+        settle();
+        check (std::abs (value ("delay1.mix") - 0.4f) < 0.01f && message().contains ("Also changed: D, same as A"), "copiar por cima da A diz quem mudou junto: '" + message() + "'");
+        editor->undoRequested();
+
+        press ('2');
+        turn ("delay1.mix", 0.6f);
+        press ('4');
+        editor->undoRequested();
+        settle();
+        check (selected() == 1 && message() == "Undone in Scene B" && std::abs (value ("delay1.mix") - 0.4f) < 0.01f, "desfazer um ajuste vai para a cena dele e avisa: '" + message() + "'");
+
+        choose (1, "Reset Scene");
+        const bool asking = banner.isVisible();
+        editor->requestLoadPreset (ui::PresetSession::factoryEntry (0));
+        settle();
+        check (asking && ! banner.isVisible(), "abrir um preset fecha a pergunta");
+
+        // o navegador de presets está aberto; depois, o afinador
+        const auto pressIn = [&] (char c) { return editor->keyPressed (juce::KeyPress (c, {}, (juce::juce_wchar) c)); };
+        pressIn ('1');
+        settle();
+        const bool heldByBrowser = editor->isPresetBrowserOpen() && selected() == 1;
+        editor->getPresetBrowser().close();
+        editor->setTunerOpen (true);
+        pressIn ('1');
+        settle();
+        const bool heldByTuner = selected() == 1;
+        editor->setTunerOpen (false);
+        press ('1');
+        check (heldByBrowser && heldByTuner && selected() == 0, "1 a 4 não agem por baixo do navegador nem do afinador");
+
+        {   // a pergunta envelhece se as cenas mudam
+            press ('2');
+            turn ("delay1.mix", 0.7f);
+            choose (1, "Reset Scene");
+            turn ("delay1.mix", 0.5f);
+            const auto now = proc.getPresetJson();
+            banner.getYesButton().onClick();
+            settle();
+            check (proc.getPresetJson() == now && message().contains ("changed in the meantime"), "as cenas mudaram com a pergunta aberta: não faz, e avisa ('"_u + message() + "')");
+        }
+        {   // textos do Copy
+            press ('3'); turn ("delay1.mix", 0.3f);
+            press ('4'); turn ("delay1.mix", 0.2f);
+            choose (0, "Copy A to all scenes");
+            check (banner.getText() == "Replace Scenes B, C and D with a copy of Scene A?", "plural: " + banner.getText());
+            banner.getCancelButton().onClick();
+            settle();
+            press ('1');
+            choose (0, "Copy A to B");
+            banner.getYesButton().onClick();
+            choose (3, "Reset Scene");
+            banner.getYesButton().onClick();
+            choose (1, "Copy B to A");
+            check (! banner.isVisible() && message() == "Scene B copied to A", "copiar uma cena igual por cima da A não diz que outras mudaram: '"_u + message() + "'");
+        }
+        {   // o campo de valor aberto num knob é da cena de antes
+            press ('2'); turn ("delay1.mix", 0.4f);
+            press ('1');
+            for (auto* k : findAll<ui::Knob> (*editor))
+                if (k->getTitle() == "Mix")
+                {
+                    editor->addToDesktop (0);
+                    editor->setVisible (true);
+                    juce::Process::makeForegroundProcess();
+                    settle();
+                    juce::TextEditor* field = nullptr;   // escondido até o clique direito
+                    for (auto* child : k->getChildren())
+                        if (auto* editorField = dynamic_cast<juce::TextEditor*> (child))
+                            field = editorField;
+                    k->mouseDown (juce::MouseEvent (juce::Desktop::getInstance().getMainMouseSource(), {}, juce::ModifierKeys::rightButtonModifier, 0, 0, 0, 0, 0, k, k, {}, {}, {}, 1, false));
+                    const bool open = field->isVisible();
+                    buttons[1]->onClick();
+                    settle();
+                    check (open && ! field->isVisible() && std::abs (value ("delay1.mix") - 0.4f) < 0.01f, "trocar de cena fecha o campo de valor aberto num knob");
+                    editor->removeFromDesktop();
+                }
+        }
+        {   // com o foco pelo Tab, Espaço é do botão
+            const bool delayOn = value ("delay1.bypass") < 0.5f;
+            check (buttons[3]->keyPressed (juce::KeyPress (juce::KeyPress::spaceKey)), "Espaço num botão de cena em foco é dele");
+            settle();
+            check (selected() == 3 && delayOn == (value ("delay1.bypass") < 0.5f), "  e troca de cena sem mexer no bloco");
+        }
+
+        {   // cliques de verdade, numa janela
+            Rig live;
+            auto window = makeEditor (live.proc);
+            window->setSize (1280, 800);
+            window->setAlwaysOnTop (true);   // o clique só chega à janela que está na frente, e com o app em primeiro plano
+            window->addToDesktop (0);
+            window->setTopLeftPosition (-400, 220);   // os botões longe do canto em que o sistema põe as notificações: o que estiver por cima leva o clique
+            window->setVisible (true);
+            juce::Process::makeForegroundProcess();
+            settle();
+            const auto scenes = findAll<ui::SceneButton> (*window);
+            const auto centre = scenes[1]->getLocalBounds().getCentre();
+            window->grabKeyboardFocus();
+            realClick (*window, *scenes[1], centre);
+            settle();
+            check (live.proc.getScene() == 1 && ! scenes[1]->hasKeyboardFocus (true), "clique do mouse: troca de cena sem levar o foco do teclado (botão em "_u + scenes[1]->getScreenBounds().toString()
+                       + ", tela " + juce::Desktop::getInstance().getDisplays().getPrimaryDisplay()->totalArea.toString() + (juce::Process::isForegroundProcess() ? ")" : ", app em segundo plano)"));
+            int asked = -1;   // o menu em si some se o app não estiver na frente
+            findAll<ui::TopBar> (*window)[0]->onSceneMenu = [&] (int scene) { asked = scene; };
+            realClick (*window, *scenes[2], centre, juce::ModifierKeys::rightButtonModifier);
+            settle();
+            check (live.proc.getScene() == 1 && asked == 2, "clique direito: pede o menu da cena sem trocar para ela");
+        }
+
+        {   // fechar e reabrir a janela do plugin
+            Rig again;
+            auto first = makeEditor (again.proc);
+            first->selectScene (3);
+            again.proc.setBlockEnabled ("delay1", false);
+            first.reset();
+            auto second = makeEditor (again.proc);
+            settle();
+            const auto scenes = findAll<ui::SceneButton> (*second);
+            check (scenes[3]->getToggleState() && ! scenes[3]->followsA() && scenes[1]->followsA(), "janela fechada e reaberta: a mesma cena, com os ajustes dela");
+        }
+
+        bool opened = false;
+        buttons[2]->onMenu = [&] { opened = true; };
+        check (buttons[2]->keyPressed (juce::KeyPress (juce::KeyPress::F10Key, juce::ModifierKeys::shiftModifier, 0)) && opened, "Shift+F10 abre o menu");
+
+        for (const int width : { 960, 1280 })   // nada se sobrepõe na barra
+        {
+            editor->setSize (width, 600);
+            settle();
+            bool clear = true;
+            std::vector<juce::Component*> row;
+            for (auto* c : bar.getChildren())
+                row.push_back (c);
+            for (auto* a : row)
+                for (auto* b : row)
+                    if (a != b && a->isVisible() && b->isVisible() && (a->getBounds().intersects (b->getBounds()) || a->getWidth() < 24))
+                        clear = false;
+            check (clear && buttons[3]->getRight() < bar.getWidth(), juce::String (width) + " px: os botões da barra não se sobrepõem");
+        }
         editor->setSize (1280, 800);
         settle();
-        const auto slot = [&] (const juce::String& name)
-        {
-            for (auto* b : findAll<juce::TextButton> (*findAll<ui::TopBar> (*editor)[0]))
-                if (b->getButtonText() == name && b->onClick)
-                    b->onClick();
-            settle();
-        };
-        const auto setChain = [&]
-        {
-            for (const auto& id : proc.getChain())
-                proc.removeBlock (id);
-            proc.addBlock ("greendrive");
-            proc.addBlock ("delay");
-            Access::setLoad (proc, "greendrive1", 0.0288f, 0.83f);
-            settle();
-        };
-        auto& banner = editor->getConfirmBanner();
-        slot ("B");
-        setChain();
-        slot ("A");
-        setChain();
-        editor->chooseModel ({}, "yellowdist");
-        check (banner.isVisible(), "lado A: pergunta ('"_u + banner.getText() + "')");
-        banner.getYesButton().onClick();
-        settle();
-        check (proc.getChain().contains ("yellowdist1"), "lado A: aceito"_u);
+        savePng (*editor, dir.getChildFile ("cenas-1280.png"), 1.0f);
+    }
 
-        slot ("B");
-        const float peakB = proc.getEstimatedPeak();
-        const float withBoost = proc.checkAdd ("boost").peak;
-        check (! proc.getChain().contains ("yellowdist1") && withBoost > 0.85f && withBoost < 0.95f,
-               "lado B: outra cadeia, também cheia ("_u + juce::String (juce::roundToInt (100.0f * peakB)) + " %, com o Boost " + juce::String (juce::roundToInt (100.0f * withBoost)) + " %)");
-        editor->chooseModel ({}, "boost");
-        check (banner.isVisible() && ! proc.getChain().contains ("boost1"), "lado B: o 'sim' do A não vale, pergunta de novo ('"_u + banner.getText() + "')");
-        banner.getYesButton().onClick();
+    // TBX-736: consulta de versão nova
+    void testUpdatesUi (const juce::File& dir)
+    {
+        std::cout << "Consulta de atualização (TBX-736)\n";
+        using State = update::Result::State;
+        update::useAddress ("http://127.0.0.1:1/latest");   // nada da galeria vai à internet
+        resetPrefs (true);
+        const auto settle = [] { settleUi(); };
+        Rig rig;
+        auto editor = makeEditor (rig.proc);
+        editor->setSize (1280, 800);
         settle();
-        check (proc.getChain().contains ("boost1"), "lado B: aceito"_u);
-        slot ("A");
-        editor->chooseModel ({}, "boost");
-        check (banner.isVisible() && ! proc.getChain().contains ("boost1"), "de volta ao A: o 'sim' do B também não vale ('"_u + banner.getText() + "')");
-        banner.getCancelButton().onClick();
+        auto& panel = editor->getUpdatePanel();
+        auto& gear = findAll<ui::TopBar> (*editor)[0]->getSettingsButton();
+        const auto menuItem = [&] (const juce::String& text) -> std::optional<juce::PopupMenu::Item>
+        {
+            auto menu = editor->buildSettingsMenu();
+            for (juce::PopupMenu::MenuItemIterator it (menu); it.next();)
+                if (it.getItem().text == text)
+                    return it.getItem();
+            return {};
+        };
+
+        const auto installed = menuItem ("Timbrex " + update::installed().toString());
+        check (installed && ! installed->isEnabled, "menu Settings: mostra a versão instalada"_u);
+        check (menuItem ("Check for updates...") && menuItem ("Check for updates automatically") && menuItem ("Check for updates automatically")->isTicked, "no app: consulta a pedido, e a automática ligada de fábrica"_u);
+        {
+            juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_VST3);
+            Rig plugin;
+            juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Undefined);
+            auto window = makeEditor (plugin.proc);
+            juce::StringArray items;
+            auto menu = window->buildSettingsMenu();
+            for (juce::PopupMenu::MenuItemIterator it (menu); it.next();)
+                items.add (it.getItem().text);
+            check (items.contains ("Check for updates...") && ! items.contains ("Check for updates automatically"), "no plugin: só a pedido"_u);
+        }
+        check (! gear.hasDot() && gear.getTitle() == "Settings", "sem versão nova: sem ponto"_u);
+
+        menuItem ("Check for updates...")->action();
+        check (panel.isVisible() && panel.getMessage() == "Checking for updates...", "abre o painel já consultando"_u);
+        savePng (*editor, dir.getChildFile ("atualizacao-consultando.png"), 1.0f);
+        for (int i = 0; i < 100 && panel.getMessage().startsWith ("Checking"); ++i)
+            settle();
+        check (panel.getMessage() == "Couldn't check for updates. Check your internet connection." && ! gear.hasDot(), "sem internet: diz o que conferir e deixa tentar de novo"_u);
+        savePng (*editor, dir.getChildFile ("atualizacao-sem-internet.png"), 1.0f);
+
+        juce::String opened;
+        panel.onOpenPage = [&] (const juce::String& page) { opened = page; };
+        panel.getPageButton().onClick();
+        check (opened == update::releasesPage, "View on GitHub sem versão nova: a página das releases"_u);
+
+        for (const auto state : { State::upToDate, State::noRelease, State::limited, State::failed })
+        {
+            panel.showResult ({ state, update::installed(), {} });
+            check (panel.getMessage() == update::Result { state, {}, {} }.message() && panel.getNotes().isEmpty() && panel.getDescription().contains (panel.getMessage()), "estado: '"_u + panel.getMessage() + "'");
+        }
+        panel.showResult ({ State::upToDate, update::installed(), {} });
+        savePng (*editor, dir.getChildFile ("atualizacao-em-dia.png"), 1.0f);
+
+        juce::String notes ("• Four scenes per preset (A, B, C and D), with instant switching.\n• Switching presets and scenes lets the previous delays and reverbs ring out."_u);
+        for (int i = 0; i < 20; ++i)
+            notes << "\n" << juce::String::fromUTF8 ("•") << " Another change, number " << (i + 1);
+        panel.showResult ({ State::available, { 9, 1, 0 }, notes });
+        check (panel.getMessage() == "Version 9.1.0 is available" && panel.getNotes().contains ("Four scenes") && panel.getDescription().contains ("latest version 9.1.0"), "versão nova: número e notas, também para o leitor de tela"_u);
+        panel.getPageButton().onClick();
+        check (opened == juce::String (update::releasesPage) + "/tag/v9.1.0", "View on GitHub abre a página dela"_u);
+        savePng (*editor, dir.getChildFile ("atualizacao-disponivel-1280.png"), 1.0f);
+        editor->setSize (960, 600);
+        settle();
+        check (editor->getLocalBounds().contains (panel.getBox()), "cabe em 960x600"_u);
+        savePng (*editor, dir.getChildFile ("atualizacao-disponivel-960.png"), 1.0f);
+        const int scene = rig.proc.getScene();
+        const bool kept = panel.keyPressed (juce::KeyPress ('2', {}, '2'));
+        check (kept && panel.isVisible() && rig.proc.getScene() == scene, "as teclas do app não agem por baixo do painel"_u);
+        panel.keyPressed (juce::KeyPress (juce::KeyPress::escapeKey));
+        check (! panel.isVisible(), "Escape fecha"_u);
+
+        {   // do servidor até o ponto; e uma falha depois não apaga o que se sabia
+            OneShotServer server ([] (auto& s) { OneShotServer::send (s, OneShotServer::http ("200 OK", R"({ "tag_name": "v9.2.0", "body": "- New" })")); });
+            update::useAddress (server.address());
+            editor->checkForUpdates();
+            for (int i = 0; i < 100 && panel.getMessage().startsWith ("Checking"); ++i)
+                settle();
+            check (panel.getMessage() == "Version 9.2.0 is available" && panel.getNotes() == "• New"_u && gear.hasDot() && ui::Preferences::getUpdateFound() == "9.2.0", "consulta de verdade: painel, ponto e preferência"_u);
+            update::useAddress ("http://127.0.0.1:1/latest");
+            panel.getCheckButton().onClick();
+            for (int i = 0; i < 100 && panel.getMessage().startsWith ("Checking"); ++i)
+                settle();
+            check (panel.getMessage().startsWith ("Couldn't") && gear.hasDot(), "falhar depois não apaga o ponto"_u);
+            panel.close();
+        }
+
+        // o ponto no Settings: o que a última consulta achou, até instalar
+        ui::Preferences::setUpdateFound ("9.1.0");
+        {
+            auto again = makeEditor (rig.proc);
+            auto& button = findAll<ui::TopBar> (*again)[0]->getSettingsButton();
+            check (button.hasDot() && button.getTitle() == "Settings, Version 9.1.0 is available" && button.getTooltip().startsWith ("Version 9.1.0 is available"), "versão nova: ponto no Settings, com nome e dica"_u);
+            settle();
+            savePng (*again, dir.getChildFile ("atualizacao-ponto.png"), 1.0f);
+        }
+        ui::Preferences::setUpdateFound (update::installed().toString());
+        check (! findAll<ui::TopBar> (*makeEditor (rig.proc))[0]->getSettingsButton().hasDot(), "depois de instalada, o ponto some"_u);
+
+        // a automática: só no app
+        resetPrefs (true);
+        juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Standalone);
+        Rig app;
+        juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_VST3);
+        Rig dawPlugin;
+        juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_Undefined);
+        makeEditor (dawPlugin.proc)->checkForUpdatesIfDue();
+        check (ui::Preferences::getLastUpdateCheck() == 0, "o plugin nunca consulta sozinho"_u);
+        editor = makeEditor (app.proc);
+        ui::Preferences::setUpdateChecks (false);
+        editor->checkForUpdatesIfDue();
+        check (ui::Preferences::getLastUpdateCheck() == 0, "desligada nas preferências: não consulta"_u);
+        ui::Preferences::setUpdateChecks (true);
+        editor->checkForUpdatesIfDue();
+        const auto first = ui::Preferences::getLastUpdateCheck();
+        juce::Thread::sleep (5);
+        for (int i = 0; i < 20; ++i)
+            settle();
+        editor->checkForUpdatesIfDue();
+        check (first > 0 && ui::Preferences::getLastUpdateCheck() == first && ! editor->getUpdatePanel().isVisible() && findAll<ui::StatusBar> (*editor)[0]->getMessage().indexOf ("update") < 0,
+               "automática: uma por dia, mesmo depois de falhar, e em silêncio"_u);
+        update::useAddress ({});
+        resetPrefs (true);
     }
 
     void testBudgetUi (const juce::File& dir)
@@ -3152,6 +3441,170 @@ namespace
         editor->setSize (1280, 800);
         settle();
         check (cardHeight() == Theme::Size::cardHeight, "de volta a 1280x800: cartões no tamanho padrão"_u);
+    }
+
+    // TBX-734: a chave do cartão só liga e desliga
+    void testToggleOnly()
+    {
+        std::cout << "Chave sem selecionar (TBX-734)\n";
+        resetPrefs (true);
+        for (const bool compact : { false, true })
+        {
+            const juce::String where = compact ? "compacto: " : "padrão: "_u;
+            Rig rig;
+            auto& proc = rig.proc;
+            auto editor = makeEditor (proc);
+            editor->setSize (compact ? 960 : 1280, compact ? 600 : 800);
+            editor->setAlwaysOnTop (true);   // o clique só chega à janela que está na frente, e com o app em primeiro plano
+            editor->addToDesktop (0);
+            editor->setVisible (true);
+            juce::Process::makeForegroundProcess();
+            settleUi();
+            const auto on = [&] { return proc.apvts.getRawParameterValue ("delay1.bypass")->load() < 0.5f; };
+            auto& amp = *cardNamed (*editor, "Amp");
+            auto& delay = *cardNamed (*editor, "Delay");
+            auto& chave = delay.getFootswitch();
+            const auto clickSwitch = [&] { realClick (*editor, chave, chave.getLocalBounds().getCentre()); settleUi(); };
+
+            realClick (*editor, amp, { ui::BlockCard::padding + 20, ui::BlockCard::padding + 20 });
+            settleUi();
+            check (editor->getSelectedBlock() == "amp1" && amp.hasKeyboardFocus (false), where + "clicar no cartão seleciona e leva o foco"_u);
+
+            const bool before = on();
+            const auto* panel = findAll<ui::BlockPanel> (*editor)[0];
+            clickSwitch();
+            check (on() != before && delay.isBlockOn() == on(), where + "a chave muda o ligado/desligado"_u);
+            check (delay.getDescription().contains (on() ? ", on" : ", off") && std::abs (delay.getAlpha() - (on() ? 1.0f : 0.5f)) < 0.01f, where + "descrição e opacidade acompanham"_u);
+            check (editor->getSelectedBlock() == "amp1" && amp.isSelected() && ! delay.isSelected() && findAll<ui::BlockPanel> (*editor)[0] == panel, where + "a seleção e o painel não mudam"_u);
+            check (amp.hasKeyboardFocus (false), where + "o foco do teclado não muda"_u);
+
+            editor->undoRequested();
+            settleUi();
+            check (on() == before && editor->getSelectedBlock() == "amp1", where + "um desfazer volta a chave, sem mudar a seleção"_u);
+
+            editor->openBlockSelector();
+            settleUi();
+            clickSwitch();
+            check (editor->getBlockSelector() != nullptr && on() != before, where + "com o seletor aberto, a chave não o fecha"_u);
+            editor->closeBlockSelector();
+
+            if (auto* h = chave.getAccessibilityHandler())
+            {
+                h->getActions().invoke (juce::AccessibilityActionType::press);
+                settleUi();
+                check (on() == before && editor->getSelectedBlock() == "amp1", where + "leitor de tela: acionar a chave não seleciona"_u);
+            }
+            const bool now = on();
+            realClick (*editor, delay, { ui::BlockCard::padding + 20, ui::BlockCard::padding + 20 });
+            settleUi();
+            check (editor->getSelectedBlock() == "delay1" && on() == now, where + "clicar no cartão do Delay seleciona, sem mexer na chave"_u);
+            const bool own = on();
+            clickSwitch();
+            check (editor->getSelectedBlock() == "delay1" && on() != own, where + "a chave do bloco selecionado mantém a seleção"_u);
+        }
+    }
+
+    // TBX-735: indicador mono/estéreo no cartão
+    void testStereoIndicator (const juce::File& dir)
+    {
+        std::cout << "Indicador mono/estéreo (TBX-735)\n"_u;
+        resetPrefs (true);
+        Rig rig;
+        auto& proc = rig.proc;
+        const auto set = [&] (const juce::String& id, float value) { auto* p = proc.apvts.getParameter (id); p->setValueNotifyingHost (p->convertTo0to1 (value)); };
+        for (const auto& id : proc.getChain())
+            if (id != "amp1")
+                proc.removeBlock (id);
+        const auto rotary = proc.addBlock ("rotary"), yellow = proc.addBlock ("yellowdist"), dual = proc.addBlock ("dualdelay");
+        proc.moveBlock ("amp1", 3);
+        const auto chorus = proc.addBlock ("chorus");
+        set (dual + ".mix", 0.3f);
+        auto editor = makeEditor (proc);
+        editor->setSize (1280, 800);
+        editor->setAlwaysOnTop (true);
+        editor->addToDesktop (0);
+        editor->setVisible (true);
+        juce::Process::makeForegroundProcess();
+        settleUi();
+
+        const auto badge = [&] (const juce::String& name) -> ui::SignalBadge& { return cardNamed (*editor, name)->getSignalBadge(); };
+        const auto tip = [&] (const juce::String& name) { return badge (name).getTooltip(); };
+        check (tip ("Rotary") == juce::String::fromUTF8 ("Mono In \xe2\x86\x92 Stereo Out"), "Rotary: " + tip ("Rotary"));
+        check (tip ("Yellow Distortion") == juce::String::fromUTF8 ("Stereo In \xe2\x86\x92 Stereo Out\nLeft and right stay separate."), "Yellow Distortion: " + tip ("Yellow Distortion"));
+        check (tip ("Amp") == juce::String::fromUTF8 ("Stereo In \xe2\x86\x92 Mono Out\nLeft and right are mixed to mono."), "Amp: " + tip ("Amp"));
+        check (cardNamed (*editor, "Amp")->getDescription().endsWith ("Stereo In, Mono Out. Left and right are mixed to mono."), "leitor de tela: "_u + cardNamed (*editor, "Amp")->getDescription());
+
+        set (dual + ".mode", 1.0f);
+        settleUi();
+        check (tip ("Dual Delay").endsWith ("\nThe effect starts from a mono mix. The dry signal stays stereo."), "Ping-Pong atualiza a dica: "_u + tip ("Dual Delay"));
+        savePng (*editor, dir.getChildFile ("indicador-1280x800.png"), 2.0f);
+        proc.setBlockEnabled (rotary, false);
+        settleUi();
+        check (tip ("Rotary").endsWith ("\nOff: the signal passes through unchanged.") && tip ("Yellow Distortion").startsWith ("Mono In") && tip ("Dual Delay").startsWith ("Mono In") && tip ("Amp").startsWith ("Stereo In"), "desligar o Rotary atualiza os seguintes, até o Dual Delay abrir o estéreo"_u);
+        set (chorus + ".mix", 0.0f);
+        settleUi();
+        check (tip ("Chorus").endsWith ("\nMix is 0%: the signal passes through unchanged."), "Mix em 0%: "_u + tip ("Chorus"));
+        proc.setBlockEnabled (rotary, true);
+        proc.moveBlock ("amp1", 0);
+        settleUi();
+        check (tip ("Amp").startsWith ("Mono In") && tip ("Rotary").startsWith ("Mono In"), "reordenar atualiza"_u);
+
+        // a dica aparece mesmo na tela
+        std::vector<juce::TooltipWindow*> windows;   // escondida até haver dica: findAll() só vê o que está visível
+        for (auto* c : editor->getChildren())
+            if (auto* w = dynamic_cast<juce::TooltipWindow*> (c))
+                windows.push_back (w);
+        check (windows.size() == 1, "o editor tem uma janela de dicas");
+
+        // as outras dicas do editor, que antes desta tarefa nunca apareciam
+        if (! windows.empty())
+            for (const auto& block : { juce::String ("amp1"), dual })
+            {
+                editor->selectBlock (block);
+                settleUi();
+                bool fit = true;
+                juce::StringArray seen;
+                for (auto* c : findAll<juce::Component> (*editor))
+                    if (auto* client = dynamic_cast<juce::TooltipClient*> (c); client != nullptr && client->getTooltip().isNotEmpty() && seen.addIfNotAlreadyThere (client->getTooltip()))
+                    {
+                        const auto centre = c->localPointToGlobal (c->getLocalBounds().getCentre());
+                        windows[0]->displayTip (centre, client->getTooltip());
+                        const auto box = windows[0]->getBounds();
+                        fit = fit && editor->getLocalBounds().contains (box) && ! box.contains (editor->getLocalPoint (nullptr, centre));
+                        if (client->getTooltip().startsWith ("Dual: "))
+                            savePng (*editor, dir.getChildFile ("dica-longa.png"), 2.0f);
+                    }
+                windows[0]->hideTip();
+                check (fit && seen.size() > 10, block + ": as dicas cabem na janela, sem cobrir o mouse ("_u + juce::String (seen.size()) + ")");
+                std::cout << "  info  " << seen.joinIntoString (" | ").replace ("\n", " / ") << "\n";
+            }
+
+        for (const bool compact : { false, true })
+        {
+            const juce::String where = compact ? "compacto: " : "padrão: "_u;
+            editor->setSize (compact ? 960 : 1280, compact ? 600 : 800);
+            settleUi();
+            bool clear = true;
+            for (auto* c : findAll<ui::BlockCard> (*editor))
+            {
+                const auto area = c->getSignalBadge().getGlyphBounds() + c->getSignalBadge().getPosition();
+                clear = clear && c->getLocalBounds().reduced (ui::BlockCard::padding).contains (area) && ! area.intersects (c->getTextBounds())
+                              && ! area.intersects (c->getFootswitch().getBounds().reduced (4));
+            }
+            check (clear, where + "o indicador não encosta no texto nem na chave e fica dentro do cartão"_u);
+            editor->selectBlock ("amp1");
+            auto& target = badge ("Rotary");
+            realClick (*editor, target, target.getLocalBounds().getCentre());
+            settleUi();
+            check (editor->getSelectedBlock() == rotary, where + "clicar no indicador seleciona o bloco"_u);
+            if (! windows.empty())
+            {
+                windows[0]->displayTip (badge ("Dual Delay").localPointToGlobal (badge ("Dual Delay").getLocalBounds().getCentre()), tip ("Dual Delay"));
+                check (windows[0]->isVisible() && editor->getLocalBounds().contains (windows[0]->getBounds()), where + "a dica cabe na janela"_u);
+                savePng (*editor, dir.getChildFile (compact ? "indicador-960x600.png" : "indicador-dica-1280x800.png"), 2.0f);
+                windows[0]->hideTip();
+            }
+        }
     }
 
     void testDensePanels (const juce::File& dir)
@@ -3604,9 +4057,12 @@ int main (int argc, char** argv)
     testLibrary (dir);
     testStatusMessages();
     testCompactChain (dir);
+    testToggleOnly();
+    testStereoIndicator (dir);
     testBlockSelector (dir);
     testCpuMeter (dir);
-    testAcceptedPerSlot();
+    testUpdatesUi (dir);
+    testScenesUi (dir);
     testBudgetUi (dir);
     testDensePanels (dir);
     runDir.deleteRecursively();

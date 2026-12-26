@@ -68,7 +68,7 @@ namespace
 
 PresetSession::PresetSession (TimbrexProcessor& p) : processor (p)
 {
-    adopt (std::nullopt, true);
+    adopt (std::nullopt);
 }
 
 int PresetSession::numFactory() { return (int) std::size (factoryResources); }
@@ -139,15 +139,10 @@ juce::String PresetSession::getName() const
     return n.isEmpty() ? juce::String::fromUTF8 (untitled) : n;
 }
 
-void PresetSession::adopt (const std::optional<Entry>& e, bool resetSlots)
+void PresetSession::adopt (const std::optional<Entry>& e)
 {
     current = e;
-    baseline = processor.getPresetJson();
-    if (resetSlots)
-    {
-        slots = { baseline, baseline };
-        slot = 0;
-    }
+    baseline = processor.getPresetJsonInSceneA();
 }
 
 preset::LoadResult PresetSession::load (const Entry& e)
@@ -155,23 +150,21 @@ preset::LoadResult PresetSession::load (const Entry& e)
     const auto result = e.isFactory() ? processor.loadPresetJson (withCurrentGlobal (factoryJson (e.factory), processor))
                                       : processor.loadPreset (e.file);
     if (result.ok)
-        adopt (e, true);
+        adopt (e);
     return result;
 }
 
 void PresetSession::newPreset()
 {
-    processor.newPreset ([weak = juce::WeakReference<PresetSession> (this), was = current, wasBaseline = baseline, wasSlots = slots, wasSlot = slot] (bool isNew)
+    processor.newPreset ([weak = juce::WeakReference<PresetSession> (this), was = current, wasBaseline = baseline] (bool isNew)
     {
         auto* self = weak.get();
         if (self == nullptr)
             return;
         if (isNew)
-            return self->adopt (std::nullopt, true);
+            return self->adopt (std::nullopt);
         self->current = was;
         self->baseline = wasBaseline;
-        self->slots = wasSlots;
-        self->slot = wasSlot;
         if (was && ! (was->isFactory() ? ! hiddenFactory().contains (factoryResources[was->factory].key) : was->file.existsAsFile()))
             self->untitle();   // foi excluído depois do preset novo
     });
@@ -188,7 +181,7 @@ void PresetSession::untitle()
     const bool modified = isModified();
     current.reset();
     processor.setPresetName ({});
-    baseline = modified ? unnamed (baseline) : processor.getPresetJson();
+    baseline = modified ? unnamed (baseline) : processor.getPresetJsonInSceneA();
 }
 
 juce::String PresetSession::remove (const Entry& e)
@@ -256,7 +249,7 @@ juce::String PresetSession::save()
         return "Name the preset to save it.";
     if (const auto error = processor.savePreset (current->file); error.isNotEmpty())
         return error;
-    adopt (current, false);   // o nome do arquivo virou o nome do preset; a outra memória do A/B fica
+    adopt (current);   // o nome do arquivo virou o nome do preset
     return {};
 }
 
@@ -273,25 +266,8 @@ juce::String PresetSession::saveAs (const juce::String& name, const juce::String
     for (const auto& e : entries)
         if (e.file == file)
             saved = e;
-    adopt (saved, false);
+    adopt (saved);
     return {};
-}
-
-preset::LoadResult PresetSession::selectSlot (int newSlot)
-{
-    preset::LoadResult ok;
-    ok.ok = true;
-    newSlot = juce::jlimit (0, 1, newSlot);
-    if (newSlot == slot)
-        return ok;
-
-    slots[(size_t) slot] = processor.getPresetJson();
-    const auto name = processor.getPresetName();   // o nome é do preset, não da memória
-    const auto result = processor.loadPresetJson (slots[(size_t) newSlot], current && ! current->isFactory() ? current->file.getParentDirectory() : juce::File());
-    processor.setPresetName (name);
-    if (result.ok)
-        slot = newSlot;
-    return result;
 }
 
 } // namespace ui

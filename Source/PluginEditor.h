@@ -15,6 +15,7 @@
 #include "ui/panels/StatusBar.h"
 #include "ui/panels/TopBar.h"
 #include "ui/panels/Tuner.h"
+#include "ui/panels/UpdatePanel.h"
 
 /** Tela principal (DESIGN.md §2): barra superior, cadeia, painel do bloco selecionado e status;
     o afinador cobre tudo quando aberto. */
@@ -57,7 +58,19 @@ public:
     void openOnboarding();
     bool isOnboardingOpen() const { return onboarding.isVisible(); }
 
-    // --- Presets, A/B e desfazer (TBX-307) ---
+    // --- Versão nova (TBX-736) ---
+    /** "Check for updates..." do menu: abre o painel e consulta. */
+    void checkForUpdates();
+    /** A automática, silenciosa: só no app, no máximo uma por dia, se ligada. */
+    void checkForUpdatesIfDue();
+    ui::UpdatePanel& getUpdatePanel() { return updatePanel; }
+
+    // --- Cenas (TBX-503, ADR-010 §8 e §9) ---
+    void selectScene (int scene);
+    /** Clique direito numa cena: Copy para as outras e Reset Scene. */
+    juce::PopupMenu buildSceneMenu (int scene);
+
+    // --- Presets e desfazer (TBX-307) ---
     ui::PresetSession& getPresetSession() { return session; }
     ui::PresetBrowser& getPresetBrowser() { return browser; }
     void openPresetBrowser (bool saveMode);
@@ -87,6 +100,13 @@ private:
     void deletePreset (const ui::PresetSession::Entry&);
     void saveAs (const juce::String& name, const juce::String& folder);
     void syncPresetBar();
+    void syncUpdate();   // o ponto no Settings
+    /** Pergunta antes de substituir ajustes de cena; se eles mudarem com a faixa aberta, o "sim" não vale. */
+    void askAboutScenes (const juce::String& question, const juce::String& action, std::function<void()> yes);
+    void copySceneRequested (int from, const std::vector<int>& to);
+    void resetSceneRequested (int scene);
+    /** "Undone", e a cena em que foi, se o desfazer trocou de cena. */
+    void showUndone (const juce::String& text, int sceneBefore);
     void syncChain();
     void stepScale (int direction);
     void closeOnboarding();
@@ -120,6 +140,8 @@ private:
     ui::StatusBar status;
     ui::ConfirmBanner confirm;
     ui::CpuPanel cpuPanel;
+    ui::UpdatePanel updatePanel;
+    update::Checker updates;
     float acceptedPeak = 0.0f;                      // o pico estimado do último "sim" (desce com a cadeia); 0 = nenhum em vigor
     juce::String acceptedSession, acceptedState;    // preset e áudio dele; e a cadeia da última conferência
     ui::DeviceMisses deviceDropouts;
@@ -129,6 +151,7 @@ private:
     ui::PresetBrowser browser;
     ui::TunerOverlay tuner;
     ui::OnboardingOverlay onboarding;
+    juce::TooltipWindow tooltips { this };   // sem ela nenhuma dica (setTooltip) aparece
 
     juce::String selected;
     bool openedTuner = false;   // só fecha o afinador ao sair se foi este editor que abriu

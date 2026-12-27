@@ -57,6 +57,7 @@ public:
     juce::Rectangle<int> getTextBounds() const;             // nome e valor-chave
 
     std::function<void()> onSelect;                         // clique, Enter
+    std::function<void()> onMenu;                           // clique direito, Shift+F10 e leitor de tela
 
     void paint (juce::Graphics&) override;
     void resized() override;

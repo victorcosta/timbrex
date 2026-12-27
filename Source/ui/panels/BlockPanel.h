@@ -100,6 +100,7 @@ private:
     std::unique_ptr<juce::FileChooser> chooser;
     std::unique_ptr<LibraryBrowser> library;
     bool fileDropHint = false, fileRefreshed = false;
+    const bool isMix, joined;   // a união dos caminhos (TBX-708): sem liga/desliga nem Change Model; sem Mix, o Pan não vale
 
     Icons::Cached chipIcon;
     juce::Rectangle<int> controlsArea, fileArea, headerArea, knobsArea, footerArea, fileTextArea, toneArea, emptyHintArea;

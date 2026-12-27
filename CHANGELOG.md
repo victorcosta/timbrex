@@ -5,6 +5,7 @@
 
 ## [Unreleased]
 
+- Parallel paths: split the chain in two, with different amps, cabinets and effects on each side, then join them in a Mix with level, pan and delay per path, or send them straight to left and right.
 - Four scenes per preset (A, B, C and D), with instant switching. B, C and D follow A until you edit them.
 - Switching presets and scenes lets the previous delays and reverbs ring out.
 - Amp with Neural Amp Modeler captures (A1 and A2) and cabinet with impulse responses, each with its own controls.

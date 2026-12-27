@@ -199,6 +199,7 @@ set(TIMBREX_UI_SOURCES
     Source/ui/components/Meter.cpp
     Source/ui/components/BlockCard.cpp
     Source/ui/components/SceneButton.cpp
+    Source/ui/components/PathPoint.cpp
     Source/ui/panels/TopBar.cpp
     Source/ui/panels/ChainView.cpp
     Source/ui/panels/BlockPanel.cpp
@@ -220,6 +221,7 @@ target_sources(Timbrex PRIVATE
     Source/presets/PresetFormat.cpp
     Source/presets/PresetManager.cpp
     Source/chain/BlockTypes.cpp
+    Source/chain/PathEdit.cpp
     Source/dsp/NamAmp.cpp
     Source/dsp/Delay.cpp
     Source/dsp/DualDelay.cpp
@@ -296,6 +298,7 @@ if(TIMBREX_BUILD_TESTS)
         Source/presets/PresetFormat.cpp
         Source/presets/PresetManager.cpp
         Source/chain/BlockTypes.cpp
+        Source/chain/PathEdit.cpp
         Source/dsp/NamAmp.cpp
         Source/dsp/Delay.cpp
         Source/dsp/DualDelay.cpp
@@ -368,6 +371,7 @@ if(TIMBREX_BUILD_TESTS)
         Source/presets/PresetFormat.cpp
         Source/presets/PresetManager.cpp
         Source/chain/BlockTypes.cpp
+        Source/chain/PathEdit.cpp
         Source/dsp/NamAmp.cpp
         Source/dsp/Delay.cpp
         Source/dsp/DualDelay.cpp

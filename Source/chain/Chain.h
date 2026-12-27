@@ -1,6 +1,8 @@
 #pragma once
 
 #include "Block.h"
+#include "ChainModel.h"
+#include "PathMix.h"
 
 #include <array>
 #include <atomic>
@@ -21,8 +23,33 @@ enum class Transition
     whole,     // fade da saída inteira, sem caudas
     preset,    // o mesmo fade, mas os delays e reverbs do fim da cadeia terminam de soar fora dele (TBX-730)
     single,    // local se um bloco entra ou sai
+    fork,      // um trecho ganhou um caminho B, que é cópia dele: entra sem corte (ADR-011 §5)
+    points,    // o Split, o Mix ou um bloco mudou de trecho: fade da saída, e as caudas ficam onde estavam (ADR-011 §4b)
     scene,     // mesma ordem, outros ajustes: tudo entra no começo de um callback, e os delays e reverbs que mudam dão lugar a blocos novos (ADR-010 §7)
     overlap    // local também se um bloco dá lugar a outro: os dois rodam juntos por ~20 ms, então precisam caber no prazo
+};
+
+/** O atraso de um caminho, para os dois chegarem juntos à união (ADR-011 §3). */
+struct PathAlign
+{
+    static constexpr int size = 4096;             // potência de 2, > latência de um caminho
+    juce::AudioBuffer<float> ring { 2, size };
+    int write = 0, now = 0, next = 0;             // atraso em uso, e o que entra em 10 ms
+    int age = -1;                                 // da passagem de um ao outro; -1 = parado
+
+    PathAlign() { ring.clear(); }
+    /** Vazio e já no atraso certo. */
+    void restart (int delay) noexcept { ring.clear(); write = 0; now = delay; age = -1; }
+    /** Atrasa `signal` no valor em uso. */
+    void shift (juce::dsp::AudioBlock<float> signal) noexcept;
+};
+
+/** A união de um preset que saiu, para as caudas dos dois caminhos soarem como soavam: nível, pan e atraso daquele instante. */
+struct PathTail
+{
+    std::unique_ptr<PathMix> mix;
+    std::array<PathAlign, 2> aligns;
+    bool taken = false;                           // os atrasos já vieram da cadeia que saiu (só a thread de áudio)
 };
 
 /** Ordem do sinal publicada para a thread de áudio. Imutável depois de publicada; aponta para o pool. */
@@ -32,10 +59,24 @@ struct Chain
     std::array<bool, kPoolSize + kTailSlots> tail {};   // o bloco já saiu: não recebe mais entrada, e a cauda dele é somada nesta posição
     int size = 0;
 
+    // Caminhos paralelos (ADR-011): [splitAt, middle) é o caminho A e [middle, joinAt) o B. Sem `mix` a cadeia é uma fila só.
+    int splitAt = 0, middle = 0, joinAt = 0;
+    PathMix* mix = nullptr;
+    bool joined = true;        // com Mix; sem ele, A sai em L e B em R, e não há o trecho de depois
+    std::array<Block*, kPoolSize + kTailSlots> copyOf {};   // bloco novo que entra como cópia deste: continua o estado dele (mover o Split, ADR-011 §4b)
+    using Segment = ChainModel::Segment;
+    static constexpr auto before = ChainModel::before, pathA = ChainModel::pathA, pathB = ChainModel::pathB, after = ChainModel::after;
+    /** Onde começa e onde acaba cada trecho, em posições de `blocks`. Sem divisão, tudo é `before`. */
+    int segmentStart (int s) const noexcept { return s == before ? 0 : mix == nullptr ? liveEnd() : s == pathA ? splitAt : s == pathB ? middle : joinAt; }
+    int segmentEnd (int s) const noexcept   { return s == after || mix == nullptr ? liveEnd() : segmentStart (s + 1); }
+    int segmentOf (int i) const noexcept    { return mix == nullptr || i < splitAt ? before : i < middle ? pathA : i < joinAt ? pathB : after; }
+
     // Caudas de preset (ADR-009 §8): os últimos `presetTails` blocos, em grupos. Cada grupo é o fim da cadeia de um preset que saiu e toca
     // em separado, somado depois do fade. Dentro dele, os blocos `series` passam o som adiante; os outros só somam a cauda deles.
     int presetTails = 0;
     std::array<bool, kPoolSize + kTailSlots> series {}, groupStart {};
+    std::array<Segment, kPoolSize + kTailSlots> tailSegment {};     // no grupo: pathA e pathB antes da união, `after` depois dela ou sem divisão
+    std::array<PathTail*, kPoolSize + kTailSlots> paths {};         // no primeiro bloco do grupo; nullptr = sem caminhos
     int liveEnd() const noexcept { return size - presetTails; }
     float volume = -1.0f;      // o volume de saída (ganho linear) entra junto com esta cadeia, no silêncio da troca; < 0 = segue o parâmetro
 
@@ -113,6 +154,12 @@ private:
     int rampSamples() const noexcept;
     void startTails (const Chain& before, float feed) noexcept;   // os blocos de `active` que viraram cauda agora
     void runTail (Block&, juce::dsp::AudioBlock<float> main, juce::dsp::AudioBlock<float> dry, const BlockContext&) noexcept;
+    bool startFork (const BlockContext&, int numSamples) noexcept;   // true = o caminho B entrou, ou espera
+    void runSegment (int segment, juce::dsp::AudioBlock<float> signal, juce::dsp::AudioBlock<float> dry, const BlockContext&) noexcept;
+    /** Atrasa o caminho mais curto, para os dois chegarem juntos à união. */
+    void align (int path, juce::dsp::AudioBlock<float> signal) noexcept;
+    int pathLatency (int segment) const noexcept;
+    void findCarried (const Chain& next) noexcept;    // carryAt, carryPaths e carryPathAt
     void runChange (juce::dsp::AudioBlock<float> main, juce::dsp::AudioBlock<float> dry, const BlockContext&) noexcept;
     void runBlock (Block&, juce::dsp::AudioBlock<float> main, juce::dsp::AudioBlock<float> dry,
                    const BlockContext&) noexcept;
@@ -137,9 +184,21 @@ private:
     Block* leaving = nullptr;                         // não está em `active`; toca na posição changeAt
     Block* entering = nullptr;                        // active->blocks[changeAt]
     int changeAt = 0;                                 // posição
+    int changeIn = 0;                                 // e o trecho: no limite entre dois caminhos a posição é a mesma
+    int ageAtChunk = 0;                               // changeAge no começo do pedaço
     int changeLead = 0, changeAge = 0;                // amostras de preparo do que entra (10 ms, ou 0) e desde o começo
     juce::AudioBuffer<float> other;                   // o caminho do que entra, e a entrada das caudas
     double sampleRate = 48000.0;
+
+    // Caminhos paralelos
+    std::array<PathAlign, 2> aligns;
+    void restartAligns() noexcept;
+    bool carryPaths = false;                          // no fade: caudas de dentro dos caminhos também ficam
+    std::array<int, 2> carryPathAt { 0, 0 };          // e onde o som de cada caminho sai: no primeiro bloco que fica, ou no fim
+    juce::AudioBuffer<float> pathBuffer;              // o caminho B
+    std::vector<float> forkCurve;                     // por amostra: quanto da união já se ouve
+    bool forkWhole = false;                           // o caminho B recebe o som inteiro desde o começo: ele continua de onde o A está
+    int forkAge = -1;                                 // divisão entrando: 10 ms de preparo e 10 ms de passagem; -1 = pronta
 
     // Cena
     std::atomic<uint32_t> paramWrites { 0 };          // ímpar = a interface está no meio de uma mudança

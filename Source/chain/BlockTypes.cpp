@@ -1,4 +1,5 @@
 #include "BlockTypes.h"
+#include "PathMix.h"
 
 #include "dsp/AmpEq.h"
 #include "dsp/BBDrive.h"
@@ -1012,6 +1013,7 @@ namespace
         }
 
         void reset() noexcept override { fx.reset(); }
+        bool copyStateFrom (const Block& other) noexcept override { fx = static_cast<const ChorusBlock&> (other).fx; return true; }
 
     private:
         BlockParam mode, rate, depth, delay, feedback, mix;
@@ -1056,6 +1058,7 @@ namespace
         }
 
         void reset() noexcept override { fx.reset(); }
+        bool copyStateFrom (const Block& other) noexcept override { fx = static_cast<const PhaserBlock&> (other).fx; return true; }
 
     private:
         BlockParam rate, depth, centre, feedback, mix, stages;
@@ -1090,6 +1093,7 @@ namespace
         }
 
         void reset() noexcept override { fx.reset(); }
+        bool copyStateFrom (const Block& other) noexcept override { fx = static_cast<const TremoloBlock&> (other).fx; return true; }
 
     private:
         BlockParam rate, depth, wave;
@@ -1133,6 +1137,7 @@ namespace
         }
 
         void reset() noexcept override { applySpeed(); fx.reset(); }
+        bool copyStateFrom (const Block& other) noexcept override { fx = static_cast<const RotaryBlock&> (other).fx; return true; }
 
     private:
         void applySpeed() noexcept { fx.setSpeed ((Rotary::Speed) choiceIndex (speed, 1)); }
@@ -1264,6 +1269,7 @@ namespace
 
         void reset() noexcept override { fx.reset(); }
         bool keepsSound() const noexcept override { return true; }
+        bool copyStateFrom (const Block& other) noexcept override { fx = static_cast<const HarmonizerBlock&> (other).fx; return true; }
 
     private:
         BlockParam voice1, level1, voice2, level2, mix;
@@ -1367,12 +1373,29 @@ StereoRole stereoRoleNow (const juce::AudioProcessorValueTreeState& state, const
     return type->stereo;
 }
 
-std::vector<SignalFlow> signalFlow (const juce::AudioProcessorValueTreeState& state, const juce::StringArray& chain, bool monoOutput)
+std::vector<SignalFlow> signalFlow (const juce::AudioProcessorValueTreeState& state, const ChainModel& chain, bool monoOutput, PathFlow* paths)
 {
     std::vector<SignalFlow> out;
-    bool stereo = false;
-    for (const auto& id : chain)
+    bool stereo = false, beforeSplit = false;
+    PathFlow flow;
+    int segment = ChainModel::before;
+    const auto enter = [&] (int next)   // os dois caminhos partem do mesmo sinal
     {
+        for (; segment < next; ++segment)
+        {
+            if (segment == ChainModel::before)     beforeSplit = stereo;
+            else if (segment == ChainModel::pathA) { flow.a = stereo; stereo = beforeSplit; }
+            else
+            {
+                flow.b = stereo;
+                stereo = flow.joined = ! monoOutput && (flow.a || flow.b || ! chain.split->joined || PathMix::isPanned (state));
+            }
+        }
+    };
+    for (int i = 0; i < chain.order.size(); ++i)
+    {
+        const auto& id = chain.order[i];
+        enter (chain.segmentOf (i));
         const auto value = [&] (const char* param, float missing)
         {
             const auto* p = state.getRawParameterValue (id + param);
@@ -1397,6 +1420,10 @@ std::vector<SignalFlow> signalFlow (const juce::AudioProcessorValueTreeState& st
         stereo = f.stereoOut;
         out.push_back (f);
     }
+    if (chain.split)
+        enter (ChainModel::after);
+    if (paths != nullptr)
+        *paths = flow;
     return out;
 }
 

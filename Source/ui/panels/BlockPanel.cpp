@@ -15,7 +15,8 @@ namespace
 }
 
 BlockPanel::BlockPanel (TimbrexProcessor& p, const juce::String& instanceId, LibraryIndex& libraryIndex)
-    : processor (p), id (instanceId), name (blockDisplayName (instanceId)), style (blockStyle (instanceId)), power (name)
+    : processor (p), id (instanceId), name (blockDisplayName (instanceId)), style (blockStyle (instanceId)), power (name),
+      isMix (instanceId == path::mixId), joined (! isMix || (p.getModel().split && p.getModel().split->joined))
 {
     setTitle (name);
     power.setCategory (style.category);
@@ -25,7 +26,8 @@ BlockPanel::BlockPanel (TimbrexProcessor& p, const juce::String& instanceId, Lib
         power.onClick = [this] { powerAttachment->setValueAsCompleteGesture (power.getToggleState() ? 0.0f : 1.0f); };
         powerAttachment->sendInitialUpdate();
     }
-    addAndMakeVisible (power);
+    if (! isMix)
+        addAndMakeVisible (power);
 
     auto& state = processor.apvts;
     for (auto* param : blockParameters (processor, id))
@@ -71,6 +73,13 @@ BlockPanel::BlockPanel (TimbrexProcessor& p, const juce::String& instanceId, Lib
                 };
             }
             if (param->paramID == id + ".feedback") feedbackKnob = k;
+            if (isMix && param->paramID.contains (".delay"))
+                k->setTooltip ("Delay this path before the Mix. Haas widening can cause comb filtering when the output is summed to mono.");
+            if (! joined && param->paramID.contains (".pan"))   // o parâmetro continua na DAW: o motivo de não ter efeito fica à vista
+            {
+                k->setEnabled (false);
+                k->setTooltip ("Without a Mix, path A goes to L and path B to R. Pan has no effect, not even from host automation.");
+            }
             if (param->paramID == id + ".tempo") tempoKnob = k;
         }
     }
@@ -130,7 +139,8 @@ BlockPanel::BlockPanel (TimbrexProcessor& p, const juce::String& instanceId, Lib
 
     modelButton.onClick = [this] { if (onChangeModel) onChangeModel(); };
     modelButton.setDescription ("Change the model of " + name);
-    addAndMakeVisible (modelButton);
+    if (! isMix)
+        addAndMakeVisible (modelButton);
 
     if (style.fileFilter.isNotEmpty())
     {
@@ -518,7 +528,8 @@ void BlockPanel::paint (juce::Graphics& g)
     }
     g.setFont (font (Type::value));
     g.setColour (textSecondary);
-    g.drawText (style.subtitle, h.removeFromTop (18), juce::Justification::centredLeft, false);
+    g.drawText (joined ? style.subtitle : juce::String ("No Mix: path A goes to L and path B to R. A stereo path is summed to mono, and out-of-phase sound can cancel."),
+                h.removeFromTop (18), juce::Justification::centredLeft, true);
 
     if (! emptyHintArea.isEmpty())
     {

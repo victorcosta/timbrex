@@ -14,13 +14,14 @@
 */
 namespace preset
 {
-    inline constexpr int currentVersion = 4;   // 2: um bloco por tipo de reverb (TBX-415); 3: sem o Drive genérico (TBX-715); 4: cenas (TBX-503). As antigas migram na leitura
+    inline constexpr int currentVersion = 5;   // 2: um bloco por tipo de reverb (TBX-415); 3: sem o Drive genérico (TBX-715); 4: cenas (TBX-503); 5: caminhos paralelos (TBX-708). As antigas migram na leitura
 
     /** Arquivo de um bloco. `library`: relativo à pasta de biblioteca, sempre com '/'; `absolute`: reserva. Um dos dois basta. */
     struct FileRef
     {
         juce::String library, absolute;
         bool isEmpty() const { return library.isEmpty() && absolute.isEmpty(); }
+        bool operator== (const FileRef&) const = default;
     };
 
     struct Settings
@@ -33,6 +34,7 @@ namespace preset
     {
         juce::String id, type;                                  // "delay1", "delay"
         FileRef file;
+        int segment = 0;                                        // ChainModel::Segment; sempre 0 sem caminhos
     };
 
     struct Preset
@@ -42,6 +44,9 @@ namespace preset
         std::vector<Block> chain;                               // ordem do sinal, com os ajustes da cena atual
         int scene = 0;                                          // a cena atual: 0 = A
         std::array<std::optional<std::vector<Settings>>, 4> scenes;   // os ajustes de cada bloco de `chain`, na mesma ordem; vazia = segue a A. A própria A vazia = os de `chain`
+        bool paths = false, joined = true;                      // caminhos paralelos (ADR-011 §7), e se há Mix. `chain` vem com antes, A, B e depois, nesta ordem
+        std::vector<std::pair<juce::String, double>> mix;       // Level, Pan e Invert da cena atual
+        std::array<std::vector<std::pair<juce::String, double>>, 4> mixScenes;   // idem, nas cenas de `scenes` que têm ajustes próprios
         int version = currentVersion;                           // lido do arquivo; maior que currentVersion = preset de versão mais nova
     };
 
@@ -62,6 +67,9 @@ namespace preset
 
     /** "delay2" -> "delay". */
     juce::String typeOf (const juce::String& instanceId);
+
+    /** A versão que o arquivo leva: sem caminhos o formato é o 4, e um Timbrex de antes deles o abre inteiro, sem aviso. */
+    int versionFor (const Preset&);
 
     /** JSON do preset (ordem de chaves fixa, UTF-8). */
     juce::String toJson (const Preset&);

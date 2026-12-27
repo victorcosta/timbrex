@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Block.h"
+#include "ChainModel.h"
 
 #include <juce_audio_processors/juce_audio_processors.h>
 
@@ -63,7 +64,13 @@ struct SignalFlow
 
 /** Um SignalFlow por bloco, na ordem. A cadeia começa mono: a guitarra entra pelo canal 1. Thread da interface.
     shortcut: dos knobs, só olha Mix, Dry e as divisões do Dual Delay; um Chorus com Depth 0 aparece como estéreo. */
-std::vector<SignalFlow> signalFlow (const juce::AudioProcessorValueTreeState&, const juce::StringArray& chain, bool monoOutput);
+/** Se sai estéreo de cada caminho e da união (ADR-011 §2b). Sem Mix, `joined` é a saída: L e R diferentes. */
+struct PathFlow
+{
+    bool a = false, b = false, joined = false;
+    bool operator== (const PathFlow&) const = default;
+};
+std::vector<SignalFlow> signalFlow (const juce::AudioProcessorValueTreeState&, const ChainModel& chain, bool monoOutput, PathFlow* paths = nullptr);
 
 /** Tipo pelo id ("delay"); nullptr se não existe. */
 const BlockTypeInfo* findBlockType (const juce::String& typeId);

@@ -182,6 +182,7 @@ TimbrexProcessor::TimbrexProcessor()
     }
     savedLimiter = limiterPrefValue();
 
+    mix = std::make_unique<PathMix> (apvts, mixId);
     {
         const std::scoped_lock lock (chainMutex);
         model.order = defaultChain;
@@ -246,6 +247,29 @@ juce::AudioProcessorValueTreeState::ParameterLayout TimbrexProcessor::createLayo
     for (const auto& type : laterTypes)
         for (int n = 1; n <= type.maxInstances; ++n)
             addInstance (type, n, 4);
+
+    // A união dos caminhos paralelos (ADR-011): depois de tudo.
+    {
+        const String id (mixId), name ("Mix");
+        auto group = std::make_unique<AudioProcessorParameterGroup> (id, name, " | ");
+        const auto level = AudioParameterFloatAttributes().withStringFromValueFunction ([] (float v, int) { return v <= PathMix::offDb ? String ("Off") : formatDb (v, 0); });
+        const auto side = AudioParameterFloatAttributes().withStringFromValueFunction ([] (float v, int) { const int p = roundToInt (v * 100.0f); return p == 0 ? String ("Center") : (p < 0 ? "L" : "R") + String (std::abs (p)); });
+        const auto delay = AudioParameterFloatAttributes().withStringFromValueFunction ([] (float v, int) { return String (v, 1) + " ms"; });
+        for (const auto* path : { "a", "b" })
+        {
+            const auto label = String (path).toUpperCase();
+            group->addChild (std::make_unique<Float> (ParameterID { id + ".level" + path, 5 }, name + ": Level " + label, NormalisableRange<float> (PathMix::offDb, PathMix::maxDb, 0.1f, 2.5f), 0.0f, level));
+            group->addChild (std::make_unique<Float> (ParameterID { id + ".pan" + path, 5 }, name + ": Pan " + label, NormalisableRange<float> (-1.0f, 1.0f, 0.01f), 0.0f, side));
+        }
+        group->addChild (std::make_unique<AudioParameterBool> (ParameterID { id + ".invertb", 5 }, name + ": Invert B", false));
+        for (const auto* path : { "a", "b" })
+        {
+            const auto label = String (path).toUpperCase();
+            group->addChild (std::make_unique<Float> (ParameterID { id + ".delay" + path, 5 }, name + ": Delay " + label,
+                                                      NormalisableRange<float> (0.0f, PathMix::maxDelayMs, 0.1f, 0.5f), 0.0f, delay));
+        }
+        layout.add (std::move (group));
+    }
     return layout;
 }
 
@@ -288,8 +312,14 @@ void TimbrexProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
                 block->pullParams();
                 block->prepare (stereo);
                 block->createHistory (sampleRate);
+                block->forgetPast();
                 block->restartLoad();
             }
+    }
+    {
+        const std::scoped_lock lock (chainMutex);
+        mix->pullParams();
+        mix->prepare (stereo);
     }
     scratch.setSize (2, juce::jmax (1, samplesPerBlock));
     {
@@ -425,31 +455,44 @@ void TimbrexProcessor::publishChain (Transition transition)
     auto dropped = updateTails (transition);
     auto chain = std::make_unique<Chain>();
     chain->transition = transition;
-    if (publishedOrder != model.order)
+    if (publishedOrder != model.order || publishedSplit != model.split)
         orderSince = runner.getLastPublishedGeneration() + 1;
     chain->orderSince = orderSince;
-    const auto addTails = [&] (int before)
+    chain->mix = model.split ? mix.get() : nullptr;
+    chain->joined = ! model.split || model.split->joined;
+    const auto addTails = [&] (int before, int segment)
     {
         for (const auto& t : tails)
-            if (t.group == 0 && t.before == before)
+            if (t.group == 0 && t.before == before && t.segment == segment)
             {
                 chain->tail[(size_t) chain->size] = true;
                 chain->blocks[(size_t) chain->size++] = t.block.get();
             }
     };
-    int before = 0;
-    for (const auto& id : model.order)
+    const auto addBlock = [&] (const juce::String& id)
     {
-        addTails (before++);
         if (std::any_of (pendingClears.begin(), pendingClears.end(), [&] (const PendingClear& c) { return c.id == id && c.generation > active; }))
-        {
             excludedFromChain.add (id);
-            continue;
-        }
-        if (auto* b = obtainBlock (id); b != nullptr)   // cabe sempre: os ids são únicos e há no máximo kTailSlots caudas
+        else if (auto* b = obtainBlock (id); b != nullptr)   // cabe sempre: os ids são únicos e há no máximo kTailSlots caudas
+        {
+            if (const auto copy = pendingCopies.find (id); copy != pendingCopies.end())
+                chain->copyOf[(size_t) chain->size] = findBlock (copy->second);
             chain->blocks[(size_t) chain->size++] = b;
+        }
+    };
+    const ChainModel::Split whole { model.order.size(), model.order.size(), model.order.size() };
+    const auto split = model.split.value_or (whole);
+    const int ends[] { split.from, split.middle, split.to, model.order.size() };
+    for (int segment = 0, at = 0; segment < 4; ++segment)   // sem divisão, tudo cai no primeiro trecho
+    {
+        for (; at < ends[segment]; ++at)
+        {
+            addTails (at, segment);
+            addBlock (model.order[at]);
+        }
+        addTails (at, segment);
+        (segment == 0 ? chain->splitAt : segment == 1 ? chain->middle : chain->joinAt) = segment < 3 ? chain->size : chain->joinAt;
     }
-    addTails (before);
     for (const auto* t = tails.data(); t != tails.data() + tails.size(); ++t)
         if (t->group != 0)
         {
@@ -458,6 +501,8 @@ void TimbrexProcessor::publishChain (Transition transition)
             chain->tail[i] = true;
             chain->series[i] = t->series;
             chain->groupStart[i] = t == tails.data() || (t - 1)->group != t->group;
+            chain->tailSegment[i] = (Chain::Segment) t->segment;
+            chain->paths[i] = chain->groupStart[i] ? t->paths.get() : nullptr;
             ++chain->presetTails;
         }
 
@@ -472,22 +517,27 @@ void TimbrexProcessor::publishChain (Transition transition)
     runner.collectGarbage();
     runner.publish (std::move (chain));
     publishedOrder = model.order;
+    publishedSplit = model.split;
+    pendingCopies.clear();
     for (auto& block : replacedBlocks)
-        dropped.push_back (std::move (block));
+        dropped.push_back ({ std::move (block) });
     replacedBlocks.clear();
-    for (auto& block : dropped)
-        retiredTails.push_back ({ std::move (block), runner.getLastPublishedGeneration() });
+    for (auto& paths : replacedPaths)
+        dropped.push_back ({ nullptr, 0, std::move (paths) });
+    replacedPaths.clear();
+    for (auto& d : dropped)
+        retiredTails.push_back ({ std::move (d.block), runner.getLastPublishedGeneration(), std::move (d.paths) });
 }
 
-std::vector<std::unique_ptr<Block>> TimbrexProcessor::updateTails (Transition transition)
+std::vector<TimbrexProcessor::RetiredTail> TimbrexProcessor::updateTails (Transition transition)
 {
-    std::vector<std::unique_ptr<Block>> dropped;
+    std::vector<RetiredTail> dropped;
     std::erase_if (tails, [&] (Tail& t)
     {
         const bool stays = transition == Transition::preset ? t.group != 0 : transition != Transition::whole;
         if (stays && ! t.block->isTailDone())
             return false;
-        dropped.push_back (std::move (t.block));
+        dropped.push_back ({ std::move (t.block), 0, t.paths });
         return true;
     });
     if (transition == Transition::whole)
@@ -525,22 +575,63 @@ std::vector<std::unique_ptr<Block>> TimbrexProcessor::updateTails (Transition tr
         return juce::jmax (before, head + out) + in - out;
     };
 
+    const auto wasIn = [this] (int index) { ChainModel then; then.split = publishedSplit; return then.segmentOf (index); };
+    // Com a divisão nascendo, ou um ponto andando, a ordem muda em mais de um lugar: cada cauda fica junto do bloco vivo que tinha antes dela no
+    // mesmo trecho. Vazio = o som dela passaria a ir só para um caminho, ou pularia blocos: sai no fade.
+    const bool anchored = transition == Transition::points || (transition != Transition::fork && ! publishedSplit && model.split);
+    const auto place = [&] (int before, int segment) -> std::optional<std::pair<int, int>>
+    {
+        if (! publishedSplit)
+        {
+            const auto end = model.split ? model.split->from : is.size();
+            if (before <= end)
+                return std::pair { before, (int) ChainModel::before };
+            const bool pathsBehind = std::all_of (was.begin() + before, was.end(), [&] (const auto& id) { return model.segmentOf (is.indexOf (id)) == ChainModel::after; });
+            return pathsBehind ? std::optional { std::pair { model.split->to, (int) ChainModel::after } } : std::nullopt;
+        }
+        for (int i = before - 1; i >= 0 && wasIn (i) == segment; --i)
+            if (const int at = is.indexOf (was[i]); at >= 0 && model.segmentOf (at) == segment)
+                return std::pair { at + 1, segment };
+        const int starts[] { 0, model.split->from, model.split->middle, model.split->to };
+        return std::pair { starts[segment], segment };
+    };
+    const auto keep = [&] (std::vector<Tail>& into, Tail&& t, int before, int carried)
+    {
+        const auto at = anchored && (model.split || ! publishedSplit) ? place (before, t.segment) : std::optional { std::pair { carried, t.segment } };
+        if (! at)
+            return dropped.push_back ({ std::move (t.block) });
+        t.before = at->first;
+        t.segment = at->second;
+        into.push_back (std::move (t));
+    };
+    const auto cut = [&] (int segment) { return segment == ChainModel::pathB && ! model.split; };   // o caminho B saiu: a troca é um fade, e as caudas dele voltariam com o dobro do nível
+
     // Na ordem do sinal: cada cauda que já havia, e cada bloco que sai agora, no lugar em que estava.
     std::vector<Tail> now;
     for (int i = 0; i <= publishedOrder.size(); ++i)
     {
         for (auto& t : tails)
-            if (t.block != nullptr && t.group == 0 && t.before == i)
-                now.push_back ({ std::move (t.block), carry (i), t.serial });
-        if (i == publishedOrder.size() || model.order.contains (publishedOrder[i]) || ! audioRunning.load())   // sem áudio não há o que terminar de soar
+            if (t.block != nullptr && t.group == 0 && t.before == i && cut (t.segment))
+                dropped.push_back ({ std::move (t.block) });
+            else if (t.block != nullptr && t.group == 0 && t.before == i)
+                keep (now, { std::move (t.block), 0, t.serial, 0, false, t.segment }, i, carry (i));
+        if (i == publishedOrder.size() || model.order.contains (publishedOrder[i]) || cut (wasIn (i)) || ! audioRunning.load())   // sem áudio não há o que terminar de soar
             continue;
         const auto held = std::count_if (tails.begin(), tails.end(), [] (const Tail& t) { return t.block != nullptr; }) + (int) now.size();
         for (auto& slot : pool)
             if (slot != nullptr && slot->id == publishedOrder[i] && slot->isOn() && slot->getTailGap() > 0.0 && held < kTailSlots)
             {
                 slot->freeze();
-                now.push_back ({ std::move (slot), head + in, ++tailSerial });
+                keep (now, { std::move (slot), 0, ++tailSerial, 0, false, wasIn (i) }, i, head + in);
             }
+    }
+    // No limite entre dois trechos a posição é a mesma: cada cauda fica no seu, que pode ter acabado de encolher ou de sumir com a divisão.
+    const auto split = model.split.value_or (ChainModel::Split { is.size(), is.size(), is.size() });
+    const int starts[] { 0, split.from, split.middle, split.to, is.size() };
+    for (auto& t : now)
+    {
+        t.segment = model.split ? t.segment : 0;
+        t.before = juce::jlimit (starts[t.segment], starts[t.segment + 1], t.before);
     }
     for (auto& t : tails)   // as de preset, no fim
         if (t.block != nullptr)
@@ -550,22 +641,46 @@ std::vector<std::unique_ptr<Block>> TimbrexProcessor::updateTails (Transition tr
     return dropped;
 }
 
-int TimbrexProcessor::presetTailStart (std::vector<Block*>& leaving, std::vector<Block*>& passing) const
+TimbrexProcessor::PresetEnd TimbrexProcessor::presetEnd() const
 {
-    int start = publishedOrder.size();
-    for (; start > 0; --start)
+    PresetEnd end;
+    // De trás para a frente, de `last` até `first`. Devolve se chegou ao começo.
+    const auto walk = [&] (int segment, int first, int last)
     {
-        const auto& id = publishedOrder[start - 1];
-        auto* b = findBlock (id);
-        if (b == nullptr || excludedFromChain.contains (id))
-            continue;
-        const auto* mix = apvts.getRawParameterValue (id + ".mix");
-        const bool passes = ! b->isOn() || (mix != nullptr && mix->load() <= 0.0f);
-        if (passes ? b->getLatencySamples() > 0 || b->acceptsFile() : b->getTailGap() <= 0.0)
-            break;
-        (passes ? passing : leaving).push_back (b);
+        auto& start = end.start[(size_t) segment];
+        for (start = last; start > first; --start)
+        {
+            const auto& id = publishedOrder[start - 1];
+            auto* b = findBlock (id);
+            if (b == nullptr || excludedFromChain.contains (id))
+                continue;
+            const auto* level = apvts.getRawParameterValue (id + ".mix");
+            const bool passes = ! b->isOn() || (level != nullptr && level->load() <= 0.0f);
+            if (passes ? b->getLatencySamples() > 0 || b->acceptsFile() : b->getTailGap() <= 0.0)
+                return false;
+            (passes ? end.passing : end.leaving).push_back (b);
+        }
+        return true;
+    };
+    if (! publishedSplit)
+        walk (ChainModel::before, 0, publishedOrder.size());
+    else if (walk (ChainModel::after, publishedSplit->to, publishedOrder.size()))
+    {
+        walk (ChainModel::pathA, publishedSplit->from, publishedSplit->middle);
+        walk (ChainModel::pathB, publishedSplit->middle, publishedSplit->to);
     }
-    return start;
+    return end;
+}
+
+std::shared_ptr<PathTail> TimbrexProcessor::replaceMix()
+{
+    auto old = std::make_shared<PathTail>();
+    mix->freeze();
+    old->mix = std::move (mix);
+    mix = std::make_unique<PathMix> (apvts, mixId);
+    if (const double sr = currentSampleRate.load(); sr > 0.0)
+        mix->prepare ({ sr, (juce::uint32) juce::jmax (1, blockSize.load()), 2 });
+    return old;
 }
 
 bool TimbrexProcessor::hasPresetTails() const
@@ -580,9 +695,10 @@ void TimbrexProcessor::carryPresetTails()
     // Só com a última cadeia já tocando: senão os blocos dela podem estar noutro lugar na que se ouve.
     if (! audioRunning.load() || runner.getActiveGeneration() != runner.getLastPublishedGeneration())
         return;
-    std::vector<Block*> leaving, passing;
-    const int start = presetTailStart (leaving, passing);
-    const auto joins = [start] (const Tail& t) { return t.group == 0 && t.before >= start && ! t.block->isTailDone(); };
+    const auto end = presetEnd();
+    const auto& leaving = end.leaving;
+    const auto& passing = end.passing;
+    const auto joins = [&end] (const Tail& t) { return end.contains (t) && ! t.block->isTailDone(); };
     if ((leaving.empty() && std::none_of (tails.begin(), tails.end(), joins)) || tails.size() + leaving.size() > (size_t) kTailSlots)
         return;
     newVolumeAt.store (runner.getLastPublishedGeneration() + 1);
@@ -595,20 +711,27 @@ void TimbrexProcessor::carryPresetTails()
 
     std::vector<Tail> moved;
     const auto group = ++tailSerial;
-    for (int i = start; i <= publishedOrder.size(); ++i)   // na ordem do sinal
+    ChainModel was;
+    was.split = publishedSplit;
+    for (int i = 0; i <= publishedOrder.size(); ++i)   // na ordem do sinal: caminho A, caminho B e o que vem depois da união
     {
-        for (auto& t : tails)
-            if (t.block != nullptr && joins (t) && t.before == i)
-                moved.push_back ({ std::move (t.block), 0, t.serial, group, false });
+        for (int segment = 0; segment < 4; ++segment)   // no limite entre dois trechos há caudas dos dois
+            for (auto& t : tails)
+                if (t.block != nullptr && t.before == i && t.segment == segment && joins (t))
+                    moved.push_back ({ std::move (t.block), 0, t.serial, group, false, publishedSplit ? t.segment : (int) ChainModel::after, publishedSplit ? replacedPaths.back() : nullptr });
         std::erase_if (tails, [] (const Tail& t) { return t.block == nullptr; });
         if (i < publishedOrder.size())
             for (auto& slot : pool)
                 if (slot != nullptr && slot->id == publishedOrder[i] && std::find (leaving.begin(), leaving.end(), slot.get()) != leaving.end())
                 {
                     slot->freeze();
-                    moved.push_back ({ std::move (slot), 0, ++tailSerial, group, true });
+                    moved.push_back ({ std::move (slot), 0, ++tailSerial, group, true, publishedSplit ? was.segmentOf (i) : (int) ChainModel::after, publishedSplit ? replacedPaths.back() : nullptr });
                 }
     }
+    std::stable_sort (moved.begin(), moved.end(), [] (const Tail& a, const Tail& b) { return a.segment < b.segment; });
+    if (moved.front().segment == ChainModel::after)   // nada dentro dos caminhos: o grupo é uma fila só
+        for (auto& t : moved)
+            t.paths = nullptr;
     for (auto& t : moved)
         tails.push_back (std::move (t));
 }
@@ -676,7 +799,7 @@ bool TimbrexProcessor::redo()
     return ok;
 }
 
-juce::String TimbrexProcessor::addBlock (const juce::String& typeId, int index)
+juce::String TimbrexProcessor::addBlock (const juce::String& typeId, int index, int segment)
 {
     const auto* type = findBlockType (typeId);
     if (type == nullptr)
@@ -710,7 +833,7 @@ juce::String TimbrexProcessor::addBlock (const juce::String& typeId, int index)
             }
     }
 
-    auto doIt = [this, id, index, now]
+    auto doIt = [this, id, index, segment, now]
     {
         {
             const std::scoped_lock lock (chainMutex);
@@ -724,7 +847,7 @@ juce::String TimbrexProcessor::addBlock (const juce::String& typeId, int index)
 
         const std::scoped_lock lock (chainMutex);
         scenes = now;
-        model.insert (id, index);
+        model.insert (id, index, segment);
         publishChain();
         return true;
     };
@@ -746,7 +869,8 @@ juce::String TimbrexProcessor::addBlock (const juce::String& typeId, int index)
 
 bool TimbrexProcessor::removeBlock (const juce::String& instanceId)
 {
-    int index = -1;
+    int index = -1, segment = 0;
+    std::optional<ChainModel::Split> split;
     BlockFile saved;
     Scenes was, now;
     {
@@ -755,8 +879,12 @@ bool TimbrexProcessor::removeBlock (const juce::String& instanceId)
         if (index < 0)
             return false;
         saved = getBlockFileState (instanceId);
+        segment = model.segmentOf (index);
+        split = model.split;
         was = now = scenes;
         now.removeBlock (instanceId);
+        if (split && split->to - split->from == 1 && index == split->from)   // o último bloco dos dois caminhos: a divisão some
+            now.removeBlock (mixId);
     }
 
     auto doIt = [this, instanceId, now]
@@ -764,12 +892,14 @@ bool TimbrexProcessor::removeBlock (const juce::String& instanceId)
         const std::scoped_lock lock (chainMutex);
         if (! model.remove (instanceId))
             return false;
+        if (model.split && model.split->from == model.split->to)
+            model.split.reset();
         scenes = now;
         publishChain();
         clearBlockFileAfterSwap (instanceId);
         return true;
     };
-    auto undoIt = [this, instanceId, index, saved, was]
+    auto undoIt = [this, instanceId, index, segment, split, saved, was]
     {
         {
             const std::scoped_lock lock (chainMutex);
@@ -781,10 +911,13 @@ bool TimbrexProcessor::removeBlock (const juce::String& instanceId)
         else
             flushPendingClears (instanceId, audioRunning.load());   // a limpeza da remoção não pode ficar pendente com o bloco de volta
         writeBlock (instanceId, was.values (getScene()));            // a cena atual pode ser outra
+        if (split)
+            writeBlock (mixId, was.values (getScene()));             // a divisão pode ter sumido; restaura o Mix da cena de agora
 
         const std::scoped_lock lock (chainMutex);
         scenes = was;
-        model.insert (instanceId, index);
+        model.insert (instanceId, index, segment);
+        model.split = split;   // a divisão pode ter sumido com ele
         publishChain();
         return true;
     };
@@ -846,8 +979,9 @@ juce::String TimbrexProcessor::replaceBlock (const juce::String& oldId, const ju
         const std::scoped_lock lock (chainMutex);
         scenes = now;
         const auto transition = replaceTransition (oldId, newId, enteringItem (newId, 0.0f));
+        const int segment = model.segmentOf (index);
         model.remove (oldId);
-        model.insert (newId, index);
+        model.insert (newId, index, segment);
         publishChain (transition);   // uma publicação só: um sai enquanto o outro entra
         clearBlockFileAfterSwap (oldId);
         return true;
@@ -869,8 +1003,9 @@ juce::String TimbrexProcessor::replaceBlock (const juce::String& oldId, const ju
             scenes = was;
             const auto* back = findBlock (oldId);   // já com o arquivo
             const auto transition = replaceTransition (newId, oldId, enteringItem (oldId, back != nullptr ? back->getFileLoad() : 0.0f));
+            const int segment = model.segmentOf (index);
             model.remove (newId);
-            model.insert (oldId, index);
+            model.insert (oldId, index, segment);
             publishChain (transition);
             clearBlockFileAfterSwap (newId);
         }
@@ -882,25 +1017,20 @@ juce::String TimbrexProcessor::replaceBlock (const juce::String& oldId, const ju
 
 bool TimbrexProcessor::moveBlock (const juce::String& instanceId, int newIndex)
 {
-    int from = -1;
-    {
-        const std::scoped_lock lock (chainMutex);
-        from = model.order.indexOf (instanceId);
-        if (from < 0 || newIndex < 0 || newIndex >= model.order.size())
-            return false;
-    }
-    if (from == newIndex)
+    const auto before = getModel();
+    if (before.order.indexOf (instanceId) == newIndex)
         return true;
-
-    auto moveTo = [this, instanceId] (int to)
+    auto after = before;
+    if (! after.move (instanceId, newIndex) || after == before)
+        return false;
+    const auto put = [this] (const ChainModel& next)
     {
         const std::scoped_lock lock (chainMutex);
-        if (! model.move (instanceId, to))
-            return false;
+        model = next;
         publishChain();
         return true;
     };
-    return performUndoable ([moveTo, newIndex] { return moveTo (newIndex); }, [moveTo, from] { return moveTo (from); });
+    return performUndoable ([put, after] { return put (after); }, [put, before] { return put (before); });
 }
 
 void TimbrexProcessor::setBlockEnabled (const juce::String& instanceId, bool enabled)
@@ -911,6 +1041,160 @@ void TimbrexProcessor::setBlockEnabled (const juce::String& instanceId, bool ena
         p->setValueNotifyingHost (enabled ? 0.0f : 1.0f);
         p->endChangeGesture();
     }
+}
+
+// ---------------------------------------------------------------------------
+// Caminhos paralelos (TBX-708, ADR-011)
+// ---------------------------------------------------------------------------
+ChainModel TimbrexProcessor::getModel() const
+{
+    const std::scoped_lock lock (chainMutex);
+    return model;
+}
+
+ChainLayout TimbrexProcessor::getLayout() const
+{
+    const std::scoped_lock lock (chainMutex);
+    return { model, scenes, blockFiles };
+}
+
+PathEdit TimbrexProcessor::withCpu (PathEdit e) const
+{
+    const std::scoped_lock lock (chainMutex);
+    const auto running = budgetItems();
+    std::vector<budget::Item> edited;
+    const auto& next = e.after.model;
+    for (int i = 0; i < next.order.size(); ++i)
+    {
+        const auto copied = e.copies.find (next.order[i]);
+        const int at = model.order.indexOf (copied != e.copies.end() ? copied->second : next.order[i]);   // a cópia custa o que o original custa
+        edited.push_back (at >= 0 ? running[(size_t) at] : newBudgetItem (preset::typeOf (next.order[i]), running));
+        edited.back().segment = next.segmentOf (i);
+    }
+    e.cpu = checkEdit (peakOf (running, running), edited, running);
+    return e;
+}
+
+bool TimbrexProcessor::perform (const PathEdit& e)
+{
+    if (! e.changes())
+        return false;
+    gestureTracker->split ([] {});   // um arraste em andamento entra antes
+    if (! (getLayout() == e.before))   // o plano era para outra cadeia, ou outros ajustes
+        return false;
+    // Quem entra num sentido sai no outro. Entrar traz os ajustes da cena de agora, que pode já ser outra ao refazer; sair devolve o que a
+    // instância tinha, porque ela pode ter sido de outro bloco (como no addBlock).
+    const auto entering = [] (const ChainLayout& from, const ChainLayout& to)
+    {
+        juce::StringArray ids;
+        for (const auto& id : to.model.order)
+            if (! from.model.order.contains (id))
+                ids.add (id);
+        if (to.model.split && ! from.model.split)
+            ids.add (mixId);   // a primeira divisão inicializa os sete controles; pôr/tirar só o cartão preserva automação ao vivo
+        return ids;
+    };
+    const auto coming = entering (e.before, e.after), returning = entering (e.after, e.before);
+    const bool changingMixTopology = e.before.model.split && e.after.model.split && e.before.model.split->joined != e.after.model.split->joined;
+    SceneValues outside;
+    for (const auto& id : coming)
+        for (auto* p : parametersOf (id))
+            outside[p->paramID] = p->getValue();
+    const auto inScene = [this, changingMixTopology] (const ChainLayout& layout, const juce::StringArray& ids, SceneValues params)
+    {
+        const auto& values = layout.scenes.values (getScene());
+        for (const auto& id : ids)
+            for (auto* p : parametersOf (id))
+                params[p->paramID] = valueIn (values, *p);
+        if (changingMixTopology)
+            for (const auto* suffix : { "pana", "panb" })
+            {
+                const auto id = juce::String (mixId) + "." + suffix;
+                params[id] = valueIn (values, *apvts.getParameter (id));
+            }
+        return params;
+    };
+    const auto transition = e.seamless ? Transition::fork : e.points ? Transition::points : Transition::single;
+    const auto back = e.points ? Transition::points : Transition::single;
+    return performUndoable ([this, e, transition, coming, inScene] { return applyLayout (e.after, e.copies, transition, inScene (e.after, coming, {})); },
+                            [this, e, back, returning, outside, inScene] { return applyLayout (e.before, {}, back, inScene (e.before, returning, outside)); });
+}
+
+bool TimbrexProcessor::applyLayout (const ChainLayout& next, const std::map<juce::String, juce::String>& copies, Transition transition, const SceneValues& params)
+{
+    ChainModel was;
+    {
+        const std::scoped_lock lock (chainMutex);
+        was = model;
+    }
+    // Quem entra é sempre um bloco novo: o que havia com este id pode ainda estar tocando. O arquivo carrega antes de notificar o host.
+    std::vector<FreshBlock> fresh;
+    for (const auto& id : next.model.order)
+    {
+        if (was.order.contains (id))
+            continue;
+        FreshBlock f { findBlockType (preset::typeOf (id))->create (apvts, id), {} };
+        if (const auto file = next.files.find (id); file != next.files.end())
+        {
+            f.file = file->second;
+            if (currentSampleRate.load() > 0.0)
+                f.block->prepare ({ currentSampleRate.load(), (juce::uint32) juce::jmax (1, blockSize.load()), 2 });
+            if (f.file.file != juce::File() && f.block->loadFile (f.file.file).isNotEmpty())
+            {
+                if (copies.contains (id))
+                    return false;
+                f.file = { {}, presetManager.makeRef (f.file.file) };
+            }
+        }
+        fresh.push_back (std::move (f));
+    }
+
+    runner.beginParams();   // até o endParams, o som segue com os valores de antes: a união muda junto com a cadeia
+    for (const auto& [id, value] : params)   // fora da trava: avisa o host
+        apvts.getParameter (id)->setValueNotifyingHost (value);
+
+    juce::StringArray leaving;
+    {
+        const std::scoped_lock lock (chainMutex);
+        const BlockContext context { hostBpm.load(), getTotalNumOutputChannels() == 1 };
+        const juce::dsp::ProcessSpec spec { currentSampleRate.load(), (juce::uint32) juce::jmax (1, blockSize.load()), 2 };
+        if (transition == Transition::points && was.split && next.model.split && audioRunning.load())
+            for (auto& slot : pool)   // um delay ou reverb que muda de trecho: o de antes termina de soar onde estava, e um novo entra vazio
+            {
+                const int index = slot != nullptr ? was.order.indexOf (slot->id) : -1;
+                const int now = index >= 0 ? next.model.order.indexOf (slot->id) : -1;
+                if (now < 0 || slot->getFillSeconds() <= 0.0 || was.segmentOf (index) == next.model.segmentOf (now) || tails.size() >= (size_t) kTailSlots)
+                    continue;
+                auto block = findBlockType (preset::typeOf (slot->id))->create (apvts, slot->id);
+                block->prepare (spec);
+                block->takeOver (*slot);
+                block->createHistory (spec.sampleRate);   // a entrada dele é outra
+                std::swap (slot, block);
+                block->freeze();
+                tails.push_back ({ std::move (block), index + 1, ++tailSerial, 0, false, was.segmentOf (index) });
+            }
+
+        for (const auto& id : was.order)
+            if (! next.model.order.contains (id))
+                leaving.add (id);
+        model = next.model;
+        scenes = next.scenes;
+        swapIn (std::move (fresh));
+        for (const auto& [copy, original] : copies)
+            if (auto *b = findBlock (copy), *from = findBlock (original); b != nullptr && from != nullptr && spec.sampleRate > 0.0)
+            {
+                b->takeOver (*from);   // o custo medido, e o que o original ouviu
+                if (transition == Transition::fork && b->getFillSeconds() > 0.0 && audioRunning.load())   // já nasce com os ecos: a soma dos dois não muda
+                    b->hearHistory (spec.sampleRate, (int) spec.maximumBlockSize, context);
+                b->createHistory (spec.sampleRate);   // daqui em diante a entrada dele é outra
+            }
+        pendingCopies = copies;
+        publishChain (transition);
+    }
+    runner.endParams();
+    for (const auto& id : leaving)
+        clearBlockFileAfterSwap (id);
+    return true;
 }
 
 // ---------------------------------------------------------------------------
@@ -1017,8 +1301,9 @@ SceneValues TimbrexProcessor::getSceneValues() const
     const std::scoped_lock lock (chainMutex);
     SceneValues values;
     for (auto* p : getParameters())
-        if (auto* ranged = dynamic_cast<juce::RangedAudioParameter*> (p); ranged != nullptr && model.order.contains (ranged->paramID.upToFirstOccurrenceOf (".", false, false)))
-            values[ranged->paramID] = ranged->getValue();
+        if (auto* ranged = dynamic_cast<juce::RangedAudioParameter*> (p); ranged != nullptr)
+            if (const auto id = ranged->paramID.upToFirstOccurrenceOf (".", false, false); model.order.contains (id) || (model.split && id == mixId))
+                values[ranged->paramID] = ranged->getValue();
     return values;
 }
 
@@ -1061,7 +1346,7 @@ void TimbrexProcessor::switchTo (const SceneValues& values)
             std::swap (slot, block);
             block->freeze();
             const int position = model.order.indexOf (block->id) + 1;
-            tails.insert (tails.begin(), { std::move (block), position, ++tailSerial });
+            tails.insert (tails.begin(), { std::move (block), position, ++tailSerial, 0, false, model.segmentOf (position - 1) });
         }
 
         const BlockContext context { hostBpm.load(), getTotalNumOutputChannels() == 1 };
@@ -1092,13 +1377,14 @@ int TimbrexProcessor::totalLatency() const
 
 int TimbrexProcessor::chainLatency() const
 {
-    // Soma dos blocos da cadeia, ligados ou não: desligado, o bloco atrasa o seco igual (ADR-004 §4).
+    // Soma dos blocos da cadeia, ligados ou não: desligado, o bloco atrasa o seco igual (ADR-004 §4). Dos dois caminhos, conta o maior: o
+    // outro é atrasado até ele (ADR-011 §3).
     const std::scoped_lock lock (chainMutex);
-    int latency = 0;
-    for (const auto& id : model.order)
-        if (auto* b = findBlock (id))
-            latency += b->getLatencySamples();
-    return latency;
+    int latency[4] {};
+    for (int i = 0; i < model.order.size(); ++i)
+        if (auto* b = findBlock (model.order[i]))
+            latency[model.segmentOf (i)] += b->getLatencySamples();
+    return latency[ChainModel::before] + juce::jmax (latency[ChainModel::pathA], latency[ChainModel::pathB]) + latency[ChainModel::after];
 }
 
 // ---------------------------------------------------------------------------
@@ -1130,8 +1416,13 @@ std::vector<budget::Item> TimbrexProcessor::budgetItems() const
 {
     const std::scoped_lock lock (chainMutex);
     std::vector<budget::Item> items;
-    for (const auto& id : model.order)
-        items.push_back (budgetItem (id));
+    const bool panned = model.split && (! model.split->joined || PathMix::isPanned (apvts));
+    for (int i = 0; i < model.order.size(); ++i)
+    {
+        items.push_back (budgetItem (model.order[i]));
+        items.back().segment = model.segmentOf (i);
+        items.back().panned = panned;
+    }
     budget::setMeasuredStereo (items, currentSampleRate.load());
     return items;
 }
@@ -1182,7 +1473,11 @@ budget::Check TimbrexProcessor::checkAdd (const juce::String& typeId) const
 {
     const auto running = budgetItems();
     auto edited = running;
-    edited.push_back (newBudgetItem (typeId, running));
+    edited.push_back (newBudgetItem (typeId, running));   // no fim da cadeia
+    {
+        const std::scoped_lock lock (chainMutex);
+        edited.back().segment = model.split ? (int) ChainModel::after : 0;
+    }
     return checkEdit (peakOf (running, running), edited, running);
 }
 
@@ -1192,7 +1487,10 @@ budget::Check TimbrexProcessor::checkReplace (const juce::String& instanceId, co
     const auto running = budgetItems();
     auto edited = running;
     if (const int index = model.order.indexOf (instanceId); index >= 0)
+    {
         edited[(size_t) index] = newBudgetItem (typeId, running);
+        edited[(size_t) index].segment = model.segmentOf (index);
+    }
     return checkEdit (peakOf (running, running), edited, running);
 }
 
@@ -1218,6 +1516,7 @@ Transition TimbrexProcessor::replaceTransition (const juce::String& oldId, const
     {
         auto together = running;
         together[(size_t) index] = item;
+        together[(size_t) index].segment = entering.segment = running[(size_t) index].segment;
         together.insert (together.begin() + index + 1, entering);
         auto withTails = together;
         for (const auto& t : tails)
@@ -1238,7 +1537,7 @@ budget::Item TimbrexProcessor::enteringItem (const juce::String& id, float fileL
 // ---------------------------------------------------------------------------
 // Arquivos
 // ---------------------------------------------------------------------------
-TimbrexProcessor::BlockFile TimbrexProcessor::getBlockFileState (const juce::String& instanceId) const
+BlockFile TimbrexProcessor::getBlockFileState (const juce::String& instanceId) const
 {
     const std::scoped_lock lock (chainMutex);
     const auto it = blockFiles.find (instanceId);
@@ -1494,6 +1793,23 @@ preset::Preset TimbrexProcessor::capturePreset (std::optional<int> inScene) cons
         if (! scenes.followsA (i))
             p.scenes[(size_t) i].emplace();
 
+    if (model.split)
+    {
+        p.paths = true;
+        p.joined = model.split->joined;
+        const auto mixIn = [this] (int scene)
+        {
+            std::vector<std::pair<juce::String, double>> values;
+            for (const auto* param : parametersOf (mixId))
+                values.emplace_back (param->paramID.fromFirstOccurrenceOf (".", false, false), preset::shortestFloat (param->convertFrom0to1 (valueIn (scenes.values (scene), *param))));
+            return values;
+        };
+        p.mix = mixIn (p.scene);
+        for (int i = 0; i < Scenes::count; ++i)
+            if (p.scenes[(size_t) i])
+                p.mixScenes[(size_t) i] = mixIn (i);
+    }
+
     for (const auto& id : model.order)
     {
         const auto parameters = parametersOf (id);
@@ -1516,6 +1832,7 @@ preset::Preset TimbrexProcessor::capturePreset (std::optional<int> inScene) cons
         static_cast<preset::Settings&> (b) = settingsIn (p.scene);
         b.id = id;
         b.type = preset::typeOf (id);
+        b.segment = model.segmentOf (model.order.indexOf (id));
         if (const auto it = blockFiles.find (id); it != blockFiles.end())
             b.file = it->second.file != juce::File() ? presetManager.makeRef (it->second.file, library) : it->second.missing;   // ausente: a referência original
         p.chain.push_back (std::move (b));
@@ -1670,9 +1987,16 @@ preset::LoadResult TimbrexProcessor::applyPreset (const preset::Preset& src, con
 
     Scenes loaded;
     loaded.own[0].reset();
-    const auto readScene = [&] (const auto& settingsOf)   // settingsOf (posição em src.chain)
+    const auto readScene = [&] (const auto& mixValues, const auto& settingsOf)   // settingsOf (posição em src.chain)
     {
         SceneValues values;
+        if (src.paths)
+        {
+            for (auto* p : parametersOf (mixId))
+                values[p->paramID] = p->getDefaultValue();
+            for (const auto& [name, value] : mixValues)
+                setReal (values, juce::String (mixId) + "." + name, value);
+        }
         for (const auto& slot : slots)
         {
             for (auto* p : parametersOf (slot.id))
@@ -1687,19 +2011,34 @@ preset::LoadResult TimbrexProcessor::applyPreset (const preset::Preset& src, con
     };
     for (size_t i = 0; i < src.scenes.size(); ++i)
         if (const auto& settings = src.scenes[i])
-            loaded.own[i] = readScene ([&] (size_t block) -> const preset::Settings& { return (*settings)[block]; });
+            loaded.own[i] = readScene (src.mixScenes[i], [&] (size_t block) -> const preset::Settings& { return (*settings)[block]; });
     if (! loaded.own[0])   // sem cenas próprias (ou de antes da versão 4): a A é o que está na cadeia
-        loaded.own[0] = readScene ([&] (size_t block) -> const preset::Settings& { return src.chain[block]; });
+        loaded.own[0] = readScene (src.mix, [&] (size_t block) -> const preset::Settings& { return src.chain[block]; });
     const int scene = juce::jlimit (0, Scenes::count - 1, src.scene);
     for (const auto& [id, value] : loaded.values (scene))
         target[id] = value;
 
     juce::StringArray order;
+    std::optional<ChainModel::Split> split;
+    if (src.paths)
+        split = ChainModel::Split { 0, 0, 0, src.joined };
     WantedFiles wanted;
     for (const auto& slot : slots)
     {
+        if (split)   // os blocos vêm na ordem dos trechos
+        {
+            split->from += slot.src->segment < ChainModel::pathA ? 1 : 0;
+            split->middle += slot.src->segment < ChainModel::pathB ? 1 : 0;
+            split->to += slot.src->segment < ChainModel::after ? 1 : 0;
+        }
         order.add (slot.id);
         wanted.emplace_back (slot.id, slot.src->file);
+    }
+
+    if (split && split->from == split->to)   // nenhum bloco dos caminhos existe aqui
+    {
+        split.reset();
+        loaded.removeBlock (mixId);
     }
 
     // 3. Os arquivos carregam antes de tudo: até a troca, o som de antes segue inteiro.
@@ -1715,8 +2054,10 @@ preset::LoadResult TimbrexProcessor::applyPreset (const preset::Preset& src, con
         const std::scoped_lock lock (chainMutex);
         // Com a mesma cadeia e os mesmos arquivos nada sai: só os ajustes mudam. A não ser que o volume mude com a cauda de
         // um preset anterior soando: ele só pode mudar sem levá-la junto no silêncio de uma troca.
-        swaps = order != model.order || ! fresh.empty()
+        swaps = order != model.order || split != model.split || ! fresh.empty()
                 || (keepTails && hasPresetTails() && target[ParamIDs::outputGain] != apvts.getParameter (ParamIDs::outputGain)->getValue());
+        if (swaps && model.split)   // antes de mudar os parâmetros: o que sai fica com a união de agora
+            replacedPaths.push_back (replaceMix());
         if (keepTails && swaps)
             carryPresetTails();
     }
@@ -1736,18 +2077,18 @@ preset::LoadResult TimbrexProcessor::applyPreset (const preset::Preset& src, con
         scenes = loaded;
         currentScene = scene;
         newerVersion = src.version > preset::currentVersion;
-        if (swaps || order != model.order)
+        if (swaps || order != model.order || split != model.split)
         {
             model.order = order;
+            model.split = split;
             swapIn (std::move (fresh));
             publishChain (keepTails ? Transition::preset : Transition::whole);   // os valores e os arquivos de todos os blocos mudam junto
         }
         else
         {
-            std::vector<Block*> leaving, passing;
-            const int start = presetTailStart (leaving, passing);
+            const auto end = presetEnd();
             for (auto& t : tails)   // a cadeia não troca, mas o som é outro: das que já havia, ficam só as do fim
-                if (! keepTails || (t.serial <= tailsBefore && t.group == 0 && t.before < start))
+                if (! keepTails || (t.serial <= tailsBefore && t.group == 0 && ! end.contains (t)))
                     t.block->endTail (shortTailFade);
         }
 
@@ -1819,7 +2160,11 @@ bool TimbrexProcessor::swapIn (std::vector<FreshBlock>&& fresh)
         if (! model.order.contains (id))   // o estado mudou enquanto o arquivo carregava
             continue;
         f.block->pullParams();
-        f.block->prepare ({ currentSampleRate.load(), (juce::uint32) blockSize.load(), 2 });
+        if (currentSampleRate.load() > 0.0)
+        {
+            f.block->prepare ({ currentSampleRate.load(), (juce::uint32) blockSize.load(), 2 });
+            f.block->createHistory (currentSampleRate.load());
+        }
         std::erase_if (pendingClears, [&] (const PendingClear& c) { return c.id == id; });   // era do bloco que sai
 
         auto slot = std::find_if (pool.begin(), pool.end(), [&] (const auto& b) { return b != nullptr && b->id == id; });

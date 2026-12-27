@@ -37,6 +37,8 @@ public:
         isStrong = strong;
         yes.setButtonText (actionLabel);
         onYes = std::move (action);
+        resized();   // a largura do botão muda com o texto
+        setBounds (getBounds().withTop (getBottom() - getWantedHeight()));
         setTitle (question + " " + advice);
         setVisible (true);
         toFront (false);
@@ -71,18 +73,18 @@ public:
         g.setFont (Theme::font (Theme::Type::body));
         g.setColour (textPrimary);
         auto area = getLocalBounds().reduced (Theme::Space::m, Theme::Space::s).withRight (yes.getX() - Theme::Space::m);
-        g.drawText (text, area.removeFromTop (area.getHeight() / 2), juce::Justification::centredLeft, true);
+        g.drawText (text, area.removeFromTop (20), juce::Justification::centredLeft, true);
         g.setFont (Theme::font (Theme::Type::small));
         g.setColour (textSecondary);
-        g.drawText (detail, area, juce::Justification::centredLeft, true);
+        g.drawFittedText (detail, area, juce::Justification::centredLeft, 3, 1.0f);
     }
 
     void resized() override
     {
-        auto r = getLocalBounds().reduced (Theme::Space::m);
+        auto r = getLocalBounds().reduced (Theme::Space::m).withSizeKeepingCentre (getWidth() - 2 * Theme::Space::m, 32);
         cancel.setBounds (r.removeFromRight (96));
         r.removeFromRight (Theme::Space::s);
-        yes.setBounds (r.removeFromRight (150));
+        yes.setBounds (r.removeFromRight (juce::jmax (150, 32 + juce::GlyphArrangement::getStringWidthInt (Theme::font (Theme::Type::value), yes.getButtonText()))));
     }
 
     bool keyPressed (const juce::KeyPress& k) override
@@ -96,6 +98,13 @@ public:
     }
 
     static constexpr int height = 56;
+    /** Mais alta quando a explicação não cabe numa linha. */
+    int getWantedHeight() const
+    {
+        const int room = juce::jmax (100, getWidth() - 3 * Theme::Space::m - Theme::Space::s - 96 - yes.getWidth());
+        const int lines = juce::jlimit (1, 3, 1 + (juce::GlyphArrangement::getStringWidthInt (Theme::font (Theme::Type::small), detail) + 24) / room);
+        return height + (lines - 1) * 14;
+    }
 
 private:
     juce::String text, detail;

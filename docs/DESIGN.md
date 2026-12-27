@@ -124,6 +124,15 @@ Fonte **Inter** (licença OFL), embutida no binário via `juce_add_binary_data`.
 - **Ponto âmbar de 7 px** no canto do Settings: a última consulta achou uma versão mais nova. Fica até ela ser instalada. A dica e o nome acessível dizem qual é.
 - A consulta automática (só no app, uma por dia) nunca abre nada nem mostra erro.
 
+### Caminhos paralelos (TBX-708, `docs/design/parallel-paths.html`)
+- Só aparecem quando a cadeia está dividida. Dois caminhos em linhas de cartões compactos (64 px), A em cima, com um ＋ de 28 px no fim de cada um. Caminho sem blocos: caixa tracejada "Dry".
+- **Split** (28 px, texto na vertical) e **Mix** (84 px, com Level e Pan de cada caminho, `Dly` em linha própria apenas fora de 0,0 ms, e "Stereo" quando sai estéreo). Sem Mix, as linhas terminam em **L** e **R** (96 px), com o Level e uma segunda linha: "to mono" quando o caminho é estéreo, o atraso quando não é 0,0 ms, ou os dois ("mono · 7.5 ms"), e o botão **Add Mix**.
+- Na janela baixa a faixa passa de 104 para 176 px enquanto a cadeia está dividida. Se não couber na largura, rola.
+- **Arrastar:** um cartão, para qualquer trecho (linha âmbar no destino); o Split ou o Mix, para o lado (borda tracejada nos blocos que ele vai atravessar).
+- **Quando o som pode mudar ou algo se perde**, a `ConfirmBanner` pergunta, diz o motivo, e o botão diz a ação ("Copy to Both Paths", "Keep Rato"). Ela cresce até três linhas de explicação.
+- **Menu do cartão:** "Add Parallel Path", "Split to L and R", "Run in Parallel with …"; nos caminhos, "Move to Path B" e "Remove Path A". O que não dá aparece desativado, com o motivo. **Menu do Mix e das saídas:** pôr ou tirar o Mix, remover um caminho.
+- **Painel do Mix:** Level, Pan e Delay (0,0 a 40,0 ms) de cada caminho e Invert B. Delay vem antes da combinação, inclusive sem Mix; sua dica avisa que o Haas pode criar comb filtering quando a saída vira mono. Sem Mix o Pan fica desativado, e a dica diz que nem a automação da DAW o faz valer.
+
 ### Botões de cena (TBX-503, `docs/design/preset-scenes.html`)
 - Quatro botões de 34×32 px colados, na barra superior, no lugar do antigo A/B. Selecionada: texto em `accent`, fundo `bg.hover` e traço de 2 px embaixo.
 - **Borda tracejada** e letra em `text.muted`: a cena ainda segue a A. Somem na primeira edição. A dica e o nome acessível dizem o mesmo em palavras.
@@ -209,7 +218,9 @@ Fonte **Inter** (licença OFL), embutida no binário via `juce_add_binary_data`.
 | Tuner | T |
 | Trocar de cena | botões A a D, ou teclas 1 a 4 |
 | Copiar ou resetar uma cena | clique direito no botão dela, Shift+F10 com ele em foco, ou o menu do leitor de tela |
-| Reordenar sem o mouse | Alt+← / Alt+→ com o bloco selecionado |
+| Reordenar sem o mouse | Alt+← / Alt+→ com o bloco selecionado; com caminhos, atravessa o Split e o Mix, e Alt+↑ / Alt+↓ troca de caminho |
+| Mover o Split ou o Mix sem o mouse | Alt+← / Alt+→ com ele em foco |
+| Dividir, juntar ou remover caminhos | clique direito no cartão ou no Mix (Shift+F10 no Mix) |
 | Escala da interface | Cmd/Ctrl + (aumenta), − (diminui), 0 (100%) |
 | Selecionar / ligar com o cartão em foco | Enter seleciona; Espaço liga/desliga |
 | Fechar primeira abertura / afinador | Esc |

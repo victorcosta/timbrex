@@ -10,9 +10,50 @@ Plano mestre do projeto. Os agentes pegam daqui a próxima tarefa aberta, na ord
 
 **Aprovadas pelo usuário em 2026-12-24:** TBX-733 (Test Downloads), com o app instalado no Windows, TBX-734 (Toggle Only), TBX-735 (Stereo Indicator), TBX-730 (Preset Tails; falta o teste de ouvido) e o ADR-010 da TBX-503 (Preset Scenes; as três etapas no código; testes pendentes listados na seção dela).
 
+**Quadro de pendências (2026-12-27).** O detalhe está na seção de cada tarefa.
+
+| Tarefa | Onde está | O que falta do usuário |
+|---|---|---|
+| TBX-730 (Preset Tails) | na `main` | teste de ouvido |
+| TBX-503 (Preset Scenes) | na `main` | testes de ouvido, na DAW, com VoiceOver e num computador mais lento |
+| TBX-736 (Update Check) | na `main` | testar o painel no app e aprovar |
+| TBX-604 (Release automática) | na `main`; o fluxo só roda com a primeira tag | escolher o número da primeira versão (proposta: 0.2.0) e autorizar a tag |
+| TBX-737 (Update Install) | não iniciada | no ADR: deixar de aceitar o macOS 11 ou usar o Sparkle antigo |
+
+**Build de teste do README:** ainda é a de 2026-12-23. O CI da `main` falhou no macOS por causa da TBX-740 (Budget Test Flake).
+
 **TBX-417 concluído** (EQ e Gain no Amp; cortes e Volume no Gabinete; aprovado no ouvido em 2026-12-21).
 
-**Próximas, nesta ordem** (decisão do usuário, 2026-12-21 a 2026-12-24): TBX-503 (Preset Scenes) → TBX-604 (Release automática) → TBX-736 (Update Check) → TBX-708 (cadeia com caminhos paralelos) → TBX-713 (amps modelados) → TBX-709 (acoplamento da UI; atualizar o graphify antes de iniciar) → TBX-705 (oitavador polifônico) → TBX-706 (pitch bend) → TBX-603 (Instalador para Windows) → TBX-737 (Update Install) → … → TBX-602 (Assinatura e notarização no macOS), por último de tudo. O TBX-704 (Cloud) já foi feito dentro do TBX-415 (reverbs de referência).
+**Próximas, nesta ordem** (atualizada em 2026-12-27; o que já foi feito sai daqui, e o que espera teste ou aprovação do usuário fica no quadro acima):
+
+| | Tarefa | |
+|---|---|---|
+| **Versão atual** | | |
+| 1 | TBX-740 (Budget Test Flake) | em andamento; derruba o CI da `main` |
+| 2 | TBX-738 (Percent Entry) | defeito visível: digitar "80%" vira 100 % |
+| 3 | TBX-741 (Latency Race) | defeito sem efeito visto até agora |
+| 4 | TBX-739 (Test Temp Files) | só testes |
+| 5 | TBX-713 (amps modelados) | |
+| 6 | TBX-709 (acoplamento da UI) | atualizar o graphify antes de iniciar |
+| 7 | TBX-711 (harmonizador diatônico) | |
+| 8 | TBX-707 (transposição da afinação) | |
+| 9 | TBX-411 (reverb por convolução) | |
+| 10 | TBX-601 (ícone e identidade visual) | |
+| 11 | TBX-605 (README com GIF e guia de uso) | |
+| 12 | TBX-603 (Instalador para Windows) | |
+| 13 | TBX-737 (Update Install) | exige ADR próprio |
+| **Controle ao vivo** | | |
+| 14 | TBX-501 (MIDI learn) e TBX-502 (pedal de expressão) | |
+| 15 | TBX-705 (oitavador polifônico) e TBX-706 (pitch bend) | depois do MIDI (decisão do usuário, 2026-12-27) |
+| 16 | TBX-504 (Modo palco) e TBX-505 (Looper) | |
+| **Versão futura** | | |
+| 17 | TBX-742 (Dual Input) | depois do MIDI (decisão do usuário) |
+| 18 | TBX-606 (capturas do TONE3000 no app) | opcional; exige ADR |
+| **Por último** | | |
+| 19 | TBX-602 (assinatura e notarização no macOS) | conta paga da Apple |
+| 20 | TBX-731 (Linux de volta ao CI) | por último de tudo (decisão do usuário, 2026-12-27) |
+
+A ordem relativa de TBX-713, 709, 603 e 737, o MIDI antes da TBX-705, da TBX-706 e da TBX-742, e a TBX-602 e a TBX-731 no fim são decisões do usuário. As demais posições são proposta, para ele ajustar.
 
 **Sem custo financeiro por enquanto (decisão do usuário, 2026-12-24):** nada que exija pagamento entra na fila agora. A TBX-602 (conta Apple Developer) fica por último, e a TBX-737 (Update Install) vem antes dela, sem assinatura paga.
 
@@ -868,7 +909,7 @@ Para cada um, o aceite mínimo é: teste com impulso e seno; sem NaN/Inf; sem es
 - **Papel:** software-architect + dsp-engineer + designer-ui · **Risco:** alto (formato de preset e thread de áudio): ADR-010 aprovado antes do código
 - **Depende de:** TBX-730 (Preset Tails) · **Relacionado a:** TBX-501 (MIDI learn), TBX-504 (Modo palco), TBX-708 (caminhos paralelos), TBX-727 (Local Block Transition), ADR-004, ADR-005, ADR-008, ADR-009
 - **Origem:** previsto no M5 e detalhado pelo usuário (2026-12-24): quatro cenas (A, B, C e D) sobre uma única cadeia, no lugar do A/B. Outra cadeia = outro preset.
-- **Estado:** as dez regras foram aprovadas pelo usuário em 2026-12-24, e a primeira foi revista a pedido dele. O ADR-010 (`docs/decisions/ADR-010-cenas-do-preset.md`) foi aprovado no mesmo dia. Nada implementado.
+- **Estado:** as dez regras foram aprovadas pelo usuário em 2026-12-24, e a primeira foi revista a pedido dele. O ADR-010 (`docs/decisions/ADR-010-cenas-do-preset.md`) foi aprovado no mesmo dia. **Implementada e na `main` desde 2026-12-26 (PR #10); não concluída:** faltam os testes do usuário, listados no fim da seção.
 - **Posição (aprovada):** depois da TBX-730 (Preset Tails) e antes da TBX-708 (caminhos paralelos). Usa as caudas da primeira, e a segunda também muda o formato do preset, então já nasce com cenas.
 - **Hoje (código lido em 2026-12-24):**
   - O A/B são dois textos de preset em `PresetSession`, na janela do editor. Não vai para o arquivo nem para a sessão da DAW, e some ao fechar a janela. Cada troca recarrega o preset inteiro e apaga o desfazer.
@@ -1098,14 +1139,18 @@ Itens planejados para versões posteriores. A numeração identifica as tarefas.
 - **Papel:** software-architect + dsp-engineer + designer-ui · **Depende de:** política de recursos definida em TBX-701 (Orçamento de CPU) e integração com o medidor de TBX-702 (Medidor de recursos)
 - **Primeira entrega:** uma entrada de guitarra pode se dividir em dois caminhos, com blocos independentes e união regulável antes da saída. Exemplos: delay em um lado e reverb no outro, ou um amp diferente de cada lado.
 - **Aceite:**
-  - [ ] criar, editar, misturar e salvar os dois caminhos e reabrir presets lineares existentes. Definir ganho, panorama e comportamento mono/estéreo na união
-  - [ ] alinhar os caminhos quando os blocos introduzirem atrasos diferentes e reportar a latência ao host. Integrar o custo dos dois caminhos ao orçamento de recursos, sem descontar carga por simples existência de caminhos paralelos
-  - [ ] decidir em ADR como representar e validar o grafo, preparar mudanças fora do callback e publicar a nova cadeia sem bloquear. Validar presets, níveis, compensação de latência e troca de topologia com áudio em execução
-- **Situação (2026-12-26):** ADR-011 (`docs/decisions/ADR-011-caminhos-paralelos.md`) e maquete (`docs/design/parallel-paths.html`) aprovados pelo usuário. Protótipo do som pronto, com os resultados no ADR-011: dividir com som tocando não corta, os caminhos ficam alinhados e o custo cabe. Falta integrar.
-- **Em resumo:** uma divisão por cadeia, com dois caminhos e um bloco Mix na união (Level e Pan de cada caminho, Invert B), cujos ajustes são da cena. O caminho B começa como cópia, para o som não mudar ao criar. Alinhamento automático da latência. Formato versão 5, com o caminho B fora de `chain`.
+  - [x] criar, editar, misturar e salvar os dois caminhos e reabrir presets lineares existentes. Definir ganho, panorama e comportamento mono/estéreo na união
+  - [x] alinhar os caminhos quando os blocos introduzirem atrasos diferentes e reportar a latência ao host. Integrar o custo dos dois caminhos ao orçamento de recursos, sem descontar carga por simples existência de caminhos paralelos
+  - [x] decidir em ADR como representar e validar o grafo, preparar mudanças fora do callback e publicar a nova cadeia sem bloquear. Validar presets, níveis, compensação de latência e troca de topologia com áudio em execução
+- **Situação: concluída.** Testada no app e aprovada pelo usuário em 2026-12-27.
+- **Decidido pelo usuário (2026-12-27):** uma divisão por cadeia, com o preset pronto para várias; sem Mix, A vai para L e B para R; mover Split e Mix pergunta quando o som pode mudar ou algo se perde; o arquivo diz a versões antigas o que se perde. O Mix também tem Delay A e Delay B independentes (0,0 a 40,0 ms, passo 0,1 ms), com interpolação Lagrange, crossfade de 20 ms e sem compensação automática de fase ou latência da DAW.
+- **Etapa 1 (som):** no código, revisada e testada. O caso de referência do usuário (amp e cab em cada caminho, abertos no estéreo, com um Hall depois) já passa.
+- **Em resumo:** uma divisão por cadeia, com dois caminhos e um bloco Mix na união (Level, Pan e Delay de cada caminho, Invert B), cujos ajustes são da cena. O caminho B começa como cópia, para o som não mudar ao criar. Alinhamento automático da latência. Formato versão 5, com o caminho B fora de `chain`.
 - **Etapas, depois de aprovado:** (1) protótipo do som, com o que o ADR manda provar; (2) dados, formato, cenas e desfazer; (3) interface.
 - **Medido:** dois amps com cab, captura do Twin: 4,8 % do prazo em 48k/128 e 7,5 % em 96k/64 (Apple M5). Pedais atrasam 6 amostras; o Amp com captura de 48 kHz, 138 amostras a 96 kHz.
-- **Evidências:**
+- **Evidências (2026-12-27):** `ctest` 7/7; AddressSanitizer e ThreadSanitizer sem erro de memória nem corrida de dados; medidas do som, do atraso, da saída mono e do custo no ADR-011.
+  - **Aprovado pelo usuário, tocando:** ao girar o Delay com som há um estalinho e uma leve desafinação, que ele considera normais; ao trocar de cena, não.
+  - **Não verificado:** VoiceOver nos novos pontos (Split, Mix, L e R) e uma sessão longa numa DAW.
 
 ### TBX-709: Avaliar o acoplamento da UI ao `TimbrexProcessor`
 - **Papel:** software-architect + code-reviewer · **Quando:** depois do roadmap (pós-M6)
@@ -1116,6 +1161,7 @@ Itens planejados para versões posteriores. A numeração identifica as tarefas.
 - **Evidências:**
 
 ### TBX-710: Trazer de volta o ping-pong do delay
+> **Descartada (decisão do usuário, 2026-12-27):** o modo Ping-Pong do Dual Delay (TBX-703) ocupa o lugar dele. O texto abaixo fica como histórico.
 - **Papel:** dsp-engineer · **Depende de:** TBX-412 (Delay: figura rítmica)
 - **Origem:** o ping-pong saiu no TBX-412 porque, no app, ligado ele soava alto demais e estourava, embora os testes automáticos mostrassem L e R equilibrados (pares L/R do mesmo nível).
 - **Hipótese, ainda não confirmada (2026-12-21):** o fone P3 (TRRS) na saída P2 (TRS) da interface, achado no TBX-415. Com o terra trocado o fone toca a diferença entre L e R, então um sinal que alterna entre os lados (o ping-pong) fica bem mais alto que o resto. Testar de novo com o fone certo antes de mexer no DSP: o ping-pong pode só precisar voltar.
@@ -1730,7 +1776,7 @@ Comum aos pedais novos (TBX-716 a TBX-720): pedido do usuário (2026-12-21). Cad
 - **Aprovado pelo usuário (2026-12-24):** testado no app.
 
 ### TBX-736: Update Check
-- **Situação:** aprovada pelo usuário (2026-12-24) e implementada em 2026-12-26, à espera da aprovação dele.
+- **Situação:** aprovada pelo usuário (2026-12-24) e implementada em 2026-12-26, na `main` desde o mesmo dia (PR #10). À espera da aprovação do usuário depois de testar.
 - **Papel:** developer + designer-ui · **Depende de:** TBX-604 (Release automática) · **Relacionado a:** TBX-733 (Test Downloads), TBX-731 (Linux de volta ao CI), TBX-737 (Update Install)
 - **Origem:** pedido do usuário (2026-12-24): descobrir pelo próprio app que há uma versão nova no GitHub.
 - **Plataformas:** macOS e Windows. Linux quando voltar ao CI (TBX-731); lá o HTTPS do JUCE exige `JUCE_USE_CURL=1`, hoje 0.
@@ -1816,6 +1862,67 @@ Comum aos pedais novos (TBX-716 a TBX-720): pedido do usuário (2026-12-21). Cad
 - **Testes:** duas versões de teste numa origem separada; cada falha do aceite provocada de propósito; Mac e Windows limpos, com e sem conta de administrador; Logic ou GarageBand e Reaper abertos durante a atualização.
 - **Riscos:** perder a chave de assinatura impede novas atualizações, e vazá-la permite publicar versão falsa; guardar cópia fora do GitHub e definir no ADR quem assina.
 - **Decisão do usuário, no ADR:** deixar de aceitar o macOS 11 ou usar a série antiga do Sparkle.
+- **Evidências:**
+
+### TBX-738: Percent Entry
+- **Papel:** developer · **Estado:** registrada (2026-12-27), ordem a definir pelo usuário
+- **Defeito:** digitar "80%" ou "80" num knob de porcentagem (Mix, por exemplo) leva o valor a 100 %; só "0.8" funciona. Os parâmetros com `formatPct` (`Source/chain/BlockTypes.cpp`) não têm a conversão de texto para valor.
+- **Aceite:**
+  - [ ] em todos os parâmetros, o texto mostrado, digitado de volta, dá o mesmo valor
+
+### TBX-739: Test Temp Files
+- **Papel:** qa-engineer · **Estado:** registrada (2026-12-27), ordem a definir pelo usuário
+- **Defeito:** `makeTestIr` e outros testes usam arquivos temporários com nome fixo, e duas execuções do `TimbrexTests` ao mesmo tempo dão falhas falsas.
+- **Aceite:**
+  - [ ] três execuções ao mesmo tempo passam
+
+### TBX-740: Budget Test Flake
+- **Papel:** qa-engineer · **Relacionado a:** TBX-732 (Capture Swap Click), ADR-008 · **Estado:** causa em investigação (2026-12-27), a pedido do usuário
+- **Defeito:** o teste "acima do orçamento, sem confirmar: nada muda" falha às vezes. Falhou no CI do macOS da `main` e uma vez localmente, e passou no PR com o mesmo código.
+- **Aceite:**
+  - [ ] causa provada com medições, e teste confiável sem relaxar o limite nem esconder regressão
+
+### TBX-741: Latency Race
+- **Papel:** dsp-engineer · **Estado:** registrada (2026-12-27), ordem a definir pelo usuário
+- **Defeito:** o ThreadSanitizer acusa `setLatencySamples` chamado em `timerCallback()` e em `prepareToPlay()`, em threads diferentes. É de antes da TBX-730, e nenhum efeito foi visto.
+- **Aceite:**
+  - [ ] sem o aviso do ThreadSanitizer, com a latência informada certa ao mudar de captura e de taxa
+
+### TBX-742: Dual Input
+- **Papel:** software-architect + dsp-engineer + designer-ui · **Depende de:** TBX-708 (caminhos paralelos), TBX-501 (MIDI learn) e TBX-502 (Pedal de expressão) · **Exige:** ADR próprio aprovado
+- **Situação:** só registrada, para uma versão futura, depois do MIDI (pedido do usuário, 2026-12-27). Não antecipar código nem refatorar por causa dela.
+- **Origem:** duas pessoas com duas guitarras na mesma interface, cada uma com o seu timbre (uma na base, com som limpo; outra no solo, com distorção).
+- **O que o usuário quer fazer:**
+  - usar as entradas 1 e 2 separadas, cada uma com a sua cadeia de amps, cabs e efeitos;
+  - mandar cada cadeia para L ou R, sem precisar juntá-las;
+  - juntar as duas em qualquer ponto: em estéreo, com uma guitarra em cada lado, ou em mono;
+  - passar as duas por um mesmo efeito estéreo, dividir de novo, e usar vários Splits e Mixes, sem estrutura fixa A/B.
+- **Limites:** duas entradas e duas saídas. Com uma guitarra só, o uso continua simples como hoje.
+- **Avaliação preliminar (código lido em 2026-12-27): nenhuma decisão da TBX-708 bloqueia isto.**
+
+| Parte | Hoje | O que a TBX-742 muda |
+|---|---|---|
+| Entradas | o plugin já aceita entrada estéreo, mas só o canal 1 é usado; o 2 é descartado | escolher uma ou duas guitarras; ganho de entrada, calibração e afinador por entrada |
+| Duas cadeias até L e R | os caminhos A e B sem Mix já saem assim, com a mesma guitarra | um Split no começo que manda a entrada 1 para A e a 2 para B |
+| Vários Splits em sequência | um só; o preset já usa a lista `splits` | os quatro trechos fixos do motor e da tela viram lista |
+| Split dentro de um caminho, ligação livre | a lista `splits` não representa | formato novo, em grafo. Um preset com `splits` converte sem perda, porque é um caso simples de grafo |
+| Ciclos e realimentação | impossíveis por construção | com ligação livre, precisam de validação |
+| Quatro blocos por tipo | dá para dois rigs completos | pode faltar com muitos caminhos; subir o limite é seguro para presets e automação |
+| Clipping na soma | cada caminho entra com metade, e há limitador na saída | a mesma regra em cada Mix |
+
+- **Dificuldade maior:** o motor de áudio, as caudas, o alinhamento, a estimativa de CPU e a tela trabalham com quatro trechos (antes, A, B e depois). Generalizar é trabalho grande, mas concentrado (`Chain`, `ChainModel`, `PathEdit`, `ChainView`), e não muda parâmetros nem presets antigos.
+- **Cuidados nas tarefas atuais (não custam nada agora):**
+  - o MIDI deve apontar para o id do parâmetro (`amp2.gain`), e não para a posição na cadeia;
+  - Gate, Amp e Cab juntam L e R: depois de juntar as guitarras em estéreo, eles misturam as duas. O indicador mono/estéreo já mostra isso.
+- **A decidir no ADR:**
+  - vários Splits em sequência bastam, ou é preciso ligação livre? O primeiro cobre todos os exemplos do usuário, menos um Split dentro de um caminho já dividido;
+  - no plugin, duas guitarras exigem uma faixa estéreo com uma em cada canal; conferir no Logic, GarageBand e numa DAW com VST3;
+  - cenas: valem para as duas guitarras juntas ou uma por guitarra.
+- **Aceite (preliminar):**
+  - [ ] duas guitarras com cadeias diferentes ao mesmo tempo, no app e na DAW, salvas no preset, nas cenas e no desfazer
+  - [ ] cada guitarra só no seu lado, sem vazar, até onde o usuário juntar
+  - [ ] presets de uma guitarra abrem e soam iguais; a tela não fica mais complexa para quem usa uma
+  - [ ] latência alinhada entre os caminhos e CPU medida com dois rigs completos
 - **Evidências:**
 
 ### TBX-713: Estudar a viabilidade de amps modelados (Fender, Vox e Dumble)

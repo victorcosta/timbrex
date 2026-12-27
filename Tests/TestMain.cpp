@@ -4668,13 +4668,22 @@ namespace
             TimbrexProcessor p;
             p.prepareToPlay (sr, block);
             p.loadPresetJson (preset ("amp"));
-            p.loadBlockFile ("amp1", a2);
+            // O custo é cronometrado uma vez por processo, e a máquina ocupada pode inverter a ordem: pesada é a que o app mediu como mais pesada.
+            const auto costOf = [&] (const juce::File& f) { p.loadBlockFile ("amp1", f); return Access::block (p, "amp1")->getFileLoad(); };
+            const float cost1 = costOf (a1), cost2 = costOf (a2);
+            const auto light = cost1 > cost2 ? a2 : a1, heavy = cost1 > cost2 ? a1 : a2;
+            p.loadBlockFile ("amp1", light);
             renderEdit (p, sine, block, -1, {});
             Access::setLoad (p, "delay1", 0.95f, 0.0f);
-            budget::Check gate;
-            const auto before = Access::publications (p);
-            const auto error = p.loadBlockFile ("amp1", a1, &gate);
-            check (error.isNotEmpty() && gate.level >= budget::Level::confirm && p.getBlockFile ("amp1") == a2 && Access::publications (p) == before, "acima do orçamento, sem confirmar: nada muda"_u);
+            for (const float hiccup : { 0.0f, 0.5f })   // 0,5: o sistema interrompeu o callback enquanto o amp era medido
+            {
+                Access::setLoad (p, "amp1", 0.02f, hiccup);
+                budget::Check gate;
+                const auto before = Access::publications (p);
+                const auto error = p.loadBlockFile ("amp1", heavy, &gate);
+                check (error.isNotEmpty() && gate.level >= budget::Level::confirm && p.getBlockFile ("amp1") == light && Access::publications (p) == before,
+                       hiccup > 0.0f ? "o mesmo com o amp medido acima do real por um engasgo: nada muda"_u : "acima do orçamento, sem confirmar: nada muda"_u);
+            }
 
             const auto copy = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("timbrex_732_copia.nam");
             a1.copyFileTo (copy);

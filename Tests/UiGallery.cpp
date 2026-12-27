@@ -3173,6 +3173,7 @@ namespace
         editor->checkForUpdatesIfDue();
         check (first > 0 && ui::Preferences::getLastUpdateCheck() == first && ! editor->getUpdatePanel().isVisible() && findAll<ui::StatusBar> (*editor)[0]->getMessage().indexOf ("update") < 0,
                "automática: uma por dia, mesmo depois de falhar, e em silêncio"_u);
+        editor.reset();   // antes do processador dela, que foi criado depois
         update::useAddress ({});
         resetPrefs (true);
     }

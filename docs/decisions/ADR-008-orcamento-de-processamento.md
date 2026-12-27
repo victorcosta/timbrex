@@ -299,6 +299,7 @@ Amp e cab sem arquivo custam zero (o sinal só passa); a regra vale ao **carrega
 - **Pergunta velha não age:** se a cadeia, os arquivos, o preset ou o áudio mudarem, ela fecha.
 - **Trava opcional:** Settings, "Block edits above 100% estimated CPU", desligada por padrão. É preferência do app, fora de presets e sessões.
   - **Não dá para contornar aos poucos:** o custo de uma captura é cronometrado uma vez por combinação dos itens abaixo e reaproveitado; o de uma IR é calculado pelo comprimento. Assim, com a cadeia acima de 100 %, só entra um arquivo que não pesa mais que o atual, sem folga para o ruído do relógio.
+  - **O mesmo cálculo antes e depois (TBX-740, 2026-12-27):** ao trocar o arquivo de um bloco, os dois lados da comparação são estimados. Comparar o "antes" medido com o "depois" estimado deixava passar uma captura mais pesada, sem perguntar, se o sistema tivesse interrompido o áudio enquanto o bloco era medido.
   - **O que define o custo de uma captura** (`CostKey`, em `Source/dsp/NamAmp.cpp`):
 
     | Item | Por que conta |

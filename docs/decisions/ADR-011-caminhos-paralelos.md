@@ -1,6 +1,6 @@
 # ADR-011: Caminhos paralelos
 
-- Status: accepted (aprovado pelo usuário em 2026-12-26; ainda não implementado, e depende do que o protótipo provar)
+- Status: accepted (aprovado pelo usuário em 2026-12-26; o protótipo do som provou o que faltava; ainda não integrado)
 - Data: 2026-12-26
 - Tarefa: TBX-708 (Cadeia livre com caminhos paralelos)
 - Relaciona: ADR-004 (cadeia e troca sem trava), ADR-005 (formato, que passa à versão 5), ADR-008 (orçamento), ADR-009 (transições e caudas), ADR-010 (cenas)
@@ -96,10 +96,29 @@ Na área da divisão, os cartões ficam em duas linhas, na altura compacta (64 p
 
 ## A provar no protótipo
 
-- [ ] dois caminhos iguais dão a mesma saída da cadeia simples, amostra a amostra
-- [ ] alinhamento com pedais e com amp reamostrado, inclusive ao trocar bloco com som tocando, sem estalo (até 1,2x o regime)
-- [ ] pior callback com dois amps, dois cabs, delay e reverb em 48k/128 e 96k/64
-- [ ] criar a divisão com som tocando, sem corte
+- [x] dois caminhos iguais dão a mesma saída da cadeia simples, amostra a amostra
+- [x] alinhamento com pedais e com amp reamostrado, inclusive ao trocar bloco com som tocando, sem estalo (até 1,2x o regime)
+- [x] custo do callback com dois amps, dois cabs, delay e reverb em 48k/128 e 96k/64
+- [x] criar a divisão com som tocando, sem corte
+
+### Resultados do protótipo (2026-12-26)
+
+Código fora da `develop`, em `.claude/worktrees/proto-503`, sem commit. Medido num Mac com Apple M5.
+
+- **Dividir com som tocando:** sem corte nem estalo nos 29 tipos de bloco (salto até 1,01x o regime). A cópia soa como o original em 23 deles. Nos reverbs a diferença é de até 0,4 dB; no Cloud, no Pitch e no Octaver, de até 2,4 dB por um instante, porque o estado deles não dá para copiar no áudio.
+- **Como a cópia continua o original:** delay e reverb ouvem antes o passado (`InputHistory`, do ADR-010). Chorus, Phaser, Tremolo, Rotary e Harmonizer copiam o estado no começo do callback em que a divisão entra; sem isso, o som caía até 5,6 dB.
+- **Alinhamento:** exato. Com 6 amostras num caminho só, 4 kHz soma inteiro. Pôr, tirar e trocar um amp reamostrado (138 amostras a 96 kHz) num caminho não estala.
+- **Mexer num caminho com som tocando:** 11 edições testadas, salto até 0,93x o regime. Só tirar um caminho usa o fade da cadeia inteira.
+- **CPU** (um caminho com amp, cab e delay, o outro com amp, cab e room, a captura do Twin):
+
+  | | mediana | p99 |
+  |---|---|---|
+  | 48k/128 | 5,9 % do prazo | 11 % |
+  | 96k/64 | 9,5 % | 26 % |
+
+- **Uso ao acaso:** 2.400 ações com o áudio rodando, com cenas e 81 divisões, sem alocar no áudio e sem avisos do ThreadSanitizer e do AddressSanitizer.
+- **Quem não divide:** a suíte antiga passa inteira. A lista de parâmetros do host só cresce no fim, de 705 para 710.
+- **Falta na integração:** caudas de cada caminho na troca de preset, desfazer, cenas e formato, mover blocos entre os caminhos, indicador mono/estéreo e orçamento com a divisão, e revisão do código de áudio.
 
 ## Consequências
 

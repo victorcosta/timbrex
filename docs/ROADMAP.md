@@ -1101,6 +1101,10 @@ Itens planejados para versões posteriores. A numeração identifica as tarefas.
   - [ ] criar, editar, misturar e salvar os dois caminhos e reabrir presets lineares existentes. Definir ganho, panorama e comportamento mono/estéreo na união
   - [ ] alinhar os caminhos quando os blocos introduzirem atrasos diferentes e reportar a latência ao host. Integrar o custo dos dois caminhos ao orçamento de recursos, sem descontar carga por simples existência de caminhos paralelos
   - [ ] decidir em ADR como representar e validar o grafo, preparar mudanças fora do callback e publicar a nova cadeia sem bloquear. Validar presets, níveis, compensação de latência e troca de topologia com áudio em execução
+- **Situação (2026-12-26):** ADR-011 (`docs/decisions/ADR-011-caminhos-paralelos.md`) e maquete (`docs/design/parallel-paths.html`) aprovados pelo usuário. Protótipo do som em andamento; nada implementado.
+- **Em resumo:** uma divisão por cadeia, com dois caminhos e um bloco Mix na união (Level e Pan de cada caminho, Invert B), cujos ajustes são da cena. O caminho B começa como cópia, para o som não mudar ao criar. Alinhamento automático da latência. Formato versão 5, com o caminho B fora de `chain`.
+- **Etapas, depois de aprovado:** (1) protótipo do som, com o que o ADR manda provar; (2) dados, formato, cenas e desfazer; (3) interface.
+- **Medido:** dois amps com cab, captura do Twin: 4,8 % do prazo em 48k/128 e 7,5 % em 96k/64 (Apple M5). Pedais atrasam 6 amostras; o Amp com captura de 48 kHz, 138 amostras a 96 kHz.
 - **Evidências:**
 
 ### TBX-709: Avaliar o acoplamento da UI ao `TimbrexProcessor`

@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Caminhos paralelos no Timbrex</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap">
+<style>
+:root{--sunken:#0D0E10;--base:#121316;--raised:#1B1D22;--panel:#23262D;--hover:#2A2E36;--line:#2E323A;--lineS:#3D424C;--t1:#ECEDEF;--t2:#A3A8B3;--t3:#878D99;--accent:#F2A93B;--focus:#8AB4FF;color-scheme:dark}
+*{box-sizing:border-box}[hidden]{display:none!important}
+body{margin:0;background:var(--base);color:var(--t1);font:14px/1.5 Inter,system-ui,sans-serif;padding:32px 16px 64px}
+main{max-width:1280px;margin:0 auto;display:flex;flex-direction:column;gap:32px}
+h1{font-size:26px;margin:0 0 4px}h2{font-size:18px;margin:0}p,li{color:var(--t2);max-width:80ch;margin:0}ol{margin:0;padding-left:20px}
+section{display:flex;flex-direction:column;gap:12px}button{font:inherit;color:inherit;cursor:pointer}button:disabled{color:var(--t3);cursor:default}
+button:focus-visible,input:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+.row{display:flex;gap:8px;flex-wrap:wrap}.chip{background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:6px 12px}.chip.on{border-color:var(--accent);color:var(--accent)}
+.scroll{overflow-x:auto}.app{width:1280px;border:1px solid var(--line);border-radius:10px;overflow:hidden}.app.small{width:960px}
+.chain{height:240px;display:flex;align-items:center;padding:0 24px;border-bottom:1px solid var(--line);overflow-x:auto}.small .chain{height:176px}
+.cable{height:2px;background:var(--lineS);flex:0 0 20px}.small .cable{flex-basis:12px}
+.card{position:relative;flex:0 0 132px;height:176px;background:var(--raised);border:1px solid var(--line);border-top:4px solid var(--c,#888);border-radius:10px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;font-weight:600;padding:8px;text-align:center}
+.card small{font-weight:400;color:var(--t2);font-size:12px}.card.sel{border-color:var(--accent);box-shadow:0 0 0 3px #f2a93b22}
+.path .card,.small .card{height:64px;flex-direction:row;gap:8px}.path .card{flex-basis:132px}
+.dry{height:64px;flex:0 0 132px;border:1px dashed var(--t3);border-radius:10px;color:var(--t3);display:grid;place-items:center;background:none}
+.split{display:flex;align-items:stretch;flex:0 0 auto}.paths{display:flex;flex-direction:column;gap:12px;border-left:2px solid var(--lineS);border-right:2px solid var(--lineS)}
+.path{display:flex;align-items:center}.path .cable:last-child{flex:1 0 20px}.tag{font-size:12px;font-weight:600;color:var(--t2);width:20px;text-align:center}
+.mix{align-self:center;flex:0 0 72px;height:140px;margin-left:12px;background:var(--raised);border:1px solid var(--line);border-top:4px solid #8B95A7;border-radius:10px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;font-weight:600}.mix small{font-weight:400;color:var(--t2);font-size:11px}
+.mix.sel{border-color:var(--accent);box-shadow:0 0 0 3px #f2a93b22}
+.plus{flex:0 0 36px;height:36px;border-radius:50%;border:1px dashed var(--lineS);background:none;color:var(--t2)}
+.panel{min-height:170px;padding:20px 24px;display:flex;flex-direction:column;gap:14px}.panel h3{margin:0;font-size:22px}.knobs{display:flex;gap:28px;flex-wrap:wrap}.knobs label{display:flex;flex-direction:column;gap:6px;width:150px;font-size:12px;color:var(--t2)}input{accent-color:var(--accent)}
+.status{height:28px;background:var(--raised);padding:0 16px;display:flex;align-items:center;justify-content:space-between;font-size:11px;color:var(--t2)}
+.menu{position:fixed;z-index:9;min-width:240px;background:var(--hover);border:1px solid var(--line);border-radius:6px;padding:6px;box-shadow:0 8px 24px #0008}.menu button{display:block;width:100%;text-align:left;background:none;border:0;padding:6px 10px;border-radius:4px}.menu button:not(:disabled):hover{background:#f2a93b1f}
+table{border-collapse:collapse;font-size:13px;max-width:960px}th,td{text-align:left;vertical-align:top;border-bottom:1px solid var(--line);padding:8px 14px 8px 0}th{color:var(--t2);font-weight:500}
+</style></head><body><main>
+<header><h1>Caminhos paralelos (TBX-708)</h1><p>ADR-011, aprovado em 2026-12-26. Ainda não implementado. Os textos do app ficam em inglês.</p></header>
+<section><h2>Experimente</h2>
+<ol><li>Clique com o botão direito no Amp e escolha <b>Add Parallel Path</b>. O caminho B começa como cópia: o som não muda.</li><li>Clique com o direito no Amp do B e troque a captura.</li><li>Clique no cartão <b>Mix</b> e abra os dois amps no estéreo.</li><li>Apague o único bloco de um caminho: ele vira <b>Dry</b>.</li></ol>
+<div class="row" id="demos"></div>
+<div class="scroll"><div class="app" id="app"><div class="chain" id="chain"></div><div class="panel" id="panel"></div><div class="status"><span id="info"></span><span id="msg" aria-live="polite"></span></div></div></div>
+<div class="menu" id="menu" role="menu" hidden></div></section>
+<section><h2>O que o Mix faz</h2><div class="scroll"><table><tr><th>A e B</th><th>O que sai</th></tr>
+<tr><td>Iguais, no centro</td><td>O mesmo som e o mesmo volume de um caminho só</td></tr><tr><td>A à esquerda, B à direita</td><td>Um amp em cada lado, cada um com o volume inteiro</td></tr>
+<tr><td>B em Off</td><td>Só o A, com metade do volume no centro. Suba o Level do A, ou deixe os dois ajustes numa cena</td></tr><tr><td>Invert B</td><td>Para quando duas capturas se cancelam nos graves</td></tr></table></div></section>
+</main><script>
+const $=i=>document.getElementById(i),C={Gate:"#8B95A7","Green Drive":"#E8743B",Amp:"#F2A93B",Cab:"#C4956A",Delay:"#5B8DEF",Hall:"#9D7CF2"};
+let id=0;const B=(n,v)=>({k:++id,n,v}),clone=x=>JSON.parse(JSON.stringify(x));
+const demos={"Linear":()=>({pre:[B("Gate","-60 dB"),B("Amp","Twin Clean"),B("Cab","2x12"),B("Delay","380 ms"),B("Hall","25%")],a:null,b:null,post:[]}),
+"Two amps":()=>({pre:[B("Gate","-60 dB")],a:[B("Amp","Twin Clean"),B("Cab","2x12")],b:[B("Green Drive","TS9"),B("Amp","JCM800"),B("Cab","4x12")],post:[B("Hall","25%")]}),
+"Delay + reverb":()=>({pre:[B("Gate","-60 dB"),B("Amp","Twin Clean"),B("Cab","2x12")],a:[B("Delay","380 ms")],b:[B("Hall","60%")],post:[]})};
+const mix0=()=>({la:0,lb:0,pa:0,pb:0,inv:false});let s=demos.Linear(),m=mix0(),sel=null,undo=[],demo="Linear";
+function act(f,t){undo.push({s:clone(s),m:clone(m)});f();$("msg").textContent=t;draw()}
+function where(k){for(const p of["pre","a","b","post"]){const i=(s[p]||[]).findIndex(b=>b.k==k);if(i>=0)return[p,i]}}
+function join(keep){const x=s[keep]||[];s.pre=[...s.pre,...x,...s.post];s.post=[];s.a=s.b=null;m=mix0()}
+function card(b){const e=document.createElement("button");e.className="card"+(sel==b.k?" sel":"");e.style.setProperty("--c",C[b.n]);e.innerHTML=`<span>${b.n}<br><small>${b.v}</small></span>`;
+ e.onclick=()=>{sel=b.k;draw()};e.oncontextmenu=v=>{v.preventDefault();open(b,v.clientX,v.clientY)};return e}
+function open(b,x,y){const[p,i]=where(b.k),M=$("menu"),it=[];
+ if(!s.a){it.push(["Add Parallel Path",()=>act(()=>{s={pre:s.pre.slice(0,i),a:[b],b:[{...b,k:++id}],post:s.pre.slice(i+1)}},"Path B added as a copy: same sound until you change it")]);
+  if(i>0)it.push([`Run in Parallel with ${s.pre[i-1].n}`,()=>act(()=>{s={pre:s.pre.slice(0,i-1),a:[s.pre[i-1]],b:[b],post:s.pre.slice(i+1)}},`${b.n} moved to path B`)])}
+ else if(p=="a"||p=="b"){const o=p=="a"?"b":"a";it.push([`Move to Path ${o.toUpperCase()}`,()=>act(()=>{s[p].splice(i,1);s[o].push(b)},`${b.n} moved to path ${o.toUpperCase()}`)]);it.push([`Remove Path ${p.toUpperCase()}`,()=>act(()=>join(o),`Path ${p.toUpperCase()} removed`)])}
+ if(b.n=="Amp")it.push(["Change capture...",()=>act(()=>{const l=["Twin Clean","JCM800","AC30"];b=s[where(b.k)[0]].find(q=>q.k==b.k);b.v=l[(l.indexOf(b.v)+1)%3]},"Capture changed")]);
+ it.push(["Delete",()=>act(()=>s[p].splice(i,1),`${b.n} deleted`+(s.a&&(p=="a"||p=="b")&&s[p].length==0?`. Path ${p.toUpperCase()} is now dry`:""))]);
+ M.innerHTML="";it.forEach(([t,f])=>{const q=document.createElement("button");q.textContent=t;q.setAttribute("role","menuitem");q.onclick=()=>{M.hidden=true;f()};M.append(q)});M.hidden=false;M.style.left=Math.min(x,innerWidth-260)+"px";M.style.top=Math.min(y,innerHeight-M.offsetHeight-8)+"px";M.firstChild.focus({preventScroll:true})}
+const cable=()=>{const e=document.createElement("span");e.className="cable";return e},pan=v=>v==0?"C":(v<0?"L":"R")+Math.abs(v),lev=v=>v<=-60?"Off":(v>0?"+":"")+v+" dB";
+function lane(p){const d=document.createElement("div");d.className="path";const t=document.createElement("span");t.className="tag";t.textContent=p.toUpperCase();d.append(t,cable());
+ if(!s[p].length){const e=document.createElement("button");e.className="dry";e.textContent="Dry";e.title="No blocks: the clean signal passes";d.append(e,cable())}s[p].forEach(b=>d.append(card(b),cable()));return d}
+function draw(){const c=$("chain");c.innerHTML="";s.pre.forEach(b=>c.append(card(b),cable()));
+ if(s.a){const w=document.createElement("div");w.className="split";const q=document.createElement("div");q.className="paths";q.append(lane("a"),lane("b"));const x=document.createElement("button");x.className="mix"+(sel=="mix"?" sel":"");x.innerHTML=`Mix<small>A ${lev(m.la)} · ${pan(m.pa)}</small><small>B ${lev(m.lb)} · ${pan(m.pb)}</small>`;x.onclick=()=>{sel="mix";draw()};w.append(q,x);c.append(w,cable());s.post.forEach(b=>c.append(card(b),cable()))}
+ const pl=document.createElement("button");pl.className="plus";pl.textContent="+";pl.title="Add a block";c.append(pl);
+ const P=$("panel");if(sel=="mix"&&s.a){P.innerHTML="<h3>Mix</h3><div class='knobs'></div>";const k=P.lastChild;[["Level A","la",-60,12],["Pan A","pa",-100,100],["Level B","lb",-60,12],["Pan B","pb",-100,100]].forEach(([n,f,a,z])=>{const l=document.createElement("label"),o=()=>f[0]=="l"?lev(m[f]):pan(m[f]);l.innerHTML=`<span>${n}: <b>${o()}</b></span><input type=range min=${a} max=${z} value=${m[f]} aria-label="${n}">`;const r=l.lastChild;r.oninput=()=>{m[f]=+r.value;l.querySelector("b").textContent=o()};r.onchange=draw;k.append(l)});
+  const l=document.createElement("label");l.innerHTML=`<span>Invert B</span><input type=checkbox ${m.inv?"checked":""} style="width:20px;height:20px">`;l.lastChild.onchange=e=>{m.inv=e.target.checked};k.append(l)}
+ else{const w=sel&&where(sel),b=w&&s[w[0]][w[1]];P.innerHTML=b?`<h3>${b.n}</h3><p>${b.v}${s.a&&(w[0]=="a"||w[0]=="b")?" · path "+w[0].toUpperCase():""}. O painel do bloco não muda.</p>`:"<p>Clique num bloco ou no Mix.</p>"}
+ $("info").textContent=s.a?"Two paths, aligned"+(m.pa!=m.pb?" · stereo":""):"One path";
+ const D=$("demos");D.innerHTML="";Object.keys(demos).forEach(n=>{const b=document.createElement("button");b.className="chip"+(demo==n?" on":"");b.textContent=n;b.onclick=()=>{demo=n;s=demos[n]();m=mix0();if(n=="Two amps"){m.pa=-100;m.pb=100}sel=s.a?"mix":null;undo=[];$("msg").textContent="";draw()};D.append(b)});
+ const u=document.createElement("button");u.className="chip";u.textContent="↶ Undo";u.disabled=!undo.length;u.onclick=()=>{const l=undo.pop();s=l.s;m=l.m;$("msg").textContent="Undone";draw()};D.append(u);
+ const z=document.createElement("button");z.className="chip";z.textContent=$("app").classList.contains("small")?"Ver em 1280×800":"Ver em 960×600";z.onclick=()=>{$("app").classList.toggle("small");draw()};D.append(z)}
+addEventListener("pointerdown",e=>{if(!$("menu").contains(e.target))$("menu").hidden=true});addEventListener("keydown",e=>{if(e.key=="Escape")$("menu").hidden=true});draw();
+</script></body></html>

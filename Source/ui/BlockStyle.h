@@ -91,6 +91,26 @@ inline juce::String blockDisplayName (const juce::String& instanceId)
     return n.isEmpty() || n == "1" ? name : name + " " + n;
 }
 
+/** "Mono In → Stereo Out" (TBX-735). */
+inline juce::String signalFormat (const SignalFlow& f, const juce::String& separator = " → "_u)
+{
+    return (f.stereoIn ? "Stereo In" : "Mono In") + separator + (f.stereoOut ? "Stereo Out" : "Mono Out");
+}
+
+/** O que as linhas do indicador não dizem sozinhas; vazio quando não há nada a explicar. */
+inline juce::String signalNote (const SignalFlow& f)
+{
+    if (f.unchanged == SignalFlow::Unchanged::off)   return "Off: the signal passes through unchanged.";
+    if (f.unchanged == SignalFlow::Unchanged::noMix) return "Mix is 0%: the signal passes through unchanged.";
+    if (f.monoOutput)                                return "Mono output: only the left channel is heard.";
+    if (! f.stereoIn)                                return {};
+    if (! f.stereoOut)                               return "Left and right are mixed to mono.";
+    if (f.role == StereoRole::sumWiden)              return juce::String ("The effect starts from a mono mix.") + (f.dry ? " The dry signal stays stereo." : "");
+    if (f.role == StereoRole::sumEffect)             return "The effect is mono. The dry signal stays stereo.";
+    if (f.role == StereoRole::blend)                 return "Left and right go in separately and blend in the reverb.";
+    return "Left and right stay separate.";
+}
+
 /** Parâmetros da instância (o grupo "<id>" do processor), sem "<id>.bypass", que é o footswitch. */
 inline juce::Array<juce::RangedAudioParameter*> blockParameters (const juce::AudioProcessor& p, const juce::String& instanceId)
 {

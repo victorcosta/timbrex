@@ -77,6 +77,7 @@ private:
     struct Entry
     {
         juce::String id, keyValue;
+        std::optional<SignalFlow> flow;
         std::unique_ptr<BlockCard> card;
         std::unique_ptr<juce::ParameterAttachment> bypass;
     };

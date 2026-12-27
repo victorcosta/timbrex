@@ -53,4 +53,11 @@ void setReducedMotion (bool on)         { set ("reducedMotion", on ? "1" : "0");
 bool getBlockOverload()                 { return get ("blockOverload") == "1"; }
 void setBlockOverload (bool on)         { set ("blockOverload", on ? "1" : "0"); }
 
+bool getUpdateChecks()                  { return get ("updateChecks") != "0"; }
+void setUpdateChecks (bool on)          { set ("updateChecks", on ? "1" : "0"); }
+juce::int64 getLastUpdateCheck()        { return get ("lastUpdateCheck").getLargeIntValue(); }
+void setLastUpdateCheck (juce::int64 t) { set ("lastUpdateCheck", juce::String (t)); }
+juce::String getUpdateFound()           { return get ("updateFound"); }
+void setUpdateFound (const juce::String& version) { set ("updateFound", version); }
+
 } // namespace ui::Preferences

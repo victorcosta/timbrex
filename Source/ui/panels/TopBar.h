@@ -1,13 +1,14 @@
 #pragma once
 
 #include "../components/IconButton.h"
+#include "../components/SceneButton.h"
 #include "Text.h"
 
 namespace ui
 {
 
 /** Barra superior (DESIGN.md §2): marca, seletor de preset (nome com ponto âmbar de "modificado", setas para
-    anterior e próximo), salvar, A/B, desfazer/refazer, afinador e configurações (escala, reduzir movimento,
+    anterior e próximo), salvar, as quatro cenas, desfazer/refazer, afinador e configurações (escala, reduzir movimento,
     primeira abertura). Só mostra e avisa: quem sabe de presets e desfazer é o editor. */
 class TopBar final : public juce::Component
 {
@@ -20,19 +21,24 @@ public:
     std::function<void()> onBrowsePresets;               // clique no nome
     std::function<void()> onNew;
     std::function<void()> onSave;
-    std::function<void (int slot)> onSlot;               // A/B: 0 = A, 1 = B
+    std::function<void (int scene)> onScene;             // 0 = A
+    std::function<void (int scene)> onSceneMenu;         // o editor abre o menu sob o botão
     std::function<void()> onUndo, onRedo;
 
     /** Nome do preset e o ponto de "modificado". */
     void setPreset (const juce::String& name, bool modified);
     void setUndoState (bool canUndo, bool canRedo);
-    void setSlot (int slot);
+    /** A cena atual, e quais ainda seguem a A. */
+    void setScenes (int current, const std::array<bool, 4>& followsA);
+    SceneButton& getSceneButton (int scene) { return scenes[(size_t) scene]; }
     /** Caixa do seletor de preset, em coordenadas da barra (o navegador abre embaixo dela). */
     juce::Rectangle<int> getPresetBox() const { return presetBox; }
     juce::String getPresetName() const { return preset.getButtonText(); }
     bool isModified() const { return preset.modified; }
     void setTunerOpen (bool open) { tuner.setToggleState (open, juce::dontSendNotification); }
-    juce::Component& getSettingsButton() { return settings; }
+    IconButton& getSettingsButton() { return settings; }
+    /** Ponto no Settings: há uma versão nova ("0.3.0"; vazio = nenhuma). */
+    void setUpdate (const juce::String& version);
 
     void paint (juce::Graphics&) override;
     void resized() override;
@@ -67,7 +73,7 @@ private:
     IconButton nextPreset { Icons::Id::chevronRight, "Next preset" };
     IconTextButton newPreset { "New", Icons::Id::plus };
     IconTextButton save { "Save", Icons::Id::save };
-    juce::TextButton abA { "A" }, abB { "B" };
+    std::array<SceneButton, 4> scenes { SceneButton (0), SceneButton (1), SceneButton (2), SceneButton (3) };
     IconButton undo { Icons::Id::undo, "Undo" }, redo { Icons::Id::redo, "Redo" };
     IconTextButton tuner { "Tuner", Icons::Id::tuner };
     IconButton settings { Icons::Id::settings, "Settings" };

@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Indicador mono/estéreo do Timbrex</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap">
+<style>
+:root{--sunken:#0D0E10;--base:#121316;--raised:#1B1D22;--panel:#23262D;--hover:#2A2E36;--line:#2E323A;--lineS:#3D424C;
+--t1:#ECEDEF;--t2:#A3A8B3;--t3:#878D99;color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;background:var(--base);color:var(--t1);font:14px/1.5 Inter,system-ui,-apple-system,"Segoe UI",sans-serif;padding:32px 16px 64px}
+main{max-width:1000px;margin:0 auto;display:flex;flex-direction:column;gap:36px}
+h1{font-size:26px;margin:0 0 4px}h2{font-size:18px;margin:0}p{margin:0;color:var(--t2);max-width:75ch}
+section{display:flex;flex-direction:column;gap:12px}
+.legend{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px}
+.legend div{background:var(--raised);border:1px solid var(--line);border-radius:8px;padding:14px;font-size:13px;color:var(--t2)}
+.legend svg{display:block;width:84px;height:30px;margin-bottom:8px}
+.legend b{display:block;color:var(--t1);font-weight:600}
+.scroll{overflow-x:auto;border:1px solid var(--line);border-radius:10px}
+.chain{display:flex;align-items:center;gap:28px;padding:32px 24px;width:max-content;min-width:100%;
+background:linear-gradient(var(--lineS),var(--lineS)) center/100% 2px no-repeat}
+.card{position:relative;flex:none;width:132px;height:176px;border:1px solid var(--line);border-radius:10px;background:linear-gradient(#212329,var(--raised));box-shadow:0 2px 8px #0006;text-align:center}
+.card::before{content:"";position:absolute;left:10px;right:10px;top:0;height:4px;border-radius:0 0 4px 4px;background:var(--c)}
+.card.sel{border:1.5px solid var(--c);box-shadow:0 0 0 4px color-mix(in srgb,var(--c) 16%,transparent)}
+.card.off{opacity:.5}
+.ico{position:absolute;left:54px;top:20px;width:24px;height:24px;fill:none;stroke:var(--c);stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.name{position:absolute;left:4px;right:4px;top:52px;height:20px;font-weight:600;line-height:20px;white-space:nowrap}
+.val{position:absolute;left:12px;right:12px;top:76px;height:34px;font-size:12px;line-height:17px;color:var(--t2);overflow:hidden}
+.io{position:absolute;left:52px;top:112px;width:28px;height:10px}
+.fs{position:absolute;left:51px;top:130px;width:30px;height:30px;border-radius:50%;border:1px solid var(--lineS);background:radial-gradient(circle at 40% 35%,var(--lineS),#16181c)}
+.fs::after{content:"";position:absolute;left:10px;top:10px;width:8px;height:8px;border-radius:50%;background:var(--c);box-shadow:0 0 8px var(--c)}
+.off .fs::after{background:var(--hover);box-shadow:none}
+.compact .card{height:64px;text-align:left}
+.compact .ico{left:10px;top:14px;width:16px;height:16px}
+.compact .name{left:32px;right:42px;top:12px;overflow:hidden;text-overflow:ellipsis}
+.compact .val{left:10px;right:42px;top:36px;height:18px;white-space:nowrap;text-overflow:ellipsis}
+.compact .io{left:auto;right:9px;top:9px}
+.compact .fs{left:auto;right:8px;top:25px}
+.tip{display:inline-block;background:var(--hover);border:1px solid var(--line);border-radius:6px;padding:8px 12px;font-size:12px;color:var(--t1);white-space:pre-line}
+.tips{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:16px}
+.tips small{display:block;color:var(--t2);font-size:13px;margin-bottom:4px}
+</style></head><body><main>
+<header><h1>Indicador mono/estéreo (TBX-735)</h1>
+<p>Proposta aprovada em 2026-12-24 e já implementada no app. As linhas mostram o sinal que chega e o que sai naquele ponto da cadeia. Os textos dentro do app ficam em inglês.</p></header>
+
+<section><h2>Símbolos</h2><div class="legend" id="legend"></div></section>
+
+<section><h2>Cartão padrão, 1280×800</h2>
+<p>A guitarra entra mono. O Chorus abre o estéreo e o Dual Delay mantém os dois lados. O Tremolo está desligado, então o sinal passa sem mudança.</p>
+<div class="scroll"><div class="chain" id="a"></div></div></section>
+
+<section><h2>Estéreo perdido no Amp</h2>
+<p>Com o Rotary antes do Amp, as duas linhas se juntam no Amp e no resto da cadeia sai uma só.</p>
+<div class="scroll"><div class="chain" id="b"></div></div></section>
+
+<section><h2>Cadeia compacta, 960×600</h2>
+<p>O indicador fica acima da chave, que desce 4 px. O espaço do nome e do valor não muda.</p>
+<div class="scroll"><div class="chain compact" id="c"></div></div></section>
+
+<section><h2>Dicas</h2><div class="tips" id="tips"></div></section>
+</main><script>
+// [entrada, saída, junta a entrada em mono]
+const glyph=([i,o,m],cls="io")=>{
+  const left=i==1?"M1 5H9":m?"M1 2H4L9 5M1 8H4L9 5":"M1 2H9M1 8H9",right=o==1?"M19 5H27":"M19 2H27M19 8H27";
+  return `<svg class="${cls}" viewBox="0 0 28 10" fill="none" stroke="#A3A8B3" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="${left}${right}"/><path d="M12.5 2l3 3-3 3" stroke="#ECEDEF"/></svg>`};
+const I={amp:"<rect x='3' y='5' width='22' height='16' rx='3'/><circle cx='9' cy='15' r='2'/><circle cx='15' cy='15' r='2'/><circle cx='21' cy='15' r='2'/><path d='M6 9h16'/>",
+cab:"<rect x='4' y='3' width='20' height='22' rx='2'/><circle cx='10' cy='10' r='3'/><circle cx='18' cy='10' r='3'/><circle cx='10' cy='18' r='3'/><circle cx='18' cy='18' r='3'/>",
+mod:"<path d='M3 14c2-6 4-6 6 0s4 6 6 0 4-6 6 0 2 3 4 3'/>",delay:"<circle cx='7' cy='14' r='3'/><circle cx='15' cy='14' r='2.2' opacity='.7'/><circle cx='21' cy='14' r='1.5' opacity='.45'/>",
+drive:"<path d='M3 14c3 0 3-8 6-8s3 12 6 12 3-8 6-8'/>"};
+const C={amp:"#F2A93B",cab:"#C4956A",mod:"#3FB6A8",delay:"#5B8DEF",drive:"#E8743B"};
+const card=([k,name,val,io,cls=""])=>`<div class="card ${cls}" style="--c:${C[k]}"><svg class="ico" viewBox="0 0 28 28">${I[k]}</svg><div class="name">${name}</div><div class="val">${val}</div>${glyph(io)}<div class="fs"></div></div>`;
+const M=[1,1],W=[1,2],S=[2,2],J=[2,1,1],P=[2,2,1];
+const put=(id,list)=>document.getElementById(id).innerHTML=list.map(card).join("");
+put("a",[["drive","Green Drive","50%",M],["amp","Amp","JCM800 Crunch",M,"sel"],["cab","Cab","V30 412 SM57 Cap Edge",M],["mod","Tremolo","4.0 Hz",M,"off"],["mod","Chorus","Chorus · 50%",W],["delay","Dual Delay","Dual · 30%",S]]);
+put("b",[["mod","Rotary","Slow · 100%",W],["drive","Green Drive","50%",S],["amp","Amp","JCM800 Crunch",J,"sel"],["cab","Cab","V30 412",M],["delay","Delay","380 ms · 22%",M]]);
+put("c",[["amp","Amp","JCM800 Crunch",M,"sel"],["cab","Cab","V30 412 SM57",M],["mod","Chorus","Chorus · 50%",W],["delay","Dual Delay","Ping-Pong · 30%",P],["drive","Yellow Distortion","50%",S]]);
+document.getElementById("legend").innerHTML=[[M,"Mono In → Mono Out","uma linha de cada lado"],[W,"Mono In → Stereo Out","o bloco cria o estéreo"],[S,"Stereo In → Stereo Out","esquerda e direita entram separadas"],[P,"Stereo In → Stereo Out","linhas que se juntam: o efeito parte da soma mono"],[J,"Stereo In → Mono Out","o estéreo termina aqui"]]
+.map(([g,b,t])=>`<div>${glyph(g,"")}<b>${b}</b>${t}</div>`).join("");
+document.getElementById("tips").innerHTML=[["Chorus, sinal mono","Mono In → Stereo Out"],["Dual Delay em Dual, sinal estéreo","Stereo In → Stereo Out\nLeft and right stay separate."],["Dual Delay em Ping-Pong, sinal estéreo","Stereo In → Stereo Out\nThe effect starts from a mono mix. The dry signal stays stereo."],["Amp, sinal estéreo","Stereo In → Mono Out\nLeft and right are mixed to mono."],["Bloco desligado","Mono In → Mono Out\nOff: the signal passes through unchanged."]]
+.map(([a,b])=>`<div><small>${a}</small><span class="tip">${b}</span></div>`).join("");
+</script></body></html>

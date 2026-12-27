@@ -2,6 +2,7 @@
 #include "Text.h"
 #include "chain/BlockTypes.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -51,6 +52,63 @@ namespace preset
                 if (const auto s = o->getProperty ("absolute"); s.isString()) f.absolute = s.toString();
             }
             return f;
+        }
+
+        juce::String sceneName (int scene) { return juce::String::charToString ((juce::juce_wchar) ('A' + scene)); }
+
+        juce::var toVar (const std::vector<std::pair<juce::String, double>>& params)
+        {
+            auto* o = new juce::DynamicObject();
+            for (const auto& [name, value] : params)
+                o->setProperty (juce::Identifier (name), value);
+            return juce::var (o);
+        }
+
+        Settings settingsFromVar (const juce::DynamicObject& o)
+        {
+            Settings s;
+            if (const auto bypass = o.getProperty ("bypass"); bypass.isBool()) s.bypass = (bool) bypass;
+            if (auto* params = o.getProperty ("params").getDynamicObject())
+                for (const auto& nv : params->getProperties())
+                    if (isNumber (nv.value) && (int) s.params.size() < maxParamsPerBlock)
+                        s.params.emplace_back (nv.name.toString(), (double) nv.value);
+            return s;
+        }
+
+        /** `scene` e `scenes` (ADR-010 §6). `chain` já foi lido; um bloco que falta numa cena fica com os ajustes dele. */
+        void readScenes (const juce::DynamicObject& root, Preset& p, juce::StringArray& warnings)
+        {
+            for (int i = 0; i < (int) p.scenes.size(); ++i)
+                if (root.getProperty ("scene").toString() == sceneName (i))
+                    p.scene = i;
+            if (! root.hasProperty ("scenes"))
+                return;
+            const auto* scenes = root.getProperty ("scenes").getDynamicObject();
+            if (scenes == nullptr)
+            {
+                p.scene = 0;
+                warnings.add ("The scenes of this preset couldn't be read: all four sound the same.");
+                return;
+            }
+
+            for (int i = 0; i < (int) p.scenes.size(); ++i)
+            {
+                const auto* scene = scenes->getProperty (juce::Identifier (sceneName (i))).getDynamicObject();
+                if (scene == nullptr && i > 0)
+                    continue;
+                if (scene == nullptr)
+                    warnings.add ("Scene A is missing from this preset: it got the settings of the block list.");
+                auto& settings = p.scenes[(size_t) i].emplace();
+                juce::StringArray seen;   // id repetido (arquivo mexido à mão): os ajustes são do primeiro
+                for (const auto& b : p.chain)
+                {
+                    const auto* block = scene != nullptr && b.id.isNotEmpty() && seen.addIfNotAlreadyThere (b.id) ? scene->getProperty (juce::Identifier (b.id)).getDynamicObject() : nullptr;
+                    settings.push_back (block != nullptr ? settingsFromVar (*block) : static_cast<const Settings&> (b));
+                }
+            }
+            const auto& current = p.scenes[(size_t) p.scene] ? *p.scenes[(size_t) p.scene] : *p.scenes[0];
+            for (size_t i = 0; i < p.chain.size(); ++i)
+                static_cast<Settings&> (p.chain[i]) = current[i];
         }
 
         /** v1 -> v2 (TBX-415, ADR-007): o bloco Reverb com seletor de tipo virou um bloco por tipo. "reverbN" com o
@@ -237,17 +295,34 @@ namespace preset
             o->setProperty ("type", b.type);
             o->setProperty ("bypass", b.bypass);
             if (! b.params.empty())
-            {
-                auto* params = new juce::DynamicObject();
-                for (const auto& [name, value] : b.params)
-                    params->setProperty (juce::Identifier (name), value);
-                o->setProperty ("params", juce::var (params));
-            }
+                o->setProperty ("params", toVar (b.params));
             if (! b.file.isEmpty())
                 o->setProperty ("file", toVar (b.file));
             chain.add (juce::var (o));
         }
+        root->setProperty ("scene", sceneName (p.scene));
         root->setProperty ("chain", chain);
+
+        // Se todas seguem a A, `chain` já diz tudo.
+        if (std::any_of (p.scenes.begin() + 1, p.scenes.end(), [] (const auto& s) { return s.has_value(); }))
+        {
+            auto* scenes = new juce::DynamicObject();
+            for (int i = 0; i < (int) p.scenes.size(); ++i)
+                if (const auto& settings = p.scenes[(size_t) i])
+                {
+                    auto* scene = new juce::DynamicObject();
+                    for (size_t k = 0; k < p.chain.size(); ++k)
+                    {
+                        auto* o = new juce::DynamicObject();
+                        o->setProperty ("bypass", (*settings)[k].bypass);
+                        if (! (*settings)[k].params.empty())
+                            o->setProperty ("params", toVar ((*settings)[k].params));
+                        scene->setProperty (juce::Identifier (p.chain[k].id), juce::var (o));
+                    }
+                    scenes->setProperty (juce::Identifier (sceneName (i)), juce::var (scene));
+                }
+            root->setProperty ("scenes", juce::var (scenes));
+        }
         return juce::JSON::toString (juce::var (root));
     }
 
@@ -304,11 +379,7 @@ namespace preset
             Block b;
             b.type = o->getProperty ("type").toString();
             if (const auto id = o->getProperty ("id"); id.isString()) b.id = id.toString();
-            if (const auto bypass = o->getProperty ("bypass"); bypass.isBool()) b.bypass = (bool) bypass;
-            if (auto* params = o->getProperty ("params").getDynamicObject())
-                for (const auto& nv : params->getProperties())
-                    if (isNumber (nv.value) && (int) b.params.size() < maxParamsPerBlock)
-                        b.params.emplace_back (nv.name.toString(), (double) nv.value);
+            static_cast<Settings&> (b) = settingsFromVar (*o);
             b.file = fileFromVar (o->getProperty ("file"));
             p.chain.push_back (std::move (b));
         }
@@ -317,6 +388,8 @@ namespace preset
             migrateV1toV2 (p);
         if (p.version < 3)
             migrateV2toV3 (p);
+        if (p.version >= 4)   // antes disso não havia cenas: a A fica com os ajustes do arquivo e as outras a seguem
+            readScenes (*obj, p, warnings);
         renameCruncherRevised (p);
         out = std::move (p);
         return juce::Result::ok();

@@ -124,13 +124,13 @@ O usuário prefere que a cauda de Delay, Dual Delay e reverbs termine sozinha ao
 - **4 caudas ao mesmo tempo.** A quinta faz a mais antiga sumir em 0,2 s. Pior caso, 4 Clouds: 7,6 % do prazo a 48k/128 e 284 MB a 192 kHz.
 - **Orçamento do ADR-008:** cadeia e caudas somadas não ficam em 85 % ou mais: a cada edição ou arquivo carregado, a mais antiga some em 0,2 s até caber. Por isso as perguntas ao usuário não contam as caudas; o medidor mostra o uso real, com elas. Uma troca de bloco continua local se couber sem as caudas e a soma com elas ficar abaixo de 100 %; senão, usa o fade da cadeia inteira, sem caudas.
 
-**Preset:** tratado à parte, numa segunda etapa, a TBX-730 (Preset Tails). A cauda passaria para o preset novo só quando depois do bloco há apenas delays e reverbs, que iriam juntos; ela seria somada na saída, fora do fade. Com amp, drive, EQ ou outro bloco depois, seria preciso manter também esse bloco e o arquivo dele rodando; sem ele a cauda mudaria de timbre e de nível. Nesse caso fica o fade de hoje.
+**Preset:** tratado à parte, numa segunda etapa, a TBX-730 (Preset Tails; como ficou: §8). A cauda passaria para o preset novo só quando depois do bloco há apenas delays e reverbs, que iriam juntos; ela seria somada na saída, fora do fade. Com amp, drive, EQ ou outro bloco depois, seria preciso manter também esse bloco e o arquivo dele rodando; sem ele a cauda mudaria de timbre e de nível. Nesse caso fica o fade de hoje.
 
 **Sem cauda natural:**
 
 | Situação | O que acontece |
 |---|---|
-| preset, New e desfazer New | fade atual, até a segunda etapa |
+| preset e New, com outro bloco ligado depois do efeito | fade atual (os outros casos: §8) |
 | comparar A/B, abrir sessão ou estado do host | fade atual: a cauda de um som atrapalharia ouvir o outro |
 | troca de taxa ou de buffer, fechar | a cauda para |
 | troca que não cabe no prazo (85 %) | fade da cadeia inteira, sem cauda |
@@ -149,6 +149,19 @@ O fade que continua valendo para preset, reordenar e mais de um bloco escondia s
 - **Arquivos do preset:** com o áudio rodando, amp e cab que mudam de arquivo entram como blocos novos, já carregados e com os parâmetros aplicados (`loadFreshBlocks`, `swapIn`). Os antigos são apagados depois da troca, como as caudas. Com o mesmo arquivo, o bloco fica.
 - **Arquivo trocado direto no bloco** (TBX-732; carregar, remover, desfazer): também entra como bloco novo já carregado, mas pela transição local do §1. Os dois têm o mesmo id e se cruzam, sem vazio. Se não couberem juntos no prazo (§2), é o fade da cadeia inteira.
 - **Preço:** a troca de preset fica mais longa e mais funda.
+
+### 8. Caudas na troca de preset (TBX-730, 2026-12-24)
+
+A segunda etapa do §6. Ao carregar um preset ou usar New, os delays e reverbs do **fim da cadeia** terminam de soar.
+
+- **Quais:** os que têm depois deles só outros delays e reverbs, ou blocos por onde o som passa sem mudar nem atrasar (desligados ou com Mix em 0). Um pedal desligado atrasa 6 amostras, então conta como outro bloco; Amp e Cab também, por causa do arquivo. Os desligados saem junto, sem religar no meio da troca.
+- **No fade:** a rampa de 10 ms vai para a entrada desses efeitos, e não para a saída deles. O som direto sai igual ao de antes; os ecos e a reverberação não caem.
+- **Depois da troca:** eles viram um grupo separado, somado depois do fade da cadeia nova. Dentro do grupo continuam em série: o eco do Delay ainda passa pelo Hall. O reverb só termina depois que o delay antes dele terminou.
+- **Ajustes:** são congelados antes de os parâmetros do preset novo serem aplicados. O id fica livre, e o preset novo pode ter o mesmo Delay com outros valores.
+- **Volume de saída:** é do preset. O volume novo viaja com a cadeia (`Chain::volume`), entra no silêncio da troca, e a cauda compensa a diferença (até 12 dB). O botão Volume continua mandando nela.
+- **Limites:** os do §6 (4 caudas, 60 s, 85 %).
+- **Sem cauda:** comparar A/B, abrir sessão ou estado do host, e um preset carregado antes de a troca anterior chegar ao áudio.
+- **Mesma cadeia e mesmos arquivos:** não há troca nem queda, como antes; os blocos seguem com os ajustes novos, e o eco que ainda soa os acompanha. A exceção é um volume diferente com a cauda de um preset anterior soando: aí há troca, para a cauda não pular de nível.
 
 ## Limites conhecidos
 

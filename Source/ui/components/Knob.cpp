@@ -19,11 +19,24 @@ Knob::Knob (const juce::String& name, Size s) : juce::Slider (name), size (s)
     editor.setTitle (name + ", type a value");
     editor.onReturnKey = [this]
     {
-        setValue (getValueFromText (editor.getText()), juce::sendNotificationSync);
+        {
+            const ScopedDragNotification gesture (*this);   // sem o gesto o ajuste não entraria na cena nem no desfazer
+            setValue (getValueFromText (editor.getText()), juce::sendNotificationSync);
+        }
         hideValueEditor();
     };
     editor.onEscapeKey = editor.onFocusLost = [this] { hideValueEditor(); };
     addChildComponent (editor);
+}
+
+bool Knob::keyPressed (const juce::KeyPress& key)
+{
+    const bool arrow = key.isKeyCode (juce::KeyPress::upKey) || key.isKeyCode (juce::KeyPress::downKey)
+                       || key.isKeyCode (juce::KeyPress::leftKey) || key.isKeyCode (juce::KeyPress::rightKey);
+    if (! arrow || isMouseButtonDown())   // arrastando, o gesto já está aberto
+        return juce::Slider::keyPressed (key);
+    const ScopedDragNotification gesture (*this);   // o juce::Slider muda o valor pelas setas sem gesto
+    return juce::Slider::keyPressed (key);
 }
 
 void Knob::setCategory (Category c) { category = c; repaint(); }

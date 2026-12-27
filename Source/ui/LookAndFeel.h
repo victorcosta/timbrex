@@ -47,5 +47,8 @@ public:
     /** Linha de lista (ListBoxModel::paintListBoxItem chama isto): seleção em âmbar a 12%. */
     static void drawListRow (juce::Graphics&, int width, int height, bool selected);
 
+    juce::Rectangle<int> getTooltipBounds (const juce::String& text, juce::Point<int> mouse, juce::Rectangle<int> parentArea) override;
+    void drawTooltip (juce::Graphics&, const juce::String& text, int width, int height) override;
+
     static constexpr int listRowHeight = 36;
 };

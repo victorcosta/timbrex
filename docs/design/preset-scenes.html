@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cenas do preset no Timbrex</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap">
+<style>
+:root{--sunken:#0D0E10;--base:#121316;--raised:#1B1D22;--panel:#23262D;--hover:#2A2E36;--line:#2E323A;--lineS:#3D424C;
+--t1:#ECEDEF;--t2:#A3A8B3;--t3:#878D99;--accent:#F2A93B;--danger:#EA716A;--focus:#8AB4FF;color-scheme:dark}
+*{box-sizing:border-box}[hidden]{display:none!important}
+body{margin:0;background:var(--base);color:var(--t1);font:14px/1.5 Inter,system-ui,-apple-system,"Segoe UI",sans-serif;padding:32px 16px 64px}
+main{max-width:1280px;margin:0 auto;display:flex;flex-direction:column;gap:36px}
+h1{font-size:26px;margin:0 0 4px}h2{font-size:18px;margin:0}p,li{color:var(--t2);max-width:80ch}p{margin:0}ol{margin:0;padding-left:20px}
+section{display:flex;flex-direction:column;gap:12px}
+button{font:inherit;color:inherit;cursor:pointer}button:disabled{cursor:default}
+button:focus-visible,input:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+.scroll{overflow-x:auto}
+.app{width:960px;border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.bar{height:56px;background:var(--raised);border-bottom:1px solid var(--line);display:flex;align-items:center;padding:0 16px;font-size:13px;font-weight:500;white-space:nowrap}
+.wide{width:1280px;border:1px solid var(--line)}.wide .box{width:348px}
+.mark{font-size:18px;font-weight:600;margin-right:24px}.mark b{color:var(--accent);font-size:26px;line-height:1}
+.box{width:260px;height:36px;display:flex;align-items:center;justify-content:space-between;background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:0 12px;font-size:18px;font-weight:600;margin-right:16px}
+.dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--accent);box-shadow:0 0 0 3px #f2a93b47;margin-left:10px;vertical-align:3px;visibility:hidden}.mod .dot{visibility:visible}
+.btn{height:32px;display:flex;align-items:center;padding:0 12px;background:var(--panel);border:1px solid var(--line);border-radius:6px;margin-right:8px}
+.save{background:var(--accent);color:#1A1206;border-color:transparent;margin-right:16px}
+.seg{display:flex;margin-right:16px}
+.seg button{width:34px;height:32px;background:var(--panel);border:1px solid var(--line);border-left-width:0;color:var(--t2);padding:0}
+.seg button:first-child{border-left-width:1px;border-radius:6px 0 0 6px}.seg button:last-child{border-radius:0 6px 6px 0}
+.seg .follows{color:var(--t3);border-style:dashed}
+.seg .on{background:var(--hover);color:var(--accent);box-shadow:inset 0 -2px var(--accent)}
+.sep{width:1px;height:24px;background:var(--line);margin-right:12px}.right{margin-left:auto;display:flex;align-items:center;gap:12px}.right .btn{margin:0}
+.ic{width:32px;height:32px;background:none;border:0;color:var(--t1);font-size:18px;padding:0}.ic:disabled{color:var(--lineS)}
+.body{position:relative;height:240px;padding:24px}.blocks{display:flex;gap:16px}
+.blk{width:210px;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px 16px;display:flex;flex-direction:column;gap:10px}
+.blk.off{opacity:.5}.blk header{display:flex;justify-content:space-between;align-items:center;font-weight:600}
+.led{width:26px;height:26px;padding:0;border-radius:50%;border:1px solid var(--lineS);background:radial-gradient(circle,var(--c) 0 4px,#16181c 5px)}.off .led{background:radial-gradient(circle,var(--hover) 0 4px,#16181c 5px)}
+.blk label{font-size:12px;color:var(--t2);display:flex;justify-content:space-between}.blk input{width:100%;accent-color:var(--c);margin:0}
+.ask{position:absolute;left:24px;right:24px;bottom:16px;min-height:56px;background:var(--panel);border:1px solid var(--accent);border-radius:6px;display:flex;align-items:center;gap:10px;padding:8px 12px;font-size:13px}
+.ask div{flex:1}.ask small{display:block;color:var(--t2);font-size:12px}.ask button{height:32px;padding:0 14px;border-radius:6px;border:1px solid var(--lineS);background:var(--raised)}
+.ask .go{background:var(--danger);color:#121316;border-color:transparent}
+.status{height:28px;background:var(--raised);border-top:1px solid var(--line);padding:0 16px;display:flex;align-items:center;justify-content:space-between;font-size:11px;color:var(--t2)}
+.menu{position:fixed;z-index:9;width:230px;background:var(--hover);border:1px solid var(--line);border-radius:6px;padding:6px;font-size:13px;box-shadow:0 8px 24px #0008}
+.menu.still{position:static;box-shadow:none}
+.menu button,.menu.still div{display:block;width:100%;text-align:left;background:none;border:0;padding:6px 10px;border-radius:4px}.menu button:not(:disabled):hover,.menu button:focus-visible{background:#f2a93b1f}
+.menu button:disabled,.menu .no{color:var(--t3);opacity:.6}.menu hr{border:0;border-top:1px solid var(--line);margin:6px 0}
+table{border-collapse:collapse;font-size:13px;max-width:960px}th,td{text-align:left;vertical-align:top;border-bottom:1px solid var(--line);padding:8px 14px 8px 0}th{color:var(--t2);font-weight:500}td:first-child{white-space:nowrap}
+.cols{display:flex;gap:24px;flex-wrap:wrap}.cols>div{display:flex;flex-direction:column;gap:8px;width:230px}.cols small{color:var(--t2);font-size:13px}
+</style></head><body><main>
+<header><h1>Cenas do preset (TBX-503)</h1>
+<p>As cenas e o <b>Reset Scene</b> foram aprovados em 2026-12-24 (ADR-010) e implementados em 2026-12-25. Os textos do app ficam em inglês.</p></header>
+
+<section><h2>Experimente (960×600)</h2>
+<ol><li>Mexa no Drive na A, passe para a B e mude algo nela. A borda tracejada da B some: ela ficou independente.</li>
+<li>Escolha a C: ela está igual à A, não à B.</li>
+<li>Ainda na C, clique com o botão direito na B e escolha <b>Reset Scene</b>. A C continua selecionada.</li>
+<li>Use ↶ para devolver a B, ou Save para ver o ponto âmbar apagar.</li></ol>
+<div class="scroll"><div class="app" id="app">
+<div class="bar"><span class="mark">timbre<b>x</b></span><span class="box"><span>‹</span><span>My Tone<i class="dot"></i></span><span>›</span></span><span class="btn">+ New</span><button class="btn save" id="save" title="Save the preset and its scenes (Cmd/Ctrl+S)">Save</button><span class="seg" id="seg"></span><span class="sep"></span><button class="ic" id="undo" title="Undo" aria-label="Undo">↶</button><button class="ic" id="redo" title="Redo" aria-label="Redo">↷</button><span class="right"><span class="btn">Tuner</span><span>⚙</span></span></div>
+<div class="body"><div class="blocks" id="blocks"></div>
+<div class="ask" id="ask" role="alertdialog" aria-labelledby="q" hidden><div><span id="q"></span><small>Its current settings will be replaced. You can undo this.</small></div><button class="go" id="yes"></button><button id="no">Cancel</button></div></div>
+<div class="status"><span id="who"></span><span id="msg" aria-live="polite"></span></div></div></div>
+<div class="menu" id="menu" role="menu" hidden></div></section>
+
+<section><h2>Menu do botão direito</h2><div class="cols">
+<div><small>Na B, já editada</small><div class="menu still"><div>Copy B to A</div><div>Copy B to C</div><div>Copy B to D</div><div>Copy B to all scenes</div><hr><div>Reset Scene</div></div></div>
+<div><small>Na D, que ainda segue a A</small><div class="menu still"><div>Copy D to B</div><div>Copy D to C</div><hr><div class="no">Reset Scene</div></div></div>
+<div><small>Na A, a referência</small><div class="menu still"><div>Copy A to B</div><div>Copy A to C</div><div>Copy A to D</div><div>Copy A to all scenes</div><hr><div class="no">Reset Scene</div></div></div></div></section>
+
+<section><h2>Regras do Reset Scene</h2><div class="scroll"><table>
+<tr><th>Situação</th><th>Recomendação</th></tr>
+<tr><td>B, C ou D</td><td>Fica igual à A e volta a segui-la, como uma cena nova. Para ficar igual, mas fixa: Copy A to B.</td></tr>
+<tr><td>Na própria A</td><td>Desativado. A A não tem referência, e zerá-la mudaria também as cenas que a seguem.</td></tr>
+<tr><td>Em outra cena</td><td>A selecionada não muda, nem o som. A barra de status confirma.</td></tr>
+<tr><td>Na cena selecionada</td><td>O som muda pela mesma transição da troca de cena, com as caudas.</td></tr>
+<tr><td>Desfazer</td><td>Devolve os ajustes e a independência, sem trocar a cena selecionada.</td></tr>
+<tr><td>Não salvo</td><td>O ponto âmbar acende. Se o preset salvo já tinha essa cena seguindo a A, ele apaga.</td></tr>
+<tr><td>Automação da DAW</td><td>Não é apagada, e continua mandando no que se ouve. O reset usa os valores guardados da A, não os que a automação está tocando.</td></tr>
+</table></div></section>
+
+<section><h2>Barra em 1280×800</h2><div class="scroll"><div class="bar wide mod"><span class="mark">timbre<b>x</b></span><span class="box"><span>‹</span><span>My Tone<i class="dot"></i></span><span>›</span></span><span class="btn">+ New</span><span class="btn save">Save</span><span class="seg"><button tabindex="-1">A</button><button tabindex="-1" class="on">B</button><button tabindex="-1" class="follows">C</button><button tabindex="-1" class="follows">D</button></span><span class="sep"></span><span class="ic">↶</span><span class="ic">↷</span><span class="right"><span class="btn">Tuner</span><span>⚙</span></span></div></div></section>
+</main><script>
+const N=["A","B","C","D"],$=id=>document.getElementById(id),clone=x=>JSON.parse(JSON.stringify(x)),same=(a,b)=>JSON.stringify(a)==JSON.stringify(b);
+// null = a cena segue a A
+let scenes={A:{driveOn:false,drive:30,delayOn:true,mix:15},B:null,C:null,D:null},cur="A",saved=clone(scenes),undo=[],redo=[],answer=null,opener="A";
+const of=n=>scenes[n]||scenes.A,say=t=>$("msg").textContent=t;
+function act(at,change,text){const before=clone(scenes);change();if(same(before,scenes))return;undo.push({at,before,after:clone(scenes)});redo=[];say(text||"");draw()}
+function step(from,to,key,text){const a=from.pop();to.push(a);scenes=clone(a[key]);if(a.at)cur=a.at;say(text);draw()}   // `at`: a cena do ajuste; reset e cópia não trocam a selecionada
+function edit(k,v){act(cur,()=>{if(!scenes[cur])scenes[cur]=clone(scenes.A);scenes[cur][k]=v})}
+function ask(q,label,yes){$("q").textContent=q;$("yes").textContent=label;answer=yes;$("ask").hidden=false;$("no").focus()}
+function closeAsk(){$("ask").hidden=true;answer=null;$("seg").children[N.indexOf(opener)].focus()}
+function reset(n){ask(`Reset Scene ${n} to match Scene A?`,"Reset Scene",()=>act(null,()=>{scenes[n]=null},`Scene ${n} reset to match Scene A`))}
+function copyTo(n,to){const go=()=>act(null,()=>to.forEach(t=>scenes[t]=clone(of(n))),`Scene ${n} copied to ${to.join(", ")}`);
+  const lost=to.filter(t=>scenes[t]&&!same(scenes[t],of(n)));lost.length?ask(`Replace Scene ${lost.join(", ")} with a copy of Scene ${n}?`,"Replace",go):go()}
+function menu(n,x,y){opener=n;const m=$("menu"),to=N.filter(t=>t!=n&&!(t=="A"&&!scenes[n]));m.innerHTML="";
+  const add=(t,f,off)=>{const b=document.createElement("button");b.textContent=t;b.disabled=!!off;b.setAttribute("role","menuitem");b.onclick=()=>{m.hidden=true;f()};m.append(b)};
+  to.forEach(t=>add(`Copy ${n} to ${t}`,()=>copyTo(n,[t])));if(to.length==3)add(`Copy ${n} to all scenes`,()=>copyTo(n,to));
+  m.append(document.createElement("hr"));add("Reset Scene",()=>reset(n),n=="A"||!scenes[n]);
+  m.hidden=false;m.style.left=Math.min(x,innerWidth-240)+"px";m.style.top=Math.max(8,Math.min(y,innerHeight-m.offsetHeight-8))+"px";m.querySelector("button").focus({preventScroll:true})}
+function draw(){
+  $("app").classList.toggle("mod",!same(scenes,saved));$("undo").disabled=!undo.length;$("redo").disabled=!redo.length;
+  const seg=$("seg");if(!seg.children.length)N.forEach(n=>{const b=document.createElement("button");b.textContent=n;b.onclick=()=>{cur=n;say("");draw()};
+    b.oncontextmenu=e=>{e.preventDefault();const r=b.getBoundingClientRect();menu(n,e.clientX||r.left,e.clientY||r.bottom)};seg.append(b)});
+  N.forEach((n,i)=>{const b=seg.children[i],f=!scenes[n];b.className=(f?"follows ":"")+(n==cur?"on":"");b.title=`Scene ${n} (${i+1})`+(f?". Same as A until you edit it.":"");b.setAttribute("aria-pressed",n==cur)});
+  const v=of(cur);$("who").textContent=`Scene ${cur}`+(scenes[cur]?"":": same as A");$("blocks").innerHTML="";
+  [["Green Drive","driveOn","drive","Drive","#E8743B"],["Delay","delayOn","mix","Mix","#5B8DEF"]].forEach(([name,on,k,label,c])=>{
+    const d=document.createElement("div");d.className="blk"+(v[on]?"":" off");d.style.setProperty("--c",c);
+    d.innerHTML=`<header>${name}<button class="led" aria-label="Turn on/off ${name}" aria-pressed="${v[on]}"></button></header><label><span>${label}</span><span>${v[k]}%</span></label><input type="range" min="0" max="100" value="${v[k]}" aria-label="${name}: ${label}">`;
+    d.querySelector("button").onclick=()=>edit(on,!v[on]);const r=d.querySelector("input");r.oninput=()=>d.querySelector("label").lastChild.textContent=r.value+"%";r.onchange=()=>edit(k,+r.value);$("blocks").append(d)})}
+$("undo").onclick=()=>step(undo,redo,"before","Undone");$("redo").onclick=()=>step(redo,undo,"after","Redone");
+$("save").onclick=()=>{saved=clone(scenes);say("Preset saved");draw()};
+$("yes").onclick=()=>{const f=answer;closeAsk();f()};$("no").onclick=closeAsk;
+addEventListener("pointerdown",e=>{if(!$("menu").contains(e.target))$("menu").hidden=true});
+addEventListener("keydown",e=>{if(e.key=="Escape"){$("menu").hidden=true;if(!$("ask").hidden)closeAsk()}});
+draw();
+</script></body></html>

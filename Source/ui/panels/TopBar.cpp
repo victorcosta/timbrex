@@ -104,19 +104,11 @@ TopBar::TopBar()
     tuner.setTooltip ("Tuner (T)");
     tuner.onClick = [this] { if (onTuner) onTuner(); };
 
-    for (auto* b : { &abA, &abB })
+    for (size_t i = 0; i < scenes.size(); ++i)
     {
-        b->setColour (juce::TextButton::buttonOnColourId, Colours::bgHover);
-        b->setColour (juce::TextButton::textColourOnId, Colours::accent);
-        b->setColour (juce::TextButton::textColourOffId, Colours::textSecondary);   // no hover o fundo clareia: muted ficaria abaixo de 4,5:1
-        b->setRadioGroupId (1);
-        b->setClickingTogglesState (true);
-        b->setTooltip ("Compare A/B: two versions of the current preset");
-        b->onClick = [this, b] { if (onSlot) onSlot (b == &abB ? 1 : 0); };
+        scenes[i].onClick = [this, i] { if (onScene) onScene ((int) i); };
+        scenes[i].onMenu = [this, i] { if (onSceneMenu) onSceneMenu ((int) i); };
     }
-    abA.setToggleState (true, juce::dontSendNotification);
-    abA.setConnectedEdges (juce::Button::ConnectedOnRight);
-    abB.setConnectedEdges (juce::Button::ConnectedOnLeft);
 
     prevPreset.setTooltip ("Previous preset (←)"_u);
     nextPreset.setTooltip ("Next preset (→)"_u);
@@ -133,10 +125,10 @@ TopBar::TopBar()
     undo.onClick = [this] { if (onUndo) onUndo(); };
     redo.onClick = [this] { if (onRedo) onRedo(); };
     setUndoState (false, false);
-    settings.setTooltip ("Settings: interface scale, first run. Audio: in the app, use Options in the window bar.");
+    setUpdate ({});
     settings.onClick = [this] { if (onSettings) onSettings(); };
 
-    for (auto* c : std::initializer_list<juce::Component*> { &preset, &prevPreset, &nextPreset, &newPreset, &save, &abA, &abB, &undo, &redo, &tuner, &settings })
+    for (auto* c : std::initializer_list<juce::Component*> { &preset, &prevPreset, &nextPreset, &newPreset, &save, &scenes[0], &scenes[1], &scenes[2], &scenes[3], &undo, &redo, &tuner, &settings })
         addAndMakeVisible (c);
 }
 
@@ -156,7 +148,7 @@ void TopBar::resized()
     r.removeFromLeft (Space::l + Space::s);
 
     // o que vem depois da caixa do preset, para o nome ceder largura na janela estreita
-    const int after = Space::l + newPreset.idealWidth() + Space::s + save.idealWidth() + Space::l + 68 + Space::l + 1 + Space::l + Size::iconButton * 2 + Space::xs + Space::l;
+    const int after = Space::l + newPreset.idealWidth() + Space::s + save.idealWidth() + Space::l + 4 * SceneButton::width + Space::l + 1 + Space::l + Size::iconButton * 2 + Space::xs + Space::l;
     presetBox = centred (r.removeFromLeft (juce::jmin (Space::xs * 2 + Size::iconButton * 2 + 276, r.getWidth() - after)), 36);
     {
         auto box = presetBox.reduced (Space::xs, 2);
@@ -171,9 +163,9 @@ void TopBar::resized()
     save.setBounds (centred (r.removeFromLeft (save.idealWidth()), 32));
     r.removeFromLeft (Space::l);
 
-    auto seg = centred (r.removeFromLeft (68), 32);
-    abA.setBounds (seg.removeFromLeft (34));
-    abB.setBounds (seg);
+    auto seg = centred (r.removeFromLeft (4 * SceneButton::width), 32);
+    for (auto& b : scenes)
+        b.setBounds (seg.removeFromLeft (SceneButton::width));
     r.removeFromLeft (Space::l);
 
     separator = centred (r.removeFromLeft (1), 24);
@@ -184,6 +176,14 @@ void TopBar::resized()
     redo.setBounds (centred (r.removeFromLeft (Size::iconButton), Size::iconButton));
 }
 
+void TopBar::setUpdate (const juce::String& version)
+{
+    const auto news = version.isEmpty() ? juce::String() : "Version " + version + " is available";
+    settings.setDot (version.isNotEmpty());
+    settings.setTitle (version.isEmpty() ? juce::String ("Settings") : "Settings, " + news);
+    settings.setTooltip ((version.isEmpty() ? juce::String() : news + ". ") + "Settings: interface scale, updates, first run. Audio: in the app, use Options in the window bar.");
+}
+
 void TopBar::setPreset (const juce::String& name, bool modified) { preset.set (name, modified); }
 
 void TopBar::setUndoState (bool canUndo, bool canRedo)
@@ -192,7 +192,12 @@ void TopBar::setUndoState (bool canUndo, bool canRedo)
     redo.setEnabled (canRedo);
 }
 
-void TopBar::setSlot (int slot) { (slot == 1 ? abB : abA).setToggleState (true, juce::dontSendNotification); }
+void TopBar::setScenes (int current, const std::array<bool, 4>& followsA)
+{
+    for (int i = 0; i < 4; ++i)
+        if (auto& b = scenes[(size_t) i]; b.getToggleState() != (i == current) || b.followsA() != followsA[(size_t) i])
+            b.set (i == current, followsA[(size_t) i]);
+}
 
 void TopBar::paint (juce::Graphics& g)
 {

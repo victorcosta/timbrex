@@ -29,4 +29,12 @@ namespace ui::Preferences
     void setReducedMotion (bool);
     bool getBlockOverload();            // "blockOverload": recusar edições acima de 100 % estimados (desligado por padrão, ADR-008)
     void setBlockOverload (bool);
+    /** Consulta automática de versão nova, só no app (TBX-736): ligada de fábrica, no máximo uma por dia. */
+    bool getUpdateChecks();
+    void setUpdateChecks (bool);
+    juce::int64 getLastUpdateCheck();          // ms; 0 = nunca
+    void setLastUpdateCheck (juce::int64);
+    /** A versão nova que a última consulta achou ("0.3.0"); vazio = nenhuma. */
+    juce::String getUpdateFound();
+    void setUpdateFound (const juce::String& version);
 }

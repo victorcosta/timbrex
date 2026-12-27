@@ -1,6 +1,6 @@
 {
   "format": "timbrex",
-  "version": 3,
+  "version": 4,
   "name": "Modern High Gain",
   "chain": [
     { "id": "gate1", "type": "gate", "params": { "threshold": -55 } },

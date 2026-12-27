@@ -6,6 +6,46 @@ using namespace Theme;
 namespace ui
 {
 
+void SignalBadge::setFlow (const SignalFlow& f)
+{
+    flow = f;
+    const auto note = signalNote (f);
+    setTooltip (signalFormat (f) + (note.isNotEmpty() ? "\n" + note : juce::String()));
+    repaint();
+}
+
+void SignalBadge::paint (juce::Graphics& g)
+{
+    juce::Path lines, arrow;
+    const auto line = [&lines] (float x1, float x2, float y) { lines.startNewSubPath (x1, y); lines.lineTo (x2, y); };
+
+    if (! flow.stereoIn)
+        line (1.0f, 9.0f, 5.0f);
+    else
+        for (const float y : { 2.0f, 8.0f })
+        {
+            line (1.0f, flow.mixesInput ? 4.0f : 9.0f, y);
+            if (flow.mixesInput)   // as duas linhas se juntam: o efeito parte da soma
+                lines.lineTo (9.0f, 5.0f);
+        }
+    if (! flow.stereoOut)
+        line (19.0f, 27.0f, 5.0f);
+    else
+        for (const float y : { 2.0f, 8.0f })
+            line (19.0f, 27.0f, y);
+    arrow.startNewSubPath (12.5f, 2.0f);
+    arrow.lineTo (15.5f, 5.0f);
+    arrow.lineTo (12.5f, 8.0f);
+
+    const auto place = juce::AffineTransform::translation (getGlyphBounds().getPosition().toFloat());
+    const juce::PathStrokeType stroke (1.5f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded);
+    g.setColour (Colours::textSecondary);
+    g.strokePath (lines, stroke, place);
+    g.setColour (Colours::textPrimary);
+    g.strokePath (arrow, stroke, place);
+}
+
+// ---------------------------------------------------------------------------
 BlockCard::BlockCard (const juce::String& name, Category c)
     : juce::Component (name), blockName (name), category (c), footswitch (name)
 {
@@ -13,8 +53,10 @@ BlockCard::BlockCard (const juce::String& name, Category c)
     setTitle (name);
     footswitch.setCategory (c);
     footswitch.setWantsKeyboardFocus (false);   // uma parada de Tab por cartão: Enter seleciona, Espaço liga/desliga
+    footswitch.setMouseClickGrabsKeyboardFocus (false);   // senão o foco iria para o cartão, e Espaço agiria nele e não no selecionado
     footswitch.setToggleState (true, juce::dontSendNotification);
     footswitch.onClick = [this] { updateAlpha(); refreshAccessibility(); repaint(); };
+    addAndMakeVisible (signal);
     addAndMakeVisible (footswitch);
     addMouseListener (this, true);   // hover também quando o mouse está sobre o footswitch
     setSize (getPreferredSize().x, getPreferredSize().y);
@@ -27,6 +69,7 @@ juce::Rectangle<float> BlockCard::cardBounds() const
 }
 
 void BlockCard::setKeyValue (const juce::String& v) { keyValue = v; refreshAccessibility(); repaint(); }
+void BlockCard::setSignalFlow (const SignalFlow& f) { signal.setFlow (f); refreshAccessibility(); }
 void BlockCard::setSelected (bool s)       { selected = s; refreshAccessibility(); repaint(); }
 void BlockCard::setDropBefore (bool b)     { dropBefore = b; repaint(); }
 void BlockCard::setFileDropHint (bool b)   { fileHint = b; repaint(); }
@@ -46,18 +89,32 @@ void BlockCard::updateAlpha() { setAlpha (dragging ? 0.85f : isBlockOn() ? 1.0f 
 
 void BlockCard::refreshAccessibility()
 {
+    const auto note = signalNote (signal.getFlow());
     setDescription ((keyValue.isNotEmpty() ? keyValue + ", " : juce::String()) + (isBlockOn() ? "on" : "off")
-                    + (selected ? ", selected" : ""));
+                    + (selected ? ", selected" : "") + ", " + signalFormat (signal.getFlow(), ", ") + (note.isNotEmpty() ? ". " + note : juce::String()));
+}
+
+juce::Rectangle<int> BlockCard::getTextBounds() const
+{
+    const auto r = getLocalBounds().reduced (padding);
+    return compact ? r.withTrimmedLeft (10).withTrimmedRight (Size::footswitch + 8 + Space::xs).withTrimmedTop (Size::cardStripe + 8).withHeight (20 + Space::xs + 18)
+                   : r.reduced (Space::m, 0).withTrimmedTop (14 + 6 + Size::cardIcon + Space::s).withHeight (20 + Space::xs + 34);
 }
 
 void BlockCard::resized()
 {
     const auto r = getLocalBounds().reduced (padding);
     const int d = Size::footswitch + 8;   // área maior que o botão: cabe o anel de foco
-    if (compact)   // à direita, no meio da altura (abaixo da faixa)
-        footswitch.setBounds (juce::Rectangle<int> (d, d).withCentre ({ r.getRight() - Space::xs - d / 2, r.getCentreY() + Size::cardStripe / 2 }));
+    if (compact)   // à direita: o indicador em cima, logo abaixo da faixa, e o footswitch
+    {
+        footswitch.setBounds (juce::Rectangle<int> (d, d).withCentre ({ r.getRight() - Space::xs - d / 2, r.getCentreY() + Size::cardStripe / 2 + Space::xs }));
+        signal.setBounds (footswitch.getX(), r.getY() + Size::cardStripe + 1, d, 14);
+    }
     else
+    {
         footswitch.setBounds (juce::Rectangle<int> (d, d).withCentre ({ r.getCentreX(), r.getBottom() - Space::m - d / 2 }));
+        signal.setBounds (footswitch.getX(), getTextBounds().getBottom(), d, footswitch.getY() - getTextBounds().getBottom());
+    }
 }
 
 void BlockCard::mouseEnter (const juce::MouseEvent&) { hover.animateTo (1.0f, Motion::standardMs); }
@@ -69,6 +126,8 @@ void BlockCard::mouseExit (const juce::MouseEvent&)
 
 void BlockCard::mouseUp (const juce::MouseEvent& e)
 {
+    if (e.originalComponent == &footswitch)   // a chave só liga e desliga (o cartão ouve os filhos por causa do hover)
+        return;
     if (! e.mouseWasDraggedSinceMouseDown() && getLocalBounds().contains (e.getEventRelativeTo (this).getPosition()) && onSelect)
         onSelect();
 }
@@ -138,7 +197,7 @@ void BlockCard::paint (juce::Graphics& g)
     if (compact)
     {
         // ícone (16 px) e nome na 1ª linha, valor-chave na 2ª; o footswitch ocupa a direita (resized)
-        auto text = card.toNearestInt().withTrimmedLeft (10).withTrimmedRight (Size::footswitch + 8 + Space::xs).withTrimmedTop (Size::cardStripe + 8);
+        auto text = getTextBounds().translated (0, -juce::roundToInt (lift));
         auto top = text.removeFromTop (20);
         icon.draw (g, Icons::forCategory (category), cat, top.removeFromLeft (16).toFloat().withSizeKeepingCentre (16.0f, 16.0f));
         top.removeFromLeft (6);
@@ -159,7 +218,7 @@ void BlockCard::paint (juce::Graphics& g)
     icon.draw (g, Icons::forCategory (category), cat, juce::Rectangle<float> ((float) Size::cardIcon, (float) Size::cardIcon)
                                                             .withCentre ({ cx, card.getY() + 14.0f + 6.0f + Size::cardIcon * 0.5f }));
 
-    auto text = card.reduced (Space::m, 0.0f).toNearestInt().withTrimmedTop (14 + 6 + Size::cardIcon + Space::s);
+    auto text = getTextBounds().translated (0, -juce::roundToInt (lift));
     g.setFont (font (Type::bodyStrong));
     g.setColour (textPrimary);
     g.drawFittedText (blockName, text.removeFromTop (20), juce::Justification::centred, 1);

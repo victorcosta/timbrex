@@ -36,6 +36,11 @@ void IconButton::paintButton (juce::Graphics& g, bool over, bool down)
 
     cache.draw (g, icon, colour, juce::Rectangle<float> ((float) Size::iconGlyph, (float) Size::iconGlyph).withCentre (r.getCentre()));
 
+    if (dot)
+    {
+        g.setColour (accent);
+        g.fillEllipse (r.getRight() - 11.0f, 4.0f, 7.0f, 7.0f);
+    }
     if (focusVisible)
         drawFocusRing (g, r, Radius::control);
 }

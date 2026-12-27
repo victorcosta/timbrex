@@ -136,6 +136,17 @@ const juce::StringArray& ChainView::refresh()
             e.card->setKeyValue (kv);
         }
 
+    if (! dragging)   // no meio do gesto, `entries` ainda está na ordem antiga
+    {
+        const auto flows = signalFlow (processor.apvts, chain, processor.getTotalNumOutputChannels() == 1);
+        for (size_t i = 0; i < entries.size() && i < flows.size(); ++i)
+            if (entries[i].flow != flows[i])
+            {
+                entries[i].flow = flows[i];
+                entries[i].card->setSignalFlow (flows[i]);
+            }
+    }
+
     return chain;
 }
 

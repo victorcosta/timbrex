@@ -1,13 +1,29 @@
 #pragma once
 
-#include "../Icons.h"
+#include "../BlockStyle.h"
 #include "Fade.h"
 #include "Footswitch.h"
 
 namespace ui
 {
 
-/** Cartão de bloco da cadeia (DESIGN.md §4): faixa da categoria, ícone, nome, valor-chave e footswitch.
+/** Indicador mono/estéreo do cartão (DESIGN.md §4): uma ou duas linhas de cada lado da seta. Só mostra e dá a dica:
+    o clique nele vale como no cartão, e o leitor de tela lê o texto na descrição do cartão. */
+class SignalBadge final : public juce::Component, public juce::SettableTooltipClient
+{
+public:
+    SignalBadge() { setAccessible (false); }
+
+    void setFlow (const SignalFlow&);
+    const SignalFlow& getFlow() const { return flow; }
+    juce::Rectangle<int> getGlyphBounds() const { return getLocalBounds().withSizeKeepingCentre (28, 10); }   // a área em volta também mostra a dica
+    void paint (juce::Graphics&) override;
+
+private:
+    SignalFlow flow;
+};
+
+/** Cartão de bloco da cadeia (DESIGN.md §4): faixa da categoria, ícone, nome, valor-chave, indicador mono/estéreo e footswitch.
     Estados: normal, hover, selecionado, desligado (50%), arrastando, destino de reordenação, arquivo
     arrastado por cima. O cartão só mostra o estado: quem decide (seleção, arraste, soltar arquivo) é o painel
     da cadeia, via os setters e callbacks abaixo.
@@ -26,6 +42,7 @@ public:
     }
 
     void setKeyValue (const juce::String&);                 // "JCM800 Crunch", "380 ms"
+    void setSignalFlow (const SignalFlow&);                 // o sinal que chega e o que sai (TBX-735)
     void setSelected (bool);
     void setDragging (bool);                                // sombra maior, rotação de 3°, 85%
     void setDropBefore (bool);                              // linha âmbar do lugar de destino
@@ -36,6 +53,8 @@ public:
     bool isFileDropHint() const { return fileHint; }
     bool isBlockOn() const { return footswitch.getToggleState(); }
     Footswitch& getFootswitch() { return footswitch; }
+    SignalBadge& getSignalBadge() { return signal; }
+    juce::Rectangle<int> getTextBounds() const;             // nome e valor-chave
 
     std::function<void()> onSelect;                         // clique, Enter
 
@@ -59,6 +78,7 @@ private:
     juce::String keyValue;
     bool selected = false, dragging = false, dropBefore = false, fileHint = false, focusVisible = false, compact = false;
     Footswitch footswitch;
+    SignalBadge signal;
     Icons::Cached icon;
     Fade hover { [this] { repaint(); } };
 

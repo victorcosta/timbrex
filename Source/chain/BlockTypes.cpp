@@ -13,7 +13,6 @@
 #include "dsp/Delay.h"
 #include "dsp/DualDelay.h"
 #include "dsp/GreenDrive.h"
-#include "dsp/Harmonizer.h"
 #include "dsp/MixLaw.h"
 #include "dsp/NamAmp.h"
 #include "dsp/ODC.h"
@@ -1238,9 +1237,9 @@ namespace
         Wah fx;
     };
 
-    // --- Pitch, Harmonizer e Octaver (TBX-409, ADR-006) ----------------------------------------
+    // --- Pitch e Octaver (TBX-409, ADR-006) ------------------------------------------------------
     // Estéreo: a voz transposta sai da média de L e R e entra igual nos dois; o seco segue sem atraso e intacto.
-    // A voz chega atrasada (43 ms no Pitch/Octaver, ~29 ms no Harmonizer) e a latência informada ao host é 0.
+    // A voz chega atrasada (43 ms) e a latência informada ao host é 0.
     String formatSemitones (float v, int) { const int s = roundToInt (v); return (s > 0 ? "+" : "") + String (s); }
     String formatCents (float v, int)     { const int c = roundToInt (v); return (c > 0 ? "+" : "") + String (c) + " cents"; }
 
@@ -1289,42 +1288,6 @@ namespace
         PitchShifter fx;
     };
 
-    class HarmonizerBlock final : public Block
-    {
-    public:
-        HarmonizerBlock (AudioProcessorValueTreeState& s, const String& instanceId)
-            : Block (instanceId, raw (s, instanceId, "bypass")), voice1 (param (*this, s, instanceId, "voice1")), level1 (param (*this, s, instanceId, "level1")),
-              voice2 (param (*this, s, instanceId, "voice2")), level2 (param (*this, s, instanceId, "level2")), mix (param (*this, s, instanceId, "mix")) {}
-
-        static void addParameters (AudioProcessorParameterGroup& g, const String& prefix, const String& name)
-        {
-            g.addChild (semitonesParameter (prefix, "voice1", pname (name, "Voice 1"), 4.0f),
-                        levelParameter (prefix, "level1", pname (name, "Level 1"), 1.0f),
-                        semitonesParameter (prefix, "voice2", pname (name, "Voice 2"), 7.0f),
-                        levelParameter (prefix, "level2", pname (name, "Level 2"), 0.5f),
-                        levelParameter (prefix, "mix", pname (name, "Mix"), 0.5f));
-        }
-
-        void prepare (const dsp::ProcessSpec& spec) override { fx.prepare (spec.sampleRate, (int) spec.maximumBlockSize); }
-
-        void process (dsp::ProcessContextReplacing<float>& ctx, const BlockContext&) noexcept override
-        {
-            const float m = mix.load(), wet = MixLaw::wet (m);
-            fx.setVoice (0, voice1.load(), level1.load() * wet);
-            fx.setVoice (1, voice2.load(), level2.load() * wet);
-            fx.setDryGain (MixLaw::dry (m));
-            fx.process (ctx.getOutputBlock());
-        }
-
-        void reset() noexcept override { fx.reset(); }
-        bool keepsSound() const noexcept override { return true; }
-        bool copyStateFrom (const Block& other) noexcept override { fx = static_cast<const HarmonizerBlock&> (other).fx; return true; }
-
-    private:
-        BlockParam voice1, level1, voice2, level2, mix;
-        Harmonizer fx;
-    };
-
     class OctaverBlock final : public Block
     {
     public:
@@ -1360,7 +1323,7 @@ namespace
     template <typename T>
     std::unique_ptr<Block> make (AudioProcessorValueTreeState& s, const String& id) { return std::make_unique<T> (s, id); }
 
-    const std::array<BlockTypeInfo, 29> types {{
+    const std::array<BlockTypeInfo, 28> types {{
         { BlockType::gate,   "gate",   "Gate",     4, GateBlock::addParameters,   make<GateBlock>, StereoRole::sum },
         { BlockType::amp,    "amp",    "Amp",      4, AmpBlock::addParameters,    make<AmpBlock>, StereoRole::sum },
         { BlockType::cab,    "cab",    "Cab", 4, CabBlock::addParameters,    make<CabBlock>, StereoRole::sum },
@@ -1377,7 +1340,6 @@ namespace
         { BlockType::tremolo,    "tremolo",    "Tremolo",       4, TremoloBlock::addParameters,    make<TremoloBlock>, StereoRole::keep },
         { BlockType::wah,        "wah",        "Wah",           4, WahBlock::addParameters,        make<WahBlock>, StereoRole::keep },
         { BlockType::pitch,      "pitch",      "Pitch",         4, PitchBlock::addParameters,      make<PitchBlock>, StereoRole::sumEffect },
-        { BlockType::harmonizer, "harmonizer", "Harmonizer",    4, HarmonizerBlock::addParameters, make<HarmonizerBlock>, StereoRole::sumEffect },
         { BlockType::octaver,    "octaver",    "Octaver",       4, OctaverBlock::addParameters,    make<OctaverBlock>, StereoRole::sumEffect },
         { BlockType::greenDrive, "greendrive", "Green Drive",   4, GreenDriveBlock::addParameters, make<GreenDriveBlock>, StereoRole::keep },   // no fim: não muda a ordem dos parâmetros
         { BlockType::bbDrive,    "bbdrive",    "BB Drive",      4, BBDriveBlock::addParameters,    make<BBDriveBlock>, StereoRole::keep },

@@ -1075,7 +1075,6 @@ namespace
             setParam (proc, "wah1.mode", (float) rng.nextInt (2));
             setParam (proc, "tremolo1.wave", (float) rng.nextInt (2));
             setParam (proc, "pitch1.shift", (float) (rng.nextInt (49) - 24));          // troca de intervalo no Stretch
-            setParam (proc, "harmonizer1.voice1", (float) (rng.nextInt (49) - 24));    // e no PSOLA (recalcula a norma)
 
             auto& victim = *pool[(size_t) rng.nextInt ((int) pool.size())];
             setParam (proc, victim.id + ".bypass", rng.nextBool() ? 1.0f : 0.0f);
@@ -1144,25 +1143,25 @@ namespace
         for (auto* p : proc.getParameters())
             if (auto* r = dynamic_cast<juce::RangedAudioParameter*> (p))
                 ids.addIfNotAlreadyThere (r->paramID);
-        check (ids.size() == proc.getParameters().size() && ids.size() == 753,   // 41 do tempo global (TBX-506: tempo; Sync de 5 tipos, Division de 3 e as duas do Rotary, x 4) + 7 da união dos caminhos (TBX-708) + 665 até o TBX-702 + 40 do Dual Delay (TBX-703: 4 x (bypass + 9)). As 665: 335 com 2 instâncias por tipo + 330 das instâncias 3 e 4 (TBX-702). As 335: - 10 do Drive genérico (TBX-715: 2 x (bypass + Mode, Gain, Tone, Level)) + 4 do Boost (TBX-720: 2 x (bypass + Gain)) + 10 do Big Fuzz (TBX-719: 2 x (bypass + Sustain, Tone, Volume + Version)) + 8 do Rotary (TBX-414: 2 x (bypass + Speed, Balance, Mix)) + 12 do Cruncher (TBX-718: 2 x (bypass + Volume, Drive, EQ, Air + Headroom)) + 10 do Yellow Distortion (TBX-716: 2 x (bypass + Distortion, Tone, Level + Mode)) + 10 do Rato (TBX-717: 2 x (bypass + Distortion, Filter, Volume + Mode)) + 2 da chave TS9/TS808 do Green Drive (TBX-714: 2 x 1) + 26 de BB Drive, Centauro e ODC (TBX-712: 2 x (4 + 4 + 5)) + 14 do TBX-417 (2 x (5 do Amp + 2 do Gabinete)) + 8 do Green Drive (TBX-712) + 2 globais do limitador de saída + 141 + 14 do delay (TBX-407) + 4 do reverb (TBX-408) + 4 do ganho de Amp e Gabinete - 4 (delay: Sync e ping-pong) - 4 (tremolo: Sync e Division), TBX-412 + 4 do reverb (Low Damp e Mod, TBX-413) + 28 de Pitch, Harmonizer e Octaver (TBX-409) + 52 do reverb virando um bloco por tipo (TBX-415: 2 x (7 + 7 + 7 + 5 + 8) - 16)
-               juce::String (ids.size()) + " parâmetros com id único (5 globais + 4 instâncias de 29 tipos + 7 da união + 41 do tempo)"_u);
+        check (ids.size() == proc.getParameters().size() && ids.size() == 729,   // - 24 do Harmonizer (TBX-744: 4 x (bypass + 5)) + 41 do tempo global (TBX-506: tempo; Sync de 5 tipos, Division de 3 e as duas do Rotary, x 4) + 7 da união dos caminhos (TBX-708) + 665 até o TBX-702 + 40 do Dual Delay (TBX-703: 4 x (bypass + 9)). As 665: 335 com 2 instâncias por tipo + 330 das instâncias 3 e 4 (TBX-702). As 335: - 10 do Drive genérico (TBX-715: 2 x (bypass + Mode, Gain, Tone, Level)) + 4 do Boost (TBX-720: 2 x (bypass + Gain)) + 10 do Big Fuzz (TBX-719: 2 x (bypass + Sustain, Tone, Volume + Version)) + 8 do Rotary (TBX-414: 2 x (bypass + Speed, Balance, Mix)) + 12 do Cruncher (TBX-718: 2 x (bypass + Volume, Drive, EQ, Air + Headroom)) + 10 do Yellow Distortion (TBX-716: 2 x (bypass + Distortion, Tone, Level + Mode)) + 10 do Rato (TBX-717: 2 x (bypass + Distortion, Filter, Volume + Mode)) + 2 da chave TS9/TS808 do Green Drive (TBX-714: 2 x 1) + 26 de BB Drive, Centauro e ODC (TBX-712: 2 x (4 + 4 + 5)) + 14 do TBX-417 (2 x (5 do Amp + 2 do Gabinete)) + 8 do Green Drive (TBX-712) + 2 globais do limitador de saída + 141 + 14 do delay (TBX-407) + 4 do reverb (TBX-408) + 4 do ganho de Amp e Gabinete - 4 (delay: Sync e ping-pong) - 4 (tremolo: Sync e Division), TBX-412 + 4 do reverb (Low Damp e Mod, TBX-413) + 28 de Pitch, Harmonizer e Octaver (TBX-409) + 52 do reverb virando um bloco por tipo (TBX-415: 2 x (7 + 7 + 7 + 5 + 8) - 16)
+               juce::String (ids.size()) + " parâmetros com id único (5 globais + 4 instâncias de 28 tipos + 7 da união + 41 do tempo)"_u);
 
         // TBX-702: as instâncias 3 e 4 entram depois de tudo o que já existia (o índice dos antigos não muda) e com versionHint 3 (ordem do AU)
         bool order = true;
-        for (int i = 0; i < 665; ++i)
+        for (int i = 0; i < 641; ++i)
         {
             auto* p = proc.getParameters()[i];
             const bool added = preset::typeOf (ids[i].upToFirstOccurrenceOf (".", false, false)) != ids[i] && ids[i].contains (".")
                                && ids[i].upToFirstOccurrenceOf (".", false, false).getTrailingIntValue() > 2;
-            order = order && added == (i >= 335) && (! added || p->getVersionHint() == 3);
+            order = order && added == (i >= 323) && (! added || p->getVersionHint() == 3);
         }
-        check (order && ids[333] == ParamIDs::limiter && ids[334] == ParamIDs::limiterMode && ids[335] == "gate3.bypass" && ids[664] == "boost4.gain",
-               "instâncias 3 e 4 no fim da lista, versionHint 3; os 335 de antes no mesmo índice"_u);
-        bool later = ids[665] == "dualdelay1.bypass" && ids[704] == "dualdelay4.highpass" && ids[705] == "mix1.levela" && ids[709] == "mix1.invertb" && ids[710] == "mix1.delaya" && ids[711] == "mix1.delayb" && ids[712] == ParamIDs::tempo && ids[713] == "delay1.sync" && ids[716] == "delay4.sync" && ids[717] == "tremolo1.sync" && ids[718] == "tremolo1.division" && ids[752] == "rotary4.fastdiv";   // novos parâmetros só entram no fim
+        check (order && ids[321] == ParamIDs::limiter && ids[322] == ParamIDs::limiterMode && ids[323] == "gate3.bypass" && ids[640] == "boost4.gain",
+               "instâncias 3 e 4 no fim da lista, versionHint 3; os 323 de antes no mesmo índice (sem o Harmonizer, TBX-744)"_u);
+        bool later = ids[641] == "dualdelay1.bypass" && ids[680] == "dualdelay4.highpass" && ids[681] == "mix1.levela" && ids[685] == "mix1.invertb" && ids[686] == "mix1.delaya" && ids[687] == "mix1.delayb" && ids[688] == ParamIDs::tempo && ids[689] == "delay1.sync" && ids[692] == "delay4.sync" && ids[693] == "tremolo1.sync" && ids[694] == "tremolo1.division" && ids[728] == "rotary4.fastdiv";   // novos parâmetros só entram no fim
         std::set<int> hashes;
         for (int i = 0; i < ids.size(); ++i)
         {
-            later = later && (i < 665 ? proc.getParameters()[i]->getVersionHint() < 4 : i >= 712 ? proc.getParameters()[i]->getVersionHint() == 6 : i >= 705 ? ids[i].startsWith ("mix1.") && proc.getParameters()[i]->getVersionHint() == 5 : ids[i].startsWith ("dualdelay") && proc.getParameters()[i]->getVersionHint() == 4);
+            later = later && (i < 641 ? proc.getParameters()[i]->getVersionHint() < 4 : i >= 688 ? proc.getParameters()[i]->getVersionHint() == 6 : i >= 681 ? ids[i].startsWith ("mix1.") && proc.getParameters()[i]->getVersionHint() == 5 : ids[i].startsWith ("dualdelay") && proc.getParameters()[i]->getVersionHint() == 4);
             hashes.insert (ids[i].hashCode() & 0x7fffffff);
         }
         check (later, "Dual Delay, a união dos caminhos e o tempo global no fim, com versionHint 4, 5 e 6 (a lista do AU também só cresce no fim)"_u);
@@ -1547,7 +1546,7 @@ namespace
         const std::pair<const char*, const char*> pairs[] {   // sai (vazio = só entra), entra (vazio = só sai)
             { "greendrive", "rato" }, { "yellowdist", "odc" }, { "amp", "yellowdist" }, { "greendrive", "amp" }, { "room", "hall" }, { "cloud", "plate" },
             { "delay", "pitch" }, { "pitch", "octaver" }, { "compressor", "rotary" }, { "chorus", "delay" }, { "delay", "dualdelay" },
-            { "", "greendrive" }, { "", "amp" }, { "", "cloud" }, { "", "delay" }, { "", "dualdelay" }, { "", "rotary" }, { "", "harmonizer" },
+            { "", "greendrive" }, { "", "amp" }, { "", "cloud" }, { "", "delay" }, { "", "dualdelay" }, { "", "rotary" },
             { "greendrive", "" }, { "amp", "" }, { "hall", "" }, { "delay", "" }, { "dualdelay", "" }, { "pitch", "" }, { "rotary", "" } };
         for (const auto& [signal, x] : signals)
             for (const auto& [from, to] : pairs)
@@ -2491,7 +2490,6 @@ namespace
             { "dualdelay",  "dualdelay1.divl",     "Dual Delay 1: Division L", { { "dualdelay1.mix", 0.5f }, { "dualdelay1.sync", 0.0f }, { "dualdelay1.tempo", 240.0f }, { "dualdelay1.divl", 11.0f } } },
             { "wah",        "wah1.pedal",          "Wah 1: Pedal",                {} },
             { "pitch",      "pitch1.shift",        "Pitch 1: Shift",              {} },
-            { "harmonizer", "harmonizer1.voice2",  "Harmonizer 1: Voice 2",       {} },
             { "octaver",    "octaver1.down",       "Octaver 1: Down",             {} },
             { "greendrive", "greendrive1.drive",   "Green Drive 1: Drive",        { { "greendrive1.drive", 1.0f }, { "greendrive1.level", 1.0f } } },
             { "bbdrive",    "bbdrive1.gain",       "BB Drive 1: Gain",            { { "bbdrive1.gain", 0.7f }, { "bbdrive1.volume", 1.0f } } },
@@ -3808,7 +3806,7 @@ namespace
                            d2 = R"({ "id": "delay2", "type": "delay", "params": { "mix": 0.7, "time": 380, "feedback": 0.35 } })",
                            dual = R"({ "id": "dualdelay1", "type": "dualdelay", "params": { "mix": 0.7, "feedback": 0.35 } })",
                            hall = R"({ "id": "hall1", "type": "hall", "params": { "mix": 0.7 } })",
-                           pitch = R"({ "id": "pitch1", "type": "pitch", "params": { "shift": 12 } })", harm = R"({ "id": "harmonizer1", "type": "harmonizer" })", oct = R"({ "id": "octaver1", "type": "octaver" })",
+                           pitch = R"({ "id": "pitch1", "type": "pitch", "params": { "shift": 12 } })", oct = R"({ "id": "octaver1", "type": "octaver" })",
                            eq = R"({ "id": "eq1", "type": "eq" }, )", chorus = R"({ "id": "chorus1", "type": "chorus", "params": { "mix": 0 } }, )";
         const auto sine = makeSine (total, sr, 220.0);
         struct Case { const char* name; juce::String from, to; bool undoNew = false; };
@@ -3830,7 +3828,6 @@ namespace
             { "desfazer New Preset, A2", amp ("amp1", a2) + d1, "", true },
             { "entra um EQ antes do Pitch que fica", pitch, eq + pitch },
             { "entra um Chorus antes do Pitch que fica", pitch, chorus + pitch },
-            { "entra um Chorus antes do Harmonizer que fica", harm, chorus + harm },
             { "entra um Chorus antes do Octaver que fica", oct, chorus + oct } };
         const auto edit = [&] (TimbrexProcessor& p, const Case& c) { if (c.undoNew) p.undo(); else p.loadPresetJson (preset (c.to)); };
         const auto start = [&] (const Case& c)
@@ -5354,7 +5351,7 @@ namespace
                     }
                 });
                 juce::Random rng (seed);
-                const juce::StringArray types { "delay", "dualdelay", "room", "hall", "spring", "eq", "greendrive", "chorus", "rotary", "amp", "harmonizer" };
+                const juce::StringArray types { "delay", "dualdelay", "room", "hall", "spring", "eq", "greendrive", "chorus", "rotary", "amp", "octaver" };
                 const auto json = p->getPresetJson();
                 for (int i = 0; i < 300; ++i)
                 {
@@ -6779,6 +6776,28 @@ namespace
         const auto chain = p.getChain();
         check (r.ok && chain.size() == 2 && chain[0] == "cruncher1" && chain[1].startsWith ("cruncher") && chain[1] != "cruncher1" && near (param (p, "cruncher1.drive"), 0.1f) && near (param (p, chain[1] + ".drive"), 0.8f),
                "preset com os dois (a comparação A/B): o cruncher1 fica com o seu id e o Revised usa uma instância livre ("_u + chain.joinIntoString (",") + ")");
+
+        {   // TBX-744: o Harmonizer saiu. O preset abre sem ele, com um aviso que diz por quê
+            const auto old = p.loadPresetJson (R"({ "format": "timbrex", "version": 5, "chain": [ { "id": "harmonizer1", "type": "harmonizer", "params": { "voice1": 4 } }, { "id": "delay1", "type": "delay" } ],
+                                                     "scenes": { "A": { "harmonizer1": { "bypass": false } }, "B": { "harmonizer1": { "bypass": true } } } })");
+            check (old.ok && p.getChain() == juce::StringArray { "delay1" } && old.warnings.size() == 1 && old.warnings[0].contains ("Harmonizer was removed"), "preset com o Harmonizer: abre sem ele, e diz por quê ("_u + old.warnings.joinIntoString (" | ") + ")");
+
+            // sessão de DAW: o host não recebe avisos, então o app guarda o que ficou de fora
+            TimbrexProcessor daw;
+            const juce::String state (R"({ "format": "timbrex", "version": 5, "chain": [ { "id": "harmonizer1", "type": "harmonizer", "params": { "voice1": 4 } }, { "id": "delay1", "type": "delay", "params": { "time": 432, "mix": 0.4 } } ],
+                                           "scenes": { "A": { "harmonizer1": { "bypass": false } }, "B": { "harmonizer1": { "bypass": true }, "delay1": { "bypass": true, "params": { "mix": 0.7 } } } } })");
+            daw.setStateInformation (state.toRawUTF8(), (int) state.getNumBytesAsUTF8());
+            check (daw.getChain() == juce::StringArray { "delay1" } && near (param (daw, "delay1.time"), 432.0f) && near (param (daw, "delay1.mix"), 0.4f) && daw.getSkippedBlocks().contains ("Harmonizer was removed"),
+                   "sessão com o Harmonizer: o resto abre igual, e o app sabe dizer o que faltou"_u);
+            check (daw.apvts.getParameter ("harmonizer1.voice1") == nullptr && daw.apvts.getParameter ("pitch1.shift") != nullptr && daw.apvts.getParameter ("octaver1.down") != nullptr,
+                   "automação: só os parâmetros do Harmonizer somem; Pitch e Octaver mantêm o ID"_u);
+            daw.newPreset ({});
+            check (daw.getSkippedBlocks().isEmpty(), "preset novo: nada ficou de fora"_u);
+            check (daw.undo() && daw.getSkippedBlocks().isNotEmpty(), "desfazer o preset novo devolve também a marca"_u);
+            const auto f = juce::File::createTempFile (".timbrex");
+            check (daw.savePreset (f).isEmpty() && daw.getSkippedBlocks().isEmpty(), "depois de gravado, a marca some"_u);
+            f.deleteFile();
+        }
 
         juce::StringArray many;
         for (int n = 1; n <= 3; ++n) { many.add (blockJson ("cruncher", n, 0.1 * n)); many.add (blockJson ("cruncherrev", n, 0.5 + 0.1 * n)); }
@@ -8567,7 +8586,7 @@ namespace
         const std::vector<std::pair<juce::String, juce::StringArray>> chains {
             { "padrao",    { "gate", "amp", "cab", "delay", "room" } },
             { "dois-amps", { "gate", "greendrive", "amp", "cab", "amp", "cab", "delay", "hall" } },
-            { "pesada",    { "gate", "compressor", "octaver", "rato", "amp", "cab", "eq", "harmonizer", "chorus", "delay", "cloud", "rotary" } },
+            { "pesada",    { "gate", "compressor", "octaver", "rato", "amp", "cab", "eq", "chorus", "delay", "cloud", "rotary" } },
             { "pool-cheio", full },
         };
         bool ok = true;

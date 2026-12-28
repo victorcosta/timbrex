@@ -1116,10 +1116,8 @@ namespace
         // --- estilos por tipo (wah, chorus) ------------------------------
         check (ui::blockStyle ("wah1").category == Category::eq && ui::categoryName (ui::blockStyle ("wah1").category) == "EQ & Filters", "wah: categoria EQ e filtros (DESIGN.md §3)");
         check (ui::blockStyle ("wah1").subtitle == "Wah filter" && ui::blockStyle ("chorus2").subtitle == "Chorus and flanger", "subtítulos: wah e chorus");
-        check (ui::blockStyle ("pitch1").category == Category::pitch && ui::blockStyle ("harmonizer2").category == Category::pitch
-                   && ui::blockStyle ("octaver1").category == Category::pitch, "pitch, harmonizer e octaver: categoria Pitch (TBX-409)");
-        check (ui::blockStyle ("pitch1").subtitle == "Pitch shift" && ui::blockStyle ("harmonizer1").subtitle == "Harmonizer"
-                   && ui::blockStyle ("octaver1").subtitle == "Octaver", "subtítulos: transposição, harmonizador e oitavador");
+        check (ui::blockStyle ("pitch1").category == Category::pitch && ui::blockStyle ("octaver1").category == Category::pitch, "pitch e octaver: categoria Pitch (TBX-409)");
+        check (ui::blockStyle ("pitch1").subtitle == "Pitch shift" && ui::blockStyle ("octaver1").subtitle == "Octaver", "subtítulos: transposição e oitavador");
 
         // --- menu do clique direito no cartão (TBX-721) -------------------
         {
@@ -2015,6 +2013,25 @@ namespace
             browser.getSaveButton().onClick();
             settle();
             check (newer.loadFileAsString() == text && libraryDir.getChildFile ("Presets/Do Futuro (copy).timbrex").existsAsFile() && ! proc.isPresetFromNewerVersion(), "a cópia é gravada na versão atual"_u);
+            {   // TBX-744: um bloco que saiu do app também não é apagado do arquivo sem perguntar
+                const auto file = libraryDir.getChildFile ("Presets/Com Harmonizer.timbrex");
+                const juce::String old (R"({ "format": "timbrex", "version": 5, "name": "Com Harmonizer", "chain": [ { "id": "harmonizer1", "type": "harmonizer" }, { "id": "delay1", "type": "delay" } ] })");
+                file.replaceWithText (old);
+                session.scan();
+                const auto& now = session.getEntries();
+                session.load (*std::find_if (now.begin(), now.end(), [] (const auto& e) { return e.name == "Com Harmonizer"; }));
+                settle();
+                editor->keyPressed (key ('s', cmd));
+                check (banner.isVisible() && banner.getText().contains ("without") && file.loadFileAsString() == old, "Save num preset aberto sem um bloco pergunta, sem gravar: "_u + banner.getText());
+                banner.getYesButton().onClick();
+                settle();
+                check (editor->isPresetBrowserOpen() && browser.getNameField().getText() == "Com Harmonizer (copy)" && file.loadFileAsString() == old, "Save a Copy: o arquivo com o Harmonizer fica intacto"_u);
+                browser.close();   // o arquivo sai do disco logo abaixo
+                settle();
+                check (findAll<ui::StatusBar> (*makeEditor (proc))[0]->getMessage().contains ("Harmonizer was removed"), "a janela aberta com uma sessão que tinha o Harmonizer avisa"_u);
+                file.deleteFile();
+                session.scan();
+            }
             proc.loadPresetJson (text);
             check (findAll<ui::StatusBar> (*makeEditor (proc))[0]->getMessage().contains ("newer Timbrex"), "a janela aberta com um estado de versão mais nova avisa"_u);
             newer.deleteFile();
@@ -4096,9 +4113,9 @@ namespace
         Rig rig;
         auto& proc = rig.proc;
         const auto eq = proc.addBlock ("eq");
-        const juce::StringArray added { eq, proc.addBlock ("pitch"), proc.addBlock ("harmonizer"), proc.addBlock ("octaver") };   // TBX-409
+        const juce::StringArray added { eq, proc.addBlock ("pitch"), proc.addBlock ("octaver") };   // TBX-409
         auto editor = makeEditor (proc);
-        for (const auto& blockId : juce::StringArray { added[0], "delay1", added[1], added[2], added[3], "amp1", "cab1" })   // amp e gabinete: TBX-417
+        for (const auto& blockId : juce::StringArray { added[0], "delay1", added[1], added[2], "amp1", "cab1" })   // amp e gabinete: TBX-417
             for (const auto size : { juce::Point<int> (1280, 800), juce::Point<int> (960, 600) })
             {
                 editor->setSize (size.x, size.y);

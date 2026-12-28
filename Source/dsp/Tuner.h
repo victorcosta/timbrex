@@ -12,13 +12,13 @@
     Para ficar barato, a análise grossa roda sobre o sinal decimado para ~12 kHz; a seguir o período
     é refinado na taxa original (parabólica sobre a diferença), o que dá precisão de centésimos de
     semitom mesmo em 1 kHz. Faixa: 60 Hz a 1,4 kHz. Aloca só em prepare(); detect() serve na thread de áudio
-    (o Harmonizer usa) e na do afinador.
+    e na do afinador.
 */
 class YinDetector
 {
 public:
-    /** `analysisWindow` em amostras da análise (~12 kHz): 1024 (~85 ms) no afinador; o harmonizador usa 256 (~21 ms)
-        para seguir a troca de nota. Precisa ser maior que o período mais longo (200 amostras a 60 Hz). */
+    /** `analysisWindow` em amostras da análise (~12 kHz): 1024 (~85 ms) no afinador; janelas menores seguem
+        mais rápido a troca de nota. Precisa ser maior que o período mais longo (200 amostras a 60 Hz). */
     void prepare (double sampleRate, int analysisWindow = 1024);
 
     /** Amostras que detect() consome (a janela mais recente do sinal). */

@@ -4,6 +4,8 @@
 - Data: 2026-12-17
 - Aprovação: usuário, em 2026-12-17
 
+> **2026-12-28, TBX-744:** o Harmonizer saiu do Timbrex, a pedido do usuário: não gostou do som. O PSOLA abaixo fica como histórico; Pitch e Octaver continuam.
+
 ## Contexto
 
 O TBX-409 pede três blocos: Pitch (transposição), Harmonizer (vozes em intervalo fixo) e Octaver (oitava abaixo e acima). Ao vivo, com guitarra, os critérios que decidem são três: a nota precisa sair afinada, a voz transposta não pode chegar tarde demais, e o processamento não pode alocar memória nem ter picos de CPU na thread de áudio.

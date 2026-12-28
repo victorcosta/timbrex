@@ -156,6 +156,9 @@ public:
     /** O preset de agora veio de uma versão mais nova do formato: salvar por cima perde o que esta versão não entendeu (ADR-005 §3).
         A UI avisa antes de salvar. Também em preset::LoadResult::newerVersion. Volta a false depois de salvar. */
     bool isPresetFromNewerVersion() const;
+    /** O que o preset ou a sessão tinha na cadeia e ficou de fora (tipo que saiu do app, falta de instância), pronto para mostrar; vazio = nada.
+        Salvar por cima apaga isso do arquivo: a UI avisa antes. Some depois de salvar. */
+    juce::String getSkippedBlocks() const;
     /** Carrega um preset. Falha (ok = false) sem mudar nada com JSON inválido; o resto vira `warnings`.
         `presetFolder`: onde procurar o arquivo de captura em último caso. Limpa o histórico de desfazer.
         `keepTails`: os delays e reverbs do fim da cadeia terminam de soar (TBX-730); false ao abrir sessão. */
@@ -350,6 +353,7 @@ private:
     std::map<juce::String, BlockFile> blockFiles;   // com chainMutex; só blocos com arquivo ou com arquivo ausente
     juce::String presetName;                    // com chainMutex
     bool newerVersion = false;                  // com chainMutex
+    juce::String skippedBlocks;                 // com chainMutex
     PresetManager presetManager;
     juce::UndoManager undoManager;
     class GestureTracker;                       // um gesto de parâmetro (arrastar, clicar) vira uma ação desfazível

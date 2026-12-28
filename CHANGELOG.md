@@ -3,6 +3,11 @@
 <!-- Em inglês, como a interface: a seção de cada versão vira as notas da release, e o app as mostra na consulta de atualização.
      Ao fechar uma versão, troque "Unreleased" por "[X.Y.Z] - AAAA-MM-DD", com as principais mudanças primeiro. Passo a passo no README, "Publicar uma versão". -->
 
+## [Unreleased]
+
+- Global or per-preset tempo, Tap Tempo and host tempo sync for Delay, Dual Delay, Tremolo, Chorus, Phaser and Rotary.
+- Removed the Harmonizer. Presets and sessions that used it open without it, and Timbrex tells you before you save over them.
+
 ## [0.2.0] - 2026-12-28
 
 - Parallel paths: split the chain in two, with different amps, cabinets and effects on each side, then join them in a Mix with level, pan and delay per path, or send them straight to left and right.

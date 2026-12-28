@@ -181,7 +181,7 @@ namespace
     }
     /** Linear, mas soma ou mistura L e R: só com os dois Pans no centro. */
     bool isLinearAcrossSides (const juce::String& type) { return isAny (type, { "cab", "dualdelay", "room", "hall", "plate", "spring", "cloud", "chorus", "phaser", "rotary" }); }
-    bool tracksPitch (const juce::String& type)         { return isAny (type, { "pitch", "harmonizer", "octaver" }); }
+    bool tracksPitch (const juce::String& type)         { return isAny (type, { "pitch", "octaver" }); }
 
     /** Sem oscilação nem sorteio próprios: o estado antigo se perde, e dois blocos iguais acabam iguais. */
     bool settles (const Scenes& scenes, const juce::String& id)
@@ -195,7 +195,7 @@ namespace
     /** A cópia continua de onde o original está, ou os dois recomeçam juntos. Room e Cloud têm sorteio próprio; Pitch e Octaver não se copiam no áudio. */
     bool copiesExactly (const Scenes& scenes, const juce::String& id)
     {
-        return settles (scenes, id) || isAny (preset::typeOf (id), { "delay", "hall", "plate", "chorus", "phaser", "tremolo", "rotary", "harmonizer" });
+        return settles (scenes, id) || isAny (preset::typeOf (id), { "delay", "hall", "plate", "chorus", "phaser", "tremolo", "rotary" });
     }
 
     /** Um Haas só pode ficar no mesmo ponto relativo aos blocos, ou mover o Mix muda o som. */

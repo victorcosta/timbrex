@@ -110,7 +110,7 @@ public:
     virtual bool isMono() const noexcept { return false; }
     virtual int getLatencySamples() const noexcept { return 0; }
 
-    /** Guarda o som que entra e o devolve depois (delays, reverbs, Pitch, Harmonizer e Octaver): no fade de troca a entrada também sobe e desce, senão o degrau da
+    /** Guarda o som que entra e o devolve depois (delays, reverbs, Pitch e Octaver): no fade de troca a entrada também sobe e desce, senão o degrau da
         troca, escondido na saída, voltaria no eco (TBX-729). */
     virtual bool keepsSound() const noexcept { return false; }
 

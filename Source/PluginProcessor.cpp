@@ -372,7 +372,7 @@ void TimbrexProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     limiter.setEnabled (pLimiter->load() > 0.5f);
     limiter.setMode (pLimiterMode->load() > 0.5f ? OutputLimiter::Mode::instant : OutputLimiter::Mode::lookahead);
     limiter.prepare ({ sampleRate, (juce::uint32) samplesPerBlock, numOut });
-    setLatencySamples (totalLatency());
+    reportLatency (100);
 }
 
 void TimbrexProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
@@ -1578,6 +1578,12 @@ juce::String TimbrexProcessor::limiterPrefValue() const
     return juce::String (pLimiter->load() > 0.5f ? "1" : "0") + (pLimiterMode->load() > 0.5f ? "1" : "0");
 }
 
+void TimbrexProcessor::reportLatency (int waitMs)
+{
+    if (const std::unique_lock lock (latencyMutex, std::chrono::milliseconds (waitMs)); lock.owns_lock())
+        setLatencySamples (totalLatency());   // igual à de agora: não avisa ninguém
+}
+
 int TimbrexProcessor::totalLatency() const
 {
     return chainLatency() + OutputLimiter::latencyFor (currentSampleRate.load(), pLimiter->load() > 0.5f,
@@ -1963,8 +1969,7 @@ void TimbrexProcessor::timerCallback()
 
     // A troca de captura acontece na thread de áudio, que não pode chamar setLatencySamples();
     // os blocos publicam a latência em atomics e este timer (thread da interface) repassa ao host.
-    if (const int latency = totalLatency(); latency != getLatencySamples())
-        setLatencySamples (latency);
+    reportLatency (0);
 
     // Pelo menu ou pela automação do host: o limitador mudou, grava (aqui, na thread da interface; nunca no áudio).
     if (const auto now = limiterPrefValue(); now != savedLimiter)

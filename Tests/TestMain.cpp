@@ -3281,6 +3281,57 @@ namespace
         }
     }
 
+    // TBX-741: a latência informada ao host, com o prepareToPlay numa thread e o timer noutra. Rodar com ThreadSanitizer: `TimbrexTests --latency`.
+    void testLatencyThreads (const juce::File& nam)
+    {
+        std::cout << "Latency Race (TBX-741)" << std::endl;
+        const auto make = [&]
+        {
+            auto p = std::make_unique<TimbrexProcessor>();
+            setParam (*p, ParamIDs::limiter, 1.0f);
+            setParam (*p, ParamIDs::limiterMode, 0.0f);   // com antecipação: a latência depende da taxa
+            p->loadBlockFile ("amp1", nam);
+            return p;
+        };
+        // o que um processador sozinho informa em cada taxa, já no prepareToPlay e depois do timer
+        const auto alone = [&] (double rate) { auto p = make(); p->prepareToPlay (rate, 128); const int first = p->getLatencySamples(); TimbrexProcessorTestAccess::tick (*p); return std::pair { first, p->getLatencySamples() }; };
+        const auto low = alone (44100.0), high = alone (96000.0);
+        check (low.first == low.second && high.first == high.second && low.first > 0 && low.first != high.first,
+               "a latência já sai certa do prepareToPlay, e muda com a taxa ("_u + juce::String (low.first) + " a 44,1 kHz, " + juce::String (high.first) + " a 96 kHz)");
+
+        auto p = make();
+        std::atomic<bool> done { false };
+        std::thread host ([&]
+        {
+            juce::AudioBuffer<float> buffer (2, 128);
+            juce::MidiBuffer midi;
+            for (int i = 0; i < 200; ++i)
+            {
+                p->prepareToPlay (i % 2 == 0 ? 96000.0 : 44100.0, 128);
+                for (int k = 0; k < 4; ++k) { buffer.clear(); p->processBlock (buffer, midi); }
+            }
+            done = true;
+        });
+        while (! done)
+        {
+            TimbrexProcessorTestAccess::tick (*p);
+            juce::Thread::sleep (1);
+        }
+        host.join();   // sem outro timer antes de conferir: ele esconderia uma latência perdida pelo prepareToPlay
+        check (p->getLatencySamples() == low.first, "prepareToPlay e timer ao mesmo tempo: no fim, a latência da última taxa ("_u + juce::String (p->getLatencySamples()) + ")");
+
+        // tirar a captura muda a latência (a 44,1 kHz ela é reamostrada)
+        auto bare = std::make_unique<TimbrexProcessor>();
+        setParam (*bare, ParamIDs::limiter, 1.0f);
+        setParam (*bare, ParamIDs::limiterMode, 0.0f);
+        bare->prepareToPlay (44100.0, 128);
+        p->clearBlockFile ("amp1");
+        renderProcessor (*p, std::vector<float> (44100, 0.0f), 128);
+        TimbrexProcessorTestAccess::tick (*p);
+        check (p->getLatencySamples() == bare->getLatencySamples() && bare->getLatencySamples() < low.first, "sem a captura: a latência acompanha ("_u + juce::String (p->getLatencySamples()) + ")");
+        ui::Preferences::set ("outputLimiter", "00");   // o timer gravou o limitador ligado; os outros testes contam com ele desligado
+    }
+
     // TBX-743: o começo do ciclo cai na batida (Tremolo, Chorus/Flanger e Phaser com Sync)
     void testBeatAlignment()
     {
@@ -9444,6 +9495,8 @@ int main (int argc, char** argv)
         testParallelSound (modelsDir.getChildFile ("wavenet.nam"));
         return failures == 0 ? 0 : 1;
     }
+    if (argc > 1 && juce::String (argv[1]) == "--latency")
+        return testLatencyThreads (modelsDir.getChildFile ("wavenet.nam")), failures == 0 ? 0 : 1;
     if (argc > 1 && juce::String (argv[1]) == "--updates")
         return testUpdateCheck(), failures == 0 ? 0 : 1;
     if (argc > 1 && (juce::String (argv[1]) == "--tempo" || (juce::String (argv[1]) == "--record-tempo" && argc > 2)))
@@ -9539,6 +9592,7 @@ int main (int argc, char** argv)
     testTempoCompatibility();
     testTempo();
     testBeatAlignment();
+    testLatencyThreads (modelsDir.getChildFile ("wavenet.nam"));
     testParallelSound (modelsDir.getChildFile ("wavenet.nam"));
     testPathsData (modelsDir.getChildFile ("wavenet.nam"));
     testPointMoves (modelsDir.getChildFile ("wavenet.nam"), 1);

@@ -409,6 +409,10 @@ private:
 
     /** Latência da cadeia + a do limitador (pelos parâmetros; o limitador em si é da thread de áudio). */
     int totalLatency() const;
+    /** Informa a latência ao host, no prepareToPlay (a thread que o host quiser) e no timer. A espera tem prazo: setLatencySamples chama o host, que
+        pode estar parado à espera da outra thread. Se o prazo passar, o próximo timer (100 ms) confere. */
+    void reportLatency (int waitMs);
+    std::recursive_timed_mutex latencyMutex;   // recursiva: ao ser avisado, o host pode chamar o prepareToPlay de volta
     juce::String limiterPrefValue() const;
     juce::String savedLimiter;   // só o timer
 

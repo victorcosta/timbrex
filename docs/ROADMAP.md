@@ -2079,7 +2079,7 @@ Comum aos pedais novos (TBX-716 a TBX-720): pedido do usuário (2026-12-21). Cad
 - **Evidências:**
 
 ### TBX-744: Remove Harmonizer
-- **Situação (2026-12-28): concluída,** no ramo `tbx-744-remove-harmonizer` (`0266348`); entra na 0.3.0.
+- **Situação (2026-12-28): concluída,** integrada na `develop`; entra na 0.3.0.
 - **Papel:** dsp-engineer + devops-engineer · **Relacionado a:** TBX-409 (Pitch, Harmonizer e Octaver), TBX-711 (descartada)
 - **Origem:** pedido do usuário (2026-12-28): não gosta do efeito, e o som ficou ruim.
 - **O que sai:** `Source/dsp/Harmonizer.*`, o bloco, os 24 parâmetros (de 712 para 688), o custo no orçamento, os testes e a menção no changelog. Pitch e Octaver não mudam.

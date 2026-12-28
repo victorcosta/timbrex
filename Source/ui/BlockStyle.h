@@ -60,6 +60,7 @@ inline BlockStyle blockStyle (const juce::String& instanceOrTypeId)
     if (t == "pitch")                                       return { C::pitch, "Pitch shift" };
     if (t == "harmonizer")                                  return { C::pitch, "Harmonizer" };
     if (t == "octaver")                                     return { C::pitch, "Octaver" };
+    if (t == "mix")                                         return { C::dynamics, "Where the two paths join" };
     return { C::dynamics, {} };
 }
 
@@ -84,6 +85,8 @@ inline juce::String categoryName (Theme::Category c)
 /** "Delay" na primeira instância, "Delay 2" nas outras. */
 inline juce::String blockDisplayName (const juce::String& instanceId)
 {
+    if (instanceId == path::mixId)
+        return "Mix";
     const auto t = typeIdOf (instanceId);
     const auto* info = findBlockType (t);
     const auto name = info != nullptr ? juce::String::fromUTF8 (info->displayName) : t;

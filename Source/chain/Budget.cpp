@@ -73,18 +73,39 @@ namespace
         return item.on && item.mean > 0.25f * estimatedMean (item, r, stereo, sampleRate, 1.0f);
     }
 
+    /** Se há L != R em cada ponto do sinal, pelos dois caminhos. */
+    struct StereoFlow
+    {
+        bool now = false;
+
+        void enter (int next, bool joinIsStereo)
+        {
+            for (; segment < next; ++segment)
+            {
+                if (segment == 0)      beforeSplit = now;
+                else if (segment == 1) { afterA = now; now = beforeSplit; }
+                else                   now = now || afterA || joinIsStereo;
+            }
+        }
+
+    private:
+        int segment = 0;
+        bool beforeSplit = false, afterA = false;
+    };
+
     bool stereoAfter (const Row& r, bool stereoIn) { return r.out == Channels::stereo || (r.out == Channels::same && stereoIn); }
 }
 
 void setMeasuredStereo (std::vector<Item>& running, double sampleRate)
 {
-    bool stereo = false;
+    StereoFlow stereo;
     for (auto& item : running)
     {
         const auto& r = rowOf (item.type);
-        item.measuredStereo = stereo;
-        if (isRunning (item, r, stereo, sampleRate))
-            stereo = stereoAfter (r, stereo);
+        stereo.enter (item.segment, item.panned);
+        item.measuredStereo = stereo.now;
+        if (isRunning (item, r, stereo.now, sampleRate))
+            stereo.now = stereoAfter (r, stereo.now);
     }
 }
 
@@ -110,19 +131,20 @@ float peak (const std::vector<Item>& chain, double sampleRate, int blockSize, fl
         return 0.0f;
 
     float total = 0.0f;
-    bool stereo = false;
+    StereoFlow stereo;
     for (const auto& item : chain)
     {
         const auto& r = rowOf (item.type);
+        stereo.enter (item.segment, true);   // uma cena ou a automação pode abrir os caminhos sem passar por aqui
         if (r.mean > 0.0f || item.fileLoad > 0.0f)   // amp ou cab sem arquivo: passa direto
         {
-            const float now = estimatedMean (item, r, stereo, sampleRate, k);
+            const float now = estimatedMean (item, r, stereo.now, sampleRate, k);
             if (item.mean > 0.25f * estimatedMean (item, r, item.measuredStereo, sampleRate, 1.0f))   // vale também a de antes de desligar
                 total += item.mean * now / estimatedMean (item, r, item.measuredStereo, sampleRate, k) + item.excess;
             else   // o excesso é fixo em µs por callback
                 total += now + (float) (r.excess * 1.0e-6 * k * (r.hops ? sampleRate / 48000.0 : 1.0) * sampleRate / blockSize);
         }
-        stereo = stereoAfter (r, stereo);
+        stereo.now = stereoAfter (r, stereo.now);
     }
     return total;
 }

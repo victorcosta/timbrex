@@ -130,6 +130,8 @@ public:
         if (getFillSeconds() > 0.0)
             history = std::make_shared<InputHistory> ((int) ((getFillSeconds() + 0.15) * sampleRate));   // folga: o áudio segue escrevendo enquanto se lê
     }
+    /** A configuração de áudio mudou: o que ele ouviu do passado não vale mais. */
+    void forgetPast() noexcept { prefilled = false; heardFrom = nullptr; }
     /** Põe este bloco, novo e já preparado, no lugar de `old`: mesmo histórico e mesmo custo medido. Thread da interface. */
     void takeOver (const Block& old) noexcept
     {
@@ -137,6 +139,9 @@ public:
         meanLoad.store (old.getMeanLoad());
         excessLoad.store (old.getExcessLoad());
     }
+    /** Continua de onde `other`, do mesmo tipo e preparado igual, está: a cópia de um caminho novo soa como o original (ADR-011 §4). Para os efeitos com
+        movimento, que de outro modo começariam noutro ponto da oscilação. Thread de áudio: só atribuição entre buffers de mesmo tamanho. false = não sabe. */
+    virtual bool copyStateFrom (const Block& /*other*/) noexcept { return false; }
     /** Processa o passado, para entrar com os ecos prontos; chamado de novo, só o que tocou desde então. Thread da interface ou auxiliar, antes de o bloco ser publicado. */
     void hearHistory (double sampleRate, int maxBlock, const BlockContext&);
 
@@ -198,6 +203,7 @@ private:
     bool easeIn = false;              // entrou num fade de troca: a entrada sobe em rampa durante o silêncio (só a thread de áudio)
 
     std::shared_ptr<InputHistory> history;   // o mesmo no bloco de antes e no que entrou no lugar dele
+    std::shared_ptr<InputHistory> heardFrom; // de onde ele ouve o passado: o próprio, ou o do original (caminho novo). A interface escreve antes de publicar
     bool prefilled = false;                  // ouviu o passado até `heardUpTo`: recebe o som inteiro e entra pela saída
     juce::uint64 heardUpTo = 0;
     Block* replaces = nullptr;               // nos 10 ms da troca, o bloco de antes, que está logo depois como cauda (só a thread de áudio)

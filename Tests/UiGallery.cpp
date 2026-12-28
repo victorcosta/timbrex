@@ -21,6 +21,7 @@
 #include "ui/components/IconButton.h"
 #include "ui/components/Knob.h"
 #include "ui/components/Meter.h"
+#include "ui/components/PathPoint.h"
 #include "ui/panels/ChainView.h"
 #include "ui/panels/BlockPanel.h"
 #include "ui/panels/BlockSelector.h"
@@ -1130,7 +1131,7 @@ namespace
                 shape = item.text == "Delete" && item.image != nullptr && item.isEnabled;
                 action = item.action;
             }
-            check (count == 1 && shape && action != nullptr, "menu do cartão: um item 'Delete' com ícone de lixeira (TBX-721)"_u);
+            check (count == 5 && shape && action != nullptr, "menu do cartão: as ações dos caminhos e, no fim, 'Delete' com ícone de lixeira (TBX-721)"_u);
             if (action != nullptr)
             {
                 action();
@@ -1142,7 +1143,7 @@ namespace
         }
 
         // --- o + abre o seletor de blocos (TBX-722; os tipos, o limite e a busca estão em testBlockSelector) ---
-        check (view->buildBlockMenu ("delay1").getNumItems() == 1, "menu do cartão continua com um item"_u);
+        check (view->buildBlockMenu ("delay1").getNumItems() == 4, "menu do cartão: 4 itens (o separador não conta)"_u);
     }
 
     // -----------------------------------------------------------------------
@@ -1988,6 +1989,37 @@ namespace
         check (saved.loadFileAsString().trim() == fileJson() && std::abs ((double) savedJson["chain"][7]["params"]["mix"] - 0.8) < 0.011,
                "o arquivo salvo é o JSON do preset de agora (reverb mix 0,8)");
         check (! topBar->isModified(), "barra sem ponto depois de salvar");
+
+        {   // preset de uma versão mais nova (ADR-005, regra 3): nunca por cima sem perguntar
+            const auto newer = libraryDir.getChildFile ("Presets/Do Futuro.timbrex");
+            auto future = juce::JSON::parse (saved.loadFileAsString());
+            future.getDynamicObject()->setProperty ("version", preset::currentVersion + 1);
+            future.getDynamicObject()->setProperty ("name", "Do Futuro");
+            future.getDynamicObject()->setProperty ("novidade", 1);
+            const auto text = juce::JSON::toString (future);
+            newer.replaceWithText (text);
+            session.scan();
+            const auto& all = session.getEntries();
+            session.load (*std::find_if (all.begin(), all.end(), [] (const auto& e) { return e.name == "Do Futuro"; }));
+            tweak ("room1.mix", 0.3f);
+            editor->keyPressed (key ('s', cmd));
+            auto& banner = editor->getConfirmBanner();
+            check (proc.isPresetFromNewerVersion() && banner.isVisible() && newer.loadFileAsString() == text, "Save num preset de versão mais nova pergunta, sem gravar: "_u + banner.getText());
+            banner.getYesButton().onClick();
+            settle();
+            check (editor->isPresetBrowserOpen() && browser.getNameField().getText() == "Do Futuro (copy)" && browser.getSaveButton().getButtonText() == "Save" && newer.loadFileAsString() == text, "Save a Copy sugere outro nome, e o original fica intacto"_u);
+            browser.getSaveButton().onClick();
+            settle();
+            check (newer.loadFileAsString() == text && libraryDir.getChildFile ("Presets/Do Futuro (copy).timbrex").existsAsFile() && ! proc.isPresetFromNewerVersion(), "a cópia é gravada na versão atual"_u);
+            proc.loadPresetJson (text);
+            check (findAll<ui::StatusBar> (*makeEditor (proc))[0]->getMessage().contains ("newer Timbrex"), "a janela aberta com um estado de versão mais nova avisa"_u);
+            newer.deleteFile();
+            libraryDir.getChildFile ("Presets/Do Futuro (copy).timbrex").deleteFile();
+            session.scan();
+            const auto& again = session.getEntries();
+            session.load (*std::find_if (again.begin(), again.end(), [] (const auto& e) { return e.name == "Meu Teste"; }));
+            settle();
+        }
 
         // Cmd+S de novo: grava por cima, sem abrir nada
         tweak ("room1.mix", 0.3f);
@@ -3046,6 +3078,238 @@ namespace
         savePng (*editor, dir.getChildFile ("cenas-1280.png"), 1.0f);
     }
 
+    // TBX-708: montar, editar, salvar e reabrir os dois caminhos pela interface
+    void testPathsUi (const juce::File& dir)
+    {
+        std::cout << "Caminhos paralelos na interface (TBX-708)\n";
+        resetPrefs (true);
+        Rig rig;
+        auto& proc = rig.proc;
+        proc.prepareToPlay (48000.0, 128);
+        proc.loadPresetJson (R"({ "format": "timbrex", "version": 4, "chain": [ { "id": "gate1", "type": "gate" }, { "id": "amp1", "type": "amp" }, { "id": "cab1", "type": "cab" }, { "id": "hall1", "type": "hall", "params": { "mix": 0.3 } } ] })");
+        auto editor = makeEditor (proc);
+        editor->setSize (1280, 800);
+        const auto settle = [] { settleUi(); settleUi(); };
+        settle();
+        auto& view = *findAll<ui::ChainView> (*editor)[0];
+        auto& banner = editor->getConfirmBanner();
+        const auto message = [&] { return findAll<ui::StatusBar> (*editor)[0]->getMessage(); };
+        const auto shape = [&] { const auto m = proc.getModel(); return m.segment (0).joinIntoString (",") + "|" + m.segment (1).joinIntoString (",") + "|" + m.segment (2).joinIntoString (",") + "|" + m.segment (3).joinIntoString (","); };
+        const auto items = [] (juce::PopupMenu menu) { juce::StringArray out; for (juce::PopupMenu::MenuItemIterator it (menu); it.next();) if (! it.getItem().isSeparator) out.add (it.getItem().text + (it.getItem().isEnabled ? "" : "!")); return out.joinIntoString ("|"); };
+        const auto choose = [&] (juce::PopupMenu menu, const juce::String& text)
+        {
+            bool found = false;
+            for (juce::PopupMenu::MenuItemIterator it (menu); it.next();)
+                if (it.getItem().text == text && it.getItem().isEnabled) { found = true; it.getItem().action(); }
+            check (found, "  (menu: " + text + ")");
+            settle();
+        };
+        const auto addTo = [&] (const juce::String& button, const juce::String& type)
+        {
+            for (auto* b : findAll<juce::Button> (view))
+                if (b->getTitle() == button) { b->onClick(); break; }
+            settle();
+            check (editor->getBlockSelector() != nullptr, "  (" + button + " abre o seletor)");
+            editor->chooseModel ({}, type);
+            settle();
+        };
+        const auto point = [&] (const juce::String& title) -> ui::PathPoint* { for (auto* q : findAll<ui::PathPoint> (*editor)) if (q->getTitle() == title) return q; return nullptr; };
+        const auto turn = [&] (const char* id, float real) { auto* q = proc.apvts.getParameter (id); q->beginChangeGesture(); q->setValueNotifyingHost (q->convertTo0to1 (real)); q->endChangeGesture(); settle(); };
+        const auto inside = [&] (const char* where)   // nada se sobrepõe na faixa, e tudo cabe na altura
+        {
+            juce::StringArray bad;
+            std::vector<std::pair<juce::String, juce::Rectangle<int>>> all;
+            for (auto* c : findAll<ui::BlockCard> (view)) all.push_back ({ c->getTitle(), view.getLocalArea (c, c->getLocalBounds().reduced (ui::BlockCard::padding)) });
+            for (auto* q : findAll<ui::PathPoint> (view)) all.push_back ({ q->getTitle(), view.getLocalArea (q, q->getLocalBounds().reduced (3)) });
+            for (auto* b : findAll<juce::Button> (view)) if (b->getTitle().startsWith ("Add")) all.push_back ({ b->getTitle(), view.getLocalArea (b, b->getLocalBounds()) });
+            for (size_t i = 0; i < all.size(); ++i)
+            {
+                if (all[i].second.getY() < 0 || all[i].second.getBottom() > view.getHeight()) bad.add (all[i].first + " fora");
+                for (size_t k = i + 1; k < all.size(); ++k) if (all[i].second.intersects (all[k].second)) bad.add (all[i].first + " x " + all[k].first);
+            }
+            check (bad.isEmpty(), juce::String::fromUTF8 (where) + ": nada se sobrepõe nem sai da faixa "_u + bad.joinIntoString (", "));
+        };
+
+        check (items (view.buildBlockMenu ("amp1")) == "Add Parallel Path|Split to L and R|Run in Parallel with Gate|Delete", "menu do cartão numa cadeia simples: "_u + items (view.buildBlockMenu ("amp1")));
+        check (findAll<ui::PathPoint> (*editor).empty(), "cadeia simples: sem Split nem Mix"_u);
+
+        // o caso de referência, só pela tela
+        choose (view.buildBlockMenu ("amp1"), "Add Parallel Path");
+        check (shape() == "gate1|amp1|amp2|cab1,hall1" && point ("Split") != nullptr && point ("Mix") != nullptr && message().contains ("copy of Amp"), "Add Parallel Path: "_u + shape() + " ('" + message() + "')");
+        view.run (path::movePoint (proc.getLayout(), proc.apvts, 0, path::Point::mix, 1));   // o Mix passa pelo Cab: um em cada caminho
+        settle();
+        check (shape() == "gate1|amp1,cab1|amp2,cab2|hall1", "o Mix por cima do Cab dá um Cab a cada caminho: "_u + shape());
+        addTo ("Add Block to Path A", "delay");
+        addTo ("Add Block to Path B", "chorus");
+        check (shape() == "gate1|amp1,cab1,delay1|amp2,cab2,chorus1|hall1" && editor->getSelectedBlock() == "chorus1", "o + de cada caminho: "_u + shape());
+        point ("Mix")->onClick();
+        settle();
+        const auto knob = [&] (const juce::String& name) -> ui::Knob* { for (auto* k : findAll<ui::Knob> (*editor)) if (k->getTitle() == name) return k; return nullptr; };
+        check (editor->getSelectedBlock() == path::mixId && knob ("Level A") != nullptr && knob ("Pan B") != nullptr && knob ("Delay A") != nullptr && knob ("Delay B") != nullptr && knob ("Delay A")->getTooltip().contains ("comb filtering") && knob ("Pan B")->isEnabled(), "o Mix abre o painel com Level, Pan e Delay"_u);
+        turn ("mix1.pana", -1.0f);
+        turn ("mix1.panb", 1.0f);
+        turn ("mix1.delaya", 4.2f);
+        check (point ("Mix")->getDescription().contains ("4.2 ms"), "o cartão do Mix mostra Delay A quando diferente de zero: "_u + point ("Mix")->getDescription());
+        turn ("mix1.delaya", 40.0f); turn ("mix1.delayb", 40.0f); turn ("mix1.levelb", -12.5f); turn ("mix1.invertb", 1.0f);   // o texto mais longo
+        savePng (*editor, dir.getChildFile ("caminhos-haas-1280.png"), 1.0f);
+        turn ("mix1.delayb", 0.0f); turn ("mix1.levelb", 0.0f); turn ("mix1.invertb", 0.0f);
+        turn ("mix1.delaya", 0.0f);
+        check (point ("Mix")->getDescription().contains ("Path A 0.0 dB, L100. Path B 0.0 dB, R100. Stereo Out"), "o cartão do Mix diz os ajustes: "_u + point ("Mix")->getDescription());
+        ui::BlockCard* ampCard = nullptr;
+        for (auto* card : findAll<ui::BlockCard> (*editor))
+            if (card->getTitle() == "Amp") ampCard = card;
+        bool cardMenu = false;
+        if (ampCard != nullptr)
+            ampCard->onMenu = [&] { cardMenu = true; };
+        const auto cardHandler = ampCard != nullptr ? ampCard->createAccessibilityHandler() : nullptr;
+        const auto mixHandler = point ("Mix") != nullptr ? point ("Mix")->createAccessibilityHandler() : nullptr;
+        check (ampCard != nullptr && ampCard->keyPressed (juce::KeyPress (juce::KeyPress::F10Key, juce::ModifierKeys::shiftModifier, 0)) && cardMenu
+                   && cardHandler != nullptr && cardHandler->getActions().contains (juce::AccessibilityActionType::showMenu)
+                   && mixHandler != nullptr && mixHandler->getActions().contains (juce::AccessibilityActionType::showMenu),
+               "cartão e Mix têm menu por Shift+F10 e pelo leitor de tela"_u);
+        {   // o leitor de tela só anuncia o que funciona, e diz qual ponto está escolhido
+            using Action = juce::AccessibilityActionType;
+            const auto split = point ("Split")->createAccessibilityHandler();
+            check (! split->getActions().contains (Action::press) && ! split->getActions().contains (Action::showMenu) && split->getRole() != juce::AccessibilityRole::button && split->getHelp().contains ("Alt+Left"),
+                   "Split: sem as ações de apertar e de menu, que ele não tem, e com a dica das teclas"_u);
+            check (mixHandler->getActions().contains (Action::press) && mixHandler->getRole() == juce::AccessibilityRole::button && mixHandler->getCurrentState().isSelected(), "Mix: aperta, e diz que está selecionado"_u);
+        }
+        inside ("1280x800");
+        savePng (*editor, dir.getChildFile ("caminhos-1280.png"), 1.0f);
+        {   // indicador
+            const auto flow = [&] (const char* name) { for (auto* c : findAll<ui::BlockCard> (view)) if (c->getTitle() == name) return ui::signalFormat (c->getSignalBadge().getFlow(), " > "); return juce::String(); };
+            check (flow ("Amp") == "Mono In > Mono Out" && flow ("Chorus") == "Mono In > Stereo Out" && flow ("Hall") == "Stereo In > Stereo Out", "indicador: cada caminho por si, e o Hall recebe estéreo ("_u + flow ("Amp") + ", " + flow ("Chorus") + ", " + flow ("Hall") + ")");
+            turn ("mix1.pana", 0.0f); turn ("mix1.panb", 0.0f);
+            proc.setBlockEnabled ("chorus1", false); settle();
+            check (flow ("Hall") == "Mono In > Stereo Out", "caminhos mono no centro: o Hall recebe mono"_u);
+            proc.undo(); proc.undo(); proc.undo(); settle();
+            check (flow ("Hall") == "Stereo In > Stereo Out", "  e desfazer volta"_u);
+        }
+        editor->setSize (960, 600);
+        settle();
+        inside ("960x600");
+        savePng (*editor, dir.getChildFile ("caminhos-960.png"), 1.0f);
+
+        // salvar e reabrir pela interface
+        auto& session = editor->getPresetSession();
+        check (session.saveAs ("Two Rigs", {}).isEmpty(), "  (salvo)");
+        const auto json = proc.getPresetJson();
+        editor->newPresetRequested();
+        settle();
+        check (proc.getChain().isEmpty() && findAll<ui::PathPoint> (*editor).empty(), "New Preset: sem caminhos"_u);
+        session.scan();
+        for (const auto& e : session.getEntries()) if (e.name == "Two Rigs") editor->requestLoadPreset (e);
+        settle();
+        check (proc.getPresetJson() == json && point ("Mix") != nullptr && shape() == "gate1|amp1,cab1,delay1|amp2,cab2,chorus1|hall1", "reaberto pela interface: igual"_u);
+        for (const auto& e : session.getEntries()) if (e.name == "Two Rigs") e.file.deleteFile();
+        editor->setSize (1280, 800);
+        settle();
+
+        // perguntas
+        editor->selectBlock (path::mixId);
+        choose (view.buildMixMenu(), "Remove Mix (A to L, B to R)");
+        check (point ("Mix") != nullptr && message().contains ("Remove the blocks after the Mix first"), "com o Hall depois, não tira o Mix e explica: "_u + message());
+        const auto beforeAsk = shape();
+        view.run (path::movePoint (proc.getLayout(), proc.apvts, 0, path::Point::mix, 1));
+        settle();
+        check (banner.isVisible() && banner.getText() == "Copy Hall to both paths?" && banner.getYesButton().getButtonText() == "Copy to Both Paths" && shape() == beforeAsk, "Mix por cima do Hall, com os caminhos abertos, pergunta: "_u + banner.getText() + " " + banner.getDetail());
+        savePng (*editor, dir.getChildFile ("caminhos-pergunta.png"), 1.0f);
+        banner.getCancelButton().onClick();
+        settle();
+        check (shape() == beforeAsk, "Cancel: nada muda"_u);
+
+        // teclado
+        const auto key = [&] (int code, int mods) { return juce::KeyPress (code, juce::ModifierKeys (mods), 0); };
+        editor->selectBlock ("delay1");
+        editor->keyPressed (key (juce::KeyPress::downKey, juce::ModifierKeys::altModifier));
+        settle();
+        check (shape() == "gate1|amp1,cab1|amp2,cab2,delay1,chorus1|hall1" && editor->getSelectedBlock() == "delay1", "Alt+baixo leva o bloco para o caminho B: "_u + shape());
+        for (int i = 0; i < 2; ++i) editor->keyPressed (key (juce::KeyPress::rightKey, juce::ModifierKeys::altModifier));
+        settle();
+        check (shape() == "gate1|amp1,cab1|amp2,cab2,chorus1|delay1,hall1", "Alt+direita anda e atravessa o Mix: "_u + shape());
+        point ("Mix")->keyPressed (key (juce::KeyPress::leftKey, juce::ModifierKeys::altModifier));
+        settle();
+        check (message().contains ("different blocks here"), "Alt+esquerda no Mix, com caminhos diferentes, explica: "_u + message());
+        editor->undoRequested(); editor->undoRequested(); editor->undoRequested();
+        settle();
+        check (shape() == beforeAsk, "desfazer volta: "_u + shape());
+
+        // sem Mix
+        choose (view.buildBlockMenu ("hall1"), "Delete");
+        choose (view.buildMixMenu(), "Remove Mix (A to L, B to R)");
+        check (point ("Mix") == nullptr && point ("Path A, left output") != nullptr && ! banner.isVisible(), "sem blocos depois e com os Pans nos extremos: tira o Mix sem perguntar"_u);
+        point ("Path B, right output")->onClick();
+        settle();
+        check (editor->getSelectedBlock() == path::mixId && knob ("Level B")->isEnabled() && knob ("Delay A")->isEnabled() && knob ("Delay B")->isEnabled() && ! knob ("Pan A")->isEnabled() && knob ("Pan A")->getTooltip().contains ("not even from host automation"), "sem Mix o painel mantém Level e Delay, desativa Pan e explica o motivo"_u);
+        check (point ("Path B, right output")->getDescription().contains ("Stereo path, summed to mono"), "a saída avisa que o caminho estéreo vira mono"_u);
+        turn ("mix1.delayb", 7.5f);
+        check (point ("Path B, right output")->getDescription().contains ("7.5 ms"), "sem Mix a saída B mostra Delay B ativo"_u);
+        turn ("mix1.delayb", 40.0f); turn ("mix1.levelb", -12.5f); turn ("mix1.invertb", 1.0f);
+        savePng (*editor, dir.getChildFile ("caminhos-haas-sem-mix-1280.png"), 1.0f);
+        turn ("mix1.delayb", 0.0f); turn ("mix1.levelb", 0.0f); turn ("mix1.invertb", 0.0f);
+        inside ("sem Mix, 1280x800");
+        savePng (*editor, dir.getChildFile ("caminhos-sem-mix-1280.png"), 1.0f);
+        editor->setSize (960, 600);
+        settle();
+        inside ("sem Mix, 960x600");
+        savePng (*editor, dir.getChildFile ("caminhos-sem-mix-960.png"), 1.0f);
+        editor->setSize (1280, 800);
+        settle();
+        for (auto* b : findAll<juce::TextButton> (view)) if (b->getButtonText() == "Add Mix") b->onClick();
+        settle();
+        check (point ("Mix") != nullptr && editor->getSelectedBlock() == path::mixId && knob ("Pan A")->isEnabled() && std::abs (knob ("Pan A")->getValue() + 1.0) < 0.01, "Add Mix: volta com A em L, e o painel mostra o Pan"_u);
+
+        // caminho vazio, e um caminho a menos
+        for (const char* id : { "amp2", "cab2", "chorus1" }) proc.removeBlock (id);
+        settle();
+        inside ("caminho B vazio");
+        savePng (*editor, dir.getChildFile ("caminhos-dry.png"), 1.0f);
+        choose (view.buildMixMenu(), "Remove Path B");
+        check (banner.isVisible() && banner.getText().contains ("Mix settings"), "Remove Path B com ajustes do Mix pede confirmação"_u);
+        banner.getYesButton().onClick();
+        settle();
+        check (shape() == "gate1,amp1,cab1,delay1|||" && findAll<ui::PathPoint> (*editor).empty() && editor->getSelectedBlock() != path::mixId, "Remove Path B volta à fila: "_u + shape());
+        bool tabOrderReset = true;
+        for (auto* card : findAll<ui::BlockCard> (*editor))
+            tabOrderReset = tabOrderReset && card->getExplicitFocusOrder() == 0;
+        for (auto* b : findAll<juce::Button> (view))
+            if (b->getTitle().startsWith ("Add")) tabOrderReset = tabOrderReset && b->getExplicitFocusOrder() == 0;
+        check (tabOrderReset, "ao voltar à fila, os cartões voltam à ordem natural de Tab"_u);
+
+        {   // arrastar de verdade, com o mouse
+            Rig live;
+            live.proc.loadPresetJson (json);
+            auto window = makeEditor (live.proc);
+            window->setSize (1280, 800);
+            window->setAlwaysOnTop (true);
+            window->addToDesktop (0);
+            window->setTopLeftPosition (-100, 220);
+            window->setVisible (true);
+            juce::Process::makeForegroundProcess();
+            settle();
+            const auto drag = [&] (juce::Component& from, juce::Point<int> to)
+            {
+                auto* peer = window->getPeer();
+                const auto a = window->getLocalPoint (&from, from.getLocalBounds().getCentre()).toFloat() - juce::Point<float> (30.0f, 0.0f) * (from.getWidth() > 100 ? 1.0f : 0.0f), b = to.toFloat();
+                const auto send = [&] (juce::Point<float> at, int mods) { peer->handleMouseEvent (juce::MouseInputSource::InputSourceType::mouse, at, juce::ModifierKeys (mods), juce::MouseInputSource::defaultPressure, juce::MouseInputSource::defaultOrientation, juce::Time::currentTimeMillis()); };
+                send (a, 0);
+                send (a, juce::ModifierKeys::leftButtonModifier);
+                for (int i = 1; i <= 8; ++i) send (a + (b - a) * ((float) i / 8.0f), juce::ModifierKeys::leftButtonModifier);
+                send (b, 0);
+                settle();
+            };
+            const auto centre = [&] (const juce::String& name) { for (auto* c : findAll<ui::BlockCard> (*window)) if (c->getTitle() == name) return window->getLocalPoint (c, c->getLocalBounds().getCentre()); return juce::Point<int>(); };
+            const auto liveShape = [&] { const auto m = live.proc.getModel(); return m.segment (0).joinIntoString (",") + "|" + m.segment (1).joinIntoString (",") + "|" + m.segment (2).joinIntoString (",") + "|" + m.segment (3).joinIntoString (","); };
+            drag (*cardNamed (*window, "Delay"), centre ("Chorus") + juce::Point<int> (-90, 0));
+            check (liveShape() == "gate1|amp1,cab1|amp2,cab2,delay1,chorus1|hall1", "arrastar um cartão para o outro caminho: "_u + liveShape());
+            live.proc.undo(); settle();
+            ui::PathPoint* split = nullptr;
+            for (auto* q : findAll<ui::PathPoint> (*window)) if (q->getTitle() == "Split") split = q;
+            drag (*split, centre ("Gate") + juce::Point<int> (-40, 0));
+            check (window->getConfirmBanner().isVisible() || liveShape().startsWith ("|gate1,"), "arrastar o Split por cima do Gate: "_u + liveShape() + " " + window->getConfirmBanner().getText());
+        }
+    }
+
     // TBX-736: consulta de versão nova
     void testUpdatesUi (const juce::File& dir)
     {
@@ -4062,6 +4326,7 @@ int main (int argc, char** argv)
     testStereoIndicator (dir);
     testBlockSelector (dir);
     testCpuMeter (dir);
+    testPathsUi (dir);
     testUpdatesUi (dir);
     testScenesUi (dir);
     testBudgetUi (dir);

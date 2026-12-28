@@ -23,6 +23,8 @@ namespace budget
         float excess = 0.0f;         // quanto o pico medido passa da média
         float fileLoad = 0.0f;       // amp e cab: carga estimada do arquivo carregado; 0 = sem arquivo (o sinal só passa)
         bool measuredStereo = false; // havia L != R na entrada quando foi medido (setMeasuredStereo)
+        int segment = 0;             // ChainModel::Segment: com caminhos paralelos, o B parte do mesmo ponto que o A (ADR-011 §6)
+        bool panned = false;         // a união está abrindo os caminhos no estéreo agora
     };
 
     /** A estimativa só avisa: em `confirm` e `over` a interface pergunta, e quem decide é o usuário (ADR-008, Revisão §1). */

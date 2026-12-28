@@ -134,6 +134,11 @@ void BlockCard::mouseUp (const juce::MouseEvent& e)
 
 bool BlockCard::keyPressed (const juce::KeyPress& k)
 {
+    if (k == juce::KeyPress (juce::KeyPress::F10Key, juce::ModifierKeys::shiftModifier, 0))
+    {
+        if (onMenu) onMenu();
+        return true;
+    }
     if (k == juce::KeyPress::returnKey)  { if (onSelect) onSelect(); return true; }
     if (k == juce::KeyPress::spaceKey)   { footswitch.triggerClick(); return true; }
     return false;
@@ -240,7 +245,9 @@ std::unique_ptr<juce::AccessibilityHandler> BlockCard::createAccessibilityHandle
         explicit Handler (BlockCard& c)
             : juce::AccessibilityHandler (c, juce::AccessibilityRole::button,
                                           juce::AccessibilityActions().addAction (juce::AccessibilityActionType::press,
-                                                                                  [&c] { if (c.onSelect) c.onSelect(); })),
+                                                                                  [&c] { if (c.onSelect) c.onSelect(); })
+                                                                      .addAction (juce::AccessibilityActionType::showMenu,
+                                                                                  [&c] { if (c.onMenu) c.onMenu(); })),
               card (c) {}
 
         juce::AccessibleState getCurrentState() const override

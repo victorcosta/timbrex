@@ -64,15 +64,105 @@ namespace preset
             return juce::var (o);
         }
 
+        std::vector<std::pair<juce::String, double>> numbersFrom (const juce::var& v)
+        {
+            std::vector<std::pair<juce::String, double>> out;
+            if (auto* params = v.getDynamicObject())
+                for (const auto& nv : params->getProperties())
+                    if ((isNumber (nv.value) || nv.value.isBool()) && (int) out.size() < maxParamsPerBlock)
+                        out.emplace_back (nv.name.toString(), nv.value.isBool() ? ((bool) nv.value ? 1.0 : 0.0) : (double) nv.value);
+            return out;
+        }
+
         Settings settingsFromVar (const juce::DynamicObject& o)
         {
             Settings s;
             if (const auto bypass = o.getProperty ("bypass"); bypass.isBool()) s.bypass = (bool) bypass;
-            if (auto* params = o.getProperty ("params").getDynamicObject())
-                for (const auto& nv : params->getProperties())
-                    if (isNumber (nv.value) && (int) s.params.size() < maxParamsPerBlock)
-                        s.params.emplace_back (nv.name.toString(), (double) nv.value);
+            s.params = numbersFrom (o.getProperty ("params"));
             return s;
+        }
+
+        constexpr auto splitKey = "split1";   // a primeira divisão, dentro de cada cena; as próximas serão split2, ...
+        constexpr int beforePaths = 0, pathA = 1, pathB = 2, afterPaths = 3;   // Block::segment
+
+        std::optional<Block> blockFromVar (const juce::var& v, const juce::String& where, juce::StringArray& warnings)
+        {
+            auto* o = v.getDynamicObject();
+            if (o == nullptr || ! o->getProperty ("type").isString())
+            {
+                warnings.add (where + " skipped: no type.");
+                return {};
+            }
+            Block b;
+            b.type = o->getProperty ("type").toString();
+            if (const auto id = o->getProperty ("id"); id.isString()) b.id = id.toString();
+            static_cast<Settings&> (b) = settingsFromVar (*o);
+            b.file = fileFromVar (o->getProperty ("file"));
+            return b;
+        }
+
+        juce::var blockToVar (const Block& b)
+        {
+            auto* o = new juce::DynamicObject();
+            o->setProperty ("id", b.id);
+            o->setProperty ("type", b.type);
+            o->setProperty ("bypass", b.bypass);
+            if (! b.params.empty())
+                o->setProperty ("params", toVar (b.params));
+            if (! b.file.isEmpty())
+                o->setProperty ("file", toVar (b.file));
+            return juce::var (o);
+        }
+
+        /** `splits` (ADR-011 §7). `positions`: em que lugar da lista `chain` do arquivo cada bloco lido estava (os pulados não contam). Estragado = uma fila só, com aviso. */
+        void readSplits (const juce::DynamicObject& root, const std::vector<int>& positions, Preset& p, juce::StringArray& warnings)
+        {
+            const auto splitsValue = root.getProperty ("splits");
+            const auto* splits = splitsValue.getArray();
+            if (splits == nullptr)
+            {
+                if (root.hasProperty ("splits"))   // null também: o arquivo diz que há divisão, e ela não dá para ler
+                    warnings.add ("The split of this preset couldn't be read: only path A was loaded. It may sound different.");
+                return;
+            }
+            if (splits->isEmpty())
+                return;
+            const auto* o = splits->getReference (0).getDynamicObject();
+            const auto whole = [&] (const char* key) { const auto v = o != nullptr ? o->getProperty (key) : juce::var(); return isNumber (v) && (double) v >= 0.0 && (double) v <= maxBlocks && juce::exactlyEqual ((double) v, std::floor ((double) v)) ? (int) v : -1; };   // 1.0 vale; 1.5 não é uma posição
+            const int at = whole ("at"), count = whole ("a");
+            const auto* b = o != nullptr ? o->getProperty ("b").getArray() : nullptr;
+            if (at < 0 || count < 0 || b == nullptr || (count == 0 && b->isEmpty()))
+            {
+                warnings.add ("The split of this preset couldn't be read: only path A was loaded. It may sound different.");
+                return;
+            }
+            if (splits->size() > 1)
+                warnings.add ("This preset has more than one split: only the first was loaded, and only path A of the others. It may sound different.");
+
+            p.paths = true;
+            const auto joined = o->getProperty ("joined");
+            p.joined = ! joined.isBool() || (bool) joined;
+            p.mix = numbersFrom (o->getProperty ("mix"));
+            size_t end = p.chain.size();   // onde o caminho A acaba
+            for (size_t i = p.chain.size(); i-- > 0;)
+            {
+                p.chain[i].segment = positions[i] < at ? beforePaths : positions[i] < at + count ? pathA : afterPaths;
+                if (p.chain[i].segment == afterPaths)
+                    end = i;
+            }
+            if (end < p.chain.size())
+                p.joined = true;   // há blocos depois da união
+            const int limit = juce::jmax (0, maxBlocks - (int) p.chain.size());
+            if (b->size() > limit)
+                warnings.add ("Path B has too many blocks: the extra blocks were skipped.");
+            std::vector<Block> second;
+            for (int i = 0; i < juce::jmin (b->size(), limit); ++i)
+                if (auto block = blockFromVar (b->getReference (i), "Path B, block " + juce::String (i + 1), warnings))
+                {
+                    block->segment = pathB;
+                    second.push_back (std::move (*block));
+                }
+            p.chain.insert (p.chain.begin() + (std::ptrdiff_t) end, second.begin(), second.end());
         }
 
         /** `scene` e `scenes` (ADR-010 §6). `chain` já foi lido; um bloco que falta numa cena fica com os ajustes dele. */
@@ -105,7 +195,10 @@ namespace preset
                     const auto* block = scene != nullptr && b.id.isNotEmpty() && seen.addIfNotAlreadyThere (b.id) ? scene->getProperty (juce::Identifier (b.id)).getDynamicObject() : nullptr;
                     settings.push_back (block != nullptr ? settingsFromVar (*block) : static_cast<const Settings&> (b));
                 }
+                const auto* split = scene != nullptr ? scene->getProperty (splitKey).getDynamicObject() : nullptr;
+                p.mixScenes[(size_t) i] = split != nullptr ? numbersFrom (scene->getProperty (splitKey)) : p.mix;
             }
+            p.mix = p.mixScenes[(size_t) (p.scenes[(size_t) p.scene] ? p.scene : 0)];
             const auto& current = p.scenes[(size_t) p.scene] ? *p.scenes[(size_t) p.scene] : *p.scenes[0];
             for (size_t i = 0; i < p.chain.size(); ++i)
                 static_cast<Settings&> (p.chain[i]) = current[i];
@@ -272,11 +365,13 @@ namespace preset
 
     juce::String typeOf (const juce::String& instanceId) { return instanceId.trimCharactersAtEnd ("0123456789"); }
 
+    int versionFor (const Preset& p) { return p.paths ? 5 : 4; }
+
     juce::String toJson (const Preset& p)
     {
         auto* root = new juce::DynamicObject();
         root->setProperty ("format", "timbrex");
-        root->setProperty ("version", currentVersion);
+        root->setProperty ("version", versionFor (p));
         if (p.name.isNotEmpty())
             root->setProperty ("name", p.name);
         if (p.inputGain || p.outputGain)
@@ -287,21 +382,29 @@ namespace preset
             root->setProperty ("global", juce::var (g));
         }
 
-        juce::Array<juce::var> chain;
+        if (p.paths)   // para quem abrir com uma versão que não conhece este formato
+            root->setProperty ("downgrade", "Only path A of the split is loaded. It may sound different.");
+
+        juce::Array<juce::var> chain, second;
+        int at = 0, count = 0;
         for (const auto& b : p.chain)
         {
-            auto* o = new juce::DynamicObject();
-            o->setProperty ("id", b.id);
-            o->setProperty ("type", b.type);
-            o->setProperty ("bypass", b.bypass);
-            if (! b.params.empty())
-                o->setProperty ("params", toVar (b.params));
-            if (! b.file.isEmpty())
-                o->setProperty ("file", toVar (b.file));
-            chain.add (juce::var (o));
+            (p.paths && b.segment == pathB ? second : chain).add (blockToVar (b));
+            at += b.segment == beforePaths ? 1 : 0;
+            count += b.segment == pathA ? 1 : 0;
         }
         root->setProperty ("scene", sceneName (p.scene));
         root->setProperty ("chain", chain);
+        if (p.paths)
+        {
+            auto* split = new juce::DynamicObject();
+            split->setProperty ("at", at);
+            split->setProperty ("a", count);
+            split->setProperty ("joined", p.joined);
+            split->setProperty ("b", second);
+            split->setProperty ("mix", toVar (p.mix));
+            root->setProperty ("splits", juce::Array<juce::var> { juce::var (split) });
+        }
 
         // Se todas seguem a A, `chain` já diz tudo.
         if (std::any_of (p.scenes.begin() + 1, p.scenes.end(), [] (const auto& s) { return s.has_value(); }))
@@ -319,6 +422,8 @@ namespace preset
                             o->setProperty ("params", toVar ((*settings)[k].params));
                         scene->setProperty (juce::Identifier (p.chain[k].id), juce::var (o));
                     }
+                    if (p.paths)
+                        scene->setProperty (splitKey, toVar (p.mixScenes[(size_t) i]));
                     scenes->setProperty (juce::Identifier (sceneName (i)), juce::var (scene));
                 }
             root->setProperty ("scenes", juce::var (scenes));
@@ -354,8 +459,10 @@ namespace preset
         p.version = (int) versionNumber;
         if (p.version > currentVersion)
         {
-            warnings.add ("Preset from a newer Timbrex version (format " + juce::String (p.version)
-                          + "): only what this version understands was loaded.");
+            // O próprio arquivo diz o que se perde, se souber (ADR-011 §7b).
+            const auto lost = obj->getProperty ("downgrade").toString().removeCharacters ("\r\n").substring (0, 200);
+            warnings.add ("Made in a newer Timbrex (format " + juce::String (p.version) + "). "
+                          + (lost.isNotEmpty() ? lost : juce::String ("Only what this version understands was loaded. It may sound different.")));
         }
 
         p.name = obj->getProperty ("name").toString().substring (0, maxNameLength);
@@ -367,27 +474,20 @@ namespace preset
 
         if (chain->size() > maxBlocks)
             warnings.add ("The preset has too many blocks: only the first " + juce::String (maxBlocks) + " were read.");
+        std::vector<int> positions;
         for (int i = 0; i < juce::jmin (chain->size(), maxBlocks); ++i)
-        {
-            auto* o = chain->getReference (i).getDynamicObject();
-            if (o == nullptr || ! o->getProperty ("type").isString())
+            if (auto b = blockFromVar (chain->getReference (i), "Block " + juce::String (i + 1), warnings))
             {
-                warnings.add ("Block " + juce::String (i + 1) + " skipped: no type.");
-                continue;
+                p.chain.push_back (std::move (*b));
+                positions.push_back (i);
             }
-
-            Block b;
-            b.type = o->getProperty ("type").toString();
-            if (const auto id = o->getProperty ("id"); id.isString()) b.id = id.toString();
-            static_cast<Settings&> (b) = settingsFromVar (*o);
-            b.file = fileFromVar (o->getProperty ("file"));
-            p.chain.push_back (std::move (b));
-        }
 
         if (p.version < 2)
             migrateV1toV2 (p);
         if (p.version < 3)
             migrateV2toV3 (p);
+        if (p.version >= 5)
+            readSplits (*obj, positions, p, warnings);
         if (p.version >= 4)   // antes disso não havia cenas: a A fica com os ajustes do arquivo e as outras a seguem
             readScenes (*obj, p, warnings);
         renameCruncherRevised (p);

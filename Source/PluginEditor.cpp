@@ -9,8 +9,8 @@
 
 namespace
 {
-    constexpr int topHeight = 56, chainHeight = 240, statusHeight = 28;   // DESIGN.md §2
-    constexpr int compactBelowHeight = 700, compactChainHeight = 104;      // cadeia compacta na janela baixa (TBX-724)
+    constexpr int topHeight = 56, statusHeight = 28;   // DESIGN.md §2
+    constexpr int compactBelowHeight = 700;      // cadeia compacta na janela baixa (TBX-724)
 
     juce::String defaultSelection (const juce::StringArray& ids) { return ids.contains ("amp1") ? juce::String ("amp1") : ids[0]; }
 }
@@ -31,7 +31,13 @@ TimbrexEditor::TimbrexEditor (TimbrexProcessor& p)
     const auto message = [this] (const juce::String& text, bool isError) { showMessage (text, isError); };
     topBar.onTuner = [this] { setTunerOpen (! processor.getTuner().isActive()); };
     chain.onSelect = [this] (const juce::String& id) { selectBlock (id); };
-    chain.onAddRequested = [this] { openBlockSelector(); };
+    chain.onAddRequested = [this] (int index, int segment) { openBlockSelector ({}, index, segment); };
+    chain.onLayoutChanged = [this] { resized(); };
+    chain.onAsk = [this] (const juce::String& title, const juce::String& detail, const juce::String& action, std::function<void()> yes)
+    {
+        confirmState = editState();
+        confirm.ask (title, detail, action, false, std::move (yes));
+    };
     chain.onMessage = message;
     chain.onConfirm = [this] (const budget::Check& check, const juce::String& what, const juce::String& action, std::function<void()> yes)
     {
@@ -126,6 +132,8 @@ TimbrexEditor::TimbrexEditor (TimbrexProcessor& p)
         openOnboarding();
     syncPresetBar();
     syncUpdate();
+    if (processor.isPresetFromNewerVersion())   // a sessão da DAW, por exemplo
+        showMessage ("Made in a newer Timbrex: only what this version understands was loaded.", true);
     timerCallback();
     startTimerHz (30);
     // depois de abrir, para não disputar com a carga do preset e do áudio
@@ -149,9 +157,10 @@ void TimbrexEditor::setLibraryFolder (const juce::File& folder)
     showMessage ("Library folder: " + folder.getFullPathName(), false);
 }
 
-void TimbrexEditor::openBlockSelector (const juce::String& changeId)
+void TimbrexEditor::openBlockSelector (const juce::String& changeId, int index, int segment)
 {
     closeBlockSelector (false);
+    addPlace = { index, segment };
     selectorOpener = juce::Component::getCurrentlyFocusedComponent();
     selector = std::make_unique<ui::BlockSelector> (processor, changeId, changeId.isEmpty() ? lastAddCategory : std::nullopt);
     selector->onClose = [this] { closeBlockSelector(); };
@@ -214,6 +223,8 @@ juce::String TimbrexEditor::sessionState() const
 juce::String TimbrexEditor::editState() const
 {
     juce::StringArray parts { sessionState() };
+    if (const auto split = processor.getModel().split)
+        parts.add (juce::String (split->from) + "/" + juce::String (split->middle) + "/" + juce::String (split->to) + (split->joined ? "" : " LR"));
     for (const auto& id : processor.getChain())
         parts.add (id + "=" + processor.getBlockFile (id).getFullPathName());
     return parts.joinIntoString ("\n");
@@ -223,7 +234,7 @@ void TimbrexEditor::addModel (const juce::String& typeId)
 {
     lastAddCategory = ui::blockStyle (typeId).category;
     closeBlockSelector (false);
-    if (const auto id = chain.addBlock (typeId); id.isNotEmpty())   // rola até o bloco novo, seleciona e avisa
+    if (const auto id = chain.addBlock (typeId, addPlace.first, addPlace.second); id.isNotEmpty())   // rola até o bloco novo, seleciona e avisa
         showMessage (withBudgetNote ("Block added: " + ui::blockDisplayName (id)), false);
 }
 
@@ -326,8 +337,11 @@ void TimbrexEditor::selectBlock (const juce::String& id)
     closeBlockSelector (false);   // clicar num bloco da cadeia fecha o seletor (o foco fica com o bloco)
     selected = id;
     chain.setSelected (id);
-    if (panel != nullptr && panel->getInstanceId() == id)
+    const auto split = processor.getModel().split;
+    const bool joined = ! split || split->joined;
+    if (panel != nullptr && panel->getInstanceId() == id && (id != path::mixId || joined == panelJoined))
         return;
+    panelJoined = joined;
 
     panel.reset();
     if (id.isNotEmpty())
@@ -362,7 +376,12 @@ void TimbrexEditor::setTunerOpen (bool open)
 void TimbrexEditor::syncChain()
 {
     const auto& ids = chain.refresh();
-    if (selected.isEmpty() ? ! ids.isEmpty() : ! ids.contains (selected))   // bloco removido (aqui, pelo host ou por preset)
+    if (const auto split = processor.getModel().split; selected == path::mixId && split)
+    {
+        if (split->joined != panelJoined)   // o Mix entrou ou saiu: o painel é outro
+            selectBlock (selected);
+    }
+    else if (selected.isEmpty() ? ! ids.isEmpty() : ! ids.contains (selected))   // bloco removido (aqui, pelo host ou por preset)
         selectBlock (ids.isEmpty() ? juce::String() : defaultSelection (ids));
     if (panel != nullptr)
     {
@@ -478,6 +497,15 @@ void TimbrexEditor::saveRequested()
 {
     if (! session.canSaveInPlace())
         return openPresetBrowser (true);
+    if (processor.isPresetFromNewerVersion())   // ADR-005, regra 3: nunca por cima sem perguntar
+    {
+        confirmState = editState();
+        return confirm.ask ("“"_u + session.getName() + "” was made in a newer Timbrex."_u, "Saving over it loses what this version can't open.", "Save a Copy", false, [this]
+        {
+            openPresetBrowser (true);
+            browser.getNameField().setText (session.getName() + " (copy)", true);
+        });
+    }
 
     const auto error = session.save();
     showMessage (error.isEmpty() ? "Preset saved: " + session.getName() : error, error.isNotEmpty());
@@ -792,6 +820,20 @@ bool TimbrexEditor::keyPressed (const juce::KeyPress& k)
     if (const auto c = k.getTextCharacter (); (c == 't' || c == 'T') && ! mods.isAltDown() && ! mods.isCtrlDown())
         return setTunerOpen (! tuner.isVisible()), true;
 
+    if (mods.isAltDown() && processor.getModel().split)   // com caminhos: Alt+setas anda na linha, atravessa os pontos e troca de caminho
+    {
+        const int dx = k.isKeyCode (juce::KeyPress::leftKey) ? -1 : k.isKeyCode (juce::KeyPress::rightKey) ? 1 : 0;
+        const int dy = k.isKeyCode (juce::KeyPress::upKey) ? -1 : k.isKeyCode (juce::KeyPress::downKey) ? 1 : 0;
+        if (dx != 0 || dy != 0)
+        {
+            if (selected == path::mixId && dx != 0)
+                chain.run (path::movePoint (processor.getLayout(), processor.apvts, processor.getScene(), path::Point::mix, dx));
+            else
+                chain.stepBlock (selected, dx, dy);
+            syncChain();
+            return true;
+        }
+    }
     if (mods.isAltDown() && (k.isKeyCode (juce::KeyPress::leftKey) || k.isKeyCode (juce::KeyPress::rightKey)))   // Alt+←/→: reordena o bloco
     {
         const auto ids = processor.getChain();
@@ -823,9 +865,12 @@ bool TimbrexEditor::keyPressed (const juce::KeyPress& k)
         if (browser.isOpen())
             return true;   // clicar no fundo da faixa de confirmação leva o foco ao editor: o bloco por baixo do navegador fica
         const auto id = selected;
-        if (processor.removeBlock (id))
-            showMessage ("Block deleted: " + ui::blockDisplayName (id), false);
-        syncChain();
+        if (id == path::mixId)
+        {
+            chain.run (path::removeMix (processor.getLayout(), processor.apvts));
+            return true;
+        }
+        chain.run (path::removeBlock (processor.getLayout(), processor.apvts, id));
         return true;
     }
     return false;
@@ -852,12 +897,12 @@ void TimbrexEditor::resized()
     status.setBounds (r.removeFromBottom (statusHeight));
     const bool compact = getHeight() < compactBelowHeight;
     chain.setCompact (compact);
-    chain.setBounds (r.removeFromTop (compact ? compactChainHeight : chainHeight));
+    chain.setBounds (r.removeFromTop (chain.getWantedHeight()));
     if (panel != nullptr)
         panel->setBounds (r);
     if (selector != nullptr)
         selector->setBounds (r.reduced (Theme::Space::l));   // a área do painel (o painel deixa a mesma margem)
-    confirm.setBounds (r.reduced (Theme::Space::xxl, Theme::Space::xl).removeFromBottom (ui::ConfirmBanner::height));
+    confirm.setBounds (r.reduced (Theme::Space::xxl, Theme::Space::xl).removeFromBottom (confirm.isVisible() ? confirm.getWantedHeight() : ui::ConfirmBanner::height));
     if (cpuPanel.isVisible())
         cpuPanel.setAnchor (getLocalArea (&status.getCpuMeter(), status.getCpuMeter().getLocalBounds()));
     if (updatePanel.isVisible())

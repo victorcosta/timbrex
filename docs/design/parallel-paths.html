@@ -7,67 +7,104 @@
 *{box-sizing:border-box}[hidden]{display:none!important}
 body{margin:0;background:var(--base);color:var(--t1);font:14px/1.5 Inter,system-ui,sans-serif;padding:32px 16px 64px}
 main{max-width:1280px;margin:0 auto;display:flex;flex-direction:column;gap:32px}
-h1{font-size:26px;margin:0 0 4px}h2{font-size:18px;margin:0}p,li{color:var(--t2);max-width:80ch;margin:0}ol{margin:0;padding-left:20px}
+h1{font-size:26px;margin:0 0 4px}h2{font-size:18px;margin:0}p,li{color:var(--t2);max-width:80ch;margin:0}ol{margin:0;padding-left:20px}li b,p b{color:var(--t1)}
 section{display:flex;flex-direction:column;gap:12px}button{font:inherit;color:inherit;cursor:pointer}button:disabled{color:var(--t3);cursor:default}
 button:focus-visible,input:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
 .row{display:flex;gap:8px;flex-wrap:wrap}.chip{background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:6px 12px}.chip.on{border-color:var(--accent);color:var(--accent)}
 .scroll{overflow-x:auto}.app{width:1280px;border:1px solid var(--line);border-radius:10px;overflow:hidden}.app.small{width:960px}
-.chain{height:240px;display:flex;align-items:center;padding:0 24px;border-bottom:1px solid var(--line);overflow-x:auto}.small .chain{height:176px}
-.cable{height:2px;background:var(--lineS);flex:0 0 20px}.small .cable{flex-basis:12px}
-.card{position:relative;flex:0 0 132px;height:176px;background:var(--raised);border:1px solid var(--line);border-top:4px solid var(--c,#888);border-radius:10px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;font-weight:600;padding:8px;text-align:center}
-.card small{font-weight:400;color:var(--t2);font-size:12px}.card.sel{border-color:var(--accent);box-shadow:0 0 0 3px #f2a93b22}
-.path .card,.small .card{height:64px;flex-direction:row;gap:8px}.path .card{flex-basis:132px}
-.dry{height:64px;flex:0 0 132px;border:1px dashed var(--t3);border-radius:10px;color:var(--t3);display:grid;place-items:center;background:none}
-.split{display:flex;align-items:stretch;flex:0 0 auto}.paths{display:flex;flex-direction:column;gap:12px;border-left:2px solid var(--lineS);border-right:2px solid var(--lineS)}
-.path{display:flex;align-items:center}.path .cable:last-child{flex:1 0 20px}.tag{font-size:12px;font-weight:600;color:var(--t2);width:20px;text-align:center}
-.mix{align-self:center;flex:0 0 72px;height:140px;margin-left:12px;background:var(--raised);border:1px solid var(--line);border-top:4px solid #8B95A7;border-radius:10px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;font-weight:600}.mix small{font-weight:400;color:var(--t2);font-size:11px}
-.mix.sel{border-color:var(--accent);box-shadow:0 0 0 3px #f2a93b22}
-.plus{flex:0 0 36px;height:36px;border-radius:50%;border:1px dashed var(--lineS);background:none;color:var(--t2)}
+.chain{height:240px;display:flex;align-items:center;padding:0 24px;border-bottom:1px solid var(--line);overflow-x:auto;user-select:none}.small .chain{height:176px;padding:0 16px}
+.slot{height:44px;flex:0 0 16px;display:flex;align-items:center;justify-content:center;position:relative}.slot:before{content:"";position:absolute;left:0;right:0;height:2px;background:var(--lineS)}.slot.drop:after{content:"";position:absolute;width:3px;top:-8px;bottom:-8px;border-radius:2px;background:var(--accent)}
+.card{position:relative;flex:0 0 112px;height:176px;background:var(--raised);border:1px solid var(--line);border-top:4px solid var(--c,#888);border-radius:10px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;font-weight:600;padding:6px;text-align:center;touch-action:none;line-height:1.3}
+.card small,.card i{font-weight:400;color:var(--t2);font-size:11px;font-style:normal;display:block}.card i{color:var(--t3);letter-spacing:1px}.card.sel,.pt.sel{border-color:var(--accent);box-shadow:0 0 0 3px #f2a93b22}.card.drag{opacity:.4}.card.sweep{outline:2px dashed var(--accent);outline-offset:3px}
+.path .card,.small .card{height:68px}
+.dry{height:68px;flex:0 0 112px;border:1px dashed var(--t3);border-radius:10px;color:var(--t3);display:grid;place-items:center}
+.split{display:flex;align-items:center;flex:0 0 auto}.paths{display:flex;flex-direction:column;gap:8px}
+.path{display:flex;align-items:center}.path .slot:last-of-type{flex:1 0 16px}.tag{font-size:12px;font-weight:600;color:var(--t2);width:18px;text-align:center}
+.pt{flex:0 0 auto;height:144px;background:var(--raised);border:1px solid var(--lineS);border-radius:10px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;font-weight:600;cursor:ew-resize;touch-action:none;padding:0 4px}
+.pt.s{width:30px}.pt.s span{writing-mode:vertical-rl;font-size:12px}.pt.m{width:72px}.pt small{font-weight:400;color:var(--t2);font-size:11px}.pt i{color:var(--t3);font-style:normal;font-size:11px}
+.outs{display:flex;flex-direction:column;gap:8px;margin-left:4px}.out{width:64px;height:68px;background:var(--raised);border:1px solid var(--lineS);border-radius:10px;font-weight:600;display:flex;flex-direction:column;align-items:center;justify-content:center}.out small{font-weight:400;color:var(--t2);font-size:11px}.out.sel{border-color:var(--accent)}
+.plus{flex:0 0 26px;height:26px;border-radius:50%;border:1px dashed var(--lineS);background:none;color:var(--t2);padding:0;line-height:1}
 .panel{min-height:170px;padding:20px 24px;display:flex;flex-direction:column;gap:14px}.panel h3{margin:0;font-size:22px}.knobs{display:flex;gap:28px;flex-wrap:wrap}.knobs label{display:flex;flex-direction:column;gap:6px;width:150px;font-size:12px;color:var(--t2)}input{accent-color:var(--accent)}
-.status{height:28px;background:var(--raised);padding:0 16px;display:flex;align-items:center;justify-content:space-between;font-size:11px;color:var(--t2)}
+.status{min-height:28px;background:var(--raised);padding:0 16px;display:flex;align-items:center;justify-content:space-between;gap:16px;font-size:11px;color:var(--t2)}#msg{color:var(--t1)}
 .menu{position:fixed;z-index:9;min-width:240px;background:var(--hover);border:1px solid var(--line);border-radius:6px;padding:6px;box-shadow:0 8px 24px #0008}.menu button{display:block;width:100%;text-align:left;background:none;border:0;padding:6px 10px;border-radius:4px}.menu button:not(:disabled):hover{background:#f2a93b1f}
-table{border-collapse:collapse;font-size:13px;max-width:960px}th,td{text-align:left;vertical-align:top;border-bottom:1px solid var(--line);padding:8px 14px 8px 0}th{color:var(--t2);font-weight:500}
+table{border-collapse:collapse;font-size:13px;max-width:1000px}th,td{text-align:left;vertical-align:top;border-bottom:1px solid var(--line);padding:8px 14px 8px 0}th{color:var(--t2);font-weight:500}
 </style></head><body><main>
-<header><h1>Caminhos paralelos (TBX-708)</h1><p>ADR-011, aprovado em 2026-12-26. Ainda não implementado. Os textos do app ficam em inglês.</p></header>
+<header><h1>Caminhos paralelos (TBX-708)</h1><p>Revisão de 2026-12-27, à espera de aprovação. O som já existe no código; preset, cenas, desfazer e tela, não. Os textos do app ficam em inglês.</p></header>
 <section><h2>Experimente</h2>
-<ol><li>Clique com o botão direito no Amp e escolha <b>Add Parallel Path</b>. O caminho B começa como cópia: o som não muda.</li><li>Clique com o direito no Amp do B e troque a captura.</li><li>Clique no cartão <b>Mix</b> e abra os dois amps no estéreo.</li><li>Apague o único bloco de um caminho: ele vira <b>Dry</b>.</li></ol>
+<ol><li><b>Arraste um cartão</b> para o outro caminho, para antes do Split ou para depois do Mix.</li>
+<li><b>Arraste o Mix ou o Split</b> para o lado: o bloco atravessado passa a existir nos dois caminhos. Com o teclado, clique nele e use Alt+← ou Alt+→.</li>
+<li>Arraste de volta: blocos iguais nos dois caminhos viram um só. Se são diferentes, o ponto para e a barra de status explica.</li>
+<li>No exemplo <b>No Mix</b>, os caminhos vão separados até a saída (A em L, B em R). O + no fim oferece <b>Add Mix</b>; com ele, o botão direito no Mix oferece <b>Remove Mix</b>.</li>
+<li>Clique no <b>Mix</b> para ver Level, Pan e Invert B. O botão direito num bloco abre o menu, e o + acrescenta no caminho.</li></ol>
 <div class="row" id="demos"></div>
 <div class="scroll"><div class="app" id="app"><div class="chain" id="chain"></div><div class="panel" id="panel"></div><div class="status"><span id="info"></span><span id="msg" aria-live="polite"></span></div></div></div>
+<p>Indicador de cada cartão: <b>─›─</b> entra e sai mono, <b>─›═</b> sai estéreo, <b>═›═</b> entra e sai estéreo, <b>═›─</b> junta os lados.</p>
 <div class="menu" id="menu" role="menu" hidden></div></section>
-<section><h2>O que o Mix faz</h2><div class="scroll"><table><tr><th>A e B</th><th>O que sai</th></tr>
-<tr><td>Iguais, no centro</td><td>O mesmo som e o mesmo volume de um caminho só</td></tr><tr><td>A à esquerda, B à direita</td><td>Um amp em cada lado, cada um com o volume inteiro</td></tr>
-<tr><td>B em Off</td><td>Só o A, com metade do volume no centro. Suba o Level do A, ou deixe os dois ajustes numa cena</td></tr><tr><td>Invert B</td><td>Para quando duas capturas se cancelam nos graves</td></tr></table></div></section>
+<section><h2>Mover o Split e o Mix: quando o app pergunta</h2><p>A maquete copia sempre. No app, a proposta depende do que foi medido (ADR-011 §4b):</p><div class="scroll"><table>
+<tr><th>Ao mover</th><th>Copia sem perguntar</th><th>Para e pergunta</th></tr>
+<tr><td>Split para a esquerda</td><td>quase todos: os dois caminhos recebem o mesmo sinal</td><td>Room, Cloud, Pitch e Octaver</td></tr>
+<tr><td>Mix para a direita</td><td>EQ, Delay, Tremolo e Wah no pedal; Cab, reverbs e modulação só com os Pans no centro</td><td>Amp, drives, Compressor, Gate e pitch: cada caminho distorce ou detecta por conta própria</td></tr>
+<tr><td>Para dentro, juntando dois blocos</td><td>iguais em todas as cenas, com o mesmo arquivo e sem movimento próprio</td><td>qualquer diferença, e Chorus, Phaser, reverbs, Rotary e Tremolo</td></tr></table></div></section>
 </main><script>
-const $=i=>document.getElementById(i),C={Gate:"#8B95A7","Green Drive":"#E8743B",Amp:"#F2A93B",Cab:"#C4956A",Delay:"#5B8DEF",Hall:"#9D7CF2"};
-let id=0;const B=(n,v)=>({k:++id,n,v}),clone=x=>JSON.parse(JSON.stringify(x));
-const demos={"Linear":()=>({pre:[B("Gate","-60 dB"),B("Amp","Twin Clean"),B("Cab","2x12"),B("Delay","380 ms"),B("Hall","25%")],a:null,b:null,post:[]}),
-"Two amps":()=>({pre:[B("Gate","-60 dB")],a:[B("Amp","Twin Clean"),B("Cab","2x12")],b:[B("Green Drive","TS9"),B("Amp","JCM800"),B("Cab","4x12")],post:[B("Hall","25%")]}),
-"Delay + reverb":()=>({pre:[B("Gate","-60 dB"),B("Amp","Twin Clean"),B("Cab","2x12")],a:[B("Delay","380 ms")],b:[B("Hall","60%")],post:[]})};
-const mix0=()=>({la:0,lb:0,pa:0,pb:0,inv:false});let s=demos.Linear(),m=mix0(),sel=null,undo=[],demo="Linear";
-function act(f,t){undo.push({s:clone(s),m:clone(m)});f();$("msg").textContent=t;draw()}
+const $=i=>document.getElementById(i),
+T={Gate:["#8B95A7","sum","-60 dB"],Compressor:["#8B95A7","keep","4:1"],"Green Drive":["#E8743B","keep","TS9"],Amp:["#F2A93B","sum","Twin Clean"],Cab:["#C4956A","sum","2×12"],EQ:["#4FB7C9","keep","0 dB"],Chorus:["#3FB6A8","wide","50%"],Delay:["#5B8DEF","keep","380 ms"],Hall:["#9D7CF2","wide","25%"]};
+let id=0;const B=(n,v)=>({k:++id,n,v:v||T[n][2]}),clone=x=>JSON.parse(JSON.stringify(x));
+const demos={"Reference: two rigs + Hall":()=>[{pre:[B("Gate")],a:[B("Green Drive"),B("Amp"),B("Cab"),B("Delay")],b:[B("Compressor"),B("Amp","JCM800"),B("Cab","4×12")],post:[B("Hall")]},-100,100],
+"Linear":()=>[{pre:[B("Gate"),B("Amp"),B("Cab"),B("Delay"),B("Hall")],a:null,b:null,post:[]},0,0],
+"No Mix: A to L, B to R":()=>[{pre:[B("Gate")],a:[B("Amp"),B("Cab"),B("Delay")],b:[B("Amp","JCM800"),B("Cab","4×12"),B("Chorus")],post:[],nomix:true},0,0],
+"Delay + reverb":()=>[{pre:[B("Gate"),B("Amp"),B("Cab")],a:[B("Delay")],b:[B("Hall","60%")],post:[]},0,0]};
+const mix0=()=>({la:0,lb:0,pa:0,pb:0,inv:false});let s,m,sel=null,undo=[],demo,drag=null;
+const all=()=>[...s.pre,...(s.a||[]),...(s.b||[]),...s.post],count=n=>all().filter(b=>b.n==n).length,say=t=>$("msg").textContent=t,same=(x,y)=>x&&y&&x.n==y.n&&x.v==y.v;
+function act(f){const before={s:clone(s),m:clone(m)};const t=f();if(JSON.stringify(before)!=JSON.stringify({s,m}))undo.push(before);if(t)say(t);draw()}
 function where(k){for(const p of["pre","a","b","post"]){const i=(s[p]||[]).findIndex(b=>b.k==k);if(i>=0)return[p,i]}}
-function join(keep){const x=s[keep]||[];s.pre=[...s.pre,...x,...s.post];s.post=[];s.a=s.b=null;m=mix0()}
-function card(b){const e=document.createElement("button");e.className="card"+(sel==b.k?" sel":"");e.style.setProperty("--c",C[b.n]);e.innerHTML=`<span>${b.n}<br><small>${b.v}</small></span>`;
- e.onclick=()=>{sel=b.k;draw()};e.oncontextmenu=v=>{v.preventDefault();open(b,v.clientX,v.clientY)};return e}
-function open(b,x,y){const[p,i]=where(b.k),M=$("menu"),it=[];
- if(!s.a){it.push(["Add Parallel Path",()=>act(()=>{s={pre:s.pre.slice(0,i),a:[b],b:[{...b,k:++id}],post:s.pre.slice(i+1)}},"Path B added as a copy: same sound until you change it")]);
-  if(i>0)it.push([`Run in Parallel with ${s.pre[i-1].n}`,()=>act(()=>{s={pre:s.pre.slice(0,i-1),a:[s.pre[i-1]],b:[b],post:s.pre.slice(i+1)}},`${b.n} moved to path B`)])}
- else if(p=="a"||p=="b"){const o=p=="a"?"b":"a";it.push([`Move to Path ${o.toUpperCase()}`,()=>act(()=>{s[p].splice(i,1);s[o].push(b)},`${b.n} moved to path ${o.toUpperCase()}`)]);it.push([`Remove Path ${p.toUpperCase()}`,()=>act(()=>join(o),`Path ${p.toUpperCase()} removed`)])}
- if(b.n=="Amp")it.push(["Change capture...",()=>act(()=>{const l=["Twin Clean","JCM800","AC30"];b=s[where(b.k)[0]].find(q=>q.k==b.k);b.v=l[(l.indexOf(b.v)+1)%3]},"Capture changed")]);
- it.push(["Delete",()=>act(()=>s[p].splice(i,1),`${b.n} deleted`+(s.a&&(p=="a"||p=="b")&&s[p].length==0?`. Path ${p.toUpperCase()} is now dry`:""))]);
- M.innerHTML="";it.forEach(([t,f])=>{const q=document.createElement("button");q.textContent=t;q.setAttribute("role","menuitem");q.onclick=()=>{M.hidden=true;f()};M.append(q)});M.hidden=false;M.style.left=Math.min(x,innerWidth-260)+"px";M.style.top=Math.min(y,innerHeight-M.offsetHeight-8)+"px";M.firstChild.focus({preventScroll:true})}
-const cable=()=>{const e=document.createElement("span");e.className="cable";return e},pan=v=>v==0?"C":(v<0?"L":"R")+Math.abs(v),lev=v=>v<=-60?"Off":(v>0?"+":"")+v+" dB";
-function lane(p){const d=document.createElement("div");d.className="path";const t=document.createElement("span");t.className="tag";t.textContent=p.toUpperCase();d.append(t,cable());
- if(!s[p].length){const e=document.createElement("button");e.className="dry";e.textContent="Dry";e.title="No blocks: the clean signal passes";d.append(e,cable())}s[p].forEach(b=>d.append(card(b),cable()));return d}
-function draw(){const c=$("chain");c.innerHTML="";s.pre.forEach(b=>c.append(card(b),cable()));
- if(s.a){const w=document.createElement("div");w.className="split";const q=document.createElement("div");q.className="paths";q.append(lane("a"),lane("b"));const x=document.createElement("button");x.className="mix"+(sel=="mix"?" sel":"");x.innerHTML=`Mix<small>A ${lev(m.la)} · ${pan(m.pa)}</small><small>B ${lev(m.lb)} · ${pan(m.pb)}</small>`;x.onclick=()=>{sel="mix";draw()};w.append(q,x);c.append(w,cable());s.post.forEach(b=>c.append(card(b),cable()))}
- const pl=document.createElement("button");pl.className="plus";pl.textContent="+";pl.title="Add a block";c.append(pl);
- const P=$("panel");if(sel=="mix"&&s.a){P.innerHTML="<h3>Mix</h3><div class='knobs'></div>";const k=P.lastChild;[["Level A","la",-60,12],["Pan A","pa",-100,100],["Level B","lb",-60,12],["Pan B","pb",-100,100]].forEach(([n,f,a,z])=>{const l=document.createElement("label"),o=()=>f[0]=="l"?lev(m[f]):pan(m[f]);l.innerHTML=`<span>${n}: <b>${o()}</b></span><input type=range min=${a} max=${z} value=${m[f]} aria-label="${n}">`;const r=l.lastChild;r.oninput=()=>{m[f]=+r.value;l.querySelector("b").textContent=o()};r.onchange=draw;k.append(l)});
-  const l=document.createElement("label");l.innerHTML=`<span>Invert B</span><input type=checkbox ${m.inv?"checked":""} style="width:20px;height:20px">`;l.lastChild.onchange=e=>{m.inv=e.target.checked};k.append(l)}
- else{const w=sel&&where(sel),b=w&&s[w[0]][w[1]];P.innerHTML=b?`<h3>${b.n}</h3><p>${b.v}${s.a&&(w[0]=="a"||w[0]=="b")?" · path "+w[0].toUpperCase():""}. O painel do bloco não muda.</p>`:"<p>Clique num bloco ou no Mix.</p>"}
- $("info").textContent=s.a?"Two paths, aligned"+(m.pa!=m.pb?" · stereo":""):"One path";
- const D=$("demos");D.innerHTML="";Object.keys(demos).forEach(n=>{const b=document.createElement("button");b.className="chip"+(demo==n?" on":"");b.textContent=n;b.onclick=()=>{demo=n;s=demos[n]();m=mix0();if(n=="Two amps"){m.pa=-100;m.pb=100}sel=s.a?"mix":null;undo=[];$("msg").textContent="";draw()};D.append(b)});
- const u=document.createElement("button");u.className="chip";u.textContent="↶ Undo";u.disabled=!undo.length;u.onclick=()=>{const l=undo.pop();s=l.s;m=l.m;$("msg").textContent="Undone";draw()};D.append(u);
- const z=document.createElement("button");z.className="chip";z.textContent=$("app").classList.contains("small")?"Ver em 1280×800":"Ver em 960×600";z.onclick=()=>{$("app").classList.toggle("small");draw()};D.append(z)}
-addEventListener("pointerdown",e=>{if(!$("menu").contains(e.target))$("menu").hidden=true});addEventListener("keydown",e=>{if(e.key=="Escape")$("menu").hidden=true});draw();
+function join(keep){s.pre=[...s.pre,...(s[keep]||[]),...s.post];s.post=[];s.a=s.b=null;m=mix0()}
+// Um passo do Split (w="s") ou do Mix (w="m"); d=-1 esquerda, 1 direita. Devolve o motivo se parou.
+function step(w,d){const L=w=="s",out=L?d<0:d>0,from=L?s.pre:s.post;
+ if(out){const x=L?from[from.length-1]:from[0];if(!x)return"No more blocks on that side";if(count(x.n)>=4)return`All 4 ${x.n} blocks are in use: delete one, or drag the card into a path`;
+  L?from.pop():from.shift();const c={...x,k:++id};L?(s.a.unshift(x),s.b.unshift(c)):(s.a.push(x),s.b.push(c));return}
+ const i=L?0:s.a.length-1,j=L?0:s.b.length-1,x=s.a[i],y=s.b[j];if(!x&&!y)return"No more blocks in the paths";
+ if(!same(x,y))return"The paths differ here: drag the card out instead";s.a.splice(i,1);s.b.splice(j,1);L?s.pre.push(x):s.post.unshift(x)}
+function movePoint(w,n){act(()=>{let done=0,why;for(;done<Math.abs(n);done++)if(why=step(w,Math.sign(n)))break;if(s.a&&!s.a.length&&!s.b.length){join("a");return"Both paths are empty: the split was removed"}
+ return why||(done?`${w=="s"?"Split":"Mix"} moved`:"")})}
+function moveCard(k,p,i){act(()=>{const[q,j]=where(k),b=s[q][j];if(q==p&&(i==j||i==j+1))return"";s[q].splice(j,1);if(q==p&&i>j)i--;s[p].splice(i,0,b);return`${b.n} moved ${p=="a"||p=="b"?"to path "+p.toUpperCase():p=="pre"?"before the split":"after the mix"}`})}
+const roles={sum:()=>false,keep:x=>x,wide:()=>true};
+function flow(){const f={};let st=false;const run=(l,x)=>{l.forEach(b=>{const o=roles[T[b.n][1]](x);f[b.k]=(x?"═":"─")+"›"+(o?"═":"─");x=o});return x};st=run(s.pre,st);if(s.a){const a=run(s.a,st),b=run(s.b,st);f.a=a;f.b=b;f.mix=a||b||m.pa!=0||m.pb!=0;st=s.nomix?true:f.mix}f.out=run(s.post,st);return f}
+function menu(items,x,y){const M=$("menu");M.innerHTML="";items.forEach(([t,f,off])=>{const q=document.createElement("button");q.textContent=t;q.disabled=!!off;q.setAttribute("role","menuitem");q.onclick=()=>{M.hidden=true;f()};M.append(q)});M.hidden=false;M.style.left=Math.min(x,innerWidth-260)+"px";M.style.top=Math.max(8,Math.min(y,innerHeight-M.offsetHeight-8))+"px";const e=M.querySelector("button:not(:disabled)");e&&e.focus({preventScroll:true})}
+function cardMenu(b,x,y){const[p,i]=where(b.k),it=[],full=count(b.n)>=4;
+ if(!s.a){it.push([full?`Add Parallel Path (all 4 ${b.n} in use)`:"Add Parallel Path",()=>act(()=>{s={pre:s.pre.slice(0,i),a:[b],b:[{...b,k:++id}],post:s.pre.slice(i+1)};return"Path B starts as a copy: same sound until you change it"}),full]);
+  it.push(["Split to L and R",()=>act(()=>{const own=s.pre.slice(i),lack=own.find(x=>count(x.n)+own.filter(y=>y.n==x.n).length>4);if(lack)return`Not enough free ${lack.n} blocks to copy the path. In the app: start path B empty?`;s={pre:s.pre.slice(0,i),a:own,b:own.map(x=>({...x,k:++id})),post:[],nomix:true};m=mix0();m.pa=-100;m.pb=100;return"Path A goes to L and path B to R, as copies"})]);
+  if(i>0)it.push([`Run in Parallel with ${s.pre[i-1].n}`,()=>act(()=>{s={pre:s.pre.slice(0,i-1),a:[s.pre[i-1]],b:[b],post:s.pre.slice(i+1)};return`${b.n} moved to path B`})])}
+ else if(p=="a"||p=="b"){const o=p=="a"?"b":"a";it.push([`Move to Path ${o.toUpperCase()}`,()=>moveCard(b.k,o,s[o].length)]);it.push([`Remove Path ${p.toUpperCase()}`,()=>act(()=>{join(o);return`Path ${p.toUpperCase()} removed`})])}
+ if(b.n=="Amp")it.push(["Change capture...",()=>act(()=>{const l=["Twin Clean","JCM800","AC30"],[q,j]=where(b.k);s[q][j]={...b,v:l[(l.indexOf(b.v)+1)%3]};return"Capture changed"})]);
+ it.push(["Delete",()=>act(()=>{const[q,j]=where(b.k);s[q].splice(j,1);if(s.a&&!s.a.length&&!s.b.length){join("a");return"Both paths are empty: the split was removed"}return`${b.n} deleted`+(s.a&&(q=="a"||q=="b")&&!s[q].length?`. Path ${q.toUpperCase()} is now dry`:"")})]);menu(it,x,y)}
+function card(b,f){const e=document.createElement("button");e.className="card"+(sel==b.k?" sel":"");e.dataset.k=b.k;e.style.setProperty("--c",T[b.n][0]);e.innerHTML=`<span>${b.n}<small>${b.v}</small><i>${f[b.k]}</i></span>`;e.setAttribute("aria-label",`${b.n}, ${b.v}`);
+ e.onclick=()=>{sel=b.k;draw()};e.oncontextmenu=v=>{v.preventDefault();cardMenu(b,v.clientX,v.clientY)};e.onpointerdown=v=>{if(v.button==0)drag={k:b.k,x:v.clientX,y:v.clientY,on:false}};return e}
+function slot(p,i){const e=document.createElement("span");e.className="slot";e.dataset.p=p;e.dataset.i=i;return e}
+function plus(p){const e=document.createElement("button");e.className="plus";e.textContent="+";e.title=e.ariaLabel=p=="a"||p=="b"?`Add to path ${p.toUpperCase()}`:"Add a block";e.onclick=v=>menu(Object.keys(T).map(n=>[count(n)>=4?`${n} (4 of 4 in use)`:n,()=>act(()=>{s[p].push(B(n));return`${n} added`}),count(n)>=4]),v.clientX,v.clientY);return e}
+const pan=v=>v==0?"C":(v<0?"L":"R")+Math.abs(v),lev=v=>v<=-60?"Off":(v>0?"+":"")+v+" dB";
+function outs(){const e=document.createElement("div");e.className="outs";["a","b"].forEach(p=>{const q=document.createElement("button");q.className="out"+(sel=="o"+p?" sel":"");q.innerHTML=`${p=="a"?"L":"R"}<small>${lev(m["l"+p])}</small>`;q.title=`Path ${p.toUpperCase()} goes to the ${p=="a"?"left":"right"} output`+(flow()[p]?". It is stereo: it is mixed to mono on this side":"");q.onclick=()=>{sel="o";draw()};e.append(q)});return e}
+function point(w,f){const e=document.createElement("button");e.className=`pt ${w}`+(sel==w?" sel":"");e.dataset.w=w;e.title=w=="s"?"Drag, or Alt+←/→, to move the split":"Drag, or Alt+←/→, to move the mix. Click to edit it";
+ e.innerHTML=w=="s"?"<span>Split</span>":`Mix<small>A ${lev(m.la)} ${pan(m.pa)}</small><small>B ${lev(m.lb)} ${pan(m.pb)}</small><i>›${f.mix?"═":"─"}</i>`;
+ e.onclick=()=>{sel=w;draw();document.querySelector(`[data-w=${w}]`).focus()};if(w=="m")e.oncontextmenu=v=>{v.preventDefault();menu([["Remove Mix",()=>act(()=>{s.nomix=true;return(m.pa!=-100||m.pb!=100)?"Mix removed: A now goes to L and B to R (the panning changed)":"Mix removed: A goes to L, B to R"}),s.post.length>0]],v.clientX,v.clientY);if(s.post.length)say("Remove the blocks after the Mix first, or drag them into a path")};e.onpointerdown=v=>{if(v.button==0)drag={w,x:v.clientX,y:v.clientY,on:false}};return e}
+function draw(){const c=$("chain"),f=flow();c.innerHTML="";const lane=(p,to)=>{(s[p]||[]).forEach((b,i)=>to.append(slot(p,i),card(b,f)));to.append(slot(p,(s[p]||[]).length))};
+ lane("pre",c);if(s.a){const w=document.createElement("div");w.className="split";const q=document.createElement("div");q.className="paths";["a","b"].forEach(p=>{const d=document.createElement("div");d.className="path";const t=document.createElement("span");t.className="tag";t.textContent=p.toUpperCase();d.append(t);
+  if(!s[p].length){const e=document.createElement("span");e.className="dry";e.textContent="Dry";e.title="No blocks: the clean signal passes";d.append(slot(p,0),e)}lane(p,d);d.lastChild.before(plus(p));q.append(d)});w.append(point("s",f),q,s.nomix?outs():point("m",f));c.append(w);if(!s.nomix)lane("post",c)}
+ if(s.a&&s.nomix){const a=document.createElement("button");a.className="chip";a.textContent="+ Add Mix";a.title="Join the paths to keep adding blocks after them";a.onclick=()=>act(()=>{s.nomix=false;m.pa=-100;m.pb=100;sel="m";return"Mix added with A on L and B on R: the sound did not change"});c.append(a)}else c.append(plus(s.a?"post":"pre"));
+ const P=$("panel");if((sel=="m"||sel=="o")&&s.a){P.innerHTML=s.nomix?"<h3>Outputs</h3><p>No Mix: path A goes to L and path B to R. A stereo path is mixed to mono on its side; on a mono output both are mixed.</p><div class='knobs'></div>":"<h3>Mix</h3><div class='knobs'></div>";const k=P.lastChild;[["Level A","la",-60,12],["Pan A","pa",-100,100],["Level B","lb",-60,12],["Pan B","pb",-100,100]].filter(x=>!s.nomix||x[1][0]=="l").forEach(([n,g,a,z])=>{const l=document.createElement("label"),o=()=>g[0]=="l"?lev(m[g]):pan(m[g]);l.innerHTML=`<span>${n}: <b>${o()}</b></span><input type=range min=${a} max=${z} value=${m[g]} aria-label="${n}">`;const r=l.lastChild;r.oninput=()=>l.querySelector("b").textContent=g[0]=="l"?lev(+r.value):pan(+r.value);r.onchange=()=>act(()=>{m[g]=+r.value});k.append(l)});
+  const l=document.createElement("label");l.innerHTML=`<span>Invert B</span><input type=checkbox ${m.inv?"checked":""} style="width:20px;height:20px">`;l.lastChild.onchange=e=>act(()=>{m.inv=e.target.checked});k.append(l)}
+ else{const w=typeof sel=="number"&&where(sel),b=w&&s[w[0]][w[1]];P.innerHTML=b?`<h3>${b.n}</h3><p>${b.v}${s.a&&(w[0]=="a"||w[0]=="b")?" · path "+w[0].toUpperCase():""}. O painel do bloco não muda.</p>`:sel=="s"&&s.a?"<h3>Split</h3><p>Manda o mesmo sinal aos dois caminhos. Não tem ajustes.</p>":"<p>Clique num bloco ou no Mix.</p>"}
+ $("info").textContent=(s.a?(s.nomix?"Two paths, A to L and B to R":"Two paths, aligned"):"One path")+(f.out?" · stereo out":" · mono out")+` · Amp ${count("Amp")} of 4`;
+ const D=$("demos");D.innerHTML="";const chip=(t,go,on,off)=>{const b=document.createElement("button");b.className="chip"+(on?" on":"");b.textContent=t;b.disabled=!!off;b.onclick=go;D.append(b)};
+ Object.keys(demos).forEach(n=>chip(n,()=>load(n),demo==n));chip("↶ Undo",()=>{const l=undo.pop();s=l.s;m=l.m;say("Undone");draw()},false,!undo.length);chip($("app").classList.contains("small")?"Ver em 1280×800":"Ver em 960×600",()=>{$("app").classList.toggle("small");draw()})}
+function load(n){demo=n;const[x,a,b]=demos[n]();s=x;m=mix0();m.pa=a;m.pb=b;sel=s.a?"m":null;undo=[];say("");draw()}
+const mid=e=>{const r=e.getBoundingClientRect();return[r.left+r.width/2,r.top+r.height/2]},cards=p=>s[p].map(b=>document.querySelector(`[data-k="${b.k}"]`));
+function steps(w,x){if(w=="s"){const l=cards("pre").filter(e=>mid(e)[0]>x).length;return l?-l:cards("a").filter(e=>mid(e)[0]<x).length}const r=cards("post").filter(e=>mid(e)[0]<x).length;return r||-cards("a").filter(e=>mid(e)[0]>x).length}
+addEventListener("pointermove",e=>{if(!drag)return;if(!drag.on&&Math.hypot(e.clientX-drag.x,e.clientY-drag.y)<6)return;drag.on=true;document.querySelectorAll(".drop,.sweep").forEach(x=>x.classList.remove("drop","sweep"));
+ if(drag.w){drag.n=steps(drag.w,e.clientX);const L=drag.w=="s",out=L?drag.n<0:drag.n>0,n=Math.abs(drag.n),pick=(l)=>L?(out?l.slice(-n):l.slice(0,n)):(out?l.slice(0,n):l.slice(-n));if(n)(out?pick(cards(L?"pre":"post")):[...pick(cards("a")),...pick(cards("b"))]).forEach(x=>x.classList.add("sweep"));
+  say(n?(out?"Drop to give each path its own copy":"Drop to merge matching blocks"):"");return}
+ document.querySelector(`[data-k="${drag.k}"]`).classList.add("drag");let best,d=1e9;document.querySelectorAll(".slot").forEach(x=>{const[a,b]=mid(x),q=Math.hypot(a-e.clientX,(b-e.clientY)*2);if(q<d){d=q;best=x}});best.classList.add("drop");drag.to=[best.dataset.p,+best.dataset.i]});
+addEventListener("pointerup",()=>{const d=drag;drag=null;if(!d||!d.on)return;addEventListener("click",e=>{e.stopPropagation();e.preventDefault()},{capture:true,once:true});setTimeout(()=>dispatchEvent(new Event("click")),0);if(d.w){d.n?movePoint(d.w,d.n):draw()}else moveCard(d.k,...d.to)});
+addEventListener("pointerdown",e=>{if(!$("menu").contains(e.target))$("menu").hidden=true});
+addEventListener("keydown",e=>{if(e.key=="Escape")$("menu").hidden=true;const d=e.key=="ArrowLeft"?-1:e.key=="ArrowRight"?1:0;if(e.altKey&&d&&(sel=="s"||sel=="m")&&s.a){e.preventDefault();const w=sel;movePoint(w,d);const p=document.querySelector(`[data-w=${w}]`);p&&p.focus()}});
+load(Object.keys(demos)[0]);
 </script></body></html>

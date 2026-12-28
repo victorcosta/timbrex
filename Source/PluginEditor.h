@@ -36,7 +36,7 @@ public:
     const juce::String& getSelectedBlock() const { return selected; }
 
     /** Seletor de blocos no lugar do painel (TBX-722): vazio = Add Block; senão Change Model desse bloco. */
-    void openBlockSelector (const juce::String& changeInstanceId = {});
+    void openBlockSelector (const juce::String& changeInstanceId = {}, int index = -1, int segment = -1);
     /** `restoreFocus`: devolve o foco a quem abriu (fechar sem escolher); depois de uma escolha o foco vai para o bloco. */
     void closeBlockSelector (bool restoreFocus = true);
     ui::BlockSelector* getBlockSelector() const { return selector.get(); }
@@ -136,6 +136,8 @@ private:
     std::unique_ptr<ui::BlockSelector> selector;
     std::vector<std::unique_ptr<ui::BlockSelector>> retiredSelectors;   // os fechados saem depois do callback que os fechou
     juce::Component::SafePointer<juce::Component> selectorOpener;      // quem tinha o foco ao abrir (o ＋ ou o nome do bloco)
+    std::pair<int, int> addPlace { -1, -1 };                           // onde o Add Block põe o bloco: posição e trecho
+    bool panelJoined = true;                                           // o painel do Mix foi montado com Mix, ou para as saídas L e R
     std::optional<Theme::Category> lastAddCategory;                    // a última categoria do Add Block, nesta janela
     ui::StatusBar status;
     ui::ConfirmBanner confirm;

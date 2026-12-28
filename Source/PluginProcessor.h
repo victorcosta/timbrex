@@ -8,6 +8,7 @@
 #include "chain/Budget.h"
 #include "chain/Chain.h"
 #include "chain/ChainModel.h"
+#include "chain/PathEdit.h"
 #include "chain/Scenes.h"
 #include "dsp/OutputLimiter.h"
 #include "dsp/Tuner.h"
@@ -73,7 +74,19 @@ public:
     juce::StringArray getChain() const;
     /** Acrescenta a instância livre de menor número do tipo ("delay") em `index` (-1 = no fim),
         com os parâmetros no padrão. Devolve o id ("delay2"), ou vazio se o tipo não existe ou não há vaga. */
-    juce::String addBlock (const juce::String& typeId, int index = -1);
+    /** `segment` (ChainModel::Segment): em qual trecho, quando `index` cai no limite entre dois; -1 = o do bloco que está ali. */
+    juce::String addBlock (const juce::String& typeId, int index = -1, int segment = -1);
+    // --- Caminhos paralelos (TBX-708, ADR-011) ---
+    /** A ordem e os caminhos. */
+    ChainModel getModel() const;
+    /** Cadeia, cenas e arquivos de agora, para planejar uma ação (namespace path). */
+    ChainLayout getLayout() const;
+    /** Preenche a estimativa de CPU do plano. */
+    PathEdit withCpu (PathEdit) const;
+    /** Faz o que foi planejado, num passo de desfazer. false = nada mudou, ou a cadeia já é outra. */
+    bool perform (const PathEdit&);
+    static constexpr auto mixId = path::mixId;
+
     /** Tira da cadeia e limpa o arquivo do bloco. */
     bool removeBlock (const juce::String& instanceId);
     /** Troca o bloco pelo modelo `typeId` na mesma posição, numa publicação só da cadeia e num passo só de desfazer (TBX-722).
@@ -207,22 +220,36 @@ private:
         uint64_t serial;   // ordem em que saiu da cadeia
         uint64_t group = 0;      // cauda de preset (TBX-730): o grupo dela, fora da cadeia (`before` não vale); 0 = na cadeia
         bool series = false;     // no grupo, passa adiante o som dos blocos anteriores
+        int segment = 0;         // o trecho em que está (ChainModel::Segment)
+        std::shared_ptr<PathTail> paths {};   // cauda de preset com caminhos: a união deles, a mesma no grupo inteiro
     };
     std::vector<Tail> tails;                                     // na ordem do sinal
     uint64_t tailSerial = 0;
-    struct RetiredTail { std::unique_ptr<Block> block; uint64_t generation; };
+    struct RetiredTail { std::unique_ptr<Block> block; uint64_t generation = 0; std::shared_ptr<PathTail> paths {}; };
     std::vector<RetiredTail> retiredTails;                       // à espera de a cadeia sem elas ser adotada, para apagar
     uint64_t orderSince = 0;                                     // geração mais antiga com a ordem publicada
     juce::StringArray publishedOrder;                            // model.order da última publishChain
     /** Atualiza as caudas para a cadeia que vai ser publicada; devolve as que ficam de fora. */
-    std::vector<std::unique_ptr<Block>> updateTails (Transition);
+    std::vector<RetiredTail> updateTails (Transition);
     /** Caudas demais, ou cadeia e caudas acima de 85 % do prazo: as mais antigas terminam em 0,2 s. */
     void limitTails();
     /** Troca de preset, antes de mudar parâmetros e cadeia: congela os delays e reverbs do fim, para soarem com os ajustes de antes.
         Só passam adiante os que têm depois deles apenas outros iguais, ou blocos por onde o som passa sem mudar nem atrasar. */
     void carryPresetTails();
-    /** Quantos blocos vêm antes desse fim da cadeia publicada; `leaving` recebe os que têm cauda, `passing` os que deixam o som passar. */
-    int presetTailStart (std::vector<Block*>& leaving, std::vector<Block*>& passing) const;
+    /** Esse fim da cadeia publicada. Com caminhos, só entra neles se tudo depois da união também fica; aí cada um tem o seu fim. */
+    struct PresetEnd
+    {
+        static constexpr int none = 1 << 20;
+        std::array<int, 4> start { none, none, none, none };   // por ChainModel::Segment, em posições de publishedOrder
+        std::vector<Block*> leaving, passing;                  // os que têm cauda, e os que deixam o som passar
+        bool contains (const Tail& t) const { return t.group == 0 && t.before >= start[(size_t) t.segment]; }
+    };
+    PresetEnd presetEnd() const;
+    /** Troca de preset: a união de agora fica como está para o som que sai, e a próxima cadeia ganha outra. */
+    std::shared_ptr<PathTail> replaceMix();
+    /** Põe `next` no lugar da cadeia de agora, com blocos novos para os ids que entram. `params`: os valores de quem entra e da união. */
+    bool applyLayout (const ChainLayout& next, const std::map<juce::String, juce::String>& copies, Transition, const SceneValues& params);
+    std::map<juce::String, juce::String> pendingCopies;          // com chainMutex: para a próxima publishChain (Chain::copyOf)
     bool hasPresetTails() const;                                 // alguma ainda soa
     std::atomic<uint64_t> newVolumeAt { 0 };                     // geração da cadeia que traz o volume do preset novo: até ela, vale o anterior
     void releaseTails();                                         // timer e prepareToPlay: publica sem as que terminaram e apaga as já trocadas
@@ -240,13 +267,6 @@ private:
     float peakOf (const std::vector<budget::Item>& chain, const std::vector<budget::Item>& running) const;
     budget::Check checkEdit (float before, const std::vector<budget::Item>& edited, const std::vector<budget::Item>& running) const;
     budget::Item newBudgetItem (const juce::String& typeId, const std::vector<budget::Item>& running) const;
-    /** Arquivo de um bloco: carregado (`file`), ou referência que não foi encontrada (`missing`), ou nenhum. */
-    struct BlockFile
-    {
-        juce::File file;
-        preset::FileRef missing;
-        bool isEmpty() const { return file == juce::File() && missing.isEmpty(); }
-    };
     BlockFile getBlockFileState (const juce::String& instanceId) const;
     /** Põe o bloco no estado de arquivo `s`, sem desfazer. Vazio = ok, senão o erro do carregamento (nada muda). */
     juce::String applyBlockFile (const juce::String& instanceId, const BlockFile& s, const Block::AcceptLoad& accept = {});
@@ -283,6 +303,7 @@ private:
     /** Com chainMutex e os parâmetros do preset já aplicados, antes da publishChain (whole): o prepare instala a captura ou a IR e parte dos
         valores deles, sem rampa. Os blocos que saem são apagados depois da troca, como as caudas. */
     bool swapIn (std::vector<FreshBlock>&&);   // false = nada entrou
+    std::vector<std::shared_ptr<PathTail>> replacedPaths; // idem, com a união dos presets que saíram
     std::vector<std::unique_ptr<Block>> replacedBlocks;   // com chainMutex: saíram no swapIn e esperam a próxima publishChain
     /** Arquivos do preset nos blocos que já existem; roda na thread da interface. Devolve os avisos. */
     juce::StringArray applyPresetFiles (const WantedFiles& wanted, const juce::File& presetFolder);
@@ -291,6 +312,8 @@ private:
 
     std::array<std::unique_ptr<Block>, kPoolSize> pool;   // com chainMutex; vazio até a instância entrar na cadeia, ou depois de ela virar cauda. Quem aponta para um bloco fora da trava é só a thread da interface, a única que os tira daqui
     ChainModel model;
+    std::optional<ChainModel::Split> publishedSplit;   // model.split da última publishChain
+    std::unique_ptr<PathMix> mix;                      // a união da cadeia montada
     ChainRunner runner;
     mutable std::recursive_mutex chainMutex;    // model, runner (lado da interface) e apvts.state; nunca no áudio. Recursiva: o host pode reentrar ao ser avisado de parâmetro
     juce::AudioBuffer<float> scratch;           // seco para as rampas da cadeia

@@ -10,12 +10,14 @@
 
 ## Baixar
 
+**[Baixar a versão mais recente](https://github.com/victorcosta/timbrex/releases/latest)**: em *Assets*, escolha o arquivo do seu sistema.
+
 | Sistema | Arquivo | O que vem |
 |---|---|---|
-| macOS 11 ou mais novo, Apple Silicon (M1 em diante) | [**timbrex-macOS.zip**](https://github.com/victorcosta/timbrex/releases/download/testing/timbrex-macOS.zip) | app, VST3 e AU |
-| Windows, 64 bits | [**timbrex-Windows.zip**](https://github.com/victorcosta/timbrex/releases/download/testing/timbrex-Windows.zip) | app e VST3 |
+| macOS 11 ou mais novo, Apple Silicon ou Intel | `timbrex-X.Y.Z-macOS-universal.zip` | app, VST3 e AU |
+| Windows, 64 bits | `timbrex-X.Y.Z-Windows-x64.zip` | app e VST3 |
 
-São builds de teste, geradas a cada mudança na `main` que passa nos testes. Para Mac com Intel e Linux, por enquanto, é preciso [compilar](#compilar).
+Quem quiser experimentar antes o que vem na próxima versão pode usar a [build de teste](https://github.com/victorcosta/timbrex/releases/tag/testing), gerada a cada mudança na `main` que passa nos testes (no Mac, só Apple Silicon). Para Linux, por enquanto, é preciso [compilar](#compilar).
 
 **Na primeira vez que abrir**, o sistema avisa que não conhece o desenvolvedor, porque o Timbrex ainda não tem assinatura paga da Apple nem da Microsoft:
 

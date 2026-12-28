@@ -1790,13 +1790,13 @@ juce::String TimbrexProcessor::loadBlockFile (const juce::String& instanceId, co
             const int index = model.order.indexOf (instanceId);
             if (index < 0)
                 return true;
-            auto edited = running;
+            // Antes e depois saem da mesma estimativa, e só o custo do arquivo muda: o medido do bloco não entra, porque um engasgo do sistema
+            // o faria parecer mais pesado que qualquer arquivo novo (TBX-740).
+            auto current = running;
+            current[(size_t) index].mean = -1.0f;
+            auto edited = current;
             edited[(size_t) index].fileLoad = fileLoad;
-            edited[(size_t) index].mean = -1.0f;
-            // Um arquivo que não pesa mais que o atual não aumenta a carga: o medido e o estimado não se comparam, os custos dos arquivos sim.
-            const float current = running[(size_t) index].fileLoad;
-            const bool noHeavier = current > 0.0f && fileLoad <= current;
-            *gate = checkEdit (peakOf (noHeavier ? edited : running, running), edited, running);
+            *gate = checkEdit (peakOf (current, running), edited, running);
             return gate->level < budget::Level::confirm;
         };
     if (const auto error = applyBlockFile (instanceId, after, accept); error.isNotEmpty())

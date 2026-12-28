@@ -32,10 +32,10 @@ De tarefas já feitas. Nenhuma tem defeito conhecido: só não há registro do t
 | O que testar | Tarefas |
 |---|---|
 | **Leitor de tela (VoiceOver)** | TBX-303 e TBX-309 (componentes e atalhos), TBX-503 (Preset Scenes), TBX-703 (Dual Delay), TBX-708 (Split, Mix, L e R), TBX-722 (Block Selector; também o teclado), TBX-736 (Update Check) |
-| **Numa DAW** | TBX-506 (Global Tempo / Tap Tempo: AU e VST3, com a DAW mudando e parando de informar o BPM), TBX-744 (sessão da 0.2.0 com o Harmonizer e automação), TBX-204 e TBX-417 (automação), TBX-503 (automação com cenas: AU no GarageBand e VST3 em outra), TBX-703 (Logic e outras), TBX-708 (sessão longa), TBX-727 (compensação de latência), TBX-736 (Update Check) |
+| **Numa DAW** | TBX-506 (Global Tempo / Tap Tempo: AU e VST3, com a DAW mudando e parando de informar o BPM), TBX-743 (o pulso na batida: play, loop e salto), TBX-744 (sessão da 0.2.0 com o Harmonizer e automação), TBX-204 e TBX-417 (automação), TBX-503 (automação com cenas: AU no GarageBand e VST3 em outra), TBX-703 (Logic e outras), TBX-708 (sessão longa), TBX-727 (compensação de latência), TBX-736 (Update Check) |
 | **No Windows** | TBX-703 (Dual Delay), TBX-708 (caminhos paralelos; o CI do PR #13 testa), TBX-736 (Update Check) |
 | **Em outro computador** | TBX-503 (CPU da troca de cena, num mais lento), TBX-733 (Test Downloads, num Mac com Intel) |
-| **Som** | TBX-506 (tocando: Tap, troca de BPM e o Sync do Rotary), TBX-105 (afinador com guitarra), TBX-727 (estalos a 96 e 192 kHz) |
+| **Som** | TBX-506 (tocando: Tap, troca de BPM e o Sync do Rotary), TBX-743 (o Tremolo na batida, e a afinação do Chorus nos 50 ms depois de um salto), TBX-105 (afinador com guitarra), TBX-727 (estalos a 96 e 192 kHz) |
 
 **Anotações antigas sem decisão:** ajustes de gosto da TBX-311 (Revisão de design) e, na TBX-408 (Reverb com tipos), presets salvos antes de 2026-12-16, que soam com mais efeito.
 
@@ -46,31 +46,26 @@ De tarefas já feitas. Nenhuma tem defeito conhecido: só não há registro do t
 | | Tarefa | Observação |
 |---|---|---|
 | **Versão atual** | | |
-| 1 | TBX-743 (Beat Alignment) | a próxima (usuário, 2026-12-28) |
-| 2 | TBX-738 (Percent Entry) | defeito visível: digitar "80%" vira 100 % |
-| 3 | TBX-745 (Stale Preset List) | defeito raro: o app pode fechar; está na 0.2.0 |
-| 4 | TBX-741 (Latency Race) | defeito sem efeito visto até agora |
-| 5 | TBX-739 (Test Temp Files) | só testes |
-| 6 | TBX-713 (amps modelados) | estudo feito e plano aprovado; começa pelo Dreamer |
-| 7 | TBX-709 (acoplamento da UI) | atualizar o graphify antes de iniciar |
-| 8 | TBX-707 (transposição da afinação) | |
-| 9 | TBX-411 (reverb por convolução) | |
-| 10 | TBX-601 (ícone e identidade visual) | |
-| 11 | TBX-605 (README com GIF e guia de uso) | |
-| 12 | TBX-603 (Instalador para Windows) | |
-| 13 | TBX-737 (Update Install) | exige ADR próprio; o usuário decide entre deixar de aceitar o macOS 11 e usar o Sparkle antigo |
+| 1 | TBX-713 (amps modelados) | estudo feito e plano aprovado; começa pelo Dreamer |
+| 2 | TBX-709 (acoplamento da UI) | atualizar o graphify antes de iniciar |
+| 3 | TBX-707 (transposição da afinação) | |
+| 4 | TBX-411 (reverb por convolução) | |
+| 5 | TBX-601 (ícone e identidade visual) | |
+| 6 | TBX-605 (README com GIF e guia de uso) | |
+| 7 | TBX-603 (Instalador para Windows) | |
+| 8 | TBX-737 (Update Install) | exige ADR próprio; o usuário decide entre deixar de aceitar o macOS 11 e usar o Sparkle antigo |
 | **Controle ao vivo** | | |
-| 14 | TBX-501 (MIDI learn) e TBX-502 (pedal de expressão) | |
-| 15 | TBX-705 (oitavador polifônico) e TBX-706 (pitch bend) | depois do MIDI |
-| 16 | TBX-504 (Modo palco) e TBX-505 (Looper) | |
+| 9 | TBX-501 (MIDI learn) e TBX-502 (pedal de expressão) | |
+| 10 | TBX-705 (oitavador polifônico) e TBX-706 (pitch bend) | depois do MIDI |
+| 11 | TBX-504 (Modo palco) e TBX-505 (Looper) | |
 | **Versão futura** | | |
-| 17 | TBX-742 (Dual Input) | depois do MIDI; exige ADR |
-| 18 | TBX-606 (capturas do TONE3000 no app) | opcional; exige ADR |
+| 12 | TBX-742 (Dual Input) | depois do MIDI; exige ADR |
+| 13 | TBX-606 (capturas do TONE3000 no app) | opcional; exige ADR |
 | **Por último** | | |
-| 19 | TBX-602 (assinatura e notarização no macOS) | conta paga da Apple |
-| 20 | TBX-731 (Linux de volta ao CI) | |
+| 14 | TBX-602 (assinatura e notarização no macOS) | conta paga da Apple |
+| 15 | TBX-731 (Linux de volta ao CI) | |
 
-- **Decidido pelo usuário:** a TBX-743 logo depois da TBX-506, concluída em 2026-12-28; a ordem relativa de TBX-713, 709, 603 e 737; o MIDI antes de TBX-705, 706 e 742; TBX-602 e TBX-731 no fim. As demais posições são proposta, para ele ajustar.
+- **Decidido pelo usuário:** a ordem relativa de TBX-713, 709, 603 e 737; o MIDI antes de TBX-705, 706 e 742; TBX-602 e TBX-731 no fim. As demais posições são proposta, para ele ajustar.
 - **Sem custo financeiro por enquanto** (usuário, 2026-12-24): nada que exija pagamento entra na fila agora. Por isso a TBX-602 fica por último, e a TBX-737 vem antes dela, sem assinatura paga.
 - **Descartadas:** TBX-710 (ping-pong do Delay), porque o modo Ping-Pong do Dual Delay (TBX-703) ocupa o lugar dela; TBX-711 (harmonizador diatônico), porque o Harmonizer sai do app (TBX-744).
 - **Build de teste do README:** é a da `main` com a 0.2.0 (`ec3fca9`, 2026-12-28). O README aponta para a versão mais recente e deixa a build de teste como opção.
@@ -110,7 +105,7 @@ Tudo aqui passou nos testes e está em uso no app. Só não há registro de o us
 | **M2** | TBX-202 (`Block`), TBX-203 (`Chain`), TBX-204 (parâmetros e automação), TBX-205 (editar a cadeia), TBX-206 (presets), TBX-207 (desfazer) |
 | **M3** | TBX-301 (tema), TBX-302 (LookAndFeel), TBX-303 (componentes), TBX-304 (layout), TBX-305 (arrastar e soltar), TBX-306 (biblioteca), TBX-307 (navegador de presets), TBX-308 (primeira abertura), TBX-309 (atalhos e acessibilidade), TBX-310 (escala), TBX-311 (revisão de design), TBX-312 (volume de saída) |
 | **M4** | TBX-402 (Compressor), TBX-403 (EQ), TBX-404 (Chorus), TBX-405 (Phaser), TBX-406 (Tremolo), TBX-407 (Delay), TBX-410 (Wah), TBX-412 (figura rítmica do Delay) |
-| **Versão 0.3.0** | TBX-506 (Global Tempo / Tap Tempo, ADR-012) e TBX-744 (Remove Harmonizer), concluídas em 2026-12-28 com a limitação de não terem sido testadas à mão numa DAW |
+| **Versão 0.3.0** | TBX-506 (Global Tempo / Tap Tempo, ADR-012), TBX-743 (Beat Alignment) e TBX-744 (Remove Harmonizer), concluídas em 2026-12-28 com a limitação de não terem sido testadas à mão numa DAW; TBX-738 (Percent Entry), TBX-745 (Stale Preset List), TBX-741 (Latency Race) e TBX-739 (Test Temp Files) |
 | **Depois** | TBX-740 (Budget Test Flake): só teste e regra de CPU, conferida por medições e pelo CI |
 
 **Substituídas por outras:** TBX-401 (Drive genérico), pela TBX-715; TBX-408 e TBX-413 (reverbs anteriores), pela TBX-415.
@@ -2008,16 +2003,20 @@ Comum aos pedais novos (TBX-716 a TBX-720): pedido do usuário (2026-12-21). Cad
 - **Evidências:**
 
 ### TBX-738: Percent Entry
-- **Papel:** developer · **Estado:** registrada (2026-12-27), ordem a definir pelo usuário
+- **Papel:** developer · **Estado:** concluída na `develop` em 2026-12-28 (`47e40cc`)
 - **Defeito:** digitar "80%" ou "80" num knob de porcentagem (Mix, por exemplo) leva o valor a 100 %; só "0.8" funciona. Os parâmetros com `formatPct` (`Source/chain/BlockTypes.cpp`) não têm a conversão de texto para valor.
 - **Aceite:**
-  - [ ] em todos os parâmetros, o texto mostrado, digitado de volta, dá o mesmo valor
+  - [x] em todos os parâmetros, o texto mostrado, digitado de volta, dá o mesmo valor
+- **Evidências:** um teste digita de volta o texto de todos os parâmetros, em seis posições. Além das porcentagens, não voltavam o Balance do Rotary ("Bass 60%"), o Pan ("L60") e o Off do Mix. "80%", "80" e "0.8" dão 80 %.
 
 ### TBX-739: Test Temp Files
-- **Papel:** qa-engineer · **Estado:** registrada (2026-12-27), ordem a definir pelo usuário
+- **Papel:** qa-engineer · **Estado:** concluída na `develop` em 2026-12-28
 - **Defeito:** `makeTestIr` e outros testes usam arquivos temporários com nome fixo, e duas execuções do `TimbrexTests` ao mesmo tempo dão falhas falsas.
 - **Aceite:**
-  - [ ] três execuções ao mesmo tempo passam
+  - [x] três execuções ao mesmo tempo passam
+- **Solução:** cada execução tem a sua pasta temporária, apagada no fim. O teste de dividir o Cloud passou a fixar o sorteio do CloudSeed (`std::srand`), que o fazia falhar às vezes.
+- **Como rodar várias juntas:** com `CI=1`. As medidas de CPU então só informam, porque três suítes disputam o processador; numa execução normal os limites valem.
+- **Evidências:** antes, uma de três execuções perdeu um arquivo. Depois, nove de nove com `CI=1`, em três rodadas de três, e uma normal, sem falhas.
 
 ### TBX-740: Budget Test Flake
 - **Papel:** qa-engineer · **Relacionado a:** TBX-732 (Capture Swap Click), ADR-008 · **Estado:** concluída, na `main` (PR #11, 2026-12-27)
@@ -2027,10 +2026,13 @@ Comum aos pedais novos (TBX-716 a TBX-720): pedido do usuário (2026-12-21). Cad
 - **Evidências:** o app comparava a carga medida de antes com a estimada de depois, e o teste supunha que a A2 é sempre a captura mais leve. Agora os dois lados são estimados, e o teste usa a que o app mediu como mais pesada. Com carga alta na máquina: de 270 falhas em 270 para 0 em 106. O CI da `main` passou depois do merge (run 52128853492).
 
 ### TBX-741: Latency Race
-- **Papel:** dsp-engineer · **Estado:** registrada (2026-12-27), ordem a definir pelo usuário
+- **Papel:** dsp-engineer · **Estado:** concluída na `develop` em 2026-12-28 (`9548ce5`)
 - **Defeito:** o ThreadSanitizer acusa `setLatencySamples` chamado em `timerCallback()` e em `prepareToPlay()`, em threads diferentes. É de antes da TBX-730, e nenhum efeito foi visto.
 - **Aceite:**
-  - [ ] sem o aviso do ThreadSanitizer, com a latência informada certa ao mudar de captura e de taxa
+  - [x] sem o aviso do ThreadSanitizer, com a latência informada certa ao mudar de captura e de taxa
+- **Solução:** uma trava com prazo: o `prepareToPlay` espera até 100 ms, o timer não espera. Sem prazo, a DAW poderia travar, porque avisar a latência chama o host.
+- **Limitação:** se o prazo passar, a latência só fica certa no timer seguinte (100 ms). O JUCE guarda o valor sem proteção; um host que o leia no meio da escrita está fora do nosso alcance.
+- **Evidências:** `TimbrexTests --latency` no ThreadSanitizer: um aviso antes, nenhum em três execuções depois. Latência certa ao mudar de taxa e ao tirar a captura.
 
 ### TBX-742: Dual Input
 - **Papel:** software-architect + dsp-engineer + designer-ui · **Depende de:** TBX-708 (caminhos paralelos), TBX-501 (MIDI learn) e TBX-502 (Pedal de expressão) · **Exige:** ADR próprio aprovado
@@ -2070,13 +2072,14 @@ Comum aos pedais novos (TBX-716 a TBX-720): pedido do usuário (2026-12-21). Cad
 - **Evidências:**
 
 ### TBX-743: Beat Alignment
-- **Papel:** dsp-engineer + software-architect · **Depende de:** TBX-506 (Global Tempo / Tap Tempo) · **Situação:** registrada (2026-12-28), a pedido do usuário; logo depois da TBX-506
+- **Papel:** dsp-engineer + software-architect · **Depende de:** TBX-506 (Global Tempo / Tap Tempo) · **Situação:** concluída na `develop` em 2026-12-28
 - **Objetivo:** o começo do ciclo do Tremolo (e de Chorus, Phaser e Rotary, se valer) cair na batida. Na TBX-506 o Sync acerta só a velocidade.
-- **A avaliar:** no plugin, a posição da música que a DAW informa; no app, o Tap reiniciar o ciclo, como fazem o Helix e o Strymon Mobius.
+- **Decidido pelo usuário (2026-12-28):** Tremolo, Chorus/Flanger e Phaser; Tremolo no volume máximo na batida; todo toque do Tap é uma batida; cena e preset não mudam a origem. O Rotary fica fora. Regras no ADR-012 §4.
 - **Aceite:**
-  - [ ] com a DAW tocando, o pulso cai na batida em qualquer ponto da música, e volta a cair depois de um salto ou de um loop, sem estalo
-  - [ ] sem posição informada, o comportamento da TBX-506
-- **Evidências:**
+  - [x] com a DAW tocando, o pulso cai na batida em qualquer ponto da música, e volta a cair depois de um salto ou de um loop, sem estalo
+  - [x] sem posição informada, o comportamento da TBX-506
+- **Limitação:** não testado à mão numa DAW nem de ouvido. O que mais pede ouvido é a afinação do Chorus nos 50 ms depois de um salto.
+- **Evidências (2026-12-28):** `TimbrexTests --tempo`: cinco andamentos e figuras a partir de posições quaisquer, salto, loop, saltos seguidos, stop e play, cena, preset, Tap, e a saída sem posição igual, amostra a amostra. ThreadSanitizer sem avisos. A revisão independente achou o estalo em saltos seguidos, reproduzido com teste e corrigido.
 
 ### TBX-744: Remove Harmonizer
 - **Situação (2026-12-28): concluída,** integrada na `develop`; entra na 0.3.0.
@@ -2097,8 +2100,8 @@ Comum aos pedais novos (TBX-716 a TBX-720): pedido do usuário (2026-12-21). Cad
 
 ### TBX-745: Stale Preset List
 - **Papel:** developer · **Origem:** achado na TBX-744, ao investigar uma queda da galeria (2026-12-28)
-- **Problema:** com o navegador de presets aberto, a lista guarda a posição de cada preset. `stepPreset` (← e →) relê a pasta sem atualizar a lista; se um arquivo saiu do disco, a posição não existe mais, e desenhar a linha derruba o app. Precisa também de mudanças não salvas, senão o navegador fecha antes. Visto pela leitura do código; falta reproduzir no app.
+- **Problema:** com o navegador de presets aberto, a lista guarda a posição de cada preset. `stepPreset` (← e →) relê a pasta sem atualizar a lista; se um arquivo saiu do disco, a posição não existe mais, e desenhar a linha derruba o app. Precisa também de mudanças não salvas, senão o navegador fecha antes. Reproduzido no teste da galeria, pela tecla →.
 - **Proposta:** reler a pasta pelo `PresetBrowser::refresh()` quando ele está aberto.
 - **Aceite:**
-  - [ ] teste que reproduz a queda, e passa com a correção
-- **Evidências:**
+  - [x] teste que reproduz a queda, e passa com a correção
+- **Evidências:** concluída na `develop` em 2026-12-28 (`760f80c`). O teste caía com código 139 antes e passa depois. A 0.2.0 publicada tem o defeito.

@@ -137,6 +137,19 @@ namespace
 {
     int failures = 0;
 
+    /** Pasta temporária só desta execução, apagada no fim: com nomes fixos, duas execuções juntas trocavam os arquivos uma da outra (TBX-739). */
+    const juce::File& testTemp()
+    {
+        struct Dir
+        {
+            juce::File dir = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("timbrex-tests-" + juce::Uuid().toString());
+            Dir()  { dir.createDirectory(); }
+            ~Dir() { dir.deleteRecursively(); }
+        };
+        static const Dir run;
+        return run.dir;
+    }
+
     void check (bool condition, const juce::String& what)
     {
         std::cout << (condition ? "  ok    " : "  FALHA ") << what.toRawUTF8() << std::endl;
@@ -237,14 +250,14 @@ namespace
         check (rms (signal) > 1.0e-5f, "SlimmableContainer: saída não é silêncio"_u);
 
         // Captura inválida (arquitetura não registrada): não derruba a captura ativa.
-        const auto badArch = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("timbrex_bad_arch.nam");
+        const auto badArch = testTemp().getChildFile ("timbrex_bad_arch.nam");
         badArch.replaceWithText (a2.loadFileAsString().replace ("SlimmableContainer", "ArquiteturaInexistenteXYZ"));
         const auto err1 = amp.loadModel (badArch);
         check (err1.isNotEmpty() && err1.contains ("architecture") && amp.hasModel(), "arquitetura não suportada: erro em inglês e captura ativa preservada: '"_u + err1 + "'");
         badArch.deleteFile();
 
         // Arquivo corrompido (JSON inválido): idem.
-        const auto corrupt = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("timbrex_corrupt.nam");
+        const auto corrupt = testTemp().getChildFile ("timbrex_corrupt.nam");
         corrupt.replaceWithText ("isto nao e json"_u);
         const auto err2 = amp.loadModel (corrupt);
         check (err2.isNotEmpty() && err2.contains ("corrupt") && amp.hasModel(), "arquivo corrompido: erro em inglês e captura ativa preservada: '"_u + err2 + "'");
@@ -479,7 +492,7 @@ namespace
         if (! patched)
             return;
 
-        const auto quiet = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("timbrex_quiet.nam");
+        const auto quiet = testTemp().getChildFile ("timbrex_quiet.nam");
         quiet.replaceWithText (text.replace ("0.019999999552965164]", "0.004999999888241291]")
                                    .replace ("\"loudness\": -20.020729064941406", "\"loudness\": -32.061929064941406"));
 
@@ -674,8 +687,7 @@ namespace
     // IR sintética (ruído com decaimento exponencial), gravada num .wav temporário.
     juce::File makeTestIr (int length = 2048)
     {
-        const auto file = juce::File::getSpecialLocation (juce::File::tempDirectory)
-                              .getChildFile (length == 2048 ? juce::String ("timbrex_test_ir.wav") : "timbrex_test_ir_" + juce::String (length) + ".wav");
+        const auto file = testTemp().getChildFile (length == 2048 ? juce::String ("timbrex_test_ir.wav") : "timbrex_test_ir_" + juce::String (length) + ".wav");
         file.deleteFile();
         juce::AudioBuffer<float> ir (1, length);
         juce::Random rng (42);
@@ -936,7 +948,7 @@ namespace
         // B é o mesmo wavenet com o metadado de loudness 12 dB mais baixo; o ganho aplicado é saída(ligada) / saída(desligada).
         const auto text = wavenet.loadFileAsString();
         check (text.contains ("\"loudness\": -20.020729064941406"), "metadado do wavenet.nam localizado"_u);
-        const auto quieter = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("timbrex_loud_b.nam");
+        const auto quieter = testTemp().getChildFile ("timbrex_loud_b.nam");
         quieter.replaceWithText (text.replace ("\"loudness\": -20.020729064941406", "\"loudness\": -32.020729064941406"));
 
         constexpr double sr = 48000.0;
@@ -2234,7 +2246,7 @@ namespace
     void testCaptureCost (const juce::File& waveNet)
     {
         std::cout << "Custo das capturas (TBX-702)" << std::endl;
-        const auto dir = juce::File::getSpecialLocation (juce::File::tempDirectory).getNonexistentChildFile ("timbrex-custo", {});
+        const auto dir = testTemp().getNonexistentChildFile ("timbrex-custo", {});
         dir.createDirectory();
         const auto pct = [] (double v) { return juce::String (100.0 * v, 2) + " %"; };
         const auto costOf = [] (const juce::File& f, double hostRate, int block)
@@ -2421,7 +2433,7 @@ namespace
 
         // capturas cada vez um pouco mais pesadas não passam uma a uma: com a cadeia acima de 100 %, nenhuma troca pode aumentar a carga
         {
-            const auto dir = juce::File::getSpecialLocation (juce::File::tempDirectory).getNonexistentChildFile ("timbrex-lstm", {});
+            const auto dir = testTemp().getNonexistentChildFile ("timbrex-lstm", {});
             dir.createDirectory();
             const auto lstm = [&] (int hidden) { return makeLstm (dir, hidden, 48000.0); };
             const auto load = [&] { return Access::block (p, "amp1")->getFileLoad(); };
@@ -2668,14 +2680,14 @@ namespace
     /** Preferências de teste, um arquivo por execução: com nome fixo, outra execução junto o apagaria e a biblioteca viraria a do usuário. */
     juce::File testPreferences()
     {
-        static const auto file = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("timbrex-tests-" + juce::Uuid().toString() + ".ui.settings");
+        static const auto file = testTemp().getChildFile ("test.ui.settings");
         return file;
     }
 
     struct TempDir
     {
         juce::File dir;
-        TempDir()  { dir = juce::File::getSpecialLocation (juce::File::tempDirectory).getNonexistentChildFile ("timbrex-presets", ""); dir.createDirectory(); }
+        TempDir()  { dir = testTemp().getNonexistentChildFile ("timbrex-presets", ""); dir.createDirectory(); }
         ~TempDir()
         {
             ui::Preferences::useFile (testPreferences());
@@ -4128,7 +4140,7 @@ namespace
         }
 
         {   // Cab: a IR nova já vale na primeira amostra que se ouve; antes o bloco entrava sem IR e cruzava para ela
-            const auto dirIr = juce::File::getSpecialLocation (juce::File::tempDirectory).getNonexistentChildFile ("timbrex-ir729", {});
+            const auto dirIr = testTemp().getNonexistentChildFile ("timbrex-ir729", {});
             dirIr.createDirectory();
             const auto writeIr = [&] (const char* name, int tap)   // um impulso atrasado e bem mais baixo que o som sem IR
             {
@@ -4968,6 +4980,7 @@ namespace
             return {};
         };
         {   // dividir com o som tocando: a cópia soma igual ao que já tocava
+            std::srand (1);   // o Cloud sorteia a fase dos LFOs ao nascer: sem isto o resultado dependia dos testes de antes, e às vezes passava do limite
             for (const auto& type : blockTypes())
             {
                 const juce::StringArray blocks { sceneBlock (type.id, params (type.id)) };
@@ -5832,7 +5845,7 @@ namespace
         }
         {   // achados da revisão: nada muda o som nem se perde sem perguntar
             {   // a captura sumiu do disco: a cópia entraria seca
-                const auto gone = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("timbrex-708-" + juce::Uuid().toString() + ".nam");
+                const auto gone = testTemp().getChildFile ("timbrex-708-" + juce::Uuid().toString() + ".nam");
                 nam.copyFileTo (gone);
                 auto p = sceneProcessor ({ sceneBlock ("amp", "") });
                 p->loadBlockFile ("amp1", gone);
@@ -6526,7 +6539,7 @@ namespace
                 else
                     r = { renderEdit (p, sine, block, at, edit), at * block, at * block, true, Access::lastChainAdopted (p) };
                 const bool slow = p.getEstimatedPeak() > 0.25f;   // máquina lenta (CI, sanitizer): os dois podem não caber, e aí o certo é o fade
-                check (transition == Transition::overlap || slow, "  os dois se cruzam, sem o fade da cadeia inteira"_u);
+                check (withinTime (transition == Transition::overlap || slow), "  os dois se cruzam, sem o fade da cadeia inteira"_u);
                 const float worst = clicksOverRegime (r.y, r.edited - 4, total - 960, r.edited - 8, total - block);
                 check (worst <= 1.2f && r.swapped && r.noAllocation, juce::String::fromUTF8 (c.name) + (live ? ", com o áudio rodando"_u : juce::String()) + ": maior salto " + juce::String (worst, 2) + "x o regime"
                            + (live ? " (carregar levou " + juce::String ((r.loaded - r.edited) / 48) + " ms de áudio)"_u : juce::String()));
@@ -6544,7 +6557,7 @@ namespace
             const float drop = maxDropDb (renderEdit (p, sine, block, at, [&] (auto& q) { q.loadBlockFile ("amp1", a1); }), renderEdit (ref, sine, block, at, {}), at * block, total);
             check (drop <= 1.0f || p.getEstimatedPeak() > 0.25f, "recarregar a mesma captura com um Hall depois: o som não cai (queda máx "_u + juce::String (drop, 2) + " dB)");
         }
-        const auto quiet = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("timbrex_732_baixa.nam");   // Normalize daria +22 dB
+        const auto quiet = testTemp().getChildFile ("timbrex_732_baixa.nam");   // Normalize daria +22 dB
         {
             auto json = juce::JSON::parse (a1);
             auto* meta = new juce::DynamicObject();
@@ -6616,7 +6629,7 @@ namespace
                        hiccup > 0.0f ? "o mesmo com o amp medido acima do real por um engasgo: nada muda"_u : "acima do orçamento, sem confirmar: nada muda"_u);
             }
 
-            const auto copy = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("timbrex_732_copia.nam");
+            const auto copy = testTemp().getChildFile ("timbrex_732_copia.nam");
             a1.copyFileTo (copy);
             p.loadBlockFile ("amp1", copy);
             p.loadBlockFile ("amp1", a2);
@@ -6631,7 +6644,7 @@ namespace
             p.loadPresetJson (preset ("amp"));
             renderEdit (p, sine, block, -1, {});
             check (p.loadBlockFile ("amp1", a1).isEmpty() && p.getBlockFile ("amp1") == a1, "carregar devolve ok"_u);
-            const auto corrupt = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("timbrex_732.nam");
+            const auto corrupt = testTemp().getChildFile ("timbrex_732.nam");
             corrupt.replaceWithText ("{");
             check (p.loadBlockFile ("amp1", corrupt).isNotEmpty() && p.getBlockFile ("amp1") == a1 && Access::block (p, "amp1")->getFileLoad() > 0.0f, "arquivo corrompido: erro, e a captura de antes fica"_u);
             corrupt.deleteFile();

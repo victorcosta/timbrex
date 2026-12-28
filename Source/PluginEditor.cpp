@@ -134,6 +134,8 @@ TimbrexEditor::TimbrexEditor (TimbrexProcessor& p)
     syncUpdate();
     if (processor.isPresetFromNewerVersion())   // a sessão da DAW, por exemplo
         showMessage ("Made in a newer Timbrex: only what this version understands was loaded.", true);
+    else if (const auto skipped = processor.getSkippedBlocks(); skipped.isNotEmpty())   // o host não mostra os avisos da carga
+        showMessage (skipped, true);
     timerCallback();
     startTimerHz (30);
     // depois de abrir, para não disputar com a carga do preset e do áudio
@@ -497,10 +499,11 @@ void TimbrexEditor::saveRequested()
 {
     if (! session.canSaveInPlace())
         return openPresetBrowser (true);
-    if (processor.isPresetFromNewerVersion())   // ADR-005, regra 3: nunca por cima sem perguntar
+    if (const bool newer = processor.isPresetFromNewerVersion(); newer || processor.getSkippedBlocks().isNotEmpty())   // ADR-005, regra 3: nunca por cima sem perguntar
     {
         confirmState = editState();
-        return confirm.ask ("“"_u + session.getName() + "” was made in a newer Timbrex."_u, "Saving over it loses what this version can't open.", "Save a Copy", false, [this]
+        return confirm.ask ("“"_u + session.getName() + (newer ? "” was made in a newer Timbrex."_u : "” opened without some of its blocks."_u),
+                            newer ? "Saving over it loses what this version can't open." : "Saving over it removes them from the file.", "Save a Copy", false, [this]
         {
             openPresetBrowser (true);
             browser.getNameField().setText (session.getName() + " (copy)", true);

@@ -1,4 +1,4 @@
-// Testes de pitch (TBX-409): PitchShifter (Signalsmith Stretch; blocos Pitch e Octaver) e Harmonizer (PSOLA).
+// Testes de pitch (TBX-409): PitchShifter (Signalsmith Stretch; blocos Pitch e Octaver). O Harmonizer saiu na TBX-744.
 // Afinação medida com o YIN do afinador, acorde, latência da voz, seco intacto, nível, estabilidade, estalo,
 // taxas e tamanhos de bloco, e CPU por bloco de 128 amostras a 48 kHz.
 // Rodar: cmake --build build --target TimbrexEffectsTestsD && ctest --test-dir build -R EffectsTestsD
@@ -9,7 +9,6 @@
 #include "Text.h"
 #include "TimeLimit.h"
 
-#include "dsp/Harmonizer.h"
 #include "dsp/PitchShifter.h"
 #include "dsp/Tuner.h"
 
@@ -273,34 +272,6 @@ namespace
                                                         + juce::String (noteLimit, 1) + ")");
     }
 
-    /** Nível da voz com o tom começando em 10 fases do período: com marcas fora do pulso da onda, o nível de cada
-        nota dependia da fase em que ela começava (até ~5 dB em +7). */
-    void testLevelVsPhase (const char* name, Fx& fx, float limit)
-    {
-        constexpr double sr = 48000.0;
-        std::cout << name << ": nível da voz independe da fase em que a nota começa" << std::endl;
-        for (double f0 : { 196.0, 329.63 })
-            for (float st : { -12.0f, 4.0f, 7.0f })
-            {
-                float lo = 99.0f, hi = -99.0f;
-                for (int k = 0; k < 10; ++k)
-                {
-                    fx.prepare (sr, 128);
-                    fx.setVoice (0, st, 1.0f);
-                    fx.setVoice (1, 0.0f, 0.0f);
-                    fx.setDry (0.0f);
-                    fx.reset();
-                    const auto x = tone ((int) (1.5 * sr), sr, f0, 0.3f, 0, k / 10.0);
-                    const auto y = render (fx, x, 128);
-                    const float db = juce::Decibels::gainToDecibels (rms (y, (size_t) (0.5 * sr), y.size()) / rms (x, (size_t) (0.5 * sr), x.size()));
-                    lo = std::min (lo, db);
-                    hi = std::max (hi, db);
-                }
-                check (hi - lo <= limit, juce::String (f0, 0) + " Hz " + (st > 0 ? "+" : "") + juce::String (st, 0) + ": de "_u + juce::String (lo, 2)
-                                             + " a " + juce::String (hi, 2) + " dB nas 10 fases (variação máxima " + juce::String (limit, 1) + " dB)");
-            }
-    }
-
     void testStability (const char* name, Fx& fx)
     {
         constexpr double sr = 48000.0;
@@ -477,33 +448,21 @@ int main()
     PitchShifter shifter;
     Fx pitch = wrap (shifter, [&] (double sr, int block) { shifter.prepare (sr, block, 1); });
     Fx octaver = wrap (shifter, [&] (double sr, int block) { shifter.prepare (sr, block, 2); });
-    Harmonizer harmonizer;
-    Fx harm = wrap (harmonizer, [&] (double sr, int block) { harmonizer.prepare (sr, block); });
 
     // Signalsmith com bloco de 43 ms (escolha do usuário): até ~16 cents em tons estáveis; 20 guarda contra regressão.
     testPitch ("Pitch (Signalsmith)", pitch, 20.0f);
-    testPitch ("Harmonizer (PSOLA)", harm, 5.0f);
     testChord (pitch);
     testLatencyAndDry ("Pitch", octaver, 2048);
-    testLatencyAndDry ("Harmonizer", harm, 2 * 686 + 3);
     testLevel ("Pitch", pitch, 1.5f, 1.5f);
-    testLevel ("Harmonizer", harm, 1.5f, 1.5f);
-    testLevelVsPhase ("Harmonizer", harm, 1.5f);
     testStability ("Octaver", octaver);
-    testStability ("Harmonizer", harm);
     testClicks ("Pitch", pitch);
-    testClicks ("Harmonizer", harm);
     testRatesAndBlocks ("Octaver", octaver, 5.0f);
-    testRatesAndBlocks ("Harmonizer", harm, 5.0f);
     testAllocations ("Pitch", pitch);
     testAllocations ("Octaver", octaver);
-    testAllocations ("Harmonizer", harm);
-    testNoteChange ("Harmonizer", harm);
     testNoteChange ("Pitch", pitch);
     std::cout << "CPU a 48 kHz" << std::endl;
     testCpu ("Pitch, 1 voz", pitch, 1);
     testCpu ("Octaver, 2 vozes", octaver, 2);
-    testCpu ("Harmonizer, 2 vozes", harm, 2);
 
     std::cout << (failures == 0 ? "\nTodos os testes passaram." : "\nFalhas: ") << (failures == 0 ? "" : juce::String (failures).toRawUTF8()) << std::endl;
     return failures == 0 ? 0 : 1;

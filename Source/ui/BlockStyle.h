@@ -58,7 +58,6 @@ inline BlockStyle blockStyle (const juce::String& instanceOrTypeId)
     if (t == "spring")                                      return { C::reverb, "Spring reverb" };
     if (t == "cloud")                                       return { C::reverb, "Ambient reverb" };
     if (t == "pitch")                                       return { C::pitch, "Pitch shift" };
-    if (t == "harmonizer")                                  return { C::pitch, "Harmonizer" };
     if (t == "octaver")                                     return { C::pitch, "Octaver" };
     if (t == "mix")                                         return { C::dynamics, "Where the two paths join" };
     return { C::dynamics, {} };

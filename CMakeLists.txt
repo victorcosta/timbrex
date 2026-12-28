@@ -247,7 +247,6 @@ target_sources(Timbrex PRIVATE
     Source/dsp/Wah.cpp
     ${TIMBREX_REVERB_SOURCES}
     Source/dsp/PitchShifter.cpp
-    Source/dsp/Harmonizer.cpp
 )
 
 target_include_directories(Timbrex PRIVATE Source)
@@ -323,7 +322,6 @@ if(TIMBREX_BUILD_TESTS)
         Source/dsp/Wah.cpp
         ${TIMBREX_REVERB_SOURCES}
         Source/dsp/PitchShifter.cpp
-        Source/dsp/Harmonizer.cpp
         ${TIMBREX_UI_SOURCES}
     )
     target_include_directories(TimbrexTests PRIVATE Source)
@@ -396,7 +394,6 @@ if(TIMBREX_BUILD_TESTS)
         Source/dsp/Wah.cpp
         ${TIMBREX_REVERB_SOURCES}
         Source/dsp/PitchShifter.cpp
-        Source/dsp/Harmonizer.cpp
         ${TIMBREX_UI_SOURCES}
     )
     target_include_directories(TimbrexUiGallery PRIVATE Source)
@@ -491,7 +488,6 @@ if(TIMBREX_BUILD_TESTS)
     target_sources(TimbrexEffectsTestsD PRIVATE
         Tests/EffectsTestsD.cpp
         Source/dsp/PitchShifter.cpp
-        Source/dsp/Harmonizer.cpp
         Source/dsp/Tuner.cpp
     )
     target_include_directories(TimbrexEffectsTestsD PRIVATE Source)

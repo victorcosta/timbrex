@@ -1849,6 +1849,12 @@ bool TimbrexProcessor::isPresetFromNewerVersion() const
     return newerVersion;
 }
 
+juce::String TimbrexProcessor::getSkippedBlocks() const
+{
+    const std::scoped_lock lock (chainMutex);
+    return skippedBlocks;
+}
+
 juce::String TimbrexProcessor::getPresetJson() const
 {
     return preset::toJson (capturePreset());
@@ -1909,6 +1915,7 @@ juce::String TimbrexProcessor::savePreset (const juce::File& file)
         return "Couldn't write " + file.getFullPathName();
     const std::scoped_lock lock (chainMutex);
     newerVersion = false;   // o arquivo gravado é da versão atual
+    skippedBlocks = {};
     return {};
 }
 
@@ -1922,9 +1929,14 @@ void TimbrexProcessor::newPreset (std::function<void (bool)> onSwitch)
     empty.inputGain = before.inputGain;
     empty.outputGain = before.outputGain;
 
-    const auto go = [this, onSwitch] (const preset::Preset& p, bool isNew)
+    const auto go = [this, onSwitch, skipped = getSkippedBlocks()] (const preset::Preset& p, bool isNew)
     {
         applyPreset (p, {}, true, false);
+        if (! isNew)
+        {
+            const std::scoped_lock lock (chainMutex);
+            skippedBlocks = skipped;   // o arquivo ainda tem o que não abriu
+        }
         if (onSwitch) onSwitch (isNew);
         return true;
     };
@@ -1945,7 +1957,7 @@ preset::LoadResult TimbrexProcessor::applyPreset (const preset::Preset& src, con
         if (const auto* type = findBlockType (b.type))
             slots.push_back ({ &b, type, {} });
         else
-            result.warnings.add ("Unknown block type skipped: " + b.type);
+            result.warnings.add (b.type == "harmonizer" ? juce::String ("The Harmonizer was removed from Timbrex, so it was skipped.") : "Unknown block type skipped: " + b.type);
     }
 
     juce::StringArray used;
@@ -1968,6 +1980,7 @@ preset::LoadResult TimbrexProcessor::applyPreset (const preset::Preset& src, con
             used.add (slot.id);
     }
     std::erase_if (slots, [] (const Slot& slot) { return slot.id.isEmpty(); });
+    const auto skipped = result.warnings.joinIntoString (" ");   // até aqui, só blocos que ficaram de fora
 
     // 2. Valor final de todos os parâmetros: o do preset (limitado à faixa) ou o padrão, para a automação não herdar o preset anterior.
     // O afinador (tunerMute) e o limitador de saída não fazem parte do preset (são do app, não do som).
@@ -2077,6 +2090,7 @@ preset::LoadResult TimbrexProcessor::applyPreset (const preset::Preset& src, con
         scenes = loaded;
         currentScene = scene;
         newerVersion = src.version > preset::currentVersion;
+        skippedBlocks = skipped;
         if (swaps || order != model.order || split != model.split)
         {
             model.order = order;

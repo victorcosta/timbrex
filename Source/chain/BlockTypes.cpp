@@ -406,6 +406,11 @@ namespace
                 held = context.hostBpm > 0.0 ? context.hostBpm : (double) own.load();
             return held;
         }
+        /** Onde está um ciclo de `beats` semínimas, de 0 a 1; negativo = não se sabe (TBX-743). */
+        double phase (const BlockContext& context, double beats) const noexcept
+        {
+            return context.hasBeat && ! frozen.load() ? context.beat / beats - std::floor (context.beat / beats) : -1.0;
+        }
         void freeze() noexcept { own.freeze(); frozen.store (true); }
 
     private:
@@ -1041,7 +1046,10 @@ namespace
         void process (dsp::ProcessContextReplacing<float>& ctx, const BlockContext& context) noexcept override
         {
             fx.setMode ((Chorus::Mode) choiceIndex (mode, 1));
-            fx.setSyncedRate (sync.load() > 0.5f ? (float) rhythm::cycleHz (rhythm::figures, tempo.get (context), choiceIndex (division, (int) rhythm::figures.size() - 1)) : 0.0f);
+            const bool synced = sync.load() > 0.5f;
+            const int figure = choiceIndex (division, (int) rhythm::figures.size() - 1);
+            fx.setSyncedRate (synced ? (float) rhythm::cycleHz (rhythm::figures, tempo.get (context), figure) : 0.0f);
+            fx.setBeatPhase (synced ? tempo.phase (context, rhythm::figures[(size_t) figure].beats) : -1.0);
             fx.setRate (rate.load());
             fx.setDepth (depth.load());
             fx.setDelay (delay.load());
@@ -1088,7 +1096,10 @@ namespace
 
         void process (dsp::ProcessContextReplacing<float>& ctx, const BlockContext& context) noexcept override
         {
-            fx.setSyncedRate (sync.load() > 0.5f ? (float) rhythm::cycleHz (rhythm::figures, tempo.get (context), choiceIndex (division, (int) rhythm::figures.size() - 1)) : 0.0f);
+            const bool synced = sync.load() > 0.5f;
+            const int figure = choiceIndex (division, (int) rhythm::figures.size() - 1);
+            fx.setSyncedRate (synced ? (float) rhythm::cycleHz (rhythm::figures, tempo.get (context), figure) : 0.0f);
+            fx.setBeatPhase (synced ? tempo.phase (context, rhythm::figures[(size_t) figure].beats) : -1.0);
             fx.setRate (rate.load());
             fx.setDepth (depth.load());
             fx.setCentre (centre.load());
@@ -1129,7 +1140,10 @@ namespace
 
         void process (dsp::ProcessContextReplacing<float>& ctx, const BlockContext& context) noexcept override
         {
-            fx.setSyncedRate (sync.load() > 0.5f ? (float) rhythm::cycleHz (rhythm::figures, tempo.get (context), choiceIndex (division, (int) rhythm::figures.size() - 1)) : 0.0f);
+            const bool synced = sync.load() > 0.5f;
+            const int figure = choiceIndex (division, (int) rhythm::figures.size() - 1);
+            fx.setSyncedRate (synced ? (float) rhythm::cycleHz (rhythm::figures, tempo.get (context), figure) : 0.0f);
+            fx.setBeatPhase (synced ? tempo.phase (context, rhythm::figures[(size_t) figure].beats) : -1.0);
             fx.setRate (rate.load());
             fx.setDepth (depth.load());
             fx.setWave ((Tremolo::Wave) choiceIndex (wave, 1));

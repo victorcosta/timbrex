@@ -26,6 +26,7 @@ void Phaser::reset() noexcept
         s.fill (0.0f);
     lastWet.fill (0.0f);
     phase = 0.0;
+    beat.reset();
     fromStages = stages;
     stageFadeSm.setCurrentAndTargetValue (1.0f);
 }
@@ -67,6 +68,7 @@ void Phaser::process (juce::dsp::ProcessContextReplacing<float>& context) noexce
     const float nyquistLimit = (float) (0.45 * sampleRate);
     std::array<float, 2> coef { 0.0f, 0.0f };
 
+    beat.begin (phase, (double) rateSm.getCurrentValue() / sampleRate, sampleRate);
     for (int i = 0; i < numSamples; ++i)
     {
         const float rate = rateSm.getNextValue();
@@ -78,7 +80,7 @@ void Phaser::process (juce::dsp::ProcessContextReplacing<float>& context) noexce
         const float xf = stageFadeSm.getNextValue();
         const int n = stages, top = fading ? juce::jmax (stages, fromStages) : stages;
 
-        phase += (double) rate / sampleRate;
+        phase += (double) rate / sampleRate + beat.next();
         phase -= std::floor (phase);
 
         if (i % updateInterval == 0)

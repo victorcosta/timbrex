@@ -13,6 +13,9 @@ struct BlockContext
     double hostBpm = 0.0;      // o BPM da DAW, quando é ela que manda; 0 = vale o do Timbrex (ADR-012 §2)
     bool monoOutput = false;   // a saída do plugin é mono: só o canal 0 é ouvido
     float volume = 1.0f;       // volume de saída em vigor, em ganho linear (as caudas de preset ficam nele)
+    // Posição na música, em semínimas, na primeira amostra (TBX-743): da DAW tocando ou contada do último Tap. Sem ela, os ciclos rodam livres.
+    double beat = 0.0, beatsPerSample = 0.0;
+    bool hasBeat = false;
 };
 
 class Block;

@@ -405,10 +405,13 @@ void TimbrexProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
 
     // Andamento do host (sem alocar). Quando ele deixa de informar, fica o último válido.
     bool live = false, refused = false;
+    std::optional<double> hostBeat;
     if (auto* playHead = getPlayHead())
         if (const auto position = playHead->getPosition())
             if (const auto bpm = position->getBpm(); bpm.hasValue())
             {
+                if (const auto ppq = position->getPpqPosition(); ppq.hasValue() && std::abs (*ppq) < 1.0e9 && position->getIsPlaying())
+                    hostBeat = *ppq;   // nem NaN nem infinito passam na comparação
                 live = preset::isBpm (*bpm);
                 refused = ! live;
                 if (refused)
@@ -422,6 +425,28 @@ void TimbrexProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
     hostBpmLive.store (live);
     hostRefused.store (refused);
     BlockContext context { activeHostBpm(), numOut == 1 };
+
+    // Onde a música está (TBX-743): a posição da DAW, se o BPM também é o dela, ou as batidas contadas do último Tap.
+    // Com a DAW no comando a contagem do Tap para; o próximo toque a recomeça.
+    // shortcut: não desconta a latência dos blocos de antes (poucos ms, só com reamostragem); descontar por bloco se algum passar de 10 ms.
+    if (const auto restarts = beatRestarts.load(); restarts != seenRestarts)
+    {
+        seenRestarts = restarts;
+        ownBeat = 0.0;
+    }
+    if (context.hostBpm > 0.0)
+    {
+        context.hasBeat = live && hostBeat;
+        context.beat = hostBeat.value_or (0.0);
+        context.beatsPerSample = context.hostBpm / (60.0 * currentSampleRate.load());
+    }
+    else if (seenRestarts > 0)
+    {
+        context.hasBeat = true;
+        context.beat = ownBeat;
+        context.beatsPerSample = pTempo->load() / (60.0 * currentSampleRate.load());
+        ownBeat += numSamples * context.beatsPerSample;
+    }
 
     // Troca de preset com caudas: o som que sai fica no volume dele, e o volume novo entra com a cadeia nova, no silêncio da troca.
     const float volumeNow = juce::Decibels::decibelsToGain (pOutputGain->load());   // antes do newVolumeAt: a interface escreve na ordem contrária
@@ -887,6 +912,8 @@ void TimbrexProcessor::tapTempo (double nowMs)
     if (nowMs - lastTapMs > TapTempo::resetAfterMs)
         tapStep.reset();
     lastTapMs = nowMs;
+    if (activeHostBpm() <= 0.0)
+        beatRestarts.fetch_add (1);
     const float ms = tap.tap (nowMs, 1.0f, 1.0e6f);
     const double bpm = ms > 0.0f ? std::round (60000.0 / ms) : 0.0;
     if (bpm < minTempo || bpm > maxTempo || activeHostBpm() > 0.0)   // um ritmo fora da faixa é ignorado, e não levado ao limite

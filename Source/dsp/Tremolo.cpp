@@ -16,6 +16,7 @@ void Tremolo::prepare (const juce::dsp::ProcessSpec& spec)
 void Tremolo::reset() noexcept
 {
     phase = 0.0;
+    beat.reset();
     gainState = 1.0f;
 }
 
@@ -56,9 +57,10 @@ void Tremolo::process (juce::dsp::ProcessContextReplacing<float>& context, doubl
     const int numChannels = (int) block.getNumChannels();
     const int numSamples  = (int) block.getNumSamples();
 
+    beat.begin (phase, (double) rateSm.getCurrentValue() / sampleRate, sampleRate);
     for (int i = 0; i < numSamples; ++i)
     {
-        phase += (double) rateSm.getNextValue() / sampleRate;
+        phase += (double) rateSm.getNextValue() / sampleRate + beat.next();
         phase -= std::floor (phase);
 
         const float p = (float) phase;

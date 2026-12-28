@@ -2817,7 +2817,8 @@ namespace
     struct FakePlayHead final : juce::AudioPlayHead
     {
         std::optional<double> bpm;
-        bool hasPosition = true;
+        bool hasPosition = true, playing = false;
+        std::optional<double> ppq;
         juce::Optional<PositionInfo> getPosition() const override
         {
             if (! hasPosition)
@@ -2825,6 +2826,9 @@ namespace
             PositionInfo info;
             if (bpm)
                 info.setBpm (*bpm);
+            if (ppq)
+                info.setPpqPosition (*ppq);
+            info.setIsPlaying (playing);
             return info;
         }
     };
@@ -3274,6 +3278,200 @@ namespace
             }
             const auto shown = ui::blockParameters (proc, "delay1");
             check (std::any_of (shown.begin(), shown.end(), [] (auto* p) { return p->paramID == "delay1.sync"; }), "o painel do Delay mostra o Sync"_u);
+        }
+    }
+
+    // TBX-743: o começo do ciclo cai na batida (Tremolo, Chorus/Flanger e Phaser com Sync)
+    void testBeatAlignment()
+    {
+        std::cout << "Beat Alignment (TBX-743)" << std::endl;
+        ui::Preferences::set ("tempoMode", "preset");
+        constexpr double sr = 48000.0;
+        constexpr float level = 0.25f;
+        const auto preset = [] (const juce::String& chain, const juce::String& rest = {})
+        { return "{ \"format\": \"timbrex\", \"version\": 6, \"global\": { \"inputGain\": 0, \"outputGain\": 0, \"bpm\": 120 }, \"chain\": [ " + chain + " ]" + rest + " }"; };
+        const auto tremolo = [] (int n, int division) { return "{ \"id\": \"tremolo" + juce::String (n) + "\", \"type\": \"tremolo\", \"params\": { \"depth\": 1, \"sync\": 1, \"division\": " + juce::String (division) + " } }"; };
+
+        // toca `seconds` com entrada constante: a saída é o próprio ganho do Tremolo. A posição da DAW anda junto.
+        const auto play = [&] (TimbrexProcessor& p, FakePlayHead* host, double seconds, int block, const std::function<float (int)>& in = {})
+        {
+            juce::AudioBuffer<float> buffer (2, block);
+            juce::MidiBuffer midi;
+            std::vector<float> y;
+            const int n = (int) (seconds * sr / block);
+            for (int k = 0; k < n; ++k)
+            {
+                for (int i = 0; i < block; ++i)
+                    for (int ch = 0; ch < 2; ++ch) buffer.setSample (ch, i, in ? in (k * block + i) : level);
+                p.processBlock (buffer, midi);
+                TimbrexProcessorTestAccess::tick (p);
+                y.insert (y.end(), buffer.getReadPointer (0), buffer.getReadPointer (0) + block);
+                if (host != nullptr && host->ppq && host->playing)
+                    *host->ppq += block * *host->bpm / 60.0 / sr;
+            }
+            return y;
+        };
+        // maior erro entre o ganho medido e o que a posição pede, de `from` segundos em diante
+        const auto error = [&] (const std::vector<float>& y, double ppqAtStart, double bpm, double beats, double from)
+        {
+            float worst = 0.0f;
+            for (size_t i = (size_t) (from * sr); i < y.size(); ++i)
+            {
+                const double cycle = (ppqAtStart + (double) i * bpm / 60.0 / sr) / beats;
+                const float want = level * (float) (0.5 + 0.5 * std::cos (twoPi * (cycle - std::floor (cycle))));
+                worst = juce::jmax (worst, std::abs (y[i] - want) / level);
+            }
+            return worst;
+        };
+        const auto plugin = [&] (const juce::String& json, FakePlayHead& host, int block)
+        {
+            auto p = makeAs (juce::AudioProcessor::wrapperType_VST3);
+            p->setPlayHead (&host);
+            p->prepareToPlay (sr, block);
+            p->loadPresetJson (json);
+            return p;
+        };
+
+        for (const auto& [bpm, division, start, block] : { std::tuple { 120.0, 7, 3.37, 128 }, { 97.3, 10, 1000.61, 64 }, { 174.0, 5, -2.2, 512 }, { 80.0, 1, 5.9, 1024 }, { 240.0, 13, 0.0, 32 } })
+        {
+            FakePlayHead host;
+            host.bpm = bpm; host.ppq = start; host.playing = true;
+            auto p = plugin (preset (tremolo (1, division)), host, block);
+            play (*p, &host, 0.5, block);
+            const double at = *host.ppq;
+            const float e = error (play (*p, &host, 2.0, block), at, bpm, rhythm::figures[(size_t) division].beats, 0.0);
+            check (e < (bpm > 200.0 ? 0.12f : 0.04f), "DAW a "_u + juce::String (bpm) + " BPM, a partir da posição " + juce::String (start) + ", figura " + rhythm::figures[(size_t) division].name + ": volume máximo na batida (erro " + juce::String (e, 3) + ")");
+        }
+        {   // salto, loop, stop e play
+            FakePlayHead host;
+            host.bpm = 120.0; host.ppq = 0.0; host.playing = true;
+            auto p = plugin (preset (tremolo (1, 7)), host, 128);
+            play (*p, &host, 1.0, 128);
+            for (const auto& [to, name] : { std::pair { 32.5, "salto para a frente, meio ciclo fora" }, { 4.25, "loop de volta" }, { 4.0, "loop curto" } })
+            {
+                host.ppq = to;
+                const auto y = play (*p, &host, 1.0, 128);
+                const float e = error (y, to, 120.0, 1.0, 0.07), step = maxStep (y, 1, (int) y.size()) / level;
+                check (e < 0.04f && step < 0.004f, juce::String::fromUTF8 (name) + ": volta à batida em 70 ms, sem degrau (erro "_u + juce::String (e, 3) + ", passo " + juce::String (step, 5) + ")");
+            }
+            float worst = 0.0f;
+            for (int n = 0; n < 40; ++n)   // arrastar o cursor tocando: um salto antes de o anterior terminar
+            {
+                *host.ppq += 0.5;
+                worst = juce::jmax (worst, maxStep (play (*p, &host, 0.005 + 0.0013 * n, 128), 1, 128) / level);
+            }
+            const auto dragged = play (*p, &host, 0.2, 128);
+            check (juce::jmax (worst, maxStep (dragged, 1, (int) dragged.size()) / level) < 0.004f, "saltos seguidos, um antes de o outro terminar: sem degrau (passo "_u + juce::String (worst, 5) + ")");
+            host.playing = false;
+            const double stopped = *host.ppq;
+            const auto idle = play (*p, &host, 1.0, 128);
+            check (error (idle, stopped, 120.0, 1.0, 0.0) < 0.04f, "DAW parada: o ciclo segue sozinho, sem travar na posição parada"_u);
+            host.ppq = 9.5; host.playing = true;
+            check (error (play (*p, &host, 1.0, 128), 9.5, 120.0, 1.0, 0.07) < 0.04f, "play de novo: volta à batida"_u);
+        }
+        {   // sem posição: exatamente a TBX-506; e valores ruins não estragam o som
+            const auto sound = [&] (std::optional<double> ppq, bool playing)
+            {
+                FakePlayHead host;
+                host.bpm = 100.0; host.ppq = ppq; host.playing = playing;
+                auto p = plugin (preset (tremolo (1, 8)), host, 128);
+                juce::AudioBuffer<float> buffer (2, 128);
+                juce::MidiBuffer midi;
+                std::vector<float> y;
+                for (int k = 0; k < 800; ++k)
+                {
+                    for (int ch = 0; ch < 2; ++ch) juce::FloatVectorOperations::fill (buffer.getWritePointer (ch), level, 128);
+                    p->processBlock (buffer, midi);
+                    TimbrexProcessorTestAccess::tick (*p);
+                    y.insert (y.end(), buffer.getReadPointer (0), buffer.getReadPointer (0) + 128);
+                }
+                return y;
+            };
+            const auto free = sound ({}, true);
+            check (sound (3.3, false) == free && sound (std::numeric_limits<double>::quiet_NaN(), true) == free && sound (std::numeric_limits<double>::infinity(), true) == free && sound (1.0e308, true) == free,
+                   "sem posição, com a DAW parada ou com posição inválida: igual à TBX-506, amostra a amostra"_u);
+        }
+        {   // Follow host tempo desligado: a posição da DAW não vale, porque o BPM é outro
+            FakePlayHead host;
+            host.bpm = 120.0; host.ppq = 0.5; host.playing = true;
+            auto p = plugin (preset (tremolo (1, 7)), host, 128);
+            p->setFollowHost (false);
+            p->setTempo (90.0);
+            const auto a = play (*p, &host, 1.0, 128);
+            FakePlayHead none;
+            none.bpm = 120.0;
+            auto q = plugin (preset (tremolo (1, 7)), none, 128);
+            q->setFollowHost (false);
+            q->setTempo (90.0);
+            check (a == play (*q, &none, 1.0, 128), "Follow host tempo desligado: a posição da DAW não mexe no ciclo"_u);
+        }
+        {   // Tap no app: cada toque é uma batida, desde o primeiro
+            auto p = makeAs (juce::AudioProcessor::wrapperType_Standalone);
+            p->prepareToPlay (sr, 128);
+            p->loadPresetJson (preset (tremolo (1, 7)));
+            play (*p, nullptr, 1.13, 128);
+            p->tapTempo (1000.0);
+            const auto first = play (*p, nullptr, 1.0, 128);
+            check (p->getTempo().bpm == 120.0 && error (first, 0.0, 120.0, 1.0, 0.07) < 0.04f, "primeiro toque: o ciclo recomeça ali, e o BPM não muda"_u);
+            play (*p, nullptr, 0.217, 128);
+            p->tapTempo (20000.0); p->tapTempo (20400.0);
+            const auto second = play (*p, nullptr, 1.0, 128);
+            check (p->getTempo().bpm == 150.0 && error (second, 0.0, 150.0, 1.0, 0.12) < 0.05f && maxStep (second, 1, (int) second.size()) / level < 0.005f, "segundo toque: BPM novo e ciclo a partir dele, sem degrau"_u);
+
+            // cena e preset no meio: a origem fica
+            play (*p, nullptr, 0.33, 128);
+            const double beatsSoFar = ((int) (1.0 * sr / 128) + (int) (0.33 * sr / 128)) * 128 * 150.0 / 60.0 / sr;
+            p->loadPresetJson (preset (tremolo (2, 7)).replace ("\"bpm\": 120", "\"bpm\": 150"));
+            const auto after = play (*p, nullptr, 1.5, 128);
+            check (error (after, beatsSoFar, 150.0, 1.0, 0.3) < 0.05f, "troca de preset: o bloco novo entra na fase da música"_u);
+        }
+        {   // cena que muda a figura
+            FakePlayHead host;
+            host.bpm = 120.0; host.ppq = 0.3; host.playing = true;
+            auto p = plugin (preset (tremolo (1, 7), ", \"scenes\": { \"A\": {}, \"B\": { \"tremolo1\": { \"params\": { \"depth\": 1, \"sync\": 1, \"division\": 10 } } } }"), host, 128);
+            play (*p, &host, 1.0, 128);
+            p->selectScene (1);
+            play (*p, &host, 0.3, 128);
+            const double at = *host.ppq;
+            const auto y = play (*p, &host, 1.0, 128);
+            check (std::lround (param (*p, "tremolo1.division")) == 10 && error (y, at, 120.0, 0.5, 0.0) < 0.05f, "cena com outra figura: também na batida"_u);
+        }
+        {   // Chorus, Flanger e Phaser: tocando de dois pontos com a mesma fase soam igual; Rotary não muda
+            for (const auto& [chain, aligned] : { std::pair { "{ \"id\": \"chorus1\", \"type\": \"chorus\", \"params\": { \"sync\": 1, \"division\": 7, \"depth\": 3 } }", true },
+                                                  { "{ \"id\": \"chorus1\", \"type\": \"chorus\", \"params\": { \"mode\": 1, \"sync\": 1, \"division\": 7, \"depth\": 2, \"delay\": 3, \"feedback\": 0.4 } }", true },
+                                                  { "{ \"id\": \"phaser1\", \"type\": \"phaser\", \"params\": { \"sync\": 1, \"division\": 7, \"depth\": 0.8 } }", true },
+                                                  { "{ \"id\": \"rotary1\", \"type\": \"rotary\", \"params\": { \"sync\": 1 } }", false } })
+            {
+                const auto sound = [&, json = preset (chain)] (double start, bool jump, double stay = 0.0)
+                {
+                    FakePlayHead host;
+                    host.bpm = 120.0; host.ppq = start; host.playing = true;
+                    auto p = plugin (json, host, 128);
+                    const auto tone = [] (int i) { return 0.2f * (float) std::sin (twoPi * 375.0 * i / sr); };   // 128 amostras por ciclo: a fase do tom é igual em todo bloco
+                    play (*p, &host, 1.0, 128, tone);
+                    if (jump) *host.ppq += 0.4;   // e depois volta: tem de convergir ao mesmo som
+                    play (*p, &host, 0.5, 128, tone);
+                    if (jump) *host.ppq -= 0.4;
+                    *host.ppq += stay;
+                    play (*p, &host, 1.0, 128, tone);
+                    return play (*p, &host, 1.0, 128, tone);
+                };
+                const auto difference = [] (const std::vector<float>& a, const std::vector<float>& b) { float d = 0.0f; for (size_t i = 0; i < a.size(); ++i) d = juce::jmax (d, std::abs (a[i] - b[i])); return d; };
+                const auto base = sound (0.0, false);
+                const float same = difference (base, sound (8.0, true)), shifted = difference (base, sound (0.5, false)), moved = difference (sound (0.5, false), sound (0.0, false, 0.5));   // moved: salta e fica
+                const auto type = juce::JSON::parse (juce::String (chain))["type"].toString();
+                check (aligned ? same < 0.004f && shifted > 0.05f && moved < 0.004f : same == 0.0f && shifted == 0.0f,
+                       type + (aligned ? ": o ciclo segue a posição da música, também depois de um salto"_u : ": fica como na TBX-506"_u) + " (" + juce::String (same, 4) + ", " + juce::String (shifted, 4) + ", " + juce::String (moved, 4) + ")");
+            }
+        }
+        {   // a DAW manda um bloco maior do que combinou: a cadeia o corta em fatias, e cada uma tem a sua posição
+            FakePlayHead host;
+            host.bpm = 120.0; host.ppq = 0.0; host.playing = true;
+            auto p = plugin (preset (tremolo (1, 7)), host, 128);
+            play (*p, &host, 0.5, 1024);
+            const double at = *host.ppq;
+            const float e = error (play (*p, &host, 1.0, 1024), at, 120.0, 1.0, 0.0);
+            check (e < 0.04f, "bloco oito vezes maior que o preparado: ainda na batida (erro "_u + juce::String (e, 3) + ")");
         }
     }
 
@@ -9254,6 +9452,7 @@ int main (int argc, char** argv)
         if (argc > 2) return recordTempo (juce::File::getCurrentWorkingDirectory().getChildFile (argv[2]));
         testTempoCompatibility();
         testTempo();
+        testBeatAlignment();
         return failures == 0 ? 0 : 1;
     }
     if (argc > 1 && juce::String (argv[1]) == "--scenes")   // só a troca de cena
@@ -9339,6 +9538,7 @@ int main (int argc, char** argv)
     testSceneThreads();
     testTempoCompatibility();
     testTempo();
+    testBeatAlignment();
     testParallelSound (modelsDir.getChildFile ("wavenet.nam"));
     testPathsData (modelsDir.getChildFile ("wavenet.nam"));
     testPointMoves (modelsDir.getChildFile ("wavenet.nam"), 1);

@@ -97,7 +97,13 @@ O **BPM ativo** é um só, e todo efeito com Sync ligado o segue.
   - **modulações** podem passar do limite do knob (10 ou 20 Hz) quando a figura pede: 1/16T a 240 BPM são 24 Hz.
 - **Com Sync desligado,** Time vezes Division também deixa de ser cortado. Presets antigos que dependiam do corte são convertidos (§7).
 - **Fora desta tarefa:** Wah automático, pré-delay dos reverbs e Mod Rate do Delay; o motivo está na tabela abaixo.
-- **Só a velocidade é sincronizada, não o início do ciclo.** O Tremolo pulsa no andamento, mas o pulso pode não cair na batida da DAW. A dica do Sync diz isso. Alinhar fica para a TBX-743 (Beat Alignment).
+- **Início do ciclo na batida (TBX-743, decisões do usuário em 2026-12-28):** com Sync ligado, Tremolo, Chorus, Flanger e Phaser começam o ciclo na batida. O Tremolo está no volume máximo nela.
+  - **DAW:** vale a posição da música enquanto ela toca e o BPM é o dela. Parada, sem posição ou com Follow host tempo desligado, o ciclo roda livre.
+  - **Tap:** cada toque é uma batida, desde o primeiro (o BPM só muda a partir do segundo). Vale quando o BPM é o do Timbrex, também no plugin. Antes do primeiro toque, o ciclo roda livre.
+  - **Cenas e presets** não mudam a origem: o bloco novo entra na fase da música.
+  - **Salto, loop ou troca de figura:** o ciclo chega à posição certa em até 50 ms depois do último, sem degrau.
+  - **Rotary fica fora:** só a velocidade segue o tempo. Corneta e tambor têm inércia e velocidades próprias; alinhar pede validação de ouvido.
+  - **Limite:** a latência dos blocos anteriores (poucos ms, só com reamostragem) não é descontada.
 
 #### Comparação com outras pedaleiras
 
@@ -232,7 +238,7 @@ Nas duas, o botão tem 32 px, com nome na dica e no leitor de tela, e o contrast
 
 1. Modo **Preset** como padrão, com Global disponível.
 2. **Sync no Rotary** nesta entrega, desligado; validação tocando.
-3. **Início do ciclo na batida** fica para a TBX-743 (Beat Alignment), logo depois desta.
+3. **Início do ciclo na batida:** feito na TBX-743 (Beat Alignment); regras no §4.
 4. **A figura escolhida nunca é reduzida:** Delay e Dual Delay com 12 s.
 5. **Presets antigos no app** abrem com o Sync do Dual Delay desligado, com aviso.
 6. **Exceção do plugin aceita:** dois ou mais Dual Delays com Tempos diferentes, numa DAW que nunca informa BPM; só o primeiro mantém o tempo.

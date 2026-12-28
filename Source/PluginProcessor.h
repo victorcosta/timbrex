@@ -376,6 +376,9 @@ private:
     std::optional<double> presetBpm;           // com chainMutex: o do preset aberto
     TapTempo tap;                              // só a interface, como os dois abaixo
     double lastTapMs = -1.0e9;
+    std::atomic<juce::uint32> beatRestarts { 0 };   // toques do Tap: cada um é uma batida, e os ciclos com Sync recomeçam nela (TBX-743)
+    juce::uint32 seenRestarts = 0;                  // os dois só na thread de áudio
+    double ownBeat = 0.0;                           // semínimas desde o último toque
     std::shared_ptr<double> tapStep;           // para onde vai o passo de desfazer da série de toques em andamento
     double activeHostBpm() const noexcept { return followHost.load() ? hostBpm.load() : 0.0; }
     void applyTempo (double bpm);

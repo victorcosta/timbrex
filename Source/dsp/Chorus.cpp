@@ -25,6 +25,7 @@ void Chorus::reset() noexcept
 {
     line.reset();
     phase = 0.0;
+    beat.reset();
 }
 
 void Chorus::setMode (Mode newMode) noexcept   { mode = newMode; applyTargets(); }
@@ -57,6 +58,7 @@ void Chorus::process (juce::dsp::ProcessContextReplacing<float>& context) noexce
     const float msToSamples = (float) (0.001 * sampleRate);
     const float maxSamples = (maxDelayMs + maxDepthMs) * msToSamples;
 
+    beat.begin (phase, (double) rateSm.getCurrentValue() / sampleRate, sampleRate);
     for (int i = 0; i < numSamples; ++i)
     {
         const float rate = rateSm.getNextValue();
@@ -65,7 +67,7 @@ void Chorus::process (juce::dsp::ProcessContextReplacing<float>& context) noexce
         const float fb = feedbackSm.getNextValue();
         const float mx = mixSm.getNextValue();
 
-        phase += (double) rate / sampleRate;
+        phase += (double) rate / sampleRate + beat.next();
         phase -= std::floor (phase);
 
         // Nunca deixa o atraso instantâneo sair de [2, max] amostras.

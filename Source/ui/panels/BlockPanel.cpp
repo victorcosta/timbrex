@@ -121,7 +121,9 @@ BlockPanel::BlockPanel (TimbrexProcessor& p, const juce::String& instanceId, Lib
     if (canSync)
     {
         const bool delays = tapButton.isVisible();
-        toggles[0]->setTooltip (delays ? "Follow the tempo in the top bar" : "Follow the tempo in the top bar. It sets the speed, not where each cycle starts.");
+        toggles[0]->setTooltip (typeIdOf (id) == "rotary" ? "Follow the tempo in the top bar. It sets the speed, not where each turn starts."
+                                : delays                       ? "Follow the tempo in the top bar"
+                                                               : "Follow the tempo in the top bar. Each cycle starts on the beat: your DAW's while it plays, or your last tap.");
         if (typeIdOf (id) != "delay")
         {
             echoLabel.setFont (font (Type::value));

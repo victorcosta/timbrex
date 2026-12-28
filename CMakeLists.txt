@@ -333,6 +333,7 @@ if(TIMBREX_BUILD_TESTS)
         JucePlugin_Name="Timbrex"
         JucePlugin_VersionString="${PROJECT_VERSION}"
         JUCE_MODAL_LOOPS_PERMITTED=1
+        TIMBREX_TESTS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/Tests"
         TIMBREX_EXAMPLE_MODELS="${NAM_DIR}/example_models"
     )
     target_link_libraries(TimbrexTests PRIVATE

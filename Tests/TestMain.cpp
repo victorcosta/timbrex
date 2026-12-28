@@ -2813,6 +2813,122 @@ namespace
         }
     };
 
+    // TBX-506: o som que as versões até o preset 5 davam, gravado por elas (Tests/tempo-v5.json, `TimbrexTests --record-tempo`). Presets e
+    // sessões antigos têm de continuar soando assim (ADR-012 §7). Não regravar com uma versão mais nova: a gravação é a prova.
+    struct TempoCase
+    {
+        juce::String name, preset;
+        double host = 0.0;          // 0 = app, sem DAW
+        int scene = 0;
+        bool impulse = true;        // senão, uma soma de senos
+        juce::String edit;          // parâmetro que muda no meio, e para quanto
+        float editTo = 0.0f;
+    };
+
+    std::vector<TempoCase> tempoCases()
+    {
+        const auto preset = [] (const juce::String& chain, int version = 5, const juce::String& extra = {})
+        { return "{ \"format\": \"timbrex\", \"version\": " + juce::String (version) + ", \"global\": { \"inputGain\": 0, \"outputGain\": 0 }, \"chain\": [ " + chain + " ]" + extra + " }"; };
+        const auto dual = [] (int n, double tempo, int left, int right, const char* rest = "")
+        { return "{ \"id\": \"dualdelay" + juce::String (n) + "\", \"type\": \"dualdelay\", \"params\": { \"mix\": 0.5, \"feedback\": 0.5, \"sync\": 1, \"tempo\": " + juce::String (tempo) + ", \"divl\": " + juce::String (left) + ", \"divr\": " + juce::String (right) + rest + " } }"; };
+        const auto delay = [] (int time, int division, const char* rest = "")
+        { return "{ \"id\": \"delay1\", \"type\": \"delay\", \"params\": { \"mix\": 0.5, \"feedback\": 0.5, \"time\": " + juce::String (time) + ", \"division\": " + juce::String (division) + rest + " } }"; };
+        const auto effect = [] (const char* type, const char* params) { return "{ \"id\": \"" + juce::String (type) + "1\", \"type\": \"" + type + "\", \"params\": { " + params + " } }"; };
+
+        const auto one = preset (dual (1, 90, 5, 7)), two = preset (dual (1, 90, 5, 5) + ", " + dual (2, 130, 5, 5));
+        const auto four = preset (dual (1, 90, 5, 8) + ", " + dual (2, 130, 7, 5, ", \"mode\": 1") + ", " + dual (3, 71.5, 4, 9) + ", " + dual (4, 200, 2, 3));
+        const auto scenes = preset (dual (1, 90, 5, 5) + ", " + delay (600, 2), 5,
+                                    ", \"scenes\": { \"A\": { \"dualdelay1\": { \"params\": { \"mix\": 0.5, \"feedback\": 0.5, \"sync\": 1, \"tempo\": 90, \"divl\": 5, \"divr\": 5 } }, \"delay1\": { \"params\": { \"mix\": 0, \"time\": 600, \"division\": 2 } } }"
+                                    ", \"B\": { \"dualdelay1\": { \"params\": { \"mix\": 0, \"sync\": 1, \"tempo\": 140, \"divl\": 5, \"divr\": 5 } }, \"delay1\": { \"params\": { \"mix\": 0.5, \"feedback\": 0.5, \"time\": 600, \"division\": 0 } } } }");
+        return {
+            { "um Dual Delay, app", one }, { "um Dual Delay, DAW a 120", one, 120.0 }, { "um Dual Delay, DAW a 300", one, 300.0 },
+            { "dois Dual Delays, app", two }, { "dois Dual Delays, DAW a 120", two, 120.0 },
+            { "quatro Dual Delays, app", four }, { "quatro Dual Delays, DAW a 97.3", four, 97.3 },
+            { "Dual Delay sem Sync, DAW a 120", preset (dual (1, 90, 5, 7).replace ("\"sync\": 1", "\"sync\": 0")), 120.0 },
+            { "cenas, na A", scenes }, { "cenas, na B", scenes, 0.0, 1 },
+            { "Delay que cabe, 400 em 1/1", preset (delay (400, 0)) }, { "Delay cortado, 600 em 1/1", preset (delay (600, 0)) }, { "Delay cortado duas vezes, 1500 em 1/1", preset (delay (1500, 0)) },
+            { "Delay cortado, 1500 em 1/2", preset (delay (1500, 1)) }, { "Delay no limite, 500 em 1/1", preset (delay (500, 0)) },
+            { "Delay antigo, com sync e ping-pong", preset ("{ \"id\": \"delay1\", \"type\": \"delay\", \"params\": { \"time\": 500, \"feedback\": 0.5, \"mix\": 0.5, \"division\": 3, \"sync\": 1, \"pingpong\": 1 } }", 1) },
+            { "Tremolo antigo, com sync", preset (effect ("tremolo", "\"rate\": 5, \"depth\": 0.8, \"sync\": 1, \"division\": 2"), 1), 0.0, 0, false },
+            { "Delay com filtros e modulação"_u, preset (delay (380, 2, ", \"lowpass\": 3000, \"highpass\": 200, \"moddepth\": 0.6, \"modrate\": 1.3")), 0.0, 0, false },
+            { "Delay, girando o Time", preset (delay (380, 2)), 0.0, 0, false, "delay1.time", 520.0f },
+            { "Tremolo", preset (effect ("tremolo", "\"rate\": 5, \"depth\": 0.8, \"wave\": 1")), 120.0, 0, false, "tremolo1.rate", 2.0f },
+            { "Chorus", preset (effect ("chorus", "\"rate\": 1.5, \"depth\": 4")), 120.0, 0, false, "chorus1.rate", 4.0f },
+            { "Flanger", preset (effect ("chorus", "\"mode\": 1, \"rate\": 0.7, \"delay\": 3, \"feedback\": 0.6")), 120.0, 0, false },
+            { "Phaser", preset (effect ("phaser", "\"rate\": 1.1, \"stages\": 3")), 120.0, 0, false, "phaser1.rate", 3.0f },
+            { "Rotary", preset (effect ("rotary", "\"speed\": 0")), 120.0, 0, false, "rotary1.speed", 1.0f },
+        };
+    }
+
+    /** 5 s depois de um impulso, ou 2 s de senos, com o que não é silêncio: [amostra, L, R, ...]. */
+    std::vector<float> playTempoCase (const TempoCase& c)
+    {
+        constexpr double sr = 48000.0;
+        constexpr int block = 128;
+        FakePlayHead host;
+        host.bpm = c.host;
+        TimbrexProcessor p;
+        if (c.host > 0.0)
+            p.setPlayHead (&host);
+        p.prepareToPlay (sr, block);
+        p.loadPresetJson (c.preset);
+        juce::AudioBuffer<float> buffer (2, block);
+        juce::MidiBuffer midi;
+        const auto quiet = [&] { for (int i = 0; i < 400; ++i) { buffer.clear(); p.processBlock (buffer, midi); TimbrexProcessorTestAccess::tick (p); } };
+        quiet();
+        if (c.scene > 0) { p.selectScene (c.scene); for (int i = 0; i < 6; ++i) quiet(); }
+
+        std::vector<float> out;
+        const int total = (int) ((c.impulse ? 5.0 : 2.0) * sr) / block * block;
+        for (int at = 0; at < total; at += block)
+        {
+            if (c.edit.isNotEmpty() && at == total / 2)
+                automate (p, c.edit, c.editTo);
+            buffer.clear();
+            for (int i = 0; i < block; ++i)
+                buffer.setSample (0, i, c.impulse ? (at + i == 0 ? 0.5f : 0.0f) : 0.1f * (float) (std::sin (twoPi * 220.0 * (at + i) / sr) + std::sin (twoPi * 1370.0 * (at + i) / sr)));
+            p.processBlock (buffer, midi);
+            TimbrexProcessorTestAccess::tick (p);
+            for (int i = 0; i < block; ++i)
+                if (const float l = buffer.getSample (0, i), r = buffer.getSample (1, i); c.impulse ? std::abs (l) + std::abs (r) > 2.0e-5f : (at + i) % 397 == 0)
+                    out.insert (out.end(), { (float) (at + i), l, r });
+        }
+        return out;
+    }
+
+    int recordTempo (const juce::File& file)
+    {
+        juce::Array<juce::var> cases;
+        for (const auto& c : tempoCases())
+        {
+            juce::Array<juce::var> sound;
+            for (const float v : playTempoCase (c)) sound.add ((double) preset::shortestFloat (v));
+            auto* o = new juce::DynamicObject();
+            o->setProperty ("name", c.name);
+            o->setProperty ("sound", sound);
+            cases.add (juce::var (o));
+        }
+        return file.replaceWithText (juce::JSON::toString (juce::var (cases), true) + "\n") ? 0 : 1;
+    }
+
+    void testTempoCompatibility()
+    {
+        std::cout << "Presets e sessões até a versão 5 com o mesmo som (TBX-506)"_u << std::endl;
+        const auto recorded = juce::JSON::parse (juce::File (TIMBREX_TESTS_DIR).getChildFile ("tempo-v5.json"));
+        const auto cases = tempoCases();
+        check (recorded.size() == (int) cases.size(), "gravação da versão antiga: "_u + juce::String (recorded.size()) + " casos");
+        for (int i = 0; i < juce::jmin (recorded.size(), (int) cases.size()); ++i)
+        {
+            const auto now = playTempoCase (cases[(size_t) i]);
+            const auto& was = recorded[i]["sound"];
+            float worst = 0.0f;
+            for (int k = 0; k < juce::jmin (was.size(), (int) now.size()); ++k)
+                worst = juce::jmax (worst, std::abs (now[(size_t) k] - (float) was[k]));
+            check (recorded[i]["name"].toString() == cases[(size_t) i].name && was.size() == (int) now.size() && now.size() > 5 && worst < 1.0e-5f,
+                   cases[(size_t) i].name + ": igual (" + juce::String ((int) now.size() / 3) + " pontos, diferença "_u + juce::String (worst, 7) + ")");
+        }
+    }
+
     void testDualDelayBlock()
     {
         std::cout << "Dual Delay no processor: Sync, host, mono, preset e automação (TBX-703)"_u << std::endl;
@@ -8750,6 +8866,13 @@ int main (int argc, char** argv)
     }
     if (argc > 1 && juce::String (argv[1]) == "--updates")
         return testUpdateCheck(), failures == 0 ? 0 : 1;
+    if (argc > 1 && (juce::String (argv[1]) == "--tempo" || (juce::String (argv[1]) == "--record-tempo" && argc > 2)))
+    {
+        ui::Preferences::set ("outputLimiter", "00");
+        if (argc > 2) return recordTempo (juce::File::getCurrentWorkingDirectory().getChildFile (argv[2]));
+        testTempoCompatibility();
+        return failures == 0 ? 0 : 1;
+    }
     if (argc > 1 && juce::String (argv[1]) == "--scenes")   // só a troca de cena
     {
         ui::Preferences::set ("outputLimiter", "00");
@@ -8831,6 +8954,7 @@ int main (int argc, char** argv)
     testPresetTails();
     testSceneSwitch();
     testSceneThreads();
+    testTempoCompatibility();
     testParallelSound (modelsDir.getChildFile ("wavenet.nam"));
     testPathsData (modelsDir.getChildFile ("wavenet.nam"));
     testPointMoves (modelsDir.getChildFile ("wavenet.nam"), 1);

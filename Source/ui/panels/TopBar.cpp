@@ -65,13 +65,15 @@ void TopBar::PresetButton::paintButton (juce::Graphics& g, bool over, bool down)
         drawFocusRing (g, r, Radius::control);
 }
 
-TopBar::IconTextButton::IconTextButton (const juce::String& text, Icons::Id i) : juce::TextButton (text), icon (i)
+TopBar::IconTextButton::IconTextButton (const juce::String& text, Icons::Id i, Icons::Id small) : juce::TextButton (text), icon (i), compactIcon (small)
 {
     setTooltip (text);
 }
 
 int TopBar::IconTextButton::idealWidth() const
 {
+    if (compact)
+        return Size::iconButton;
     return Space::m * 2 + iconSize + iconGap + juce::GlyphArrangement::getStringWidthInt (font (Type::value), getButtonText());
 }
 
@@ -87,6 +89,9 @@ void TopBar::IconTextButton::paintButton (juce::Graphics& g, bool over, bool dow
                       : primary          ? textOnAccent
                       : getToggleState() ? accent
                                          : textPrimary;
+
+    if (compact)
+        return cache.draw (g, compactIcon, colour, getLocalBounds().withSizeKeepingCentre (Size::iconGlyph, Size::iconGlyph).toFloat());
 
     const auto f = font (Type::value);
     const int textW = juce::GlyphArrangement::getStringWidthInt (f, getButtonText());
@@ -124,11 +129,13 @@ TopBar::TopBar()
     redo.setTooltip ("Redo (Shift+Cmd/Ctrl+Z)");
     undo.onClick = [this] { if (onUndo) onUndo(); };
     redo.onClick = [this] { if (onRedo) onRedo(); };
+    tempo.onOpen = [this] { if (onTempo) onTempo(); };
+    tempo.onTap = [this] { if (onTap) onTap(); };
     setUndoState (false, false);
     setUpdate ({});
     settings.onClick = [this] { if (onSettings) onSettings(); };
 
-    for (auto* c : std::initializer_list<juce::Component*> { &preset, &prevPreset, &nextPreset, &newPreset, &save, &scenes[0], &scenes[1], &scenes[2], &scenes[3], &undo, &redo, &tuner, &settings })
+    for (auto* c : std::initializer_list<juce::Component*> { &preset, &prevPreset, &nextPreset, &newPreset, &save, &scenes[0], &scenes[1], &scenes[2], &scenes[3], &undo, &redo, &tempo, &tuner, &settings })
         addAndMakeVisible (c);
 }
 
@@ -140,16 +147,21 @@ void TopBar::resized()
     // direita: afinador e configurações
     settings.setBounds (centred (r.removeFromRight (Size::iconButton), Size::iconButton));
     r.removeFromRight (Space::l);
-    tuner.setBounds (centred (r.removeFromRight (tuner.idealWidth()), 32));
 
     // esquerda
     wordmarkArea = r.removeFromLeft (juce::GlyphArrangement::getStringWidthInt (font (Type::title), "timbre")
                                      + juce::GlyphArrangement::getStringWidthInt (wordmarkX (font (Type::title)), "x") + 2);
     r.removeFromLeft (Space::l + Space::s);
 
-    // o que vem depois da caixa do preset, para o nome ceder largura na janela estreita
-    const int after = Space::l + newPreset.idealWidth() + Space::s + save.idealWidth() + Space::l + 4 * SceneButton::width + Space::l + 1 + Space::l + Size::iconButton * 2 + Space::xs + Space::l;
-    presetBox = centred (r.removeFromLeft (juce::jmin (Space::xs * 2 + Size::iconButton * 2 + 276, r.getWidth() - after)), 36);
+    // o que vem depois da caixa do preset, para o nome ceder largura na janela estreita; antes dele, New e Tuner viram só ícone (ADR-012)
+    const auto rest = [this] { return Space::l + newPreset.idealWidth() + Space::s + save.idealWidth() + Space::l + 4 * SceneButton::width + Space::l + 1 + Space::l + Size::iconButton * 2 + Space::xs + Space::l + TempoBox::width + Space::m + tuner.idealWidth(); };
+    newPreset.compact = tuner.compact = false;
+    newPreset.compact = tuner.compact = r.getWidth() - rest() < 260;
+    const int after = rest();
+    tuner.setBounds (centred (r.removeFromRight (tuner.idealWidth()), 32));
+    r.removeFromRight (Space::m);
+    tempo.setBounds (centred (r.removeFromRight (TempoBox::width), 32));   // a altura dos botões: o Tab segue a posição
+    presetBox = centred (r.removeFromLeft (juce::jmin (Space::xs * 2 + Size::iconButton * 2 + 276, r.getWidth() - (after - TempoBox::width - Space::m - tuner.idealWidth()))), 36);
     {
         auto box = presetBox.reduced (Space::xs, 2);
         prevPreset.setBounds (box.removeFromLeft (Size::iconButton));

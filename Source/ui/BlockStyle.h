@@ -119,7 +119,7 @@ inline juce::Array<juce::RangedAudioParameter*> blockParameters (const juce::Aud
 {
     juce::Array<juce::RangedAudioParameter*> out;
     for (auto* group : p.getParameterTree().getSubgroups (false))
-        if (group->getID() == instanceId)
+        if (group->getID() == instanceId || group->getID() == instanceId + ".tempo")   // o Sync veio depois, num grupo no fim da lista (ADR-012 §7)
             for (auto* param : group->getParameters (true))
                 if (auto* r = dynamic_cast<juce::RangedAudioParameter*> (param); r != nullptr && r->paramID != instanceId + ".bypass")
                     out.add (r);

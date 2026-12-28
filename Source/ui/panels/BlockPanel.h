@@ -31,7 +31,7 @@ public:
 
     const juce::String& getInstanceId() const { return id; }
     void refreshFile();   // timer do editor e depois de carregar/remover
-    void refreshTempo();   // timer do editor: o andamento que vale no Dual Delay (host ou manual) e os tempos dos ecos
+    void refreshTempo();   // timer do editor: com Sync, o andamento que vale e o que ele dá neste bloco; o controle que o Sync substitui se apaga
     /** "Localizar…": usa `file` no lugar do arquivo que o preset aponta e não existe mais. */
     void locate (const juce::File& file);
 
@@ -85,7 +85,10 @@ private:
     juce::TextButton tapButton { "Tap" };   // só nos delays: escreve o Time ou o Tempo (desfazer inclui)
     TapTempo tap;
     juce::Label echoLabel;   // Delay: "Echo: 375 ms" no rodapé (Time x Division); Dual Delay: refreshTempo, no cabeçalho
-    Knob* tempoKnob = nullptr;   // só no Dual Delay: desativado enquanto o host manda no andamento
+    Knob* tempoKnob = nullptr;   // só no Dual Delay
+    Knob* ownSpeedKnob = nullptr;   // o que o Sync substitui: Tempo (Dual Delay), Time (Delay) ou Rate; o Rotary não tem
+    bool canSync = false;
+    std::optional<bool> syncShown;   // o estado que os controles mostram
     juce::OwnedArray<juce::ParameterAttachment> echoAttachments;
     juce::OwnedArray<juce::ToggleButton> toggles;
     juce::OwnedArray<juce::ComboBox> combos;

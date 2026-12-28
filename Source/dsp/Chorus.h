@@ -23,6 +23,8 @@ public:
 
     void setMode (Mode newMode) noexcept;
     void setRate (float hz) noexcept;           // 0,05 a 10 Hz
+    /** Com Sync: a velocidade da figura, que pode passar da faixa do knob. Menor ou igual a 0 = vale o setRate. */
+    void setSyncedRate (float hz) noexcept { syncedHz = hz; }
     void setDepth (float ms) noexcept;          // excursão do atraso (pico), 0 a 10 ms
     void setDelay (float ms) noexcept;          // atraso central; a faixa depende do modo
     void setFeedback (float amount) noexcept;   // só no flanger, -0,9 a 0,9
@@ -35,7 +37,7 @@ private:
     juce::SmoothedValue<float> rateSm, depthSm, delaySm, feedbackSm, mixSm;
 
     Mode mode = Mode::chorus;
-    float rateHz = 0.8f, depthMs = 2.0f, delayMs = 12.0f, feedback = 0.0f, mix = 0.5f;
+    float syncedHz = 0.0f, rateHz = 0.8f, depthMs = 2.0f, delayMs = 12.0f, feedback = 0.0f, mix = 0.5f;
     double sampleRate = 48000.0;
     double phase = 0.0;
     int preparedChannels = 2;

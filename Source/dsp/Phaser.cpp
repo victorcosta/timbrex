@@ -30,7 +30,7 @@ void Phaser::reset() noexcept
     stageFadeSm.setCurrentAndTargetValue (1.0f);
 }
 
-void Phaser::setRate (float hz) noexcept        { rateHz = hz;      rateSm.setTargetValue (juce::jlimit (0.05f, 10.0f, hz)); }
+void Phaser::setRate (float hz) noexcept        { rateHz = hz;      rateSm.setTargetValue (syncedHz > 0.0f ? syncedHz : juce::jlimit (0.05f, 10.0f, hz)); }
 void Phaser::setDepth (float amount) noexcept   { depth = amount;   depthSm.setTargetValue (juce::jlimit (0.0f, 1.0f, amount)); }
 void Phaser::setCentre (float hz) noexcept      { centreHz = hz;    centreSm.setTargetValue (juce::jlimit (100.0f, 4000.0f, hz)); }
 void Phaser::setFeedback (float amount) noexcept { feedback = amount; feedbackSm.setTargetValue (juce::jlimit (-0.9f, 0.9f, amount)); }

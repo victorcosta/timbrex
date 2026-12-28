@@ -2,13 +2,14 @@
 
 #include "../components/IconButton.h"
 #include "../components/SceneButton.h"
+#include "../components/TempoBox.h"
 #include "Text.h"
 
 namespace ui
 {
 
 /** Barra superior (DESIGN.md §2): marca, seletor de preset (nome com ponto âmbar de "modificado", setas para
-    anterior e próximo), salvar, as quatro cenas, desfazer/refazer, afinador e configurações (escala, reduzir movimento,
+    anterior e próximo), salvar, as quatro cenas, desfazer/refazer, tempo, afinador e configurações (escala, reduzir movimento,
     primeira abertura). Só mostra e avisa: quem sabe de presets e desfazer é o editor. */
 class TopBar final : public juce::Component
 {
@@ -24,12 +25,14 @@ public:
     std::function<void (int scene)> onScene;             // 0 = A
     std::function<void (int scene)> onSceneMenu;         // o editor abre o menu sob o botão
     std::function<void()> onUndo, onRedo;
+    std::function<void()> onTempo, onTap;                // clique no BPM (abre o painel) e no Tap
 
     /** Nome do preset e o ponto de "modificado". */
     void setPreset (const juce::String& name, bool modified);
     void setUndoState (bool canUndo, bool canRedo);
     /** A cena atual, e quais ainda seguem a A. */
     void setScenes (int current, const std::array<bool, 4>& followsA);
+    TempoBox& getTempo() { return tempo; }
     SceneButton& getSceneButton (int scene) { return scenes[(size_t) scene]; }
     /** Caixa do seletor de preset, em coordenadas da barra (o navegador abre embaixo dela). */
     juce::Rectangle<int> getPresetBox() const { return presetBox; }
@@ -44,14 +47,15 @@ public:
     void resized() override;
 
 private:
-    /** TextButton com ícone de 14 px à esquerda do texto (Salvar, Afinador). */
+    /** TextButton com ícone de 14 px à esquerda do texto (Salvar, Afinador); `compact`: só o ícone, com 16 px. */
     struct IconTextButton final : juce::TextButton
     {
-        IconTextButton (const juce::String& text, Icons::Id icon);
+        IconTextButton (const juce::String& text, Icons::Id icon, Icons::Id compactIcon);
         void paintButton (juce::Graphics&, bool over, bool down) override;
         int idealWidth() const;
 
-        Icons::Id icon;
+        Icons::Id icon, compactIcon;   // sozinho, o ícone precisa dizer mais: o ＋ do New é o mesmo de acrescentar bloco
+        bool compact = false;
         Icons::Cached cache;
     };
 
@@ -71,11 +75,12 @@ private:
     PresetButton preset;
     IconButton prevPreset { Icons::Id::chevronLeft, "Previous preset" };
     IconButton nextPreset { Icons::Id::chevronRight, "Next preset" };
-    IconTextButton newPreset { "New", Icons::Id::plus };
-    IconTextButton save { "Save", Icons::Id::save };
+    IconTextButton newPreset { "New", Icons::Id::plus, Icons::Id::newDocument };
+    IconTextButton save { "Save", Icons::Id::save, Icons::Id::save };
     std::array<SceneButton, 4> scenes { SceneButton (0), SceneButton (1), SceneButton (2), SceneButton (3) };
     IconButton undo { Icons::Id::undo, "Undo" }, redo { Icons::Id::redo, "Redo" };
-    IconTextButton tuner { "Tuner", Icons::Id::tuner };
+    IconTextButton tuner { "Tuner", Icons::Id::tuner, Icons::Id::tuningFork };
+    TempoBox tempo;
     IconButton settings { Icons::Id::settings, "Settings" };
 
     juce::Rectangle<int> wordmarkArea, presetBox, separator;

@@ -1,6 +1,6 @@
 # ADR-012: Tempo global, Tap e Sync
 
-- Status: accepted em 2026-12-28, pelo usuário. Implementação em andamento.
+- Status: accepted em 2026-12-28, pelo usuário. Implementado em 2026-12-28 (TBX-506).
 - Tarefa: TBX-506 (Global Tempo / Tap Tempo)
 - Relaciona: ADR-004 (parâmetros), ADR-005 (formato de preset, que passa à versão 6), ADR-009 (caudas), ADR-010 (cenas)
 - Maquete: `docs/design/global-tempo.html`
@@ -113,7 +113,6 @@ Lido nos manuais em 2026-12-28. "–" quer dizer que o manual não fala disso, n
 | Phaser | sim | ² | sim | sim ¹ | sim | sim |
 | Rotary | sim, Slow e Fast separados | ² | sim, uma velocidade | sim ¹ | sim, Slow e Fast separados | – |
 | Wah automático com LFO | não temos | – | – | – | sim | – |
-| Atraso das vozes do Harmonizer | não temos | – | sim | – | sim | – |
 | Modulação do reverb | não | – | sim | – | – | – |
 | BPM global ou por preset | os dois | os dois, e por snapshot | – | os dois | por preset | os dois |
 | Tempo que não cabe | sempre cabe | – | delay até 16 s (8 s no FM3) | a figura é limitada | cai para 1/2 ou 1/4 | – |
@@ -132,7 +131,6 @@ Fontes: [Helix](https://line6.com/data/6/0a00051afda2673ccc1cc8e68/application/p
 | Pré-delay dos reverbs | não agora | possível, mas só as figuras curtas cabem em 200 ms, e nenhum dos cinco manuais mostra |
 | Mod Rate do Delay e Mod dos reverbs | não | é um movimento sutil; amarrar ao tempo quase não se ouve |
 | Wah automático | não como está | segue a força da palhetada; pediria um modo novo, com LFO, como na BOSS |
-| Harmonizer | não como está | pediria um atraso por voz, que ele não tem |
 | Gate, Compressor, EQ, Amp, Cab, drives, Boost, Pitch, Octaver | não | não têm ciclo nem repetição |
 
 Efeitos rítmicos que as outras têm e o Timbrex não: slicer ou tremolo por padrões, auto-pan e filtro com LFO. Ficam como ideias, sem tarefa.
@@ -161,12 +159,14 @@ O BPM é **um só para as quatro cenas**. Trocar de cena nunca muda o andamento.
 |---|---|---|
 | **App**, Dual Delay com Sync | toca no Tempo do bloco. Dois, a 90 e 130 BPM em 1/4: ecos em 667 e 462 ms | o Sync de **cada** Dual Delay abre **desligado**: cada um mantém o seu Tempo, sejam quantos forem. Aviso: "Dual Delay keeps its own tempo. Turn Sync on to follow the Timbrex tempo." |
 | **Plugin**, Dual Delay com Sync | segue a DAW: a 120 BPM, os dois em 500 ms | igual: Sync ligado e Follow host tempo ligado |
-| **Plugin**, a DAW nunca informa BPM | cada um no seu Tempo | o BPM do preset passa a ser o Tempo do primeiro; um segundo com outro Tempo mudaria. **É a única exceção conhecida,** aceita pelo usuário |
+| **Plugin**, a DAW nunca informa BPM | cada um no seu Tempo | o BPM do preset passa a ser o Tempo do primeiro; um segundo, ou o mesmo noutra cena, com outro Tempo mudaria. **É a única exceção conhecida,** aceita pelo usuário. Uma sessão antiga abre sempre em Preset e com Follow host tempo ligado. Um arquivo de preset aberto em Global, com a DAW já tocando sem informar BPM, onde o preset não muda o BPM, abre com o Sync de cada um desligado, como no app |
 | Dual Delay com Sync desligado | o Tempo do bloco | igual |
 | Delay cujo tempo era cortado | Time 600 em 1/1: 1200 ms. Time 1500 em 1/1: 1500 ms | a figura é convertida para a que soava: 1/2 no primeiro caso, 1/4 no segundo. Mesmo tempo, exato, em cada cena |
 | Chaves antigas `sync` (Delay, Tremolo) e `division` (Tremolo) | ignoradas | descartadas |
 | Dual Delay com a DAW abaixo de 40 BPM, em 1/1 (ou abaixo de 30, em 1/2 pontuada) | cortado pela metade | passa ao tempo certo. Muda de propósito |
 
+- **Aviso no arquivo (`downgrade`):** diz o que uma versão que lê até o formato 5 (a 0.2.0) perde: o Sync, delays acima de 2 s, ou nada. Ela já abre os caminhos paralelos.
+- **Limite do corte de hoje:** 1999 ms. Time 500 em 1/1 (2000 ms) também era cortado, e também é convertido.
 - A conversão só vale na leitura; o arquivo original não é alterado até a pessoa salvar.
 - **Automação gravada na DAW** que mexa em Time ou Division do Delay acima de 2 s passa a ouvir o tempo inteiro. Não há como converter.
 - **Sessões da DAW:** o estado ganha uma parte `session` com modo, fonte e BPM; ela não vai para o arquivo de preset.

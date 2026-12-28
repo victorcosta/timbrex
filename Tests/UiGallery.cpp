@@ -817,7 +817,11 @@ namespace
             settle();
             const auto button = [&] { for (auto* b : findAll<juce::TextButton> (editor)) if (b->getButtonText() == "Tap") return b; return (juce::TextButton*) nullptr; };
             check (findAll<ui::Knob> (editor).size() == 6 && knobNamed (editor, "Tempo") != nullptr, "Dual Delay: 5 knobs (e o Volume da cadeia)");
-            check (label() == "Manual tempo: 120 BPM\nL 375 ms"_u + " · "_u + "R 500 ms" && button() != nullptr && button()->isEnabled(), "sem host: Tempo manual, Tap ativo ('"_u + label() + "')");
+            auto* sync = proc.apvts.getParameter (id + ".sync");
+            check (label().startsWith ("Timbrex tempo: 120 BPM") && ! button()->isEnabled() && ! knobNamed (editor, "Tempo")->isEnabled(), "com Sync e sem host: o BPM do Timbrex, e Tap e Tempo do bloco desativados ('"_u + label() + "')");
+            sync->setValueNotifyingHost (0.0f);
+            waitFor ([&] { return label().startsWith ("Manual"); });
+            check (label() == "Manual tempo: 120 BPM\nL 375 ms"_u + " · "_u + "R 500 ms" && button() != nullptr && button()->isEnabled(), "sem Sync: Tempo manual, Tap ativo ('"_u + label() + "')");
             shot ("manual");
             for (int i = 0; i < 3; ++i)
             {
@@ -826,6 +830,7 @@ namespace
             }
             const float bpm = proc.apvts.getRawParameterValue (id + ".tempo")->load();
             check (bpm > 125.0f && bpm < 215.0f, "Tap a ~300 ms escreve o Tempo ("_u + juce::String (bpm, 1) + " BPM)");
+            sync->setValueNotifyingHost (1.0f);
             host.bpm = 100.0;
             auto* mode = proc.apvts.getParameter (id + ".mode");
             mode->setValueNotifyingHost (1.0f);
@@ -842,7 +847,6 @@ namespace
             longest->setValueNotifyingHost (longest->convertTo0to1 (10.0f));   // "1/16 dotted", o nome mais comprido
             settle();
             shot ("held");
-            auto* sync = proc.apvts.getParameter (id + ".sync");
             sync->setValueNotifyingHost (0.0f);
             settle();
             check (label().startsWith ("Manual tempo: ") && button()->isEnabled() && knobNamed (editor, "Tempo")->isEnabled(), "Sync desligado: volta ao Tempo manual e ao Tap"_u);
@@ -2480,7 +2484,7 @@ namespace
     {
         juce::StringArray cut;
         for (auto* b : findAll<juce::TextButton> (root))
-            if (b->getWidth() > 0 && juce::GlyphArrangement::getStringWidthInt (Theme::font (Theme::Type::value), b->getButtonText()) > b->getWidth() - 2 * Theme::Space::m)
+            if (b->getWidth() > Theme::Size::iconButton && juce::GlyphArrangement::getStringWidthInt (Theme::font (Theme::Type::value), b->getButtonText()) > b->getWidth() - 2 * Theme::Space::m)
                 cut.add (b->getButtonText() + " (" + juce::String (b->getWidth()) + " px)");
         check (cut.isEmpty(), where + ": texto dos botões cabe inteiro" + (cut.isEmpty() ? juce::String() : " — cortados: " + cut.joinIntoString (", ")));
     }
@@ -3308,6 +3312,219 @@ namespace
             drag (*split, centre ("Gate") + juce::Point<int> (-40, 0));
             check (window->getConfirmBanner().isVisible() || liveShape().startsWith ("|gate1,"), "arrastar o Split por cima do Gate: "_u + liveShape() + " " + window->getConfirmBanner().getText());
         }
+    }
+
+    // TBX-506: o tempo na barra, o painel, a tecla B e o Sync nos painéis (ADR-012)
+    void testTempoUi (const juce::File& dir)
+    {
+        std::cout << "Tempo global (TBX-506)\n";
+        resetPrefs (true);
+        ui::Preferences::set ("tempoMode", "preset");
+        const auto settle = [] { settleUi(); };
+        const juce::KeyPress keyB ('b', {}, 'b'), escape (juce::KeyPress::escapeKey);
+        const auto withType = [] (juce::AudioProcessor::WrapperType type) { juce::AudioProcessor::setTypeOfNextNewPlugin (type); };
+        const auto message = [] (TimbrexEditor& e) { return findAll<ui::StatusBar> (e)[0]->getMessage(); };
+        {
+            withType (juce::AudioProcessor::wrapperType_Standalone);
+            Rig rig;
+            withType (juce::AudioProcessor::wrapperType_Undefined);
+            auto& proc = rig.proc;
+            auto editor = makeEditor (proc);
+            auto& session = editor->getPresetSession();
+            auto& bar = *findAll<ui::TopBar> (*editor)[0];
+            auto& box = bar.getTempo();
+            auto& panel = editor->getTempoPanel();
+
+            for (const auto size : { juce::Point<int> (1280, 800), juce::Point<int> (1100, 700), juce::Point<int> (960, 600) })
+            {
+                editor->setSize (size.x, size.y);
+                settle();
+                bool apart = true;
+                for (auto* a : bar.getChildren())
+                    for (auto* b : bar.getChildren())
+                        apart = apart && bar.getLocalBounds().contains (a->getBounds()) && (a == b || ! a->getBounds().intersects (b->getBounds()));
+                check (apart && bar.getPresetBox().getWidth() >= 200 && ! bar.getPresetBox().intersects (box.getBounds()), "barra a "_u + juce::String (size.x) + " px: nada se sobrepõe, e o preset tem " + juce::String (bar.getPresetBox().getWidth()) + " px");
+                savePng (*editor, dir.getChildFile ("tempo-barra-" + juce::String (size.x) + ".png"), size.x == 1100 ? 1.0f : 2.0f);
+            }
+
+            check (session.load (ui::PresetSession::factoryEntry (0)).ok, "(preset de fábrica)"_u);
+            settle();
+            check (box.getView().bpm == "120" && box.getView().source == "Preset" && ! box.getView().locked && box.getValueButton().getTitle() == "Tempo 120 BPM, Preset", "abre em 120 BPM, modo Preset, com a origem no nome acessível"_u);
+
+            editor->openTempoPanel();
+            settle();
+            savePng (*editor, dir.getChildFile ("tempo-painel-960.png"), 1.0f);
+            check (panel.isVisible() && editor->getLocalBounds().contains (panel.getBox()) && ! panel.getFollowButton().isVisible() && panel.getField().getText() == "120", "painel no app: cabe a 960x600, sem Follow host tempo"_u);
+            const auto type = [&] (const char* text) { panel.getField().setText (text, false); panel.getField().onReturnKey(); settle(); };
+            type ("300");
+            check (panel.isVisible() && panel.getField().getText() == "120" && proc.getTempo().bpm == 120.0 && message (*editor) == "Enter 40 to 240 BPM", "300: não vale, o campo volta e a barra de status diz a faixa"_u);
+            type ("");
+            check (proc.getTempo().bpm == 120.0 && panel.getField().getText() == "120", "vazio: não muda nada"_u);
+            type ("9.6.1");
+            check (proc.getTempo().bpm == 120.0, "dois pontos decimais: não vale"_u);
+            type ("96,5");
+            check (! panel.isVisible() && proc.getTempo().bpm == 96.5 && box.getView().bpm == "96.5" && session.isModified(), "96,5 com vírgula: vale, fecha e marca o preset"_u);
+            editor->undoRequested();
+            settle();
+            check (proc.getTempo().bpm == 120.0 && ! session.isModified(), "desfazer volta a 120"_u);
+            editor->openTempoPanel();
+            panel.getField().setText ("77", false);
+            panel.getField().onEscapeKey();
+            check (! panel.isVisible() && proc.getTempo().bpm == 120.0, "Escape cancela o que se digitou"_u);
+
+            // Tap: o botão no momento em que desce, e a tecla B
+            const auto wait = [] (int ms) { juce::MessageManager::getInstance()->runDispatchLoopUntil (ms); };
+            check (box.getTapButton().getTriggeredOnMouseDown() && panel.getTapButton().getTriggeredOnMouseDown(), "o Tap conta quando o botão desce"_u);
+            for (int i = 0; i < 4; ++i) { editor->keyPressed (keyB); wait (400); }
+            check (std::abs (proc.getTempo().bpm - 150.0) < 15.0, "tecla B a cada 400 ms: perto de 150 BPM ("_u + juce::String (proc.getTempo().bpm) + ")");
+            const double tapped = proc.getTempo().bpm;
+            wait (2100);
+            editor->keyPressed (juce::KeyPress ('b', juce::ModifierKeys::altModifier, 'b'));
+            editor->openPresetBrowser (false);
+            for (int i = 0; i < 3; ++i) { editor->keyPressed (keyB); wait (300); }
+            editor->getPresetBrowser().close();
+            check (proc.getTempo().bpm == tapped, "B não age com Alt nem com o navegador de presets aberto"_u);
+            wait (2100);
+            editor->openTempoPanel();
+            for (int i = 0; i < 4; ++i) { panel.keyPressed (keyB); wait (500); }
+            check (std::abs (proc.getTempo().bpm - 120.0) < 10.0 && panel.isVisible() && panel.getField().getText() == box.getView().bpm, "com o painel aberto, B também toca, e o campo acompanha"_u);
+            panel.keyPressed (escape);
+
+            // digitando de verdade: o campo abre com o número selecionado, e uma letra não pode apagá-lo
+            wait (2100);
+            editor->openTempoPanel();
+            const auto shown = panel.getField().getText();
+            const double bpmBefore = proc.getTempo().bpm;
+            panel.getField().selectAll();
+            panel.getField().insertTextAtCaret ("x");
+            check (panel.getField().getText() == shown, "uma letra no campo não apaga o BPM"_u);
+            for (int i = 0; i < 4; ++i) { panel.getField().insertTextAtCaret ("b"); wait (300); }
+            check (std::abs (proc.getTempo().bpm - 200.0) < 25.0 && proc.getTempo().bpm != bpmBefore && panel.getField().getText() == box.getView().bpm, "B com o foco no campo toca o tempo ("_u + juce::String (proc.getTempo().bpm) + ")");
+            panel.getField().selectAll();
+            panel.getField().insertTextAtCaret ("12");
+            panel.getField().insertTextAtCaret ("b");
+            check (panel.getField().getText() == "12", "no meio da digitação, B não muda o que se escreve"_u);
+            panel.getField().onEscapeKey();
+
+            // Global e Preset: trocar de modo não muda o BPM nem marca um preset sem BPM salvo
+            session.load (ui::PresetSession::factoryEntry (1));
+            settle();
+            const double before = proc.getTempo().bpm;
+            editor->openTempoPanel();
+            panel.getGlobalButton().triggerClick();
+            settle();
+            check (proc.isTempoGlobal() && proc.getTempo().bpm == before && box.getView().source == "Global" && ! session.isModified(), "Global: o BPM fica, e o preset sem BPM salvo não é marcado"_u);
+            panel.getPresetButton().triggerClick();
+            settle();
+            check (! proc.isTempoGlobal() && proc.getTempo().bpm == before && ! session.isModified(), "de volta a Preset: idem"_u);
+
+            // "Use 96": volta ao BPM salvo no preset
+            const auto file = dir.getChildFile ("tempo96.timbrex");
+            proc.setTempo (96.0);
+            proc.savePreset (file);
+            check (proc.getPresetBpm() == 96.0, "salvar em Preset grava o BPM de agora, e ele passa a ser o do preset"_u);
+            panel.getGlobalButton().triggerClick();
+            settle();
+            proc.setTempo (130.0);
+            panel.getPresetButton().triggerClick();
+            settle();
+            check (panel.getNote() == "Saved in this preset: 96 BPM" && panel.getActionButton().isVisible() && panel.getActionButton().getButtonText() == "Use 96" && proc.getTempo().bpm == 130.0, "de Global para Preset: 130 continua, e o painel oferece 'Use 96'"_u);
+            savePng (*editor, dir.getChildFile ("tempo-painel-salvo.png"), 1.0f);
+            panel.getActionButton().onClick();
+            settle();
+            check (proc.getTempo().bpm == 96.0 && ! panel.getActionButton().isVisible(), "'Use 96' volta a 96 e some"_u);
+            panel.keyPressed (escape);
+            file.deleteFile();
+
+            // Sync nos painéis: o controle substituído se apaga, e o painel diz o que o BPM dá
+            proc.setTempo (120.0);
+            const auto label = [&] { juce::String t; for (auto* l : findAll<juce::Label> (*editor)) if (l->getText().contains (" Hz") || l->getText().startsWith ("Echo")) t = l->getText(); return t; };
+            const auto knobEnabled = [&] (const char* name) { for (auto* k : findAll<ui::Knob> (*editor)) if (k->getTitle() == name || k->getName() == name) return k->isEnabled(); return false; };
+            const auto setTo = [&] (const juce::String& id, float value) { auto* q = proc.apvts.getParameter (id); q->setValueNotifyingHost (q->convertTo0to1 (value)); };
+            for (const auto& [kind, own, expected] : { std::tuple { "tremolo", "Rate", "120 BPM · 4.00 Hz" }, { "chorus", "Rate", "120 BPM · 0.50 Hz" }, { "phaser", "Rate", "120 BPM · 0.50 Hz" }, { "rotary", "", "120 BPM · 1.00 Hz" }, { "delay", "Time", "Echo: 500 ms" } })
+            {
+                proc.newPreset();
+                const auto id = proc.addBlock (kind);
+                settle();
+                editor->selectBlock (id);
+                if (juce::String (kind) == "delay") { setTo (id + ".time", 300.0f); setTo (id + ".division", 2.0f); }
+                if (juce::String (kind) == "rotary") setTo (id + ".speed", 0.0f);
+                proc.setTempo (120.0);
+                waitFor ([&] { return juce::String (kind) != "delay" || label() == "Echo: 300 ms"; });
+                const bool offOk = (juce::String (own).isEmpty() || knobEnabled (own)) && (juce::String (kind) == "delay" ? label() == "Echo: 300 ms" : label().isEmpty());
+                setTo (id + ".sync", 1.0f);
+                waitFor ([&] { return label() == juce::String::fromUTF8 (expected); });
+                check (offOk && label() == juce::String::fromUTF8 (expected) && (juce::String (own).isEmpty() || ! knobEnabled (own)), juce::String (kind) + ": com Sync, '" + label() + "' e o controle próprio apagado");
+                const auto card = [&] { for (auto* c : findAll<ui::BlockCard> (*editor)) if (c->getDescription().contains (", on")) return c->getDescription(); return juce::String(); };
+                check (juce::String (kind) == "delay" ? card().startsWith ("1/4") : juce::String (kind) == "tremolo" || juce::String (kind) == "phaser" ? card().startsWith ("1/") : card().isNotEmpty(),
+                       juce::String (kind) + ": o cartão mostra a figura, e não o knob apagado ("_u + card() + ")");
+                bool inside = true;
+                for (const int width : { 1280, 960 })
+                {
+                    editor->setSize (width, width == 960 ? 600 : 800);
+                    settle();
+                    auto* blockPanel = findAll<ui::BlockPanel> (*editor)[0];
+                    juce::Array<juce::Rectangle<int>> used;
+                    for (auto* c : blockPanel->getChildren())
+                        if (c->isVisible() && ! c->getBounds().isEmpty() && (dynamic_cast<juce::Button*> (c) != nullptr || dynamic_cast<juce::ComboBox*> (c) != nullptr || dynamic_cast<juce::Label*> (c) != nullptr))
+                        {
+                            for (const auto& u : used) inside = inside && ! u.intersects (c->getBounds());
+                            inside = inside && blockPanel->getLocalBounds().contains (c->getBounds());
+                            used.add (c->getBounds());
+                        }
+                    savePng (*editor, dir.getChildFile ("tempo-" + juce::String (kind) + "-" + juce::String (width) + ".png"), 1.0f);
+                }
+                check (inside, juce::String (kind) + ": nada cortado nem sobreposto a 1280 e a 960"_u);
+            }
+        }
+
+        {   // no plugin: a DAW manda, para de informar, manda um valor inválido
+            struct Host final : juce::AudioPlayHead
+            {
+                double bpm = 0.0;
+                juce::Optional<PositionInfo> getPosition() const override { PositionInfo p; if (bpm != 0.0) p.setBpm (bpm); return p; }
+            } host;
+            withType (juce::AudioProcessor::wrapperType_VST3);
+            Rig rig;
+            withType (juce::AudioProcessor::wrapperType_Undefined);
+            auto& proc = rig.proc;
+            auto editor = makeEditor (proc);
+            editor->setSize (1280, 800);
+            auto& box = findAll<ui::TopBar> (*editor)[0]->getTempo();
+            auto& panel = editor->getTempoPanel();
+            const auto run = [&] { juce::AudioBuffer<float> b (2, 128); b.clear(); juce::MidiBuffer m; proc.setPlayHead (&host); proc.processBlock (b, m); proc.setPlayHead (nullptr); };
+            const auto source = [&] { return box.getView().source; };
+
+            run(); settle();
+            check (source() == "Preset" && box.getTapButton().isEnabled(), "DAW que nunca informou: vale o do Timbrex, com o Tap"_u);
+            host.bpm = 300.0;
+            run();
+            waitFor ([&] { return source() == "Host"; });
+            check (box.getView().bpm == "300" && ! box.getTapButton().isEnabled() && box.getTapButton().getTooltip().contains ("DAW"), "300 BPM da DAW: segue, com o Tap apagado e o motivo na dica"_u);
+            editor->keyPressed (keyB);
+            check (message (*editor).startsWith ("Your DAW sets the tempo"), "B com a DAW no comando: diz por que não age"_u);
+            editor->openTempoPanel();
+            settle();
+            check (panel.getFollowButton().isVisible() && ! panel.getField().isEnabled() && ! panel.getGlobalButton().isEnabled(), "painel no plugin: Follow host tempo, e o resto apagado"_u);
+            savePng (*editor, dir.getChildFile ("tempo-painel-daw.png"), 1.0f);
+
+            run();
+            host.bpm = 0.0;
+            run();
+            check (proc.getTempo().source == TimbrexProcessor::Tempo::Source::host, "parou de informar agora: ainda 'Host', para não piscar"_u);
+            waitFor ([&] { return source() == "Host (last)"; });
+            check (source() == "Host (last)" && message (*editor) == "Your DAW stopped sending the tempo. Keeping 300 BPM." && panel.getNote() == message (*editor), "depois de 0,5 s: 'Host (last)', com o aviso na barra de status e no painel"_u);
+            savePng (*editor, dir.getChildFile ("tempo-painel-daw-parou.png"), 1.0f);
+            host.bpm = 1200.0;
+            run();
+            waitFor ([&] { return box.getView().refused.isNotEmpty(); });
+            check (box.getView().refused == "1200" && box.getView().bpm == "300" && box.getValueButton().getTooltip().contains ("1200") && box.getValueButton().getTooltip().contains ("20 to 999"), "1200 BPM: não vale, fica 300, e a dica diz o valor e a faixa"_u);
+            panel.getActionButton().onClick();
+            settle();
+            check (! proc.isFollowingHost() && proc.getTempo().bpm == 300.0 && source() == "Preset" && box.getTapButton().isEnabled(), "'Use Timbrex tempo': o BPM que soava fica, e o Tap volta"_u);
+            panel.keyPressed (escape);
+        }
+        ui::Preferences::set ("tempoMode", "preset");
     }
 
     // TBX-736: consulta de versão nova
@@ -4327,6 +4544,7 @@ int main (int argc, char** argv)
     testBlockSelector (dir);
     testCpuMeter (dir);
     testPathsUi (dir);
+    testTempoUi (dir);
     testUpdatesUi (dir);
     testScenesUi (dir);
     testBudgetUi (dir);

@@ -6,8 +6,9 @@ void Delay::prepare (const juce::dsp::ProcessSpec& spec)
 {
     jassert (spec.numChannels <= (juce::uint32) maxChannels);
     sampleRate = spec.sampleRate;
-    line.setMaximumDelayInSamples ((int) (maxDelaySeconds * sampleRate) + 1);
-    line.prepare (spec);
+    size = (int) std::ceil ((maxEchoMs + maxModDepthMs) * 0.001 * sampleRate) + 4;
+    line.assign (2 * (size_t) size, 0.0f);
+    fadeLength = juce::jmax (1, (int) (0.04 * sampleRate));
 
     delaySamples.reset (sampleRate, 0.05);
     feedbackSmoothed.reset (sampleRate, 0.02);
@@ -22,9 +23,11 @@ void Delay::prepare (const juce::dsp::ProcessSpec& spec)
     reset();
 }
 
-void Delay::reset()
+void Delay::reset() noexcept
 {
-    line.reset();
+    writePos = written = 0;
+    fading = false;
+    fadeWeight = 1.0f;
     std::fill (std::begin (lowpassState), std::end (lowpassState), 0.0f);
     std::fill (std::begin (highpassState), std::end (highpassState), 0.0f);
     modPhase = 0.0;
@@ -37,14 +40,58 @@ void Delay::setParameters (float newTimeMs, float feedback, float mix) noexcept
     mixSmoothed.setTargetValue (juce::jlimit (0.0f, 1.0f, mix));
 }
 
-float Delay::echoTimeMs (float beatMs, Division d, float maxMs) noexcept
+float Delay::echoTimeMs (float beatMs, Division d) noexcept
 {
     if (! std::isfinite (beatMs))
         beatMs = 0.0f;   // NaN passaria pelo jlimit e envenenaria a linha
-    auto ms = juce::jlimit (0.0f, 1.0e6f, beatMs) * Tremolo::beatsPerCycle (d);   // o limite evita laço longo com valor absurdo
-    while (ms > maxMs)
-        ms *= 0.5f;
-    return ms;
+    return juce::jlimit (0.0f, maxEchoMs, beatMs * Tremolo::beatsPerCycle (d));
+}
+
+float Delay::read (int channel, float delay) const noexcept
+{
+    const int whole = (int) delay;
+    const auto at = [&] (int k)
+    {
+        if (k > written) return 0.0f;
+        const int pos = writePos - k;
+        return line[2 * (size_t) (pos < 0 ? pos + size : pos) + (size_t) channel];
+    };
+    const float a = at (whole);
+    return a + (delay - (float) whole) * (at (whole + 1) - a);
+}
+
+void Delay::advance() noexcept
+{
+    writePos = writePos + 1 == size ? 0 : writePos + 1;
+    written = juce::jmin (written + 1, size - 1);
+}
+
+float Delay::nextDelay (float wanted) noexcept
+{
+    if (! fading && bpm > 0.0 && ! juce::approximatelyEqual (delaySamples.getCurrentValue(), wanted))
+    {
+        fadeFrom = delaySamples.getCurrentValue();
+        delaySamples.setCurrentAndTargetValue (wanted);
+        fadePos = 0;
+        fading = true;
+    }
+    if (! fading)
+        return delaySamples.getNextValue();
+    const float t = (float) ++fadePos / (float) fadeLength;
+    fadeWeight = t * t * (3.0f - 2.0f * t);
+    if (fadePos >= fadeLength)
+        fading = false;   // esta amostra ainda sai do cruzamento, já com o peso inteiro no tempo novo
+    return delaySamples.getCurrentValue();
+}
+
+float Delay::tap (int channel, float delay, float from) const noexcept
+{
+    const auto limit = (float) (size - 2);
+    const float now = read (channel, juce::jlimit (1.0f, limit, delay));
+    if (fadeWeight >= 1.0f)
+        return now;
+    const float was = read (channel, juce::jlimit (1.0f, limit, from));
+    return was + fadeWeight * (now - was);
 }
 
 float Delay::onePoleCoef (float hz) const noexcept
@@ -57,8 +104,14 @@ void Delay::process (const juce::dsp::AudioBlock<float>& buffer) noexcept
     const int numChannels = juce::jmin ((int) buffer.getNumChannels(), maxChannels);
     const int numSamples  = (int) buffer.getNumSamples();
 
-    const auto maxSamples = (float) (maxDelaySeconds * sampleRate) - 1.0f;
-    delaySamples.setTargetValue (juce::jlimit (1.0f, maxSamples, echoTimeMs (timeMs, division) * 0.001f * (float) sampleRate));
+    if (line.empty())
+        return;
+    const float beatMs = bpm > 0.0 ? (float) (60000.0 / bpm) : timeMs;
+    const float wanted = juce::jlimit (1.0f, (float) (maxEchoMs * 0.001 * sampleRate), echoTimeMs (beatMs, division) * 0.001f * (float) sampleRate);
+    if (bpm <= 0.0 && ! fading)
+        delaySamples.setTargetValue (wanted);
+    else if (written == 0)   // nada tocou ainda: entra já no tempo certo
+        delaySamples.setCurrentAndTargetValue (wanted);
     lowpassCoef.setTargetValue (lowpassCutoff >= lowpassOffHz ? 1.0f : onePoleCoef (lowpassCutoff));
     highpassCoef.setTargetValue (onePoleCoef (juce::jmax (highpassOffHz, highpassCutoff)));
     highpassAmount.setTargetValue (highpassCutoff <= highpassOffHz ? 0.0f : 1.0f);   // mistura passa-altas/direto: liga e desliga sem degrau
@@ -67,16 +120,13 @@ void Delay::process (const juce::dsp::AudioBlock<float>& buffer) noexcept
     // Sem mix e sem rabo de delay tocando: economiza CPU.
     if (! mixSmoothed.isSmoothing() && mixSmoothed.getTargetValue() <= 0.0f)
     {
-        // Continua alimentando a linha para não "estalar" ao ligar. O pop anda o ponteiro de leitura junto com o
-        // de escrita (o DelayLine guarda os dois separados); sem ele o atraso cresce N amostras a cada N empurradas.
+        // Continua alimentando a linha para não "estalar" ao ligar.
         for (int i = 0; i < numSamples; ++i)
         {
-            const float d = delaySamples.getNextValue();
+            nextDelay (wanted);
             for (int ch = 0; ch < numChannels; ++ch)
-            {
-                line.popSample (ch, d);
-                line.pushSample (ch, buffer.getSample (ch, i));
-            }
+                push (ch, buffer.getSample (ch, i));
+            advance();
         }
         std::fill (std::begin (lowpassState), std::end (lowpassState), 0.0f);
         std::fill (std::begin (highpassState), std::end (highpassState), 0.0f);
@@ -93,7 +143,8 @@ void Delay::process (const juce::dsp::AudioBlock<float>& buffer) noexcept
 
     for (int i = 0; i < numSamples; ++i)
     {
-        float d         = delaySamples.getNextValue();
+        float d         = nextDelay (wanted);
+        float from      = fadeFrom;
         const float fb  = feedbackSmoothed.getNextValue();
         const float mix = mixSmoothed.getNextValue();
         const float dryGain = MixLaw::dry (mix), wetGain = MixLaw::wet (mix);
@@ -103,7 +154,9 @@ void Delay::process (const juce::dsp::AudioBlock<float>& buffer) noexcept
 
         if (modOn)
         {
-            d = juce::jlimit (1.0f, maxSamples, d + modDepthSamples.getNextValue() * std::sin (juce::MathConstants<float>::twoPi * (float) modPhase));
+            const float depth = modDepthSamples.getNextValue(), swing = std::sin (juce::MathConstants<float>::twoPi * (float) modPhase);
+            d = d + depth * swing;
+            from = from + depth * swing;
             modPhase += phaseStep;
             modPhase -= std::floor (modPhase);
         }
@@ -113,10 +166,11 @@ void Delay::process (const juce::dsp::AudioBlock<float>& buffer) noexcept
             for (int ch = 0; ch < numChannels; ++ch)
             {
                 const float dry = buffer.getSample (ch, i);
-                const float wet = line.popSample (ch, d);
-                line.pushSample (ch, dry + wet * fb);
+                const float wet = tap (ch, d, from);
+                push (ch, dry + wet * fb);
                 buffer.setSample (ch, i, dry * dryGain + wet * wetGain);
             }
+            advance();
             continue;
         }
 
@@ -124,7 +178,7 @@ void Delay::process (const juce::dsp::AudioBlock<float>& buffer) noexcept
         for (int ch = 0; ch < numChannels; ++ch)
         {
             dry[ch] = buffer.getSample (ch, i);
-            wet[ch] = line.popSample (ch, d);
+            wet[ch] = tap (ch, d, from);
 
             float f = wet[ch] * fb;
             if (lowpassOn)  { lowpassState[ch]  += lpA * (f - lowpassState[ch]);  f = lowpassState[ch]; }
@@ -133,7 +187,8 @@ void Delay::process (const juce::dsp::AudioBlock<float>& buffer) noexcept
         }
 
         for (int ch = 0; ch < numChannels; ++ch)
-            line.pushSample (ch, dry[ch] + back[ch]);
+            push (ch, dry[ch] + back[ch]);
+        advance();
 
         for (int ch = 0; ch < numChannels; ++ch)
             buffer.setSample (ch, i, dry[ch] * dryGain + wet[ch] * wetGain);

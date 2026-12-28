@@ -51,6 +51,22 @@ TimbrexEditor::TimbrexEditor (TimbrexProcessor& p)
         deviceDropouts.reset();
         cpuPanel.set (readCpu());
     };
+    topBar.onTempo = [this] { openTempoPanel(); };
+    topBar.onTap = [this] { tapTempo(); };
+    tempoPanel.onTap = [this] { tapTempo(); };
+    tempoPanel.onTapKey = [this] { tapKey(); };
+    tempoPanel.onClose = [this] { topBar.getTempo().getValueButton().grabKeyboardFocus(); };
+    tempoPanel.onType = [this] (double bpm)
+    {
+        const bool ok = processor.setTempo (bpm);
+        if (! ok)
+            showMessage ("Enter 40 to 240 BPM", true);
+        syncTempo();
+        return ok;
+    };
+    tempoPanel.onUseSaved = [this] { if (const auto saved = processor.getPresetBpm()) processor.setTempo (*saved); syncTempo(); };
+    tempoPanel.onFollowHost = [this] (bool on) { processor.setFollowHost (on); syncTempo(); };
+    tempoPanel.onGlobal = [this] (bool on) { session.setTempoGlobal (on); syncTempo(); syncPresetBar(); };
     updatePanel.onClose = [this] { topBar.getSettingsButton().grabKeyboardFocus(); };
     updatePanel.onCheck = [this] { checkForUpdates(); };
     updatePanel.onOpenPage = [] (const juce::String& page) { juce::URL (page).launchInDefaultBrowser(); };
@@ -110,6 +126,7 @@ TimbrexEditor::TimbrexEditor (TimbrexProcessor& p)
     addChildComponent (confirm);
     addChildComponent (cpuPanel);
     addChildComponent (updatePanel);
+    addChildComponent (tempoPanel);
     addChildComponent (browser);
     addChildComponent (tuner);
     addChildComponent (onboarding);
@@ -772,6 +789,7 @@ void TimbrexEditor::timerCallback()
         if (selector != nullptr)
             selector->refresh();   // instâncias em uso mudam por fora (desfazer, preset, host)
         syncPresetBar();   // "modificado" também muda por fora (automação do host)
+        syncTempo();
         // Latência de processamento: um buffer + o atraso informado ao host (reamostragem). Não inclui o conversor/driver.
         const int buffer = processor.getBlockSize();
         const auto cpu = readCpu();
@@ -780,6 +798,61 @@ void TimbrexEditor::timerCallback()
             cpuPanel.set (cpu);
         announceBudget();
     }
+}
+
+// ---------------------------------------------------------------------------
+// Tempo (TBX-506, ADR-012)
+// ---------------------------------------------------------------------------
+void TimbrexEditor::syncTempo()
+{
+    using Source = TimbrexProcessor::Tempo::Source;
+    const auto tempo = processor.getTempo();
+    ui::TempoView v;
+    v.bpm = ui::bpmText (tempo.bpm);
+    v.source = tempo.source == Source::preset ? "Preset" : tempo.source == Source::global ? "Global" : tempo.source == Source::host ? "Host" : "Host (last)";
+    v.locked = tempo.isHost();
+    v.lost = tempo.source == Source::hostLast;
+    v.plugin = ui::isPlugin (processor);
+    v.followHost = processor.isFollowingHost();
+    if (v.plugin && v.followHost && processor.isHostTempoRefused())
+        v.refused = std::isfinite (processor.getRefusedHostTempo()) ? ui::bpmText (processor.getRefusedHostTempo()) : juce::String ("invalid");
+    v.global = processor.isTempoGlobal();
+    if (const auto saved = processor.getPresetBpm(); saved && tempo.source == Source::preset && ui::bpmText (*saved) != v.bpm)
+        v.saved = ui::bpmText (*saved);
+    topBar.getTempo().set (v);
+    tempoPanel.set (v);
+    if (v.lost && ! toldTempoLost)
+        showMessage ("Your DAW stopped sending the tempo. Keeping " + v.bpm + " BPM.", false);
+    toldTempoLost = v.lost;
+}
+
+void TimbrexEditor::openTempoPanel()
+{
+    syncTempo();
+    tempoPanel.open (getLocalArea (&topBar.getTempo(), topBar.getTempo().getLocalBounds()));
+}
+
+void TimbrexEditor::tapTempo()
+{
+    const double now = juce::Time::getMillisecondCounterHiRes();   // antes de tudo: é o momento do toque
+    if (processor.getTempo().isHost())
+        return showMessage ("Your DAW sets the tempo. Click the BPM to change that.", false);
+    processor.tapTempo (now);
+    topBar.getTempo().flash();
+    syncTempo();
+}
+
+void TimbrexEditor::tapKey()
+{
+    if (! std::exchange (beatKeyHeld, juce::KeyPress::isKeyCurrentlyDown ('B')))
+        tapTempo();
+}
+
+bool TimbrexEditor::keyStateChanged (bool)
+{
+    if (beatKeyHeld)
+        beatKeyHeld = juce::KeyPress::isKeyCurrentlyDown ('B');
+    return false;
 }
 
 bool TimbrexEditor::keyPressed (const juce::KeyPress& k)
@@ -817,6 +890,8 @@ bool TimbrexEditor::keyPressed (const juce::KeyPress& k)
 
     if (const auto c = k.getTextCharacter(); c >= '1' && c <= '4' && ! mods.isAltDown() && ! mods.isCtrlDown() && ! browser.isOpen() && ! tuner.isVisible())
         return selectScene ((int) (c - '1')), true;
+    if (const auto c = k.getTextCharacter(); (c == 'b' || c == 'B') && ! mods.isAltDown() && ! mods.isCtrlDown() && ! browser.isOpen())
+        return tapKey(), true;
     if (const auto c = k.getTextCharacter (); (c == 't' || c == 'T') && ! mods.isAltDown() && ! mods.isCtrlDown())
         return setTunerOpen (! tuner.isVisible()), true;
 
@@ -905,6 +980,8 @@ void TimbrexEditor::resized()
     confirm.setBounds (r.reduced (Theme::Space::xxl, Theme::Space::xl).removeFromBottom (confirm.isVisible() ? confirm.getWantedHeight() : ui::ConfirmBanner::height));
     if (cpuPanel.isVisible())
         cpuPanel.setAnchor (getLocalArea (&status.getCpuMeter(), status.getCpuMeter().getLocalBounds()));
+    if (tempoPanel.isVisible())
+        tempoPanel.setAnchor (getLocalArea (&topBar.getTempo(), topBar.getTempo().getLocalBounds()));
     if (updatePanel.isVisible())
         updatePanel.setAnchor (getLocalArea (&topBar.getSettingsButton(), topBar.getSettingsButton().getLocalBounds()));
     browser.setBounds (getLocalBounds());

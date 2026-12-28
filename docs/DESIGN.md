@@ -18,7 +18,7 @@ Janela padrão de 1280×800 na tela (escala 100%), redimensionável, com escala 
 
 ```
 ┌──────────────────────────────────────────────────────────────────────────┐
-│ BARRA SUPERIOR (56)  logo · ◀ preset ▶ · novo · salvar · ABCD · ↶ ↷ · afinador · ⚙ │
+│ BARRA SUPERIOR (56)  logo · ◀ preset ▶ · novo · salvar · ABCD · ↶ ↷ · BPM · afinador · ⚙ │
 ├────┬──────────────────────────────────────────────────────┬─────┬────────┤
 │ IN │  CADEIA (240)                                        │ VOL │  OUT   │
 │ ▮  │  [Gate]──[Drive]──[Amp NAM]──[Cab]───────[Delay]──＋  │  ◠  │   ▮    │
@@ -30,7 +30,7 @@ Janela padrão de 1280×800 na tela (escala 100%), redimensionável, com escala 
 └──────────────────────────────────────────────────────────────────────────┘
 ```
 
-- **Barra superior:** marca, seletor de preset (setas para anterior e próximo; clique no nome abre o navegador), indicador de modificado (ponto âmbar), New (preset novo), salvar, as quatro cenas do preset (A, B, C e D), desfazer/refazer, afinador e configurações de áudio.
+- **Barra superior:** marca, seletor de preset (setas para anterior e próximo; clique no nome abre o navegador), indicador de modificado (ponto âmbar), New (preset novo), salvar, as quatro cenas do preset (A, B, C e D), desfazer/refazer, tempo (BPM com a origem, e Tap), afinador e configurações de áudio. Na janela estreita, New (documento novo) e Tuner (diapasão) ficam só com o ícone, e o nome vai para a dica; o Save mantém o texto.
 - **Cadeia:** cartões de bloco ligados por um "cabo". O medidor de entrada fica na ponta esquerda. Na ponta direita, o **volume de saída** (`outputGain`, knob S com rótulo "Volume" numa coluna estreita, categoria Dynamics; no host o parâmetro se chama "Output Volume") fica imediatamente antes do medidor OUT — último controle pelo qual o sinal passa, sempre visível, sem precisar selecionar um bloco. O botão ＋ no fim da faixa (e entre blocos, ao passar o mouse) adiciona um bloco.
 - **Cadeia compacta (TBX-724):** com a janela abaixo de 700 px de altura lógica (ex.: 960×600, ou 1280×800 com escala de 125%), a cadeia passa de 240 para 104 px. Os cartões ficam com 64 px de altura: ícone de 16 px e nome na 1ª linha, valor-chave na 2ª (com reticências), footswitch à direita, faixa da categoria no topo; os medidores encolhem para 56 px. Seleção, footswitch, arraste, clique direito, teclado e leitor de tela continuam iguais. A altura que sobra vai para o painel do bloco.
 - **Painel do bloco:** controles do bloco selecionado, em tamanho confortável. No amp e no gabinete, o lado direito vira o navegador de arquivos (capturas `.nam`, IRs `.wav`).
@@ -159,9 +159,14 @@ Fonte **Inter** (licença OFL), embutida no binário via `juce_add_binary_data`.
 ### Dicas (tooltips)
 - Caixa em `bg.hover` com borda `line` e raio 6, texto em `type.small`, à esquerda, até 320 px de largura. Abre para o lado do mouse com mais espaço, sem cobri-lo.
 
+### Tempo (TBX-506, ADR-012, maquete `global-tempo.html`)
+- **Na barra:** caixa de 134×32 px. À esquerda o BPM e, embaixo, a origem: `Preset`, `Global`, `Host` ou `Host (last)`. As duas da DAW em `accent`; `Host (last)` leva também o ícone de elo partido, para não depender só da cor. À direita, o Tap, que acende em `accent` por 120 ms a cada toque e conta quando o botão desce.
+- **Painel:** clique no BPM. O número já vem selecionado; Enter aplica e fecha, Escape cancela, e um valor inválido volta ao anterior com "Enter 40 to 240 BPM" na barra de status. No plugin aparece Follow host tempo; com a DAW no comando, o resto fica desativado.
+- **Efeito com Sync:** o controle que o tempo substitui (Rate, Time, Tempo e Tap) se apaga, com o motivo na dica. O cabeçalho das modulações mostra "120 BPM · 4.00 Hz", o rodapé do Delay o eco real, e o cartão a figura no lugar do Rate ou do Time.
+
 ### Painel do Dual Delay
-- No cabeçalho, à esquerda do liga/desliga, duas linhas em `text.secondary`: de onde vem o andamento (`Manual tempo`, `Host tempo` ou `Host tempo … (last received)`) e o tempo real dos ecos. No Ping-Pong, `L 375 ms, then R +500 ms`, porque R conta a partir de L.
-- Com o host no comando, Tap e Tempo ficam desativados, e a dica diz para desligar o Sync.
+- No cabeçalho, à esquerda do liga/desliga, duas linhas em `text.secondary`: de onde vem o andamento (`Manual tempo`, `Timbrex tempo`, `Host tempo` ou `Host tempo … (last received)`) e o tempo real dos ecos. No Ping-Pong, `L 375 ms, then R +500 ms`, porque R conta a partir de L.
+- Com Sync, Tap e Tempo ficam desativados, e a dica diz para desligar o Sync.
 
 ### Medidor
 - Vertical, 10 px de largura, em `bg.sunken`. Pico e RMS (RMS mais opaco). Verde-âmbar até -6 dBFS, âmbar até -1 e `danger` a partir daí, com retenção de clip de 2 s (clique zera).
@@ -216,6 +221,7 @@ Fonte **Inter** (licença OFL), embutida no binário via `juce_add_binary_data`.
 | Excluir preset | Delete/Backspace na lista do navegador, lixeira da linha ou clique direito → **Delete**; sempre com confirmação (TBX-726) |
 | Desfazer / refazer | Cmd/Ctrl+Z / Shift+Cmd/Ctrl+Z |
 | Tuner | T |
+| Tocar o tempo (Tap) | B; não age enquanto se digita, com o navegador de presets, o seletor de blocos ou a primeira abertura abertos, nem com a DAW no comando |
 | Trocar de cena | botões A a D, ou teclas 1 a 4 |
 | Copiar ou resetar uma cena | clique direito no botão dela, Shift+F10 com ele em foco, ou o menu do leitor de tela |
 | Reordenar sem o mouse | Alt+← / Alt+→ com o bloco selecionado; com caminhos, atravessa o Split e o Mix, e Alt+↑ / Alt+↓ troca de caminho |

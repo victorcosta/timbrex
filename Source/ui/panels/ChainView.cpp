@@ -448,10 +448,16 @@ juce::String ChainView::keyValueFor (const juce::String& id) const
     }
 
     // valor do primeiro parâmetro, mais o mix quando houver ("380 ms · 22%")
+    // com Sync, a figura no lugar do Time ou do Rate, que não valem ("1/4 · 22%")
+    const auto* sync = processor.apvts.getParameter (id + ".sync");
+    const auto* division = sync != nullptr && sync->getValue() >= 0.5f ? processor.apvts.getParameter (id + ".division") : nullptr;
     juce::StringArray parts;
     for (auto* p : blockParameters (processor, id))
         if (dynamic_cast<juce::AudioParameterBool*> (p) == nullptr && (parts.isEmpty() || p->paramID.endsWith (".mix")))
-            parts.add (decimalPoint (p->getCurrentValueAsText()));
+        {
+            const bool replaced = division != nullptr && (p->paramID == id + ".time" || p->paramID == id + ".rate");
+            parts.add (decimalPoint ((replaced ? division : p)->getCurrentValueAsText()));
+        }
     return parts.joinIntoString (" · "_u);
 }
 

@@ -10,7 +10,7 @@
 /** Dados da sessão que um bloco pode usar no process(). Cresce só quando um bloco precisar (ADR-004 §2). */
 struct BlockContext
 {
-    double hostBpm = 0.0;      // último BPM válido informado pelo host; 0 = nunca informou (standalone)
+    double hostBpm = 0.0;      // o BPM da DAW, quando é ela que manda; 0 = vale o do Timbrex (ADR-012 §2)
     bool monoOutput = false;   // a saída do plugin é mono: só o canal 0 é ouvido
     float volume = 1.0f;       // volume de saída em vigor, em ganho linear (as caudas de preset ficam nele)
 };

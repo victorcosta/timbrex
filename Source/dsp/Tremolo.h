@@ -9,7 +9,7 @@
     mesma assinatura vale para o BlockContext do ADR-004 (o adaptador passa ctx.bpm). A fase
     do LFO roda livre: alinhar ao tempo do compasso do host precisaria da posição (ppq) no
     BlockContext, que o ADR-004 ainda não tem.
-    O bloco da cadeia não liga o sync por enquanto (volta com o tempo global, TBX-506); o caminho fica aqui, testado. */
+    O bloco da cadeia usa setSyncedRate, com as figuras de Rhythm.h (TBX-506). */
 class Tremolo
 {
 public:
@@ -22,6 +22,8 @@ public:
     int getLatencySamples() const noexcept { return 0; }
 
     void setRate (float hz) noexcept;        // 0,1 a 20 Hz (sem sync)
+    /** Com Sync: a velocidade da figura, que pode passar da faixa do knob. Menor ou igual a 0 = vale o setRate. */
+    void setSyncedRate (float hz) noexcept { syncedHz = hz; }
     void setDepth (float amount) noexcept;   // 0 a 1
     void setWave (Wave newWave) noexcept { wave = newWave; }
     void setSync (bool on) noexcept { sync = on; }
@@ -36,7 +38,7 @@ private:
     Wave wave = Wave::sine;
     Division division = Division::eighth;
     bool sync = false;
-    float rateHz = 4.0f, depth = 0.5f;
+    float syncedHz = 0.0f, rateHz = 4.0f, depth = 0.5f;
     double sampleRate = 48000.0;
     double phase = 0.0;
     float gainState = 1.0f, gainCoef = 0.0f;

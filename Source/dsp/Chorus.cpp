@@ -37,7 +37,7 @@ void Chorus::setMix (float newMix) noexcept    { mix = newMix;     applyTargets(
 void Chorus::applyTargets() noexcept
 {
     const bool flanger = mode == Mode::flanger;
-    rateSm.setTargetValue (juce::jlimit (0.05f, 10.0f, rateHz));
+    rateSm.setTargetValue (syncedHz > 0.0f ? syncedHz : juce::jlimit (0.05f, 10.0f, rateHz));
     depthSm.setTargetValue (juce::jlimit (0.0f, maxDepthMs, depthMs));
     delaySm.setTargetValue (flanger ? juce::jlimit (0.2f, 10.0f, delayMs) : juce::jlimit (5.0f, maxDelayMs, delayMs));
     feedbackSm.setTargetValue (flanger ? juce::jlimit (-0.9f, 0.9f, feedback) : 0.0f);

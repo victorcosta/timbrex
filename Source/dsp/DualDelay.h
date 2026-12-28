@@ -27,11 +27,12 @@ public:
     static double beatsOf (int division) noexcept;
 
     static constexpr float minBpm = 40.0f, maxBpm = 240.0f;   // faixa do Tempo
+    static constexpr double minHostBpm = 20.0, maxHostBpm = 999.0;   // o que o Timbrex segue (ADR-012 §2)
     static constexpr float maxFeedback = 0.9f;
-    static constexpr double maxEchoSeconds = 6.0;              // 1/1 a 40 BPM
+    static constexpr double maxEchoSeconds = 12.0;             // 1/1 a 20 BPM: toda figura cabe
     static constexpr float lowpassOffHz = 20000.0f, highpassOffHz = 20.0f;   // neutros: filtro desligado
 
-    /** Tempo da figura em segundos. Um host abaixo de 40 BPM pode passar do máximo: divide por 2 até caber. */
+    /** Tempo da figura em segundos, sempre o exato: a figura nunca é reduzida (ADR-012). */
     static double echoSeconds (double bpm, int division) noexcept;
 
     /** Ganhos do laço: por repetição de cada lado no Dual e por ciclo completo (L e R) no Ping-Pong. */

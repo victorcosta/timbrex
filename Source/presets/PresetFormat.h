@@ -14,7 +14,7 @@
 */
 namespace preset
 {
-    inline constexpr int currentVersion = 5;   // 2: um bloco por tipo de reverb (TBX-415); 3: sem o Drive genérico (TBX-715); 4: cenas (TBX-503); 5: caminhos paralelos (TBX-708). As antigas migram na leitura
+    inline constexpr int currentVersion = 6;   // 2: um bloco por tipo de reverb (TBX-415); 3: sem o Drive genérico (TBX-715); 4: cenas (TBX-503); 5: caminhos paralelos (TBX-708); 6: tempo global, e a figura do Delay nunca é cortada (TBX-506). As antigas migram na leitura
 
     /** Arquivo de um bloco. `library`: relativo à pasta de biblioteca, sempre com '/'; `absolute`: reserva. Um dos dois basta. */
     struct FileRef
@@ -41,6 +41,7 @@ namespace preset
     {
         juce::String name;
         std::optional<double> inputGain, outputGain;            // dB; ausente = padrão do parâmetro
+        std::optional<double> bpm;                              // o andamento salvo no preset (ADR-012 §1); ausente = o preset não tem um
         std::vector<Block> chain;                               // ordem do sinal, com os ajustes da cena atual
         int scene = 0;                                          // a cena atual: 0 = A
         std::array<std::optional<std::vector<Settings>>, 4> scenes;   // os ajustes de cada bloco de `chain`, na mesma ordem; vazia = segue a A. A própria A vazia = os de `chain`
@@ -68,14 +69,20 @@ namespace preset
     /** "delay2" -> "delay". */
     juce::String typeOf (const juce::String& instanceId);
 
-    /** A versão que o arquivo leva: sem caminhos o formato é o 4, e um Timbrex de antes deles o abre inteiro, sem aviso. */
-    int versionFor (const Preset&);
+    /** O que é da sessão (o estado do host ou do app) e não do preset: quem manda no andamento, e o BPM de agora (ADR-012 §7). */
+    struct Session { bool globalTempo = false, followHost = true; double bpm = 120.0; };
 
-    /** JSON do preset (ordem de chaves fixa, UTF-8). */
-    juce::String toJson (const Preset&);
+    /** Os BPM que o Timbrex aceita guardar: a DAW pode informar fora da faixa que se digita. */
+    inline constexpr double minBpm = 20.0, maxBpm = 999.0;
+    inline bool isBpm (double v) { return v >= minBpm && v <= maxBpm; }   // NaN não passa
+
+    /** JSON do preset (ordem de chaves fixa, UTF-8). Com `session`, o estado do host. */
+    juce::String toJson (const Preset&, const Session* session = nullptr);
+    /** A parte `session` de um estado do host; vazio num preset, ou num estado de antes dela. */
+    std::optional<Session> sessionFrom (const juce::String& text);
 
     /** Lê o JSON. Falha só com JSON inválido ou `format` diferente (mensagem em português); o resto vira aviso em `warnings`.
-        Versões antigas migram depois da leitura, em sequência (migrateV1toV2, migrateV2toV3), sobre o Preset lido. */
+        Versões antigas migram depois da leitura, em sequência (migrateV1toV2, migrateV2toV3, migrateV5toV6), sobre o Preset lido. */
     juce::Result fromJson (const juce::String& text, Preset& out, juce::StringArray& warnings);
 
     /** Estado XML do APVTS: "versão 0" (M0/M1, ids antigos, cadeia fixa, ADR-004 §5) ou provisório do M2 (atributos `chain` e `file_<id>`).

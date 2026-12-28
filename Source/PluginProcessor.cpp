@@ -1,6 +1,8 @@
 #include "PluginProcessor.h"
 #include "Text.h"
 #include "PluginEditor.h"
+#include "dsp/Delay.h"
+#include "dsp/Rhythm.h"
 #include "chain/BlockTypes.h"
 #include "ui/Preferences.h"
 
@@ -13,6 +15,7 @@ namespace
     // O limitador de saída é ajuste do app: fica nas preferências, porque o estado do host e o preset são o JSON do som.
     // Valor gravado: "<ligado><modo>", ex.: "10" = ligado, com antecipação.
     constexpr auto limiterPrefKey = "outputLimiter";
+    constexpr auto tempoPrefKey = "tempoMode";   // "global" ou "preset": o modo de uma instância nova
 
     juce::String formatDb (float v, int) { return juce::String (v, 1) + " dB"; }
 
@@ -89,6 +92,7 @@ public:
         auto* p = owner.getParameters()[index];
         if (starting)
         {
+            owner.tapStep.reset();   // o próximo toque é outro passo de desfazer
             owner.undoManager.beginNewTransaction();
             open[index] = { p->getValue(), {} };
             return;
@@ -173,6 +177,8 @@ TimbrexProcessor::TimbrexProcessor()
     pInputGain  = apvts.getRawParameterValue (ParamIDs::inputGain);
     pOutputGain = apvts.getRawParameterValue (ParamIDs::outputGain);
     pTunerMute  = apvts.getRawParameterValue (ParamIDs::tunerMute);
+    pTempo      = apvts.getRawParameterValue (ParamIDs::tempo);
+    tempoGlobal.store (ui::Preferences::get (tempoPrefKey) == "global");
     pLimiter     = apvts.getRawParameterValue (ParamIDs::limiter);
     pLimiterMode = apvts.getRawParameterValue (ParamIDs::limiterMode);
     if (const auto saved = ui::Preferences::get (limiterPrefKey); saved.length() == 2)
@@ -270,6 +276,27 @@ juce::AudioProcessorValueTreeState::ParameterLayout TimbrexProcessor::createLayo
         }
         layout.add (std::move (group));
     }
+
+    // Tempo global (ADR-012): o BPM do Timbrex e o Sync de tipos que já existiam. No fim, em grupos próprios: dentro da pasta do bloco, mudariam a ordem.
+    layout.add (std::make_unique<Float> (ParameterID { ParamIDs::tempo, 6 }, "Tempo", NormalisableRange<float> ((float) preset::minBpm, (float) preset::maxBpm, 0.1f, 0.5f), 120.0f,
+                                         AudioParameterFloatAttributes().withStringFromValueFunction ([] (float v, int) { return String (v, 1).replace (".0", "") + " BPM"; })));
+    for (const auto& [type, title] : { std::pair { "delay", "Delay" }, { "tremolo", "Tremolo" }, { "chorus", "Chorus" }, { "phaser", "Phaser" }, { "rotary", "Rotary" } })
+        for (int n = 1; n <= 4; ++n)
+        {
+            const String t (type), id (t + String (n)), name (String (title) + " " + String (n));
+            auto group = std::make_unique<AudioProcessorParameterGroup> (id + ".tempo", name + " Tempo", " | ");
+            const auto choice = [&] (const char* suffix, const char* label, const StringArray& names, const char* first)
+            { group->addChild (std::make_unique<AudioParameterChoice> (ParameterID { id + suffix, 6 }, name + ": " + label, names, names.indexOf (first))); };
+            group->addChild (std::make_unique<AudioParameterBool> (ParameterID { id + ".sync", 6 }, name + ": Sync", false));
+            if (t == "rotary")
+            {
+                choice (".slowdiv", "Slow Division", rhythm::names (rhythm::slowRotary), "1/2");
+                choice (".fastdiv", "Fast Division", rhythm::names (rhythm::fastRotary), "1/16");
+            }
+            else if (t != "delay")   // o Delay já tinha a Division
+                choice (".division", "Division", rhythm::names (rhythm::figures), t == "tremolo" ? "1/8" : "1/1");
+            layout.add (std::move (group));
+        }
     return layout;
 }
 
@@ -367,16 +394,24 @@ void TimbrexProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
         buffer.copyFrom (ch, 0, buffer, 0, 0, numSamples);
 
     // Andamento do host (sem alocar). Quando ele deixa de informar, fica o último válido.
-    bool live = false;
+    bool live = false, refused = false;
     if (auto* playHead = getPlayHead())
         if (const auto position = playHead->getPosition())
-            if (const auto bpm = position->getBpm(); bpm.hasValue() && std::isfinite (*bpm) && *bpm > 0.0)
+            if (const auto bpm = position->getBpm(); bpm.hasValue())
             {
-                hostBpm.store (*bpm);
-                live = true;
+                live = preset::isBpm (*bpm);
+                refused = ! live;
+                if (refused)
+                    hostRefusedBpm.store (*bpm);
+                if (live)
+                {
+                    hostBpm.store (*bpm);
+                    hostBpmAt.store (juce::Time::getMillisecondCounter());
+                }
             }
     hostBpmLive.store (live);
-    BlockContext context { hostBpm.load(), numOut == 1 };
+    hostRefused.store (refused);
+    BlockContext context { activeHostBpm(), numOut == 1 };
 
     // Troca de preset com caudas: o som que sai fica no volume dele, e o volume novo entra com a cadeia nova, no silêncio da troca.
     const float volumeNow = juce::Decibels::decibelsToGain (pOutputGain->load());   // antes do newVolumeAt: a interface escreve na ordem contrária
@@ -506,10 +541,7 @@ void TimbrexProcessor::publishChain (Transition transition)
             ++chain->presetTails;
         }
 
-    // O primeiro eco do Dual Delay pode sair em 6 s (12 s em R, no Ping-Pong): com 4 s o host cortaria o fim num bounce.
-    // shortcut: valor fixo, cobre o Feedback padrão no tempo mais longo; calcular pelos parâmetros se algum host exigir.
-    const bool longEchoes = std::any_of (model.order.begin(), model.order.end(), [] (const auto& id) { return preset::typeOf (id) == "dualdelay"; });
-    tailSeconds.store (longEchoes || ! tails.empty() ? 60.0 : 4.0);
+    updateTailSeconds();
 
     if (newVolumeAt.load() == runner.getLastPublishedGeneration() + 1)
         chain->volume = juce::Decibels::decibelsToGain (pOutputGain->load());
@@ -759,6 +791,22 @@ void TimbrexProcessor::limitTails()
     }
 }
 
+/** Com chainMutex. O primeiro eco pode sair em 12 s: com 4 s o host cortaria o fim num bounce.
+    shortcut: valor fixo, cobre o Feedback padrão no tempo mais longo; calcular pelos parâmetros se algum host exigir. */
+void TimbrexProcessor::updateTailSeconds()
+{
+    const auto value = [this] (const juce::String& id) { return apvts.getRawParameterValue (id)->load(); };
+    const auto isLong = [&] (const juce::String& id)
+    {
+        const auto type = preset::typeOf (id);
+        if (type != "delay")
+            return type == "dualdelay";
+        const float beat = value (id + ".sync") > 0.5f ? (float) (60000.0 / getTempo().bpm) : value (id + ".time");
+        return Delay::echoTimeMs (beat, (Delay::Division) juce::roundToInt (value (id + ".division"))) > 2000.0f;   // até aí era o limite do Delay
+    };
+    tailSeconds.store (! tails.empty() || std::any_of (model.order.begin(), model.order.end(), isLong) ? 60.0 : 4.0);
+}
+
 void TimbrexProcessor::releaseTails()
 {
     const std::scoped_lock lock (chainMutex);
@@ -781,12 +829,128 @@ bool TimbrexProcessor::performUndoable (std::function<bool()> doIt, std::functio
     // O host pode trocar o estado por outra thread antes de o histórico ser limpo: o que é de antes não vale mais.
     const auto valid = [this, states = hostStates.load()] (std::function<bool()> action)
     { return [this, states, act = std::move (action)] { return states == hostStates.load() && act(); }; };
+    tapStep.reset();
     undoManager.beginNewTransaction();
     return undoManager.perform (new Action (valid (std::move (doIt)), valid (std::move (undoIt)), alreadyDone));
 }
 
+// ---------------------------------------------------------------------------
+// Tempo global (TBX-506, ADR-012)
+// ---------------------------------------------------------------------------
+TimbrexProcessor::Tempo TimbrexProcessor::getTempo() const
+{
+    if (const double host = activeHostBpm(); host > 0.0)
+        return { host, hostBpmLive.load() || juce::Time::getMillisecondCounter() - hostBpmAt.load() < hostLostMs ? Tempo::Source::host : Tempo::Source::hostLast };
+    return { preset::shortestFloat (pTempo->load()), tempoGlobal.load() ? Tempo::Source::global : Tempo::Source::preset };
+}
+
+std::optional<double> TimbrexProcessor::getPresetBpm() const
+{
+    const std::scoped_lock lock (chainMutex);
+    return presetBpm;
+}
+
+void TimbrexProcessor::applyTempo (double bpm)
+{
+    auto* p = apvts.getParameter (ParamIDs::tempo);
+    p->setValueNotifyingHost (p->convertTo0to1 ((float) bpm));
+    const std::scoped_lock lock (chainMutex);
+    ownBpm = bpm;
+}
+
+bool TimbrexProcessor::setTempo (double bpm)
+{
+    const auto saved = getPresetBpm();
+    const bool isSaved = saved && juce::exactlyEqual (bpm, *saved);
+    if ((! isSaved && ! (bpm >= minTempo && bpm <= maxTempo)) || activeHostBpm() > 0.0)   // NaN também não passa
+        return false;
+    if (! isSaved)
+        bpm = std::round (bpm * 10.0) / 10.0;
+    const double before = getTempo().bpm;
+    if (juce::exactlyEqual (bpm, before))
+        return true;
+    return performUndoable ([this, bpm] { applyTempo (bpm); return true; }, [this, before] { applyTempo (before); return true; });
+}
+
+void TimbrexProcessor::tapTempo (double nowMs)
+{
+    if (nowMs - lastTapMs > TapTempo::resetAfterMs)
+        tapStep.reset();
+    lastTapMs = nowMs;
+    const float ms = tap.tap (nowMs, 1.0f, 1.0e6f);
+    const double bpm = ms > 0.0f ? std::round (60000.0 / ms) : 0.0;
+    if (bpm < minTempo || bpm > maxTempo || activeHostBpm() > 0.0)   // um ritmo fora da faixa é ignorado, e não levado ao limite
+        return;
+    const double before = getTempo().bpm;
+    if (juce::exactlyEqual (bpm, before))
+        return;
+    if (tapStep != nullptr)
+    {
+        *tapStep = bpm;
+        return applyTempo (bpm);
+    }
+    const auto step = std::make_shared<double> (bpm);
+    performUndoable ([this, step] { applyTempo (*step); return true; }, [this, before] { applyTempo (before); return true; });
+    tapStep = step;
+}
+
+void TimbrexProcessor::setTempoGlobal (bool global)
+{
+    if (tempoGlobal.exchange (global) != global)
+        ui::Preferences::set (tempoPrefKey, global ? "global" : "preset");
+}
+
+void TimbrexProcessor::setFollowHost (bool follow)
+{
+    const double sounding = activeHostBpm();
+    if (! follow && sounding > 0.0)
+        applyTempo (sounding);
+    followHost.store (follow);
+}
+
+/** Preset ou sessão de antes do tempo global (ADR-012 §7): o Dual Delay com Sync tocava no Tempo dele quando não havia DAW. No app, cada um continua
+    assim, com o Sync desligado. No plugin a DAW manda, como antes; se ela nunca informar, vale o Tempo do primeiro, ou, em Global, onde o preset não
+    pode mudar o BPM, também o Sync desligado. */
+void TimbrexProcessor::keepOldTempo (preset::Preset& p, juce::StringArray& warnings) const
+{
+    // Antes do primeiro bloco de áudio não se sabe se a DAW informa: vale segui-la.
+    const bool keepEach = wrapperType == wrapperType_Standalone || (tempoGlobal.load() && activeHostBpm() <= 0.0 && blocksProcessed.load() > 0);
+    bool kept = false;
+    const auto valueOf = [] (preset::Settings& s, const char* name, double missing) -> double&
+    {
+        for (auto& v : s.params)
+            if (v.first == name)
+                return v.second;
+        return s.params.emplace_back (name, missing).second;
+    };
+    const auto look = [&] (preset::Settings& s)
+    {
+        auto& sync = valueOf (s, "sync", 1.0);
+        if (sync <= 0.5)
+            return;
+        if (keepEach)
+        {
+            sync = 0.0;
+            kept = true;
+        }
+        else if (const double own = valueOf (s, "tempo", 120.0); ! p.bpm && preset::isBpm (own))
+            p.bpm = own;
+    };
+    for (size_t i = 0; i < p.chain.size(); ++i)
+        if (p.chain[i].type == "dualdelay")
+        {
+            look (p.chain[i]);
+            for (auto& scene : p.scenes)
+                if (scene && i < scene->size())
+                    look ((*scene)[i]);
+        }
+    if (kept)
+        warnings.add ("Dual Delay keeps its own tempo. Turn Sync on to follow the Timbrex tempo.");
+}
+
 bool TimbrexProcessor::undo()
 {
+    tapStep.reset();
     bool ok = false;
     gestureTracker->split ([&] { ok = undoManager.undo(); });
     return ok;
@@ -794,6 +958,7 @@ bool TimbrexProcessor::undo()
 
 bool TimbrexProcessor::redo()
 {
+    tapStep.reset();
     bool ok = false;
     gestureTracker->split ([&] { ok = undoManager.redo(); });
     return ok;
@@ -1156,7 +1321,7 @@ bool TimbrexProcessor::applyLayout (const ChainLayout& next, const std::map<juce
     juce::StringArray leaving;
     {
         const std::scoped_lock lock (chainMutex);
-        const BlockContext context { hostBpm.load(), getTotalNumOutputChannels() == 1 };
+        const BlockContext context { activeHostBpm(), getTotalNumOutputChannels() == 1 };
         const juce::dsp::ProcessSpec spec { currentSampleRate.load(), (juce::uint32) juce::jmax (1, blockSize.load()), 2 };
         if (transition == Transition::points && was.split && next.model.split && audioRunning.load())
             for (auto& slot : pool)   // um delay ou reverb que muda de trecho: o de antes termina de soar onde estava, e um novo entra vazio
@@ -1321,6 +1486,13 @@ void TimbrexProcessor::switchTo (const SceneValues& values)
     if (writes.empty())
         return;
 
+    // Um delay com Sync muda junto com o BPM do Timbrex: o de antes termina como cauda, no tempo dele (ADR-012 §5).
+    if (changed.contains (ParamIDs::tempo) && activeHostBpm() <= 0.0)
+        for (const auto& id : getChain())
+            if (const auto* sync = apvts.getParameter (id + ".sync"))
+                if (const auto it = values.find (id + ".sync"); (it != values.end() ? it->second : sync->getValue()) > 0.5f)
+                    changed.addIfNotAlreadyThere (id);
+
     if (values.count (ParamIDs::outputGain) > 0)   // um preset: o volume dele também espera a cena
         newVolumeAt.store (runner.getLastPublishedGeneration() + 1);
     runner.beginParams();   // até o endParams, o som segue com os valores de antes
@@ -1349,7 +1521,7 @@ void TimbrexProcessor::switchTo (const SceneValues& values)
             tails.insert (tails.begin(), { std::move (block), position, ++tailSerial, 0, false, model.segmentOf (position - 1) });
         }
 
-        const BlockContext context { hostBpm.load(), getTotalNumOutputChannels() == 1 };
+        const BlockContext context { activeHostBpm(), getTotalNumOutputChannels() == 1 };
         std::vector<std::thread> helpers;   // cada um na sua thread, para a cena não esperar a soma deles
         for (size_t i = 1; i < hearing.size(); ++i)
             helpers.emplace_back ([&spec, &context, b = hearing[i]] { b->hearHistory (spec.sampleRate, (int) spec.maximumBlockSize, context); });
@@ -1733,6 +1905,7 @@ void TimbrexProcessor::timerCallback()
             if (b != nullptr)
                 b->releaseRetired();
         releaseTails();
+        updateTailSeconds();   // girar o Time, a figura ou o BPM também muda a cauda
     }
 
     if (resetCpu.exchange (false))
@@ -1788,6 +1961,7 @@ preset::Preset TimbrexProcessor::capturePreset (std::optional<int> inScene) cons
     p.name = presetName;
     p.inputGain = preset::shortestFloat (pInputGain->load());
     p.outputGain = preset::shortestFloat (pOutputGain->load());
+    p.bpm = tempoGlobal.load() ? presetBpm : std::optional<double> (ownBpm);
     p.scene = inScene.value_or (currentScene);
     for (int i = 0; i < Scenes::count; ++i)
         if (! scenes.followsA (i))
@@ -1875,6 +2049,8 @@ preset::LoadResult TimbrexProcessor::loadPresetJson (const juce::String& json, c
         return result;
     }
 
+    if (parsed.version < 6)
+        keepOldTempo (parsed, warnings);
     result = applyPreset (parsed, presetFolder, keepTails);
     warnings.addArray (result.warnings);
     result.warnings = warnings;
@@ -1909,6 +2085,8 @@ juce::String TimbrexProcessor::savePreset (const juce::File& file)
         return "Couldn't write " + file.getFullPathName();
     const std::scoped_lock lock (chainMutex);
     newerVersion = false;   // o arquivo gravado é da versão atual
+    if (! tempoGlobal.load())
+        presetBpm = ownBpm;   // foi o que se gravou
     return {};
 }
 
@@ -1970,11 +2148,12 @@ preset::LoadResult TimbrexProcessor::applyPreset (const preset::Preset& src, con
     std::erase_if (slots, [] (const Slot& slot) { return slot.id.isEmpty(); });
 
     // 2. Valor final de todos os parâmetros: o do preset (limitado à faixa) ou o padrão, para a automação não herdar o preset anterior.
+    // O BPM só vem do preset que tem um, e no modo Preset (ADR-012 §1); senão fica o de agora.
     // O afinador (tunerMute) e o limitador de saída não fazem parte do preset (são do app, não do som).
     SceneValues target;
     for (auto* p : getParameters())
         if (auto* ranged = dynamic_cast<juce::RangedAudioParameter*> (p);
-            ranged != nullptr && ranged->paramID != ParamIDs::tunerMute && ranged->paramID != ParamIDs::limiter && ranged->paramID != ParamIDs::limiterMode)
+            ranged != nullptr && ranged->paramID != ParamIDs::tempo && ranged->paramID != ParamIDs::tunerMute && ranged->paramID != ParamIDs::limiter && ranged->paramID != ParamIDs::limiterMode)
             target[ranged->paramID] = ranged->getDefaultValue();
 
     const auto setReal = [this] (SceneValues& values, const juce::String& paramId, double value)
@@ -1984,6 +2163,9 @@ preset::LoadResult TimbrexProcessor::applyPreset (const preset::Preset& src, con
     };
     if (src.inputGain)  setReal (target, ParamIDs::inputGain, *src.inputGain);
     if (src.outputGain) setReal (target, ParamIDs::outputGain, *src.outputGain);
+    const bool ownTempo = src.bpm && ! tempoGlobal.load();
+    if (ownTempo)
+        target[ParamIDs::tempo] = apvts.getParameter (ParamIDs::tempo)->convertTo0to1 ((float) *src.bpm);
 
     Scenes loaded;
     loaded.own[0].reset();
@@ -2074,6 +2256,9 @@ preset::LoadResult TimbrexProcessor::applyPreset (const preset::Preset& src, con
     {
         const std::scoped_lock lock (chainMutex);
         presetName = src.name;
+        presetBpm = src.bpm;
+        if (ownTempo)
+            ownBpm = *src.bpm;
         scenes = loaded;
         currentScene = scene;
         newerVersion = src.version > preset::currentVersion;
@@ -2102,6 +2287,7 @@ preset::LoadResult TimbrexProcessor::applyPreset (const preset::Preset& src, con
     {
         result.warnings.addArray (applyPresetFiles (wanted, presetFolder));
         gestureTracker->restart();   // um knob seguro não leva o valor de antes para o preset novo
+        tapStep.reset();
         if (clearHistory)
             undoManager.clearUndoHistory();
     }
@@ -2119,6 +2305,7 @@ preset::LoadResult TimbrexProcessor::applyPreset (const preset::Preset& src, con
                 }
                 self->applyPresetFiles (wanted, presetFolder);
                 self->gestureTracker->restart();
+                self->tapStep.reset();
                 self->undoManager.clearUndoHistory();
             }
         });
@@ -2215,7 +2402,13 @@ juce::StringArray TimbrexProcessor::applyPresetFiles (const WantedFiles& wanted,
 
 void TimbrexProcessor::getStateInformation (juce::MemoryBlock& destData)
 {
-    const auto json = getPresetJson();
+    double bpm;
+    {
+        const std::scoped_lock lock (chainMutex);
+        bpm = ownBpm;
+    }
+    const preset::Session session { tempoGlobal.load(), followHost.load(), bpm };
+    const auto json = preset::toJson (capturePreset(), &session);
     destData.replaceAll (json.toRawUTF8(), json.getNumBytesAsUTF8());
 }
 
@@ -2233,7 +2426,17 @@ void TimbrexProcessor::setStateInformation (const void* data, int sizeInBytes)
         return;
     }
 
-    loadPresetJson (juce::String::fromUTF8 (static_cast<const char*> (data), sizeInBytes), {}, false);   // inválido: nada muda
+    const auto text = juce::String::fromUTF8 (static_cast<const char*> (data), sizeInBytes);
+    const auto session = preset::sessionFrom (text);
+    // Da sessão: não vira a preferência das próximas. Uma de antes do tempo global seguia a DAW e, sem ela, o que o preset traz (ADR-012 §7).
+    const bool wasGlobal = tempoGlobal.exchange (session && session->globalTempo), wasFollowing = followHost.exchange (! session || session->followHost);
+    if (! loadPresetJson (text, {}, false).ok)   // inválido: nada muda
+    {
+        tempoGlobal.store (wasGlobal);
+        followHost.store (wasFollowing);
+    }
+    else if (session)
+        applyTempo (session->bpm);
 }
 
 juce::AudioProcessorEditor* TimbrexProcessor::createEditor()

@@ -868,15 +868,15 @@ namespace
                                    { Delay::Division::sixteenth, 400.0, 100.0, "1/16 (0,25x)" },
                                    { Delay::Division::half, 480.0, 960.0, "1/2 (2x)" },
                                    { Delay::Division::whole, 480.0, 1920.0, "1/1 (4x)" },
-                                   { Delay::Division::whole, 1000.0, 1000.0, "1/1 com Time 1000 ms (4 s não cabe: dividido por 2 até caber = 1 s)"_u },
-                                   { Delay::Division::whole, 1500.0, 1500.0, "1/1 com Time no máximo, 1500 ms (6 s -> 3 s -> 1,5 s)"_u },
-                                   { Delay::Division::half, 1500.0, 1500.0, "1/2 com Time no máximo (3 s -> 1,5 s)"_u } };
+                                   { Delay::Division::whole, 1000.0, 4000.0, "1/1 com Time 1000 ms = 4 s, sem cortar"_u },
+                                   { Delay::Division::whole, 1500.0, 6000.0, "1/1 com Time no máximo, 1500 ms = 6 s"_u },
+                                   { Delay::Division::half, 1500.0, 3000.0, "1/2 com Time no máximo = 3 s"_u } };
             bool ok = true;
             juce::String detail;
             for (auto& c : cases)
             {
                 Delay fx; fx.prepare (spec); fx.setParameters ((float) c.beatMs, 0.0f, 1.0f); fx.setDivision (c.div);
-                const auto y = delayImpulse (fx, at, at + (int) (2.1 * sr));
+                const auto y = delayImpulse (fx, at, at + (int) (juce::jmax (2.1, 0.001 * c.expectedMs + 0.1) * sr));
                 const int expected = samplesOf (c.expectedMs);
                 const int p = argMax (y, at + 100, (int) y.size()) - at;
                 ok = ok && std::abs (p - expected) <= 1;
@@ -888,10 +888,43 @@ namespace
             const auto yd = delayImpulse (def, at, at + (int) (0.6 * sr));
             check (std::abs (argMax (yd, at + 100, (int) yd.size()) - at - samplesOf (380.0)) <= 1, "figura padrão 1/4: eco no Time (380 ms), como antes"_u);
 
-            check (std::abs (Delay::echoTimeMs (500.0f, Delay::Division::dottedEighth) - 375.0f) < 1.0e-3f && Delay::echoTimeMs (1500.0f, Delay::Division::whole) == 1500.0f
+            check (std::abs (Delay::echoTimeMs (500.0f, Delay::Division::dottedEighth) - 375.0f) < 1.0e-3f && Delay::echoTimeMs (1500.0f, Delay::Division::whole) == 6000.0f
                        && Delay::echoTimeMs (std::numeric_limits<float>::infinity(), Delay::Division::whole) <= Delay::maxEchoMs && Delay::echoTimeMs (-5.0f, Delay::Division::whole) == 0.0f
                        && Delay::echoTimeMs (std::numeric_limits<float>::quiet_NaN(), Delay::Division::quarter) == 0.0f,
                    "echoTimeMs (usado no painel): 500 ms em 1/8 pontuada = 375; limita e não trava com valor absurdo nem NaN"_u);
+        }
+        {   // com Sync (TBX-506): a batida é o BPM, no tempo exato, e a troca é um crossfade que não desliza a afinação
+            bool exact = true;
+            juce::String detail;
+            for (const double rate : { 44100.0, 48000.0, 96000.0, 192000.0 })
+                for (const auto& [bpm, div, ms] : { std::tuple { 80.0, Delay::Division::whole, 3000.0 }, { 20.0, Delay::Division::whole, 12000.0 }, { 40.0, Delay::Division::half, 3000.0 },
+                                                    { 97.3, Delay::Division::dottedEighth, 462.487 }, { 120.0, Delay::Division::quarter, 500.0 }, { 240.0, Delay::Division::tripletEighth, 83.333 }, { 999.0, Delay::Division::sixteenth, 15.015 } })
+                {
+                    if (rate > 48000.0 && ms > 3000.0) continue;   // 12 s a 192 kHz só repete a conta
+                    Delay fx; fx.prepare ({ rate, 256, 2 }); fx.setParameters (380.0f, 0.0f, 1.0f); fx.setDivision (div); fx.setTempo (bpm);
+                    const int n = (int) ((0.001 * ms + 0.1) * rate) / 256 * 256 + 256;
+                    juce::AudioBuffer<float> b (2, n); b.clear(); b.setSample (0, 0, 1.0f); b.setSample (1, 0, 1.0f);
+                    for (int k = 0; k < n; k += 256) fx.process (juce::dsp::AudioBlock<float> (b).getSubBlock ((size_t) k, 256));
+                    double sum = 0.0, moment = 0.0;
+                    for (int i = 1; i < n; ++i) { sum += b.getSample (0, i); moment += i * b.getSample (0, i); }
+                    const double got = 1000.0 * moment / sum / rate;
+                    if (std::abs (got - ms) > 0.02) { exact = false; detail << " " << rate << "/" << bpm << ": " << got << " x " << ms; }
+                }
+            check (exact, "Delay com Sync: toda figura no tempo exato, 1/1 a 80 BPM = 3 s e a 20 = 12 s, em quatro taxas"_u + detail);
+
+            // 440 Hz passando pelo delay enquanto o BPM muda: conta os cruzamentos por zero do trecho da troca
+            const auto pitchDuring = [&] (bool sync)
+            {
+                Delay fx; fx.prepare (spec); fx.setParameters (500.0f, 0.0f, 1.0f); fx.setTempo (sync ? 120.0 : 0.0);
+                const auto y = render ([&] (auto& c) { fx.process (c.getOutputBlock()); }, sine ((int) (2.0 * sr), 440.0f, 0.5f), nullptr,
+                                       [&] (int b) { if (b == (int) (1.2 * sr / blockSize)) { if (sync) fx.setTempo (150.0); else fx.setParameters (400.0f, 0.0f, 1.0f); } });
+                int crossings = 0;
+                const int from = (int) (1.2 * sr), to = from + (int) (0.05 * sr);
+                for (int i = from + 1; i < to; ++i) crossings += (y[(size_t) i - 1] < 0.0f) != (y[(size_t) i] < 0.0f) ? 1 : 0;
+                return 0.5 * crossings / 0.05;
+            };
+            const double synced = pitchDuring (true), free = pitchDuring (false);
+            check (std::abs (synced - 440.0) < 25.0 && free > 700.0, "120 -> 150 BPM tocando: com Sync 440 Hz fica em "_u + juce::String (synced, 0) + " Hz; girando o Time, o deslize de sempre (" + juce::String (free, 0) + " Hz)");
         }
         {   // Trocar a figura com o eco tocando: o eco converge para o novo tempo
             Delay fx; fx.prepare (spec); fx.setParameters (500.0f, 0.0f, 1.0f); fx.setDivision (Delay::Division::quarter);
@@ -1518,9 +1551,9 @@ namespace
                 }
                 check (dualOk && pingOk, juce::String (bpm, 1) + " BPM: as 13 figuras no tempo exato em L e R; feedback 0 = um eco por lado, no Dual e no Ping-Pong"_u);
             }
-            check (std::abs (DualDelay::echoSeconds (40.0, whole) - 6.0) < 1.0e-9 && std::abs (DualDelay::echoSeconds (30.0, whole) - 4.0) < 1.0e-9
+            check (std::abs (DualDelay::echoSeconds (40.0, whole) - 6.0) < 1.0e-9 && std::abs (DualDelay::echoSeconds (30.0, whole) - 8.0) < 1.0e-9 && std::abs (DualDelay::echoSeconds (80.0, whole) - 3.0) < 1.0e-9 && std::abs (DualDelay::echoSeconds (20.0, whole) - 12.0) < 1.0e-9
                        && DualDelay::echoSeconds (std::numeric_limits<double>::quiet_NaN(), quarter) == 0.5 && DualDelay::echoSeconds (0.0, quarter) == 0.5,
-                   "1/1 a 40 BPM = 6 s; host a 30 BPM (8 s) divide por 2; BPM inválido não passa"_u);
+                   "1/1 a 40 BPM = 6 s, a 30 = 8 s, a 20 = 12 s, sem cortar; BPM inválido não passa"_u);
         }
         {   // o Ping-Pong alterna sempre, com qualquer par de figuras
             bool alternates = true;

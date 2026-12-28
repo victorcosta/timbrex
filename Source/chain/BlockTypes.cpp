@@ -18,6 +18,7 @@
 #include "dsp/NamAmp.h"
 #include "dsp/ODC.h"
 #include "dsp/Rato.h"
+#include "dsp/Rhythm.h"
 #include "dsp/Rotary.h"
 #include "dsp/YellowDist.h"
 #include "dsp/ParametricEq.h"
@@ -388,6 +389,26 @@ namespace
         std::atomic<bool> irLoaded { false };
     };
 
+    /** O BPM que um bloco com Sync segue. O do Timbrex chega com os outros parâmetros da cadeia; o da DAW, pelo contexto. Congelado, fica o que estava
+        soando: a cauda de um preset termina no tempo em que nasceu (ADR-012 §5). */
+    class BlockTempo
+    {
+    public:
+        BlockTempo (Block& owner, AudioProcessorValueTreeState& s) : own (ParamSource { owner, s.getRawParameterValue ("tempo") }) {}
+        double get (const BlockContext& context) noexcept
+        {
+            if (! frozen.load())
+                held = context.hostBpm > 0.0 ? context.hostBpm : (double) own.load();
+            return held;
+        }
+        void freeze() noexcept { own.freeze(); frozen.store (true); }
+
+    private:
+        BlockParam own;
+        double held = 120.0;   // só quem processa o bloco
+        std::atomic<bool> frozen { false };
+    };
+
     // --- Delay --------------------------------------------------------------------------------
     class DelayBlock final : public Block
     {
@@ -395,7 +416,7 @@ namespace
         DelayBlock (AudioProcessorValueTreeState& s, const String& instanceId)
             : Block (instanceId, raw (s, instanceId, "bypass")), time (param (*this, s, instanceId, "time")), feedback (param (*this, s, instanceId, "feedback")), mix (param (*this, s, instanceId, "mix")),
               division (param (*this, s, instanceId, "division")), lowpass (param (*this, s, instanceId, "lowpass")), highpass (param (*this, s, instanceId, "highpass")),
-              modRate (param (*this, s, instanceId, "modrate")), modDepth (param (*this, s, instanceId, "moddepth")) {}
+              modRate (param (*this, s, instanceId, "modrate")), modDepth (param (*this, s, instanceId, "moddepth")), sync (param (*this, s, instanceId, "sync")), tempo (*this, s) {}
 
         static void addParameters (AudioProcessorParameterGroup& g, const String& prefix, const String& name)
         {
@@ -424,12 +445,15 @@ namespace
 
         void prepare (const dsp::ProcessSpec& spec) override { delay.prepare (spec); }
 
-        void process (dsp::ProcessContextReplacing<float>& ctx, const BlockContext&) noexcept override
+        void process (dsp::ProcessContextReplacing<float>& ctx, const BlockContext& context) noexcept override
         {
+            const double bpm = sync.load() > 0.5f ? tempo.get (context) : 0.0;
+            delay.setTempo (bpm);
             delay.setParameters (time.load(), feedback.load(), mix.load());
             delay.setDivision ((Delay::Division) choiceIndex (division, 6));
             delay.setFilter (lowpass.load(), highpass.load());
             delay.setModulation (modRate.load(), modDepth.load());
+            tailGap.store (juce::jmax (2.1, 0.001 * Delay::echoTimeMs (bpm > 0.0 ? (float) (60000.0 / bpm) : time.load(), (Delay::Division) choiceIndex (division, 6)) + 0.1));
             delay.process (ctx.getOutputBlock());
         }
 
@@ -437,11 +461,13 @@ namespace
         bool keepsSound() const noexcept override { return true; }
         double getFillSeconds() const noexcept override { return 2.5; }   // leve, e o primeiro eco pode demorar
         float getDryGain() const noexcept override { return isOn() ? MixLaw::dry (mix.load()) : 1.0f; }
-        double getTailGap() const noexcept override { return mix.load() > 0.0f ? 2.1 : 0.0; }
-        void freeze() noexcept override { Block::freeze(); freezeAll (time, feedback, mix, division, lowpass, highpass, modRate, modDepth); }
+        double getTailGap() const noexcept override { return mix.load() > 0.0f ? tailGap.load() : 0.0; }
+        void freeze() noexcept override { Block::freeze(); freezeAll (time, feedback, mix, division, lowpass, highpass, modRate, modDepth, sync); tempo.freeze(); }
 
     private:
-        BlockParam time, feedback, mix, division, lowpass, highpass, modRate, modDepth;
+        BlockParam time, feedback, mix, division, lowpass, highpass, modRate, modDepth, sync;
+        BlockTempo tempo;
+        std::atomic<double> tailGap { 2.1 };   // o maior silêncio entre dois ecos no tempo de agora: só depois dele a cauda acabou
         Delay delay;
     };
 
@@ -450,7 +476,7 @@ namespace
     {
     public:
         DualDelayBlock (AudioProcessorValueTreeState& s, const String& instanceId)
-            : Block (instanceId, raw (s, instanceId, "bypass")), mode (param (*this, s, instanceId, "mode")), sync (param (*this, s, instanceId, "sync")), tempo (param (*this, s, instanceId, "tempo")),
+            : Block (instanceId, raw (s, instanceId, "bypass")), mode (param (*this, s, instanceId, "mode")), sync (param (*this, s, instanceId, "sync")), ownTempo (param (*this, s, instanceId, "tempo")), tempo (*this, s),
               divisionL (param (*this, s, instanceId, "divl")), divisionR (param (*this, s, instanceId, "divr")), feedback (param (*this, s, instanceId, "feedback")), mix (param (*this, s, instanceId, "mix")),
               lowpass (param (*this, s, instanceId, "lowpass")), highpass (param (*this, s, instanceId, "highpass")) {}
 
@@ -480,8 +506,10 @@ namespace
 
         void process (dsp::ProcessContextReplacing<float>& ctx, const BlockContext& context) noexcept override
         {
-            const bool host = sync.load() > 0.5f && context.hostBpm > 0.0;   // a mesma regra do painel (BlockPanel::refreshTempo)
-            delay.setTimes (host ? context.hostBpm : (double) tempo.load(), choiceIndex (divisionL, DualDelay::numDivisions - 1), choiceIndex (divisionR, DualDelay::numDivisions - 1));
+            const double bpm = sync.load() > 0.5f ? tempo.get (context) : (double) ownTempo.load();   // a mesma regra do painel (BlockPanel::refreshTempo)
+            const int left = choiceIndex (divisionL, DualDelay::numDivisions - 1), right = choiceIndex (divisionR, DualDelay::numDivisions - 1);
+            delay.setTimes (bpm, left, right);
+            tailGap.store (juce::jmax (2.1, DualDelay::echoSeconds (bpm, left) + DualDelay::echoSeconds (bpm, right) + 0.1));   // no Ping-Pong os dois se somam
             delay.setMode ((DualDelay::Mode) choiceIndex (mode, 1));
             delay.setFeedback (feedback.load());
             delay.setMix (mix.load());
@@ -493,11 +521,14 @@ namespace
         bool keepsSound() const noexcept override { return true; }
         double getFillSeconds() const noexcept override { return 2.5; }
         float getDryGain() const noexcept override { return isOn() ? MixLaw::dry (mix.load()) : 1.0f; }
-        double getTailGap() const noexcept override { return mix.load() > 0.0f ? 2.0 * DualDelay::maxEchoSeconds + 0.1 : 0.0; }
-        void freeze() noexcept override { Block::freeze(); freezeAll (mode, sync, tempo, divisionL, divisionR, feedback, mix, lowpass, highpass); }
+        double getTailGap() const noexcept override { return mix.load() > 0.0f ? tailGap.load() : 0.0; }
+        void freeze() noexcept override { Block::freeze(); freezeAll (mode, sync, ownTempo, divisionL, divisionR, feedback, mix, lowpass, highpass); tempo.freeze(); }
 
     private:
-        BlockParam mode, sync, tempo, divisionL, divisionR, feedback, mix, lowpass, highpass;
+        BlockParam mode, sync, ownTempo;
+        BlockTempo tempo;
+        BlockParam divisionL, divisionR, feedback, mix, lowpass, highpass;
+        std::atomic<double> tailGap { 2.0 * DualDelay::maxEchoSeconds + 0.1 };   // como no Delay
         DualDelay delay;
     };
 
@@ -980,7 +1011,8 @@ namespace
     public:
         ChorusBlock (AudioProcessorValueTreeState& s, const String& instanceId)
             : Block (instanceId, raw (s, instanceId, "bypass")), mode (param (*this, s, instanceId, "mode")), rate (param (*this, s, instanceId, "rate")), depth (param (*this, s, instanceId, "depth")),
-              delay (param (*this, s, instanceId, "delay")), feedback (param (*this, s, instanceId, "feedback")), mix (param (*this, s, instanceId, "mix")) {}
+              delay (param (*this, s, instanceId, "delay")), feedback (param (*this, s, instanceId, "feedback")), mix (param (*this, s, instanceId, "mix")),
+              sync (param (*this, s, instanceId, "sync")), division (param (*this, s, instanceId, "division")), tempo (*this, s) {}
 
         static void addParameters (AudioProcessorParameterGroup& g, const String& prefix, const String& name)
         {
@@ -1001,9 +1033,10 @@ namespace
 
         void prepare (const dsp::ProcessSpec& spec) override { fx.prepare (spec); }
 
-        void process (dsp::ProcessContextReplacing<float>& ctx, const BlockContext&) noexcept override
+        void process (dsp::ProcessContextReplacing<float>& ctx, const BlockContext& context) noexcept override
         {
             fx.setMode ((Chorus::Mode) choiceIndex (mode, 1));
+            fx.setSyncedRate (sync.load() > 0.5f ? (float) rhythm::cycleHz (rhythm::figures, tempo.get (context), choiceIndex (division, (int) rhythm::figures.size() - 1)) : 0.0f);
             fx.setRate (rate.load());
             fx.setDepth (depth.load());
             fx.setDelay (delay.load());
@@ -1016,7 +1049,8 @@ namespace
         bool copyStateFrom (const Block& other) noexcept override { fx = static_cast<const ChorusBlock&> (other).fx; return true; }
 
     private:
-        BlockParam mode, rate, depth, delay, feedback, mix;
+        BlockParam mode, rate, depth, delay, feedback, mix, sync, division;
+        BlockTempo tempo;
         Chorus fx;
     };
 
@@ -1026,7 +1060,8 @@ namespace
     public:
         PhaserBlock (AudioProcessorValueTreeState& s, const String& instanceId)
             : Block (instanceId, raw (s, instanceId, "bypass")), rate (param (*this, s, instanceId, "rate")), depth (param (*this, s, instanceId, "depth")), centre (param (*this, s, instanceId, "centre")),
-              feedback (param (*this, s, instanceId, "feedback")), mix (param (*this, s, instanceId, "mix")), stages (param (*this, s, instanceId, "stages")) {}
+              feedback (param (*this, s, instanceId, "feedback")), mix (param (*this, s, instanceId, "mix")), stages (param (*this, s, instanceId, "stages")),
+              sync (param (*this, s, instanceId, "sync")), division (param (*this, s, instanceId, "division")), tempo (*this, s) {}
 
         static void addParameters (AudioProcessorParameterGroup& g, const String& prefix, const String& name)
         {
@@ -1046,8 +1081,9 @@ namespace
 
         void prepare (const dsp::ProcessSpec& spec) override { fx.prepare (spec); }
 
-        void process (dsp::ProcessContextReplacing<float>& ctx, const BlockContext&) noexcept override
+        void process (dsp::ProcessContextReplacing<float>& ctx, const BlockContext& context) noexcept override
         {
+            fx.setSyncedRate (sync.load() > 0.5f ? (float) rhythm::cycleHz (rhythm::figures, tempo.get (context), choiceIndex (division, (int) rhythm::figures.size() - 1)) : 0.0f);
             fx.setRate (rate.load());
             fx.setDepth (depth.load());
             fx.setCentre (centre.load());
@@ -1061,7 +1097,8 @@ namespace
         bool copyStateFrom (const Block& other) noexcept override { fx = static_cast<const PhaserBlock&> (other).fx; return true; }
 
     private:
-        BlockParam rate, depth, centre, feedback, mix, stages;
+        BlockParam rate, depth, centre, feedback, mix, stages, sync, division;
+        BlockTempo tempo;
         Phaser fx;
     };
 
@@ -1070,7 +1107,8 @@ namespace
     {
     public:
         TremoloBlock (AudioProcessorValueTreeState& s, const String& instanceId)
-            : Block (instanceId, raw (s, instanceId, "bypass")), rate (param (*this, s, instanceId, "rate")), depth (param (*this, s, instanceId, "depth")), wave (param (*this, s, instanceId, "wave")) {}
+            : Block (instanceId, raw (s, instanceId, "bypass")), rate (param (*this, s, instanceId, "rate")), depth (param (*this, s, instanceId, "depth")), wave (param (*this, s, instanceId, "wave")),
+              sync (param (*this, s, instanceId, "sync")), division (param (*this, s, instanceId, "division")), tempo (*this, s) {}
 
         static void addParameters (AudioProcessorParameterGroup& g, const String& prefix, const String& name)
         {
@@ -1084,8 +1122,9 @@ namespace
 
         void prepare (const dsp::ProcessSpec& spec) override { fx.prepare (spec); }
 
-        void process (dsp::ProcessContextReplacing<float>& ctx, const BlockContext&) noexcept override
+        void process (dsp::ProcessContextReplacing<float>& ctx, const BlockContext& context) noexcept override
         {
+            fx.setSyncedRate (sync.load() > 0.5f ? (float) rhythm::cycleHz (rhythm::figures, tempo.get (context), choiceIndex (division, (int) rhythm::figures.size() - 1)) : 0.0f);
             fx.setRate (rate.load());
             fx.setDepth (depth.load());
             fx.setWave ((Tremolo::Wave) choiceIndex (wave, 1));
@@ -1096,7 +1135,8 @@ namespace
         bool copyStateFrom (const Block& other) noexcept override { fx = static_cast<const TremoloBlock&> (other).fx; return true; }
 
     private:
-        BlockParam rate, depth, wave;
+        BlockParam rate, depth, wave, sync, division;
+        BlockTempo tempo;
         Tremolo fx;
     };
 
@@ -1108,7 +1148,8 @@ namespace
     {
     public:
         RotaryBlock (AudioProcessorValueTreeState& s, const String& instanceId)
-            : Block (instanceId, raw (s, instanceId, "bypass")), speed (param (*this, s, instanceId, "speed")), balance (param (*this, s, instanceId, "balance")), mix (param (*this, s, instanceId, "mix")) {}
+            : Block (instanceId, raw (s, instanceId, "bypass")), speed (param (*this, s, instanceId, "speed")), balance (param (*this, s, instanceId, "balance")), mix (param (*this, s, instanceId, "mix")),
+              sync (param (*this, s, instanceId, "sync")), slowDivision (param (*this, s, instanceId, "slowdiv")), fastDivision (param (*this, s, instanceId, "fastdiv")), tempo (*this, s) {}
 
         static void addParameters (AudioProcessorParameterGroup& g, const String& prefix, const String& name)
         {
@@ -1128,8 +1169,15 @@ namespace
         // (preset aberto em Fast) e no reset (Speed mudado com o bloco desligado). No process só vale a transição suave.
         void prepare (const dsp::ProcessSpec& spec) override { applySpeed(); fx.prepare (spec); }
 
-        void process (dsp::ProcessContextReplacing<float>& ctx, const BlockContext&) noexcept override
+        void process (dsp::ProcessContextReplacing<float>& ctx, const BlockContext& context) noexcept override
         {
+            if (sync.load() > 0.5f)
+            {
+                const double bpm = tempo.get (context);
+                fx.setHornRates ((float) rhythm::cycleHz (rhythm::slowRotary, bpm, choiceIndex (slowDivision, 2)), (float) rhythm::cycleHz (rhythm::fastRotary, bpm, choiceIndex (fastDivision, 2)));
+            }
+            else
+                fx.setHornRates();
             applySpeed();
             fx.setBalance (balance.load());
             fx.setMix (mix.load());
@@ -1142,7 +1190,8 @@ namespace
     private:
         void applySpeed() noexcept { fx.setSpeed ((Rotary::Speed) choiceIndex (speed, 1)); }
 
-        BlockParam speed, balance, mix;
+        BlockParam speed, balance, mix, sync, slowDivision, fastDivision;
+        BlockTempo tempo;
         Rotary fx;
     };
 

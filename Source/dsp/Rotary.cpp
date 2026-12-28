@@ -95,15 +95,15 @@ void Rotary::prepare (const juce::dsp::ProcessSpec& spec)
     crossover.setCutoffFrequency (crossoverHz);
 
     horn.radius = hornRadius;  horn.floorGain = hornFloor;  horn.lpAwayHz = hornLowpassAwayHz;  horn.lpFacingHz = hornLowpassFacingHz;
-    horn.slowHz = hornSlowHz;  horn.fastHz = hornFastHz;  horn.accSeconds = hornAccSeconds;  horn.decSeconds = hornDecSeconds;
+    horn.accSeconds = hornAccSeconds;  horn.decSeconds = hornDecSeconds;
     drum.radius = drumRadius;  drum.floorGain = drumFloor;  drum.lpAwayHz = drumLowpassAwayHz;  drum.lpFacingHz = drumLowpassFacingHz;
-    drum.slowHz = drumSlowHz;  drum.fastHz = drumFastHz;  drum.accSeconds = drumAccSeconds;  drum.decSeconds = drumDecSeconds;
+    drum.accSeconds = drumAccSeconds;  drum.decSeconds = drumDecSeconds;
     horn.configure (sampleRate);
     drum.configure (sampleRate);
 
     for (auto* s : { &hornGainSm, &drumGainSm, &mixSm })
         s->reset (sampleRate, 0.03);
-    setSpeed (speed);
+    setHornRates (slowHorn, fastHorn);
     setBalance (balance);
     setMix (mix);
     for (auto* s : { &hornGainSm, &drumGainSm, &mixSm })
@@ -116,6 +116,15 @@ void Rotary::reset() noexcept
     crossover.reset();
     horn.reset (true);
     drum.reset (true);
+}
+
+void Rotary::setHornRates (float slowHz, float fastHz) noexcept
+{
+    horn.slowHz = slowHorn = slowHz;
+    horn.fastHz = fastHorn = fastHz;
+    drum.slowHz = (float) ((double) slowHz * drumSlowHz / hornSlowHz);   // em double: sem Sync dá exatamente as velocidades do Leslie
+    drum.fastHz = (float) ((double) fastHz * drumFastHz / hornFastHz);
+    setSpeed (speed);
 }
 
 void Rotary::setSpeed (Speed newSpeed) noexcept

@@ -209,6 +209,8 @@ set(TIMBREX_UI_SOURCES
     Source/ui/panels/Onboarding.cpp
     Source/ui/panels/PresetBrowser.cpp
     Source/ui/panels/BlockSelector.cpp
+    Source/ui/components/TempoBox.cpp
+    Source/ui/panels/TempoPanel.cpp
     Source/ui/panels/UpdatePanel.cpp
     Source/ui/panels/LibraryBrowser.cpp
 )

@@ -19,7 +19,7 @@ void Tremolo::reset() noexcept
     gainState = 1.0f;
 }
 
-void Tremolo::setRate (float hz) noexcept      { rateHz = hz;    rateSm.setTargetValue (juce::jlimit (0.1f, 20.0f, hz)); }
+void Tremolo::setRate (float hz) noexcept      { rateHz = hz;    rateSm.setTargetValue (syncedHz > 0.0f ? syncedHz : juce::jlimit (0.1f, 20.0f, hz)); }
 void Tremolo::setDepth (float amount) noexcept { depth = amount; depthSm.setTargetValue (juce::jlimit (0.0f, 1.0f, amount)); }
 
 float Tremolo::beatsPerCycle (Division d) noexcept
@@ -50,7 +50,7 @@ void Tremolo::process (juce::dsp::ProcessContextReplacing<float>& context, doubl
     }
     else
     {
-        rateSm.setTargetValue (juce::jlimit (0.1f, 20.0f, rateHz));
+        rateSm.setTargetValue (syncedHz > 0.0f ? syncedHz : juce::jlimit (0.1f, 20.0f, rateHz));
     }
 
     const int numChannels = (int) block.getNumChannels();

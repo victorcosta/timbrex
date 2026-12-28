@@ -349,6 +349,37 @@ namespace preset
             }
             p.chain = std::move (chain);
         }
+
+        /** v5 -> v6 (TBX-506, ADR-012 §7). O Delay cortava pela metade o eco que passava de 1999 ms: a figura passa a ser a que soava (1/1 -> 1/2 -> 1/4),
+            em cada cena. `sync` do Delay e `sync` e `division` do Tremolo sobraram de antes da TBX-412, quando já não valiam: não podem voltar a valer. */
+        void migrateV5toV6 (Preset& p)
+        {
+            const auto fix = [] (const juce::String& type, Settings& s)
+            {
+                if (type == "tremolo" || type == "delay")
+                    std::erase_if (s.params, [&] (const auto& v) { return v.first == "sync" || (type == "tremolo" && v.first == "division"); });
+                if (type != "delay")
+                    return;
+                const auto value = [&s] (const char* name, double missing)
+                {
+                    const auto it = std::find_if (s.params.begin(), s.params.end(), [&] (const auto& v) { return v.first == name; });
+                    return it != s.params.end() ? it->second : missing;
+                };
+                const double time = juce::jlimit (10.0, 1500.0, value ("time", 380.0));
+                int figure = juce::roundToInt (value ("division", 2.0));   // 0 = 1/1 (4 batidas), 1 = 1/2, 2 = 1/4
+                for (; figure >= 0 && figure < 2 && time * (figure == 0 ? 4.0 : 2.0) > 1999.0; ++figure) {}
+                for (auto& [name, v] : s.params)
+                    if (name == "division")
+                        v = figure;
+            };
+            for (size_t i = 0; i < p.chain.size(); ++i)
+            {
+                fix (p.chain[i].type, p.chain[i]);
+                for (auto& scene : p.scenes)
+                    if (scene && i < scene->size())
+                        fix (p.chain[i].type, (*scene)[i]);
+            }
+        }
     }
 
     double shortestFloat (float f)
@@ -365,25 +396,43 @@ namespace preset
 
     juce::String typeOf (const juce::String& instanceId) { return instanceId.trimCharactersAtEnd ("0123456789"); }
 
-    int versionFor (const Preset& p) { return p.paths ? 5 : 4; }
+    /** O que uma versão que lê só até o formato 5 perde deste preset. */
+    static juce::String lostBefore6 (const Preset& p)
+    {
+        bool synced = false, longDelay = false;
+        const auto look = [&] (const juce::String& type, const Settings& s)
+        {
+            const auto value = [&s] (const char* name, double missing) { for (const auto& v : s.params) if (v.first == name) return v.second; return missing; };
+            synced = synced || value ("sync", 0.0) > 0.5;
+            longDelay = longDelay || (type == "delay" && value ("time", 0.0) * (value ("division", 2.0) < 0.5 ? 4.0 : value ("division", 2.0) < 1.5 ? 2.0 : 0.0) > 1999.0);
+        };
+        for (size_t i = 0; i < p.chain.size(); ++i)
+        {
+            look (p.chain[i].type, p.chain[i]);
+            for (const auto& scene : p.scenes)
+                if (scene && i < scene->size())
+                    look (p.chain[i].type, (*scene)[i]);
+        }
+        return synced ? "Synced effects use their own tempo." : longDelay ? "Delays longer than 2 seconds are shortened." : "It should sound the same.";
+    }
 
-    juce::String toJson (const Preset& p)
+    juce::String toJson (const Preset& p, const Session* session)
     {
         auto* root = new juce::DynamicObject();
         root->setProperty ("format", "timbrex");
-        root->setProperty ("version", versionFor (p));
+        root->setProperty ("version", currentVersion);
         if (p.name.isNotEmpty())
             root->setProperty ("name", p.name);
-        if (p.inputGain || p.outputGain)
+        if (p.inputGain || p.outputGain || p.bpm)
         {
             auto* g = new juce::DynamicObject();
             if (p.inputGain)  g->setProperty ("inputGain", *p.inputGain);
             if (p.outputGain) g->setProperty ("outputGain", *p.outputGain);
+            if (p.bpm)        g->setProperty ("bpm", *p.bpm);
             root->setProperty ("global", juce::var (g));
         }
 
-        if (p.paths)   // para quem abrir com uma versão que não conhece este formato
-            root->setProperty ("downgrade", "Only path A of the split is loaded. It may sound different.");
+        root->setProperty ("downgrade", lostBefore6 (p));   // para quem abrir com uma versão que não conhece este formato
 
         juce::Array<juce::var> chain, second;
         int at = 0, count = 0;
@@ -428,6 +477,14 @@ namespace preset
                 }
             root->setProperty ("scenes", juce::var (scenes));
         }
+        if (session != nullptr)
+        {
+            auto* o = new juce::DynamicObject();
+            o->setProperty ("tempo", session->globalTempo ? "global" : "preset");
+            o->setProperty ("followHost", session->followHost);
+            o->setProperty ("bpm", session->bpm);
+            root->setProperty ("session", juce::var (o));
+        }
         return juce::JSON::toString (juce::var (root));
     }
 
@@ -470,6 +527,7 @@ namespace preset
         {
             if (const auto v = g->getProperty ("inputGain"); isNumber (v))  p.inputGain = (double) v;
             if (const auto v = g->getProperty ("outputGain"); isNumber (v)) p.outputGain = (double) v;
+            if (const auto v = g->getProperty ("bpm"); isNumber (v) && isBpm ((double) v)) p.bpm = (double) v;
         }
 
         if (chain->size() > maxBlocks)
@@ -490,9 +548,25 @@ namespace preset
             readSplits (*obj, positions, p, warnings);
         if (p.version >= 4)   // antes disso não havia cenas: a A fica com os ajustes do arquivo e as outras a seguem
             readScenes (*obj, p, warnings);
+        if (p.version < 6)
+            migrateV5toV6 (p);
         renameCruncherRevised (p);
         out = std::move (p);
         return juce::Result::ok();
+    }
+
+    std::optional<Session> sessionFrom (const juce::String& text)
+    {
+        if (text.getNumBytesAsUTF8() > (size_t) maxTextBytes || tooDeep (text))
+            return {};
+        const auto o = juce::JSON::parse (text)["session"];
+        if (o.getDynamicObject() == nullptr)
+            return {};
+        Session s;
+        s.globalTempo = o["tempo"].toString() == "global";
+        s.followHost = ! o["followHost"].isBool() || (bool) o["followHost"];
+        if (const auto v = o["bpm"]; isNumber (v) && isBpm ((double) v)) s.bpm = (double) v;
+        return s;
     }
 
     bool fromLegacyXml (const juce::XmlElement& xml, Preset& out)
@@ -556,6 +630,7 @@ namespace preset
 
         migrateV1toV2 (p);
         migrateV2toV3 (p);
+        migrateV5toV6 (p);
         out = std::move (p);
         return true;
     }

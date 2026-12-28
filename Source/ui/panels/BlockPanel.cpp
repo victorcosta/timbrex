@@ -1,5 +1,8 @@
 #include "BlockPanel.h"
 
+#include "../components/TempoBox.h"
+#include "dsp/Rhythm.h"
+
 #include "dsp/Delay.h"
 #include "dsp/DualDelay.h"
 
@@ -81,6 +84,7 @@ BlockPanel::BlockPanel (TimbrexProcessor& p, const juce::String& instanceId, Lib
                 k->setTooltip ("Without a Mix, path A goes to L and path B to R. Pan has no effect, not even from host automation.");
             }
             if (param->paramID == id + ".tempo") tempoKnob = k;
+            if (param->paramID == id + ".tempo" || param->paramID == id + ".time" || param->paramID == id + ".rate") ownSpeedKnob = k;
         }
     }
 
@@ -95,7 +99,6 @@ BlockPanel::BlockPanel (TimbrexProcessor& p, const juce::String& instanceId, Lib
 
     if (typeIdOf (id) == "delay")
     {
-        tapButton.setTooltip ("Tap the rhythm to set the time (the beat)");
         tapButton.onClick = [this] { tapTempo(); };
         addAndMakeVisible (tapButton);
 
@@ -103,18 +106,8 @@ BlockPanel::BlockPanel (TimbrexProcessor& p, const juce::String& instanceId, Lib
         echoLabel.setFont (font (Type::value));
         echoLabel.setColour (juce::Label::textColourId, Colours::textSecondary);
         addAndMakeVisible (echoLabel);
-        const auto refreshEcho = [this] (float)
-        {
-            // lê o parâmetro, não o valor cru do APVTS: este pode ainda não ter sido atualizado quando o anexo é avisado
-            const auto plain = [this] (const juce::String& suffix) { auto* p = processor.apvts.getParameter (id + suffix); return p->convertFrom0to1 (p->getValue()); };
-            const auto beat = plain (".time");
-            const auto division = juce::jlimit (0, 6, juce::roundToInt (plain (".division")));
-            echoLabel.setText ("Echo: " + juce::String (juce::roundToInt (Delay::echoTimeMs (beat, (Delay::Division) division))) + " ms", juce::dontSendNotification);
-        };
-        for (auto* paramId : { ".time", ".division" })
-            echoAttachments.add (new juce::ParameterAttachment (*processor.apvts.getParameter (id + paramId), refreshEcho));
-        for (auto* a : echoAttachments)
-            a->sendInitialUpdate();
+        for (auto* paramId : { ".time", ".division" })   // na hora, sem esperar o timer
+            echoAttachments.add (new juce::ParameterAttachment (*processor.apvts.getParameter (id + paramId), [this] (float) { refreshTempo(); }));
     }
 
     if (typeIdOf (id) == "dualdelay")
@@ -122,11 +115,20 @@ BlockPanel::BlockPanel (TimbrexProcessor& p, const juce::String& instanceId, Lib
         tapButton.onClick = [this] { tapTempo(); };
         addAndMakeVisible (tapButton);
         combos[0]->setTooltip ("Dual: each side repeats at its own division. Ping-Pong: echoes alternate sides, each one timed from the echo before it.");
-        toggles[0]->setTooltip ("Follow the host tempo. Without a host tempo, the Tempo knob is used.");
-        echoLabel.setFont (font (Type::value));
-        echoLabel.setColour (juce::Label::textColourId, Colours::textSecondary);
-        echoLabel.setJustificationType (juce::Justification::centredRight);
-        addAndMakeVisible (echoLabel);
+    }
+
+    canSync = processor.apvts.getParameter (id + ".sync") != nullptr;
+    if (canSync)
+    {
+        const bool delays = tapButton.isVisible();
+        toggles[0]->setTooltip (delays ? "Follow the tempo in the top bar" : "Follow the tempo in the top bar. It sets the speed, not where each cycle starts.");
+        if (typeIdOf (id) != "delay")
+        {
+            echoLabel.setFont (font (Type::value));
+            echoLabel.setColour (juce::Label::textColourId, Colours::textSecondary);
+            echoLabel.setJustificationType (juce::Justification::centredRight);
+            addAndMakeVisible (echoLabel);
+        }
         refreshTempo();
     }
 
@@ -226,30 +228,55 @@ void BlockPanel::tapTempo()
     param->endChangeGesture();
 }
 
-/** Dual Delay: a mesma regra do DualDelayBlock. Com o host no comando, Tap e Tempo não têm efeito e ficam desativados. */
+/** A mesma regra dos blocos: com Sync vale o BPM da barra, e o controle próprio (Time, Tempo, Rate, Tap) não tem efeito. */
 void BlockPanel::refreshTempo()
 {
-    if (tempoKnob == nullptr)
+    if (! canSync)
         return;
+    // lê o parâmetro, não o valor cru do APVTS: este pode ainda não ter sido atualizado quando o anexo é avisado
     const auto plain = [this] (const char* suffix) { auto* p = processor.apvts.getParameter (id + suffix); return p->convertFrom0to1 (p->getValue()); };
-    const auto host = processor.getHostTempo();
-    const bool following = plain (".sync") > 0.5f && host.bpm > 0.0;
-    const double bpm = following ? host.bpm : (double) plain (".tempo");
-
-    const auto ms = [&] (const char* division) { return juce::String (juce::roundToInt (1000.0 * DualDelay::echoSeconds (bpm, juce::roundToInt (plain (division))))) + " ms"; };
-    echoLabel.setText (juce::String (following ? "Host tempo: " : "Manual tempo: ") + juce::String (bpm, 1).replace (".0", "") + " BPM"
-                           + (following && ! host.live ? " (last received)" : "") + "\n"
-                           + "L " + ms (".divl") + (plain (".mode") > 0.5f ? ", then R +" : juce::String (" · "_u) + "R ") + ms (".divr"),
-                       juce::dontSendNotification);
-
-    if (tempoKnob->isEnabled() == following || tapButton.getTooltip().isEmpty())
+    const auto index = [&] (const char* suffix) { return juce::roundToInt (plain (suffix)); };
+    const auto type = typeIdOf (id);
+    const auto tempo = processor.getTempo();
+    const bool following = plain (".sync") > 0.5f;
+    const auto bpm = bpmText (tempo.bpm) + " BPM";
+    juce::String text;
+    if (type == "delay")
+        text = "Echo: " + juce::String (juce::roundToInt (Delay::echoTimeMs (following ? (float) (60000.0 / tempo.bpm) : plain (".time"), (Delay::Division) index (".division")))) + " ms";
+    else if (type == "dualdelay")
     {
-        const juce::String off ("Following the host tempo. Turn Sync off to use Tap and Tempo.");
-        tempoKnob->setEnabled (! following);
-        tempoKnob->setTooltip (following ? off : juce::String());
-        tapButton.setEnabled (! following);
-        tapButton.setTooltip (following ? off : juce::String ("Tap the beat to set the Tempo"));
+        const double own = following ? tempo.bpm : (double) plain (".tempo");
+        const auto ms = [&] (const char* division) { return juce::String (juce::roundToInt (1000.0 * DualDelay::echoSeconds (own, index (division)))) + " ms"; };
+        text = juce::String (! following ? "Manual tempo: " : tempo.isHost() ? "Host tempo: " : "Timbrex tempo: ") + bpmText (own) + " BPM"
+             + (following && tempo.source == TimbrexProcessor::Tempo::Source::hostLast ? " (last received)" : "") + "\n"
+             + "L " + ms (".divl") + (plain (".mode") > 0.5f ? ", then R +" : juce::String (" · "_u) + "R ") + ms (".divr");
     }
+    else if (following)
+    {
+        const double hz = type != "rotary" ? rhythm::cycleHz (rhythm::figures, tempo.bpm, index (".division"))
+                        : plain (".speed") > 0.5f ? rhythm::cycleHz (rhythm::fastRotary, tempo.bpm, index (".fastdiv"))
+                                                  : rhythm::cycleHz (rhythm::slowRotary, tempo.bpm, index (".slowdiv"));
+        text = bpm + " · "_u + juce::String (hz, 2) + " Hz";
+    }
+    echoLabel.setText (text, juce::dontSendNotification);
+
+    if (syncShown == following)
+        return;
+    syncShown = following;
+    const juce::String off (type == "dualdelay" ? "Sync follows the tempo in the top bar. Turn it off to use Tap and Tempo."
+                          : type == "delay"     ? "Sync follows the tempo in the top bar. Turn it off to use Tap and Time."
+                                                : "Sync follows the tempo in the top bar. Turn it off to use Rate.");
+    if (ownSpeedKnob != nullptr)
+    {
+        ownSpeedKnob->setEnabled (! following);
+        ownSpeedKnob->setTooltip (following ? off : juce::String());
+    }
+    tapButton.setEnabled (! following);
+    tapButton.setTooltip (following ? off : juce::String (type == "delay" ? "Tap the rhythm to set the time (the beat)" : "Tap the beat to set the Tempo"));
+    if (! tapButton.isVisible())   // nas modulações a figura só vale com Sync; nos delays, sempre
+        for (auto* c : combos)
+            if (c->getName().contains ("Division"))
+                c->setEnabled (following);
 }
 
 void BlockPanel::refreshFile()
@@ -368,7 +395,8 @@ void BlockPanel::resized()
     }
 
     const bool dual = tempoKnob != nullptr;
-    if (dual)   // duas linhas à esquerda do liga/desliga: no rodapé não sobra largura na janela mínima
+    const bool header = canSync && typeIdOf (id) != "delay";
+    if (header)   // duas linhas à esquerda do liga/desliga: no rodapé não sobra largura na janela mínima
         echoLabel.setBounds (headerArea.withTrimmedRight (powerSize + Space::l).removeFromRight (280));
 
     footerArea = {};
@@ -393,7 +421,7 @@ void BlockPanel::resized()
             combos[i]->setBounds (row.removeFromLeft (dual ? 120 : comboWidth));
             row.removeFromLeft (footerGap);
         }
-        if (! dual)
+        if (! header)
             echoLabel.setBounds (row);
     }
     emptyHintArea = {};

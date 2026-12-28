@@ -50,6 +50,8 @@ public:
     int getLatencySamples() const noexcept { return 0; }
 
     void setSpeed (Speed newSpeed) noexcept;
+    /** Com Sync: voltas da corneta por segundo em Slow e em Fast; o tambor mantém a proporção do Leslie. Sem argumentos, as velocidades dele. */
+    void setHornRates (float slowHz = hornSlowHz, float fastHz = hornFastHz) noexcept;
     void setBalance (float balance) noexcept;   // 0 = só o tambor (graves), 0,5 = igual, 1 = só a corneta (agudos)
     void setMix (float mix) noexcept;           // 0 = seco, 1 = só o efeito
 
@@ -82,6 +84,7 @@ private:
     Rotor horn, drum;
 
     Speed speed = Speed::slow;
+    float slowHorn = hornSlowHz, fastHorn = hornFastHz;
     float balance = 0.5f, mix = 1.0f;
     double sampleRate = 48000.0;
     float samplesPerMetre = 0.0f, lpScale = 0.0f;   // fs / c e 2 pi / fs

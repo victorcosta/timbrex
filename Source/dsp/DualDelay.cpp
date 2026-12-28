@@ -31,10 +31,7 @@ double DualDelay::echoSeconds (double bpm, int division) noexcept
 {
     if (! std::isfinite (bpm) || bpm <= 0.0)
         bpm = 120.0;
-    auto seconds = beatsOf (division) * 60.0 / juce::jlimit (1.0, 1000.0, bpm);
-    while (seconds > maxEchoSeconds + 1.0e-6)
-        seconds *= 0.5;
-    return seconds;
+    return beatsOf (division) * 60.0 / juce::jlimit (minHostBpm, maxHostBpm, bpm);
 }
 
 DualDelay::LoopGains DualDelay::loopGains (float feedback, double left, double right) noexcept

@@ -460,7 +460,10 @@ void TimbrexEditor::loadPresetNow (const ui::PresetSession::Entry& entry)
 
 void TimbrexEditor::stepPreset (int direction)
 {
-    session.scan();
+    if (browser.isOpen())
+        browser.refresh();   // relê a pasta e a lista juntas: ela guarda a posição de cada preset, e um arquivo pode ter saído do disco
+    else
+        session.scan();
     if (const auto next = session.neighbour (direction))
         requestLoadPreset (*next);
     else

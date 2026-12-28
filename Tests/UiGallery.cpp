@@ -2013,6 +2013,28 @@ namespace
             browser.getSaveButton().onClick();
             settle();
             check (newer.loadFileAsString() == text && libraryDir.getChildFile ("Presets/Do Futuro (copy).timbrex").existsAsFile() && ! proc.isPresetFromNewerVersion(), "a cópia é gravada na versão atual"_u);
+            {   // TBX-745: um arquivo sai do disco com o navegador aberto, e a seta relê a pasta. A lista tem de acompanhar, senão desenhar a linha derruba o app
+                const auto folder = libraryDir.getChildFile ("Presets");
+                for (const auto* name : { "Lista 1", "Lista 2", "Lista 3" })
+                    folder.getChildFile (juce::String (name) + ".timbrex").replaceWithText (saved.loadFileAsString());
+                session.scan();
+                const auto& listed = session.getEntries();
+                session.load (*std::find_if (listed.begin(), listed.end(), [] (const auto& e) { return e.name == "Lista 1"; }));
+                tweak ("room1.mix", 0.47f);   // com mudanças não salvas a seta pergunta, e o navegador continua aberto
+                editor->openPresetBrowser (false);
+                settle();
+                const bool before = browser.getVisibleNames().contains ("Lista 3");
+                for (const auto* name : { "Lista 2", "Lista 3" })
+                    folder.getChildFile (juce::String (name) + ".timbrex").deleteFile();
+                editor->keyPressed (juce::KeyPress (juce::KeyPress::rightKey));
+                settle();
+                savePng (*editor, dir.getChildFile ("presets-arquivo-sumiu.png"), 1.0f);
+                check (before && editor->isPresetBrowserOpen() && browser.getVisibleNames().contains ("Lista 1") && ! browser.getVisibleNames().contains ("Lista 2") && ! browser.getVisibleNames().contains ("Lista 3"),
+                       "arquivo apagado por fora com o navegador aberto: a lista acompanha, sem cair"_u);
+                browser.close();
+                folder.getChildFile ("Lista 1.timbrex").deleteFile();
+                session.scan();
+            }
             {   // TBX-744: um bloco que saiu do app também não é apagado do arquivo sem perguntar
                 const auto file = libraryDir.getChildFile ("Presets/Com Harmonizer.timbrex");
                 const juce::String old (R"({ "format": "timbrex", "version": 5, "name": "Com Harmonizer", "chain": [ { "id": "harmonizer1", "type": "harmonizer" }, { "id": "delay1", "type": "delay" } ] })");

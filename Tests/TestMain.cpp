@@ -1167,6 +1167,21 @@ namespace
         check (later, "Dual Delay, a união dos caminhos e o tempo global no fim, com versionHint 4, 5 e 6 (a lista do AU também só cresce no fim)"_u);
         check ((int) hashes.size() == ids.size(), "nenhuma colisão no hash do id, que é o número do parâmetro no AU e no VST3"_u);
 
+        {   // TBX-738: o texto que a interface mostra precisa poder ser digitado de volta sem mudar o valor mostrado
+            juce::StringArray bad;
+            for (auto* p : proc.getParameters())
+                if (auto* ranged = dynamic_cast<juce::RangedAudioParameter*> (p))
+                    for (const float normalised : { 0.0f, ranged->getDefaultValue(), 0.2f, 0.5f, 0.8f, 1.0f })
+                    {
+                        const auto shown = ranged->getText (normalised, 64);
+                        const auto back = ranged->getText (ranged->getValueForText (shown), 64);
+                        if (back != shown)
+                            bad.addIfNotAlreadyThere (ranged->paramID + ": '" + shown + "' -> '" + back + "'");
+                    }
+            check (bad.isEmpty(), "todo texto de parâmetro, digitado de volta, mantém o valor"_u
+                                  + (bad.isEmpty() ? juce::String() : ": " + bad.joinIntoString ("; ")));
+        }
+
         const auto* group = proc.getParameterTree().getGroupsForParameter (findParam (proc, "delay1.time")).getFirst();
         check (group != nullptr && group->getName() == "Delay 1", "pasta \"Delay 1\" no host"_u);
 

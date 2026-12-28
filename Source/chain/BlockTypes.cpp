@@ -44,6 +44,12 @@ namespace
     String formatHz (float v, int)  { return (v < 10.0f ? String (v, 2) : v < 100.0f ? String (v, 1) : String (roundToInt (v))) + " Hz"; }
     String formatRatio (float v, int) { return String (v, 1) + ":1"; }
     String formatPct (float v, int) { return String (roundToInt (v * 100.0f)) + "%"; }
+    float parsePct (const String& text)
+    {
+        const auto value = text.trim().trimCharactersAtEnd ("%").getFloatValue();
+        return text.containsChar ('%') || std::abs (value) > 1.0f ? value * 0.01f : value;
+    }
+    Attr pctAttributes() { return Attr().withStringFromValueFunction (formatPct).withValueFromStringFunction (parsePct); }
 
     // versionHint: 2 nos parâmetros que já existiam; os que entram depois sobem (TBX-417: 3; as instâncias 3 e 4 inteiras, TBX-702: 3; Dual Delay, TBX-703: 4).
     // Os antigos nunca mudam.
@@ -420,7 +426,7 @@ namespace
         static void addParameters (AudioProcessorParameterGroup& g, const String& prefix, const String& name)
         {
             const auto ms = Attr().withStringFromValueFunction (formatMs);
-            const auto pct = Attr().withStringFromValueFunction (formatPct);
+            const auto pct = pctAttributes();
             const auto hz = Attr().withStringFromValueFunction (formatHz);
             g.addChild (std::make_unique<Float> (pid (prefix, "time"), pname (name, "Time"),
                                                  NormalisableRange<float> (Delay::minTimeMs, Delay::maxTimeMs, 1.0f, 0.5f), 380.0f, ms),
@@ -481,7 +487,7 @@ namespace
 
         static void addParameters (AudioProcessorParameterGroup& g, const String& prefix, const String& name)
         {
-            const auto pct = Attr().withStringFromValueFunction (formatPct);
+            const auto pct = pctAttributes();
             const auto hz = Attr().withStringFromValueFunction (formatHz);
             const auto bpm = Attr().withStringFromValueFunction ([] (float v, int) { return String (v, 1).replace (".0", "") + " BPM"; });
             const auto divisions = DualDelay::divisionNames();
@@ -550,7 +556,7 @@ namespace
 
         static void addParameters (AudioProcessorParameterGroup& g, const String& prefix, const String& name)
         {
-            const auto pct = Attr().withStringFromValueFunction (formatPct);
+            const auto pct = pctAttributes();
             auto knob = [&] (const char* id, const char* label, float def)
             {
                 g.addChild (std::make_unique<Float> (pid (prefix, id), pname (name, label), NormalisableRange<float> (0.0f, 1.0f, 0.01f), def, pct));
@@ -647,7 +653,7 @@ namespace
 
         static void addParameters (AudioProcessorParameterGroup& g, const String& prefix, const String& name)
         {
-            const auto pct = Attr().withStringFromValueFunction (formatPct);
+            const auto pct = pctAttributes();
             for (const auto& [id, label] : { std::pair { "drive", "Drive" }, { "tone", "Tone" }, { "level", "Level" } })
                 g.addChild (std::make_unique<Float> (pid (prefix, id), pname (name, label), NormalisableRange<float> (0.0f, 1.0f, 0.01f), 0.5f, pct));
             g.addChild (std::make_unique<AudioParameterChoice> (pid (prefix, "mode", 3), pname (name, "Mode"), StringArray { "TS9", "TS808" }, 0));
@@ -692,7 +698,7 @@ namespace
         static void addKnobs (AudioProcessorParameterGroup& g, const String& prefix, const String& name,
                               std::initializer_list<std::pair<const char*, const char*>> knobs)
         {
-            const auto pct = Attr().withStringFromValueFunction (formatPct);
+            const auto pct = pctAttributes();
             for (const auto& [id, label] : knobs)
                 g.addChild (std::make_unique<Float> (pid (prefix, id, 3), pname (name, label), NormalisableRange<float> (0.0f, 1.0f, 0.01f), 0.5f, pct));
         }
@@ -918,7 +924,7 @@ namespace
                         std::make_unique<Float> (pid (prefix, "makeup"), pname (name, "Makeup"),
                                                  NormalisableRange<float> (0.0f, 24.0f, 0.1f), 0.0f, Attr().withStringFromValueFunction (formatDb)),
                         std::make_unique<Float> (pid (prefix, "mix"), pname (name, "Mix"),
-                                                 NormalisableRange<float> (0.0f, 1.0f, 0.01f), 1.0f, Attr().withStringFromValueFunction (formatPct)));
+                                                 NormalisableRange<float> (0.0f, 1.0f, 0.01f), 1.0f, pctAttributes()));
         }
 
         void prepare (const dsp::ProcessSpec& spec) override { comp.prepare (spec); }
@@ -1025,9 +1031,9 @@ namespace
                         std::make_unique<Float> (pid (prefix, "delay"), pname (name, "Delay"),
                                                  NormalisableRange<float> (0.2f, 30.0f, 0.1f, 0.4f), 12.0f, Attr().withStringFromValueFunction (formatMs)),
                         std::make_unique<Float> (pid (prefix, "feedback"), pname (name, "Feedback"),
-                                                 NormalisableRange<float> (-0.9f, 0.9f, 0.01f), 0.0f, Attr().withStringFromValueFunction (formatPct)),
+                                                 NormalisableRange<float> (-0.9f, 0.9f, 0.01f), 0.0f, pctAttributes()),
                         std::make_unique<Float> (pid (prefix, "mix"), pname (name, "Mix"),
-                                                 NormalisableRange<float> (0.0f, 1.0f, 0.01f), 0.5f, Attr().withStringFromValueFunction (formatPct)));
+                                                 NormalisableRange<float> (0.0f, 1.0f, 0.01f), 0.5f, pctAttributes()));
         }
 
         void prepare (const dsp::ProcessSpec& spec) override { fx.prepare (spec); }
@@ -1067,13 +1073,13 @@ namespace
             g.addChild (std::make_unique<Float> (pid (prefix, "rate"), pname (name, "Rate"),
                                                  NormalisableRange<float> (0.05f, 10.0f, 0.01f, 0.4f), 0.5f, Attr().withStringFromValueFunction (formatHz)),
                         std::make_unique<Float> (pid (prefix, "depth"), pname (name, "Depth"),
-                                                 NormalisableRange<float> (0.0f, 1.0f, 0.01f), 0.6f, Attr().withStringFromValueFunction (formatPct)),
+                                                 NormalisableRange<float> (0.0f, 1.0f, 0.01f), 0.6f, pctAttributes()),
                         std::make_unique<Float> (pid (prefix, "centre"), pname (name, "Center"),
                                                  NormalisableRange<float> (100.0f, 4000.0f, 1.0f, 0.4f), 800.0f, Attr().withStringFromValueFunction (formatHz)),
                         std::make_unique<Float> (pid (prefix, "feedback"), pname (name, "Feedback"),
-                                                 NormalisableRange<float> (-0.9f, 0.9f, 0.01f), 0.3f, Attr().withStringFromValueFunction (formatPct)),
+                                                 NormalisableRange<float> (-0.9f, 0.9f, 0.01f), 0.3f, pctAttributes()),
                         std::make_unique<Float> (pid (prefix, "mix"), pname (name, "Mix"),
-                                                 NormalisableRange<float> (0.0f, 1.0f, 0.01f), 0.5f, Attr().withStringFromValueFunction (formatPct)),
+                                                 NormalisableRange<float> (0.0f, 1.0f, 0.01f), 0.5f, pctAttributes()),
                         std::make_unique<AudioParameterChoice> (pid (prefix, "stages"), pname (name, "Stages"),
                                                                 StringArray { "2", "4", "6", "8", "10", "12" }, 1));
         }
@@ -1114,7 +1120,7 @@ namespace
             g.addChild (std::make_unique<Float> (pid (prefix, "rate"), pname (name, "Rate"),
                                                  NormalisableRange<float> (0.1f, 20.0f, 0.01f, 0.4f), 4.0f, Attr().withStringFromValueFunction (formatHz)),
                         std::make_unique<Float> (pid (prefix, "depth"), pname (name, "Depth"),
-                                                 NormalisableRange<float> (0.0f, 1.0f, 0.01f), 0.5f, Attr().withStringFromValueFunction (formatPct)),
+                                                 NormalisableRange<float> (0.0f, 1.0f, 0.01f), 0.5f, pctAttributes()),
                         std::make_unique<AudioParameterChoice> (pid (prefix, "wave"), pname (name, "Wave"),
                                                                 StringArray { "Sine", "Triangle" }, 0));   // Sync e Division voltam com o tempo global (TBX-506)
         }
@@ -1159,9 +1165,15 @@ namespace
                                                                                      {
                                                                                          const int pct = roundToInt (std::abs (v - 0.5f) * 200.0f);
                                                                                          return pct == 0 ? String ("Even") : String (v < 0.5f ? "Bass " : "Treble ") + String (pct) + "%";
+                                                                                     })
+                                                       .withValueFromStringFunction ([] (const String& text)
+                                                                                     {
+                                                                                         if (text.trim().equalsIgnoreCase ("Even")) return 0.5f;
+                                                                                         const float amount = parsePct (text.fromFirstOccurrenceOf (" ", false, false));
+                                                                                         return text.trimStart().startsWithIgnoreCase ("Bass") ? 0.5f - 0.5f * amount : 0.5f + 0.5f * amount;
                                                                                      })),
                         std::make_unique<Float> (pid (prefix, "mix", 3), pname (name, "Mix"),
-                                                 NormalisableRange<float> (0.0f, 1.0f, 0.01f), 1.0f, Attr().withStringFromValueFunction (formatPct)));
+                                                 NormalisableRange<float> (0.0f, 1.0f, 0.01f), 1.0f, pctAttributes()));
         }
 
         // O reset do DSP põe os rotores na velocidade do alvo: o Speed do parâmetro tem de chegar antes dele, no prepare
@@ -1204,7 +1216,7 @@ namespace
 
         static void addParameters (AudioProcessorParameterGroup& g, const String& prefix, const String& name)
         {
-            const auto pct = Attr().withStringFromValueFunction (formatPct);
+            const auto pct = pctAttributes();
             g.addChild (std::make_unique<AudioParameterChoice> (pid (prefix, "mode"), pname (name, "Mode"),
                                                                 StringArray { "Pedal", "Auto" }, 0),
                         std::make_unique<Float> (pid (prefix, "pedal"), pname (name, "Pedal"),
@@ -1252,7 +1264,7 @@ namespace
     std::unique_ptr<Float> levelParameter (const String& prefix, const char* id, const String& name, float def)
     {
         return std::make_unique<Float> (pid (prefix, id), name, NormalisableRange<float> (0.0f, 1.0f, 0.01f), def,
-                                        Attr().withStringFromValueFunction (formatPct));
+                                        pctAttributes());
     }
 
     class PitchBlock final : public Block

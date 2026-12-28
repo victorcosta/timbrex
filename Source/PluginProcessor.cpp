@@ -258,8 +258,18 @@ juce::AudioProcessorValueTreeState::ParameterLayout TimbrexProcessor::createLayo
     {
         const String id (mixId), name ("Mix");
         auto group = std::make_unique<AudioProcessorParameterGroup> (id, name, " | ");
-        const auto level = AudioParameterFloatAttributes().withStringFromValueFunction ([] (float v, int) { return v <= PathMix::offDb ? String ("Off") : formatDb (v, 0); });
-        const auto side = AudioParameterFloatAttributes().withStringFromValueFunction ([] (float v, int) { const int p = roundToInt (v * 100.0f); return p == 0 ? String ("Center") : (p < 0 ? "L" : "R") + String (std::abs (p)); });
+        const auto level = AudioParameterFloatAttributes()
+                               .withStringFromValueFunction ([] (float v, int) { return v <= PathMix::offDb ? String ("Off") : formatDb (v, 0); })
+                               .withValueFromStringFunction ([] (const String& text) { return text.trim().equalsIgnoreCase ("Off") ? PathMix::offDb : text.getFloatValue(); });
+        const auto side = AudioParameterFloatAttributes()
+                              .withStringFromValueFunction ([] (float v, int) { const int p = roundToInt (v * 100.0f); return p == 0 ? String ("Center") : (p < 0 ? "L" : "R") + String (std::abs (p)); })
+                              .withValueFromStringFunction ([] (const String& text)
+                                                               {
+                                                                   const auto t = text.trim();
+                                                                   if (t.equalsIgnoreCase ("Center")) return 0.0f;
+                                                                   const float amount = t.substring (1).getFloatValue() * 0.01f;
+                                                                   return t.startsWithIgnoreCase ("L") ? -amount : amount;
+                                                               });
         const auto delay = AudioParameterFloatAttributes().withStringFromValueFunction ([] (float v, int) { return String (v, 1) + " ms"; });
         for (const auto* path : { "a", "b" })
         {

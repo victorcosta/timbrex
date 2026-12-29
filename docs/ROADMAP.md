@@ -23,7 +23,9 @@ Atualizado em 2026-12-29.
 | Tarefa | Onde está | O que falta |
 |---|---|---|
 | TBX-736 (Update Check) | na `main` | testar o painel (Settings → "Check for updates...") e aprovar |
+| TBX-751 (Dreamer Cab) | no app, aprovado de ouvido; sem commit | e-mail original do autor; aviso de licença nos pacotes (TBX-752) |
 | TBX-604 (Release automática) | 0.2.0 publicada pelo usuário em 2026-12-28; README na `main` (PR #15) | registrar o teste dos pacotes no Mac e no Windows |
+| TBX-752 (Third-Party Notices) | arquivo e mudança no workflow prontos, sem commit | aprovar os dois; conferir os zips do CI |
 
 ### Conferências que ficaram abertas
 
@@ -46,27 +48,29 @@ De tarefas já feitas. Nenhuma tem defeito conhecido: só não há registro do t
 | | Tarefa | Observação |
 |---|---|---|
 | **Versão atual** | | |
-| 1 | TBX-713 (amps modelados) | estudo feito e plano aprovado; começa pelo Dreamer |
+| 1 | TBX-713 (amps modelados) | Dreamer aprovado de ouvido (2026-12-29), sem commit; falta o ADR, depois Vocare e Albus |
 | 2 | TBX-746 (Brit 800) e TBX-747 (Brit 2000) | 2203 e DSL100, escolhidos pelo usuário (2026-12-29); depois do Dreamer, que define a solução |
-| 3 | TBX-709 (acoplamento da UI) | atualizar o graphify antes de iniciar |
-| 4 | TBX-707 (transposição da afinação) | |
-| 5 | TBX-411 (reverb por convolução) | |
-| 6 | TBX-601 (ícone e identidade visual) | |
-| 7 | TBX-605 (README com GIF e guia de uso) | |
-| 8 | TBX-603 (Instalador para Windows) | |
-| 9 | TBX-737 (Update Install) | exige ADR próprio; o usuário decide entre deixar de aceitar o macOS 11 e usar o Sparkle antigo |
+| 3 | TBX-749 (Meridian) e TBX-748 (Elation) | 5150 e Ecstasy 101B, logo depois dos Marshalls (usuário, 2026-12-29); só pesquisa e planejamento por enquanto |
+| 4 | TBX-709 (acoplamento da UI) | atualizar o graphify antes de iniciar |
+| 5 | TBX-707 (transposição da afinação) | |
+| 6 | TBX-411 (reverb por convolução) | |
+| 7 | TBX-601 (ícone e identidade visual) | |
+| 8 | TBX-605 (README com GIF e guia de uso) | |
+| 9 | TBX-603 (Instalador para Windows) | |
+| 10 | TBX-737 (Update Install) | exige ADR próprio; o usuário decide entre deixar de aceitar o macOS 11 e usar o Sparkle antigo |
 | **Controle ao vivo** | | |
-| 10 | TBX-501 (MIDI learn) e TBX-502 (pedal de expressão) | |
-| 11 | TBX-705 (oitavador polifônico) e TBX-706 (pitch bend) | depois do MIDI |
-| 12 | TBX-504 (Modo palco) e TBX-505 (Looper) | |
+| 11 | TBX-501 (MIDI learn) e TBX-502 (pedal de expressão) | |
+| 12 | TBX-705 (oitavador polifônico) e TBX-706 (pitch bend) | depois do MIDI |
+| 13 | TBX-504 (Modo palco) e TBX-505 (Looper) | |
 | **Versão futura** | | |
-| 13 | TBX-742 (Dual Input) | depois do MIDI; exige ADR |
-| 14 | TBX-606 (capturas do TONE3000 no app) | opcional; exige ADR |
+| 14 | TBX-742 (Dual Input) | depois do MIDI; exige ADR |
+| 15 | TBX-606 (capturas do TONE3000 no app) | opcional; exige ADR |
+| 16 | TBX-750 (Dreamer Normal) | o canal Normal do Dreamer; só registrado |
 | **Por último** | | |
-| 15 | TBX-602 (assinatura e notarização no macOS) | conta paga da Apple |
-| 16 | TBX-731 (Linux de volta ao CI) | |
+| 17 | TBX-602 (assinatura e notarização no macOS) | conta paga da Apple |
+| 18 | TBX-731 (Linux de volta ao CI) | |
 
-- **Decidido pelo usuário:** a ordem relativa de TBX-713, 709, 603 e 737; o MIDI antes de TBX-705, 706 e 742; TBX-602 e TBX-731 no fim. As demais posições são proposta, para ele ajustar.
+- **Decidido pelo usuário:** a ordem relativa de TBX-713, 709, 603 e 737; TBX-748 e TBX-749 logo depois de TBX-746 e TBX-747; o MIDI antes de TBX-705, 706 e 742; TBX-602 e TBX-731 no fim. As demais posições são proposta, para ele ajustar.
 - **Sem custo financeiro por enquanto** (usuário, 2026-12-24): nada que exija pagamento entra na fila agora. Por isso a TBX-602 fica por último, e a TBX-737 vem antes dela, sem assinatura paga.
 - **Descartadas:** TBX-710 (ping-pong do Delay), porque o modo Ping-Pong do Dual Delay (TBX-703) ocupa o lugar dela; TBX-711 (harmonizador diatônico), porque o Harmonizer sai do app (TBX-744).
 - **Build de teste do README:** é a da `main` com a 0.2.0 (`ec3fca9`, 2026-12-28). O README aponta para a versão mais recente e deixa a build de teste como opção.
@@ -1352,10 +1356,23 @@ Tarefas criadas durante o uso do app. O número só identifica a tarefa; a ordem
     - O EQ comum aos canais, como no original, pode ser diferente em cada cena: basta o parâmetro.
     - Diferente do Amp por captura, cujo arquivo é o mesmo nas quatro cenas, o amp modelado muda inteiro por cena.
     - **A resolver no protótipo:** trocar de canal muda o circuito, e uma rampa de knob não basta. Alternativas: rampa dos componentes, como as chaves dos pedais (50 ms), ou os dois canais juntos por 10 ms, o tempo das cenas (ADR-010 §7), com CPU dobrada nesse instante. Decidir por estalo e CPU medidos. A latência tem de ser a mesma em todos os canais e modos, para a cena não mexer na compensação da DAW.
-- **Dreamer, proposta para aprovação do usuário (2026-12-29):**
+- **Dreamer, aprovado pelo usuário (2026-12-29):**
   - **Revisão:** Deluxe Reverb **AB763**, folha de fábrica com tensões (±20 %, segundo a própria folha) e retificadora GZ34. A AB868, posterior, troca a retificadora por 5U4GB, com mais sag; fica fora.
-  - **Canal:** o Vibrato, sem o reverb nem o tremolo (decisão de 2026-12-18), mas com o que resta deles no caminho do som: o estágio extra depois do Volume (3,3 MΩ com 10 pF) e o capacitor de 47 pF no Volume, que dá mais brilho em volume baixo. O Normal não tem nenhum dos dois.
+  - **Canal:** o Vibrato, sem o reverb nem o tremolo, que são blocos separados do Timbrex. O Normal fica para a TBX-750 (Dreamer Normal).
   - **Controles:** Volume, Treble e Bass. O Middle do original é fixo (6,8 kΩ).
+  - **Output:** nível final do bloco, pedido pelo usuário. É um recurso do Timbrex, não do amp: o painel o separa com uma linha e a legenda "Timbrex", e a dica e o leitor de tela dizem isso.
+  - **O que os efeitos integrados deixam no som direto** (medido no ngspice, Volume no meio):
+
+    | Componente | Efeito | No modelo |
+    |---|---|---|
+    | Intensity (50 kΩ), mesmo com o tremolo parado | −5 dB no estágio extra | sim |
+    | Canal Normal parado, na mistura | −5,4 dB, e devolve um pouco do sinal pelo catodo comum | sim |
+    | 470 kΩ do Reverb, que em 0 vai ao terra | −3 dB | sim |
+    | Estágio extra: 3,3 MΩ com 10 pF | +10 dB a 16 kHz | sim |
+    | 47 pF no Volume | +11 dB a 16 kHz | sim |
+    | Entrada do circuito de reverb (500 pF + 1 MΩ) | −0,3 dB | sim |
+    | Corrente de grade da válvula do reverb, com sinal forte | até 0,1 ponto de THD | não |
+    | Capacitância dessa válvula; célula do tremolo no escuro | não medidas, estimadas desprezíveis | não |
 - **Referências levantadas em 2026-12-22** (confirmar ao começar cada amp):
 
   | Amp | Esquema | Outras referências | Controles a confirmar |
@@ -1374,10 +1391,49 @@ Tarefas criadas durante o uso do app. O número só identifica a tarefa; a ordem
 - **Pendências antes de usar material de terceiros:** licença dos modelos SPICE de válvula; confirmar com o Tone3000 ou com o autor o uso de capturas como referência de medida. Achadas poucas capturas sem gabinete e com knobs descritos.
 - **Aceite:**
   - [x] referências, circuitos e caminhos levantados, com licenças (estudo acima)
-  - [ ] Dreamer: circuito e controles aprovados pelo usuário (proposta acima); cada estágio comparado com a simulação; amp completo comparado com captura desde a primeira versão; CPU e latência medidas; aproximações documentadas; aprovado de ouvido pelo usuário
+  - [x] Dreamer: circuito e controles aprovados pelo usuário (2026-12-29)
+  - [x] Dreamer: cada estágio comparado com a simulação; CPU e latência medidas; aproximações documentadas
+  - [ ] Dreamer: amp completo comparado com captura de um Deluxe Reverb (até agora, só com amps parecidos)
+  - [x] Dreamer: gabinete de referência, na TBX-751 (Dreamer Cab), aprovado pelo usuário
+  - [x] Dreamer: aprovado de ouvido pelo usuário, tocando (2026-12-29)
   - [ ] ADR com a solução e o custo medido, depois do Dreamer
   - [ ] Vocare e Albus pelo mesmo plano, cada um com o próprio custo medido
-- **Evidências:**
+- **Evidências, primeira versão do Dreamer (2026-12-29):**
+  - **Solução:** quatro redes lineares ligadas às válvulas por poucas portas não lineares (`Source/dsp/TubeCircuit.h`, método K), resolvidas por Newton a cada amostra. Inversor, potência, transformador, alto-falante e realimentação formam uma rede só, sem atraso no laço. A peça comum serve aos próximos amps. Sem dependência nova.
+  - **Peças, com fonte** (`Tests/spice/amps.py`): válvulas ajustadas às curvas da RCA (grade da 12AX7: medida por Dempwolf e Zoelzer, DAFx-11); [Hammond 1750H](https://www.hammfg.com/files/parts/pdf/1750H.pdf), substituta direta do transformador original; impedância do [Jensen C12K-2](https://www.jensentone.com/specification-sheet/481), medida pelo fabricante; GZ34 pela folha da Philips.
+  - **Contra o esquema:** as 14 tensões de repouso anotadas saem entre −6 % e +12 %, sem nenhum ajuste.
+  - **Contra o ngspice:**
+
+    | Medida | Pior caso |
+    |---|---|
+    | tensões de repouso | 0,3 % |
+    | pequeno sinal em cinco pontos do circuito, 40 Hz a 12 kHz, 10 posições dos knobs | 0,2 dB |
+    | nível de 0,1 a 37 W; THD; queda da fonte (de 409 a 361 V) | 0,03 dB; 0,3 ponto; 0,1 V |
+    | forma de onda de uma nota, com a potência saturando | −53 dB |
+
+    Prova que o DSP resolve o circuito, com as mesmas equações de válvula. Não prova que soa como um amp físico.
+  - **CPU** (Apple M5; o Amp por captura, 160 µs na mesma rodada):
+
+    | Situação, 48k/128 | Média | % do prazo |
+    |---|---|---|
+    | guitarra gravada, Volume 30 a 80 % | 180 a 200 µs | 7 % |
+    | sinal de teste forte e agudo, no app | ~250 µs | 9,5 % |
+
+    A % é a mesma a 96 e 192 kHz, porque o circuito roda perto de 192 kHz em qualquer host (4x, 2x e direto). O pré, com três válvulas, é um quarto do custo; a potência e a fonte, o resto.
+  - **Latência:** 6 amostras a 48 kHz (0,125 ms), 4 a 96 kHz e 0 a 192 kHz. Memória: 11 KB por bloco, mais ~200 KB comuns.
+  - **Aliasing** (0,25 V a 1,23 / 2,21 / 3,31 kHz): −97 / −67 / −53 dB com o Volume no meio; −51 / −42 / −34 dB no máximo.
+  - **Com guitarra real:** com a IR "OH 112 DLXVRB V30", o equilíbrio por faixa fica a até 3 dB da captura do Super Reverb do usuário de 120 Hz a 4 kHz, e até 5 dB acima dela abaixo de 120 Hz. São amps, alto-falantes e microfones diferentes: mostra parentesco, não fidelidade.
+  - **Achado no caminho:** o Newton divergia com agudos fortes. Causas: a tela da 6V6 com uma amostra de atraso e a curva da placa negativa. Corrigidas, e o teste cobre até 3 V de entrada em quatro taxas.
+  - **Revisão independente:** nenhum defeito bloqueante. A leitura do esquema foi refeita, componente a componente, e conferiu; os oito pedais que dividem código com o amp saem bit a bit iguais. Corrigido: amostras absurdas de um bloco com defeito travavam a saída.
+  - **Testes:** `TimbrexAmpTests` (novo) e a suíte completa. Sem tocar, sem DAW e sem Windows por enquanto.
+  - **Aproximações:**
+    - transformador e alto-falante de reposição, não os originais; sem saturação do núcleo (a Hammond dá menos de 1 % a 70 Hz);
+    - ressonância do alto-falante medida ao ar livre: dentro do combo ela é mais baixa e larga, então o grave perto de 80 Hz deve estar forte demais;
+    - capacitância do enrolamento e choke estimados; sem zumbido da rede;
+    - 12AT7 com a corrente de grade da 12AX7;
+    - Miller fixo entre as redes.
+  - **Para comparar com o amp certo:** ["Fender Deluxe Reverb 67 All Straight"](https://www.tone3000.com/tones/fender-deluxe-reverb-67-all-straight-70554), circuito AB763, só o amp, com um modelo do canal Vibrato. A licença T3K permite usar, não redistribuir. A página não diz os knobs nem o nível de entrada. O download é da conta do usuário.
+  - **Escuta:** `~/Documents/Timbrex/Escuta/dreamer-2026-12-29/index.html`, com as gravações do usuário.
 
 ### TBX-714: Chave 808 / TS9 no Green Drive
 - **Papel:** dsp-engineer · **Depende de:** TBX-712 (Green Drive)
@@ -2187,3 +2243,230 @@ Comum aos pedais novos (TBX-716 a TBX-720): pedido do usuário (2026-12-21). Cad
   - [ ] CPU e latência medidas; aproximações documentadas
   - [ ] aprovado de ouvido pelo usuário, com guitarra real
 - **Evidências:**
+
+### TBX-748: Elation
+- **Papel:** dsp-engineer + designer-ui · **Depende de:** TBX-713 (amps modelados: a solução do Dreamer) · **Relacionado a:** TBX-746 (Brit 800) e TBX-749 (Meridian)
+- **Situação:** só pesquisa e planejamento (usuário, 2026-12-29). O código espera a aprovação do circuito, dos controles e do nome.
+- **Origem:** pedido do usuário (2026-12-29): Bogner Ecstasy 101B modelado do circuito, com controles que respondem como os dele, e não uma captura.
+- **Nome:** **Elation** (proposta). Alternativa: Triad, pelos três canais. Uso do nome por terceiros não pesquisado.
+- **Revisão recomendada:** **101B com EL34, anterior a 2004**, em Class AB, potência cheia e Sound Style "New". É a única com o circuito inteiro desenhado e valores confirmados por mais de um dono. Depois de ~2004 o vermelho ganhou mais ganho (2,7 kΩ + 0,22 µF no 3º estágio, segundo relatos): dá para simular depois.
+- **Fontes:** **não há esquema de fábrica público.** Existe engenharia reversa feita por terceiros:
+
+  | Parte | Folha | Confiança |
+  |---|---|---|
+  | Pré | [redesenho de 15-7-2005](https://www.guitar-gear.ru/forum/topic/555-bogner-ecstasy/) | boa: coincide com o [traçado à mão](https://guitar-gear.ru/forum/topic/2890-bogner-ecstasy/) e com [valores que um dono conferiu](https://www.rig-talk.com/forum/threads/bogner-101b-modifications.210480/) |
+  | Inversor, realimentação e Excursion | o mesmo traçado à mão | média |
+  | Potência e fonte | [redesenho de segunda mão](https://music-electronics-forum.com/filedata/fetch?id=832913) | média, sem tensões |
+  | Controles | [manual de 2012](https://s3.amazonaws.com/sonicc/uploads/ECSTASY-MANUAL-2012.pdf) | de fábrica |
+
+  Nenhuma folha diz "101B": a dedução vem do Structure e do Plexi nos dois canais, que o manual atribui ao 101B.
+- **Canais lidos no esquema:**
+
+  | Canal | Estágios | O que tem de próprio |
+  |---|---|---|
+  | 1, limpo (verde) | 3, sem seguidor de catodo | tudo: EQ, Gain, Pre-EQ, Boost e Volume |
+  | 2, crunch (azul) | D1, D2 e D4, mais seguidor de catodo | Gain, Pre-EQ e Volume |
+  | 3, lead (vermelho) | os do azul mais o D3, de 10 kΩ sem capacitor no catodo, que corta de um lado | Gain, Pre-EQ e Volume |
+  | Plexi, no 2 ou no 3 | D1 e D4 | pula o D2: Boost e Structure não agem, como o manual diz |
+
+  Comuns ao 2 e ao 3: EQ, Boost e Structure. Comuns a todos: inversor, quatro EL34, realimentação e fonte.
+- **Controles propostos:**
+
+  | Parte | Controles |
+  |---|---|
+  | Channel | 1, 2 ou 3 |
+  | Canal 1 | Gain, Bass, Middle, Treble, Volume, Pre-EQ (B1/N/B2), Boost |
+  | Canais 2 e 3, cada um | Gain, Volume, Pre-EQ |
+  | Comuns ao 2 e ao 3 | Bass, Middle, Treble, Boost, Structure (L/H), Plexi (Ch 2/Off/Ch 3) |
+  | Potência | Presence, Excursion (T/M/L) |
+  | Do Timbrex | Output |
+
+  - **Um só par de Presence e Excursion.** O original tem dois (A e B) para cada canal usar o seu; aqui cada cena já guarda o dela.
+  - **Fora da primeira versão:** Class A, meia potência e Sound Style "Old", que mudam a polarização. **Fora de vez:** loop, Line Out, impedância e standby. O Variac é do 100B.
+- **Cenas:** uma por canal, com todos os ajustes de cada um, sem mudar o formato do preset. Um canal não apaga os knobs do outro. Só que os três canais têm troca diferente:
+  - **limpo ↔ 2 ou 3:** cadeias independentes até o inversor. Rodar as duas por 10 ms, o tempo das cenas, custa pouco: o pré é a parte barata.
+  - **2 ↔ 3, ou Plexi:** muda a entrada do D4. Passagem curta nesse ponto.
+  - **Presence e Excursion:** agem dentro da realimentação da potência; a passagem só no pré não resolve. Rampa dos componentes, como nos knobs.
+  - O canal parado precisa continuar com os capacitores carregados, para não estalar ao voltar.
+  - Latência igual em todos os canais e modos.
+- **Comparação e aproximações:**
+
+  | Esquema e ngspice | Capturas e ouvido | Aproximado |
+  |---|---|---|
+  | ganho e resposta de cada estágio e chave; EQs; corte do D3; troca de canal | distorção geral, compressão e ataque; a audição do usuário | transformador, choke e alto-falante; tensões da potência, só relatadas |
+
+  - **Em aberto, e decisivo:** de qual saída do transformador vem a realimentação, e o valor de um capacitor lido como "22 p" (provável 22 µF). Os dois definem o efeito de Excursion e Presence. Resolver com foto ou medida de um 101B antes da potência.
+  - Também sem confirmação: Volume do limpo, divisor antes do D3 (cerca de 3,5 dB nos graves) e resistores de tela.
+  - **Capturas:** [azul](https://www.tone3000.com/tones/bogner-ecstasy-101b-blue-channel--100) e [vermelho](https://www.tone3000.com/tones/bogner-ecstasy-101b-red-channel--998) de um 101B dos anos 90, só o amp, com os knobs ditos em parte (faltam as chaves). Licença T3K. Nenhuma do limpo com knobs descritos.
+  - Há uma [simulação completa de terceiros](https://github.com/braedonsaunders/headroom), GPL-3.0, com erros conhecidos na realimentação: só para conferir.
+- **Complexidade:** a maior dos amps planejados: três caminhos, muitas chaves e a pior documentação. **Reaproveita:** `TubeCircuit.h`, a potência com fonte do Brit 800 (EL34) e a solução de troca de canal do Brit 2000 (TBX-747). **Falta criar:** seguidor de catodo, que o Brit 800 já traz.
+- **Custo, estimado; medir no protótipo:**
+
+  | | 4x | 8x |
+  |---|---|---|
+  | CPU em 48k/128, vermelho no máximo | 280 a 340 µs (10 a 13 %) | 560 a 680 µs (21 a 26 %) |
+
+  Conta: ~13 µs por válvula do pré e ~125 µs pela potência, medidos no Dreamer, com até 1,6x pela saturação. O 8x só entra se o aliasing pedir. Memória: até ~50 KB por bloco. Latência: 6 a 7 amostras a 48 kHz.
+- **Preset e automação:** bloco novo, sem mudar o formato 6. São ~24 parâmetros por instância, ~96 no total de quatro, no fim da lista: os ids atuais não mudam. Versões antigas do app pulam o bloco, com aviso.
+- **Decisões para o usuário, ao começar:** anterior ou posterior a 2004; um par ou dois de Presence e Excursion; o nome.
+- **Aceite:**
+  - [ ] circuito, controles e nome aprovados; as duas dúvidas da realimentação resolvidas ou registradas como aproximação sonora
+  - [ ] cada estágio, canal e chave a até 0,5 dB do ngspice; forma de onda saturada abaixo de −40 dB
+  - [ ] trocar de canal, modo e cena tocando: sem estalo (até 1,2x o regime) e com a mesma latência; cada cena guarda tudo
+  - [ ] CPU, memória, latência e aliasing medidos; oversampling escolhido por medida
+  - [ ] comparado com capturas; aproximações documentadas; aprovado de ouvido pelo usuário, com guitarra real
+- **Testes:** os do Dreamer (`TimbrexAmpTests`), com cada canal e modo; todas as trocas entre canais com nota soando; 0 alocações; entradas extremas; preset, sessão, cenas, desfazer e automação.
+- **Evidências:**
+
+### TBX-749: Meridian
+- **Papel:** dsp-engineer + designer-ui · **Depende de:** TBX-713 (amps modelados: a solução do Dreamer) · **Relacionado a:** TBX-748 (Elation); convém vir antes, porque tem esquema de fábrica
+- **Situação:** só pesquisa e planejamento (usuário, 2026-12-29). O código espera a aprovação do circuito, dos controles e do nome.
+- **Origem:** pedido do usuário (2026-12-29): Peavey 5150 modelado do circuito. O nome Peavey 5150 só aparece aqui como referência; a captura com esse nome na maquete é exemplo.
+- **Nome:** **Meridian** (proposta; a cidade da fábrica). Alternativa: Ironblock. Uso do nome por terceiros não pesquisado.
+- **Revisões comparadas:**
+
+  | | 5150, 1992 | 5150 II, 2001 |
+  |---|---|---|
+  | Válvulas do pré | 5 | 6 |
+  | Rhythm | os mesmos seis estágios do Lead; relés trocam a rede | caminho próprio, de três |
+  | EQ, Presence e Resonance | um conjunto para os dois canais | um por canal |
+  | Lead | mais grave | menos grave; corte extra de agudos |
+  | Polarização da potência | fixa | ajustável |
+
+  Relatado, sem esquema que prove: "block letter" e "signature" iguais; 6505 = 5150; 6505+ = 5150 II. O combo não é o cabeçote com metade da potência: muda valores.
+- **Revisão recomendada:** **5150 cabeçote, desenho 81501510, de janeiro e fevereiro de 1992** ([folhas de fábrica](https://el34world.com/charts/Schematics/files/Peavey/5150_evh.pdf)). É completo, legível e o mais simples: um caminho e um EQ para os dois canais. A [lista de peças do 5150 II](https://el34world.com/charts/Schematics/files/Peavey/5150_2.pdf) confirma os valores comuns e as curvas dos potenciômetros. **Contra:** não traz tensões; as do [combo](https://el34world.com/charts/Schematics/files/Peavey/Peavey_6505_212.pdf) servem de referência secundária.
+- **Circuito lido:** seis estágios 12AX7 em série, com catodo de 39 kΩ sem capacitor no 3º (corta de um lado); atenuações fortes antes do 5º e do EQ; seguidor de catodo; um estágio de recuperação; inversor; quatro 6L6GC. A realimentação sai sempre do terminal de 8 Ω, com Resonance e Presence dentro dela.
+- **Canais e modos:** o Rhythm em repouso soma 22 µF no catodo do 2º estágio e carrega o 3º; o Lead solta os dois. Crunch e Bright mudam só a entrada do Rhythm.
+- **Controles propostos** ([manual](https://www.synthxl.com/wp-content/uploads/2025/08/Peavey_5150_owners_manual.pdf)):
+
+  | Parte | Controles |
+  |---|---|
+  | Channel | Rhythm ou Lead |
+  | Rhythm | Pre Gain, Post Gain, Bright, Crunch |
+  | Lead | Pre Gain, Post Gain |
+  | Comuns | Low, Mid, High, Resonance, Presence |
+  | Do Timbrex | Output |
+
+  Fora: entrada Normal (só atenua 6 dB), loop, Preamp Out, impedância e standby. As válvulas do loop ficam: uma delas dá ganho e agudos.
+- **Cenas:** guardam canal, chaves e knobs dos dois canais, sem mudar o formato. Os comuns podem ser diferentes em cada cena. Como o caminho é o mesmo, trocar de canal é trocar componentes no meio da cadeia: testar rampa contra passagem de 10 ms com dois prés.
+- **Comparação e aproximações:**
+
+  | Esquema e ngspice | Capturas e ouvido | Aproximado |
+  |---|---|---|
+  | ganho e resposta de cada estágio, canal e chave; corte do 3º estágio; bloqueio de grade; EQ; Resonance e Presence | distorção geral, compressão e ataque; a audição do usuário | transformador (sem dado publicado) e alto-falante, que pesam no Resonance; polarização real, relatada entre −50 e −55 V; 6L6GC saturada |
+
+  - **Capturas:** [101 de um "6505 1992 Original"](https://www.tone3000.com/tones/peavey-6505-1992-original-115dbu-6013), com todos os knobs no nome, o nível de entrada (11,5 dBu) e carga reativa. É a melhor régua achada entre todos os amps, mas é a reedição, com outro transformador, segundo a página. Licença T3K.
+  - Simulações abertas do mesmo desenho, para conferir a leitura: [Solder](https://github.com/guidefreitas/Solder) (Apache-2.0) e [LiveWDF](https://github.com/Yahiake/LiveWDF) (AGPL-3.0).
+- **Complexidade:** alta no DSP, moderada na leitura. Cinco estágios cortam em cascata no Lead, com mais de 100 dB de ganho (estimativa, a refazer no ngspice): é o amp que mais pede oversampling. **Reaproveita:** `TubeCircuit.h`, potência e fonte (com 6L6GC) e o seguidor de catodo do Brit 800.
+- **Custo, estimado; medir no protótipo:**
+
+  | | 4x | 8x |
+  |---|---|---|
+  | CPU em 48k/128, Lead no máximo | 320 a 400 µs (12 a 15 %) | 650 a 800 µs (24 a 30 %) |
+
+  Mesma conta da TBX-748 (Elation), com oito válvulas no pré. Se precisar de 8x, avaliar só no pré, que é a parte barata. Memória: até ~50 KB por bloco. Latência: 6 a 7 amostras a 48 kHz.
+- **Preset e automação:** bloco novo, sem mudar o formato 6. São ~14 parâmetros por instância, ~56 no total de quatro, no fim da lista.
+- **Aceite:**
+  - [ ] revisão, controles e nome aprovados
+  - [ ] cada estágio, canal e chave a até 0,5 dB do ngspice; forma de onda saturada abaixo de −40 dB
+  - [ ] trocar de canal, chave e cena tocando: sem estalo (até 1,2x o regime) e com a mesma latência; cada cena guarda tudo
+  - [ ] oversampling escolhido por medida de aliasing e CPU, com o Lead no máximo; memória e latência medidas
+  - [ ] comparado com capturas em várias posições do Pre Gain; aproximações documentadas; aprovado de ouvido pelo usuário, com guitarra real
+- **Testes:** os da TBX-748 (Elation), mais o ruído e o silêncio com o ganho no máximo e a recuperação depois de uma nota muito forte.
+- **Evidências:**
+
+### TBX-750: Dreamer Normal
+- **Papel:** dsp-engineer · **Depende de:** TBX-713 (Dreamer aprovado)
+- **Situação:** possibilidade futura, só registrada (usuário, 2026-12-29).
+- **Objetivo:** o canal Normal do Deluxe Reverb AB763, sem o estágio extra nem o capacitor de brilho, no mesmo bloco.
+- **A decidir:** uma chave Channel, com os knobs de cada canal, ou só o modo. O padrão tem de ser o Vibrato, para os presets do Dreamer não mudarem.
+- **Aceite:**
+  - [ ] o canal comparado com o ngspice como o Vibrato; trocar de canal tocando não estala; presets do Dreamer iguais
+- **Evidências:**
+
+### TBX-751: Dreamer Cab
+- **Papel:** dsp-engineer + designer-ui · **Depende de:** TBX-713 (Dreamer aprovado) · **Relacionado a:** TBX-417 (cortes e Volume do Cab)
+- **Situação (2026-12-29):** interface aprovada pelo usuário e bloco implementado no app. Testado tocando pelo usuário e aprovado de ouvido ("ficou muito bom o som"). Sem commit.
+- **Pedido do usuário:** um gabinete baseado no do amp de referência, como bloco independente, que sirva a qualquer amp. Escolha visual de microfone, posição e distância, sem ver arquivos de IR. O Dreamer continua podendo usar o Cab comum.
+- **Bloco:** "Dreamer Cab", na categoria Cab, até quatro por cadeia, como os outros.
+- **O que está incorporado:** 28 IRs criadas pelo usuário com a sua pedaleira, e só elas aparecem. O PCM foi preservado em relação às fontes licenciadas; os contêineres foram regravados.
+
+  | Microfone | Posições incorporadas |
+  |---|---|
+  | SM57, i5, MD421, SM7B, SM94, C414 e R121 | Cap, Cap Edge, Cone e Cone Edge |
+
+  **Não confirmado:** a distância das posições de perto (o painel diz só "Close mic"); o power amp usado na medição original.
+- **Interface proposta** (maquete em `docs/design/dreamer-cab.html`): lista de microfones; falante centralizado, de frente, com os quatro pontos; Low Cut, High Cut e Volume, iguais aos do Cab. Sem vista lateral. O cabeçalho diz o que está soando ("SM57 · Cap Edge").
+  - Todos os microfones têm as mesmas quatro posições. Trocar o microfone mantém a posição. É uma edição só, e um só desfazer.
+  - Os pontos funcionam por clique e teclado; o leitor de tela lê microfone e posição.
+- **Da escolha à IR:** uma tabela fixa de 28 linhas, cada uma com microfone, posição e arquivo (`DreamerCab::setups`). Sem interpolação e sem aproximação.
+- **Presets, cenas e automação:**
+  - Microfone e posição são **um parâmetro só**, com as 28 combinações: nem a DAW consegue pedir uma que não existe. Mais Bypass, Low Cut, High Cut e Volume: 5 por bloco, 20 no total, no fim da lista. Formato do preset sem mudança.
+  - Cada cena guarda todos, e a troca cai no mesmo instante que o resto da cena.
+  - Na automação, o parâmetro anda em degraus pela ordem da tabela. Essa ordem não pode mudar; medidas novas no futuro deslocariam a automação já gravada, então iriam para outro parâmetro.
+- **Posição contínua (só a estudar):** interpolando posições medidas de outro gabinete, o erro foi de 1,6 dB em média, contra 2,4 dB de usar a vizinha; na distância, 0,9 contra 1,2 dB. Se entrar um dia, o painel terá de dizer que é estimativa.
+- **Dinâmica do falante (só a estudar):** um [estudo](https://home.mit.bme.hu/~bank/publist/dafx08cab.pdf) mediu, num 1x12 a 30 W, 35 % de distorção a 70 Hz, 6 % a 100 Hz e cerca de 1 % acima de 200 Hz. Pesa só no grave forte. A reação da impedância com a potência já está no Dreamer.
+- **Licença e permissão:**
+  - As 28 IRs são CC BY 4.0. O titular autorizou por escrito incluir, distribuir, adaptar e publicar os arquivos, e dispensou expressamente nome e link.
+  - A autorização e a pasta de origem são privadas e ficam fora do repositório. O projeto publica apenas o resumo da permissão, a licença e as adaptações.
+  - `Resources/cabs/deluxe-reverb-1966-c12q/LICENSE.md` registra a licença e as adaptações, sem citar nome, link ou pacote de origem.
+- **Adaptações:** corte de 500 para 85 ms (erro de até 0,6 dB, em 49 Hz) e nível igualado pelo volume percebido (variava 8,9 dB; sobra 0,3 dB entre músicas). Taxa, bits, polaridade e tempo da primeira amostra sem mudança.
+- **Motor** (`Source/dsp/DreamerCab.*`): convolução própria, porque a do JUCE carrega a IR em segundo plano e a troca não cairia no instante da cena. As IRs são preparadas fora da thread de áudio, uma vez por taxa, e divididas por todos os blocos.
+
+  | Medida (Apple M5) | Resultado |
+  |---|---|
+  | CPU em 48k/128, parado / trocando sem parar | 2,6 / 4,9 µs (0,1 / 0,2 %) |
+  | CPU em 192k/32, parado / trocando | 1,2 / 2,4 % |
+  | Latência | nenhuma |
+  | Memória das IRs, uma vez só: 48 / 96 / 192 kHz | 1,4 / 2,8 / 5,5 MB |
+  | Tamanho no app | ~0,5 MB |
+  | Contra a conta direta | −125 dB ou melhor, blocos de 1 a 1024 |
+  | 60 trocas ao acaso com som | sem estalo; exata depois de 20 ms |
+
+- **Limitações:** power amp da medição **desconhecido**. Se foi valvulado, a IR já traz parte do pico de impedância do falante, e com o Dreamer o grave perto de 80 Hz pode dobrar. O C12Q pode não ser o falante original. O Dreamer usa a impedância de um Jensen C12K-2. Sem mistura de dois microfones: dá para fazer com dois caminhos paralelos.
+- **Escuta:** `~/Documents/Timbrex/Escuta/dreamer-cab-2026-12-29/index.html`, a maquete com guitarra do usuário pelo Dreamer e pelas 28 IRs.
+- **Aceite:**
+  - [x] permissão escrita do titular; licença e adaptações registradas
+  - [x] 28 IRs conferidas e preparadas; motor testado contra a conta direta, sem estalo e sem alocação
+  - [x] interface validada pelo usuário
+  - [x] bloco no app: qualquer amp com ele, e o Dreamer com o Cab comum
+  - [x] microfone e posição por preset, cena, desfazer e automação, com teste das 28 combinações
+  - [x] painel conferido a 1280×800 e 960×600, com teclado e o que o leitor de tela recebe (VoiceOver de verdade não testado)
+  - [x] CPU no callback real e na tabela do orçamento
+  - [ ] licença das IRs nos pacotes (TBX-752)
+  - [x] aprovado de ouvido pelo usuário, tocando (2026-12-29)
+- **Evidências (2026-12-29):**
+  - **Implementado:** bloco `dreamercab` (`DreamerCabBlock`, em `BlockTypes.cpp`), painel `CabView`, IRs embutidas no app pelo `CMakeLists.txt` (o build para se não achar as 28). Parâmetros `setup` (as 28 combinações, na ordem congelada), `lowcut`, `highcut` e `gain`, com versionHint 7, no fim da lista: os 749 anteriores não mudam de lugar. `kPoolSize` 116 → 120.
+  - **Ordem estável:** um teste compara a lista de 28 com uma cópia escrita à mão e avisa para não atualizá-la. Medidas novas, se vierem, vão para outro parâmetro, com "Off" de padrão, que ligado substitui este: presets e automações antigos continuam no mesmo som.
+  - **Testes:** `TimbrexCabTests` (convolução contra a conta direta, trocas sem estalo, alocação, CPU); `TimbrexTests` (as 28 com som diferente e idas e voltas por preset e sessão, automação pelo id, cortes e Volume, cenas, Change Model para o Cab, desfazer); galeria (só as posições medidas por microfone, clique real, setas e Espaço sem mexer no preset nem no liga/desliga, papel e estado para o leitor de tela, dicas das dúvidas). Suíte completa: 9 de 9.
+  - **CPU na cadeia real,** Apple M5: 5,1 µs em 48k/128 (0,2 %; o Cab com IR curta custa 11,7) e 1,6 µs em 48k/32.
+  - **Escuta:** a maquete em `~/Documents/Timbrex/Escuta/dreamer-cab-2026-12-29/` toca a guitarra do usuário pelas 28 IRs.
+
+### TBX-752: Third-Party Notices
+- **Papel:** devops-engineer · **Relacionado a:** TBX-604 (Release automática), TBX-603 (Instalador para Windows), TBX-751 (Dreamer Cab)
+- **Problema:** os pacotes do Mac e do Windows só levam o `LICENSE` da AGPL. As licenças das bibliotecas embutidas pedem que o aviso delas acompanhe as cópias. A 0.2.0 já foi publicada assim.
+- **Proposta (2026-12-29):** um arquivo único, `THIRD_PARTY_NOTICES.txt`, na raiz, em inglês e mantido à mão, copiado ao lado do `LICENSE` nos dois pacotes. As versões são fixas no `CMakeLists.txt`, então a lista só muda quando uma dependência muda; gerar no CI exigiria um script preso aos caminhos internos do JUCE.
+- **Dependências no app:** apuradas pelos arquivos que o compilador leu (`ninja -t deps`) e, nas bibliotecas do JUCE, também pelos símbolos dos binários.
+
+  | Origem | Biblioteca e licença |
+  |---|---|
+  | JUCE | JUCE 8.0.15 (AGPL-3); VST3 SDK (MIT); AudioUnitSDK, só no Mac, e SheenBidi (Apache-2.0); FLAC e Ogg Vorbis (BSD-3); libjpeg 9f (IJG); libpng 1.6.37 (libpng v2); zlib 1.3.1 (zlib); HarfBuzz 10.1.0 (Old MIT) |
+  | NAM | NAM Core 0.6.2 (MIT); Eigen 5.0.1 (MPL-2.0, com trechos BSD e Apache-2.0); nlohmann/json 3.12.0 (MIT, com trecho Apache-2.0) |
+  | Pitch | Signalsmith Stretch 1.4.0 e Linear 0.6.4 (MIT) |
+  | Reverbs | Freeverb3 (GPL-2 ou posterior); Dragonfly (GPL-3); Plateau (GPL-3 ou posterior); BYOD (GPL-3); CloudSeedCore (MIT); chowdsp_utils (GPL-3 e BSD-3 por módulo) |
+  | Dentro do chowdsp_utils | xsimd 10.0.0 (BSD-3); GCE-Math 1.15.0 (Apache-2.0); ReaderWriterQueue e ConcurrentQueue (BSD-2, com trecho zlib); span-lite 0.10.3 (BSL-1.0); types_list e short_alloc (MIT) |
+  | Fonte | Inter (OFL-1.1) |
+
+- **Fora do app, conferido:** ASIO, AAX, LV2, Oboe, CHOC/QuickJS, Box2D e GLEW (vêm no JUCE, mas não são compilados); spdlog e outros módulos do chowdsp_utils; Big-Bubble-Muff, só nos testes.
+- **Dreamer Cab (atualizado em 2026-12-29):** as 28 IRs do Dreamer Cab (CC BY 4.0) agora vão dentro do app, pela TBX-751. O arquivo traz a licença, as adaptações e a dispensa de atribuição, sem nome, link ou pacote de origem. O texto completo está em `Resources/cabs/deluxe-reverb-1966-c12q/LICENSE.md`.
+- **Termos de uso com aceite (ideia do usuário, 2026-12-29):** não recomendado. As licenças pedem o aviso junto, não o aceite, e a GPL-3 e a AGPL-3 dispensam aceite para receber e rodar o programa (§9). O instalador da TBX-603 pode mostrar este arquivo como informação.
+- **Limitações:** o `chowdsp_utils` declara BSD-3 nos módulos, mas não traz o texto nem a linha de copyright; o arquivo usa o texto padrão, com o nome do autor. No Windows a lista foi conferida pelo código, não por uma compilação. Não é parecer jurídico.
+- **Aceite:**
+  - [x] cada dependência compilada no app e a licença dela conferidas
+  - [x] rascunho do arquivo, com os textos copiados das fontes
+  - [ ] arquivo e mudança no workflow aprovados pelo usuário
+  - [ ] arquivo nos pacotes do Mac e do Windows, conferido nos zips do CI
+  - [x] o aviso das IRs do Dreamer Cab incluído, com licença e adaptações
+  - [ ] README (Créditos) apontando para o arquivo e regra de dependência nova no `AGENTS.md` §4
+  - [ ] decidido o que fazer com a 0.2.0 já publicada
+- **Evidências (2026-12-29):** os textos de licença do arquivo foram comparados com 19 originais, ignorando espaços e quebras de linha; todos batem.

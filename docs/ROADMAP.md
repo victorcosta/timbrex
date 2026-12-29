@@ -47,7 +47,7 @@ De tarefas já feitas. Nenhuma tem defeito conhecido: só não há registro do t
 |---|---|---|
 | **Versão atual** | | |
 | 1 | TBX-713 (amps modelados) | estudo feito e plano aprovado; começa pelo Dreamer |
-| 2 | TBX-746 (Brit 800) e TBX-747 (Brit 2000) | pedido do usuário (2026-12-29); depois do Dreamer, que define a solução |
+| 2 | TBX-746 (Brit 800) e TBX-747 (Brit 2000) | 2203 e DSL100, escolhidos pelo usuário (2026-12-29); depois do Dreamer, que define a solução |
 | 3 | TBX-709 (acoplamento da UI) | atualizar o graphify antes de iniciar |
 | 4 | TBX-707 (transposição da afinação) | |
 | 5 | TBX-411 (reverb por convolução) | |
@@ -1334,6 +1334,28 @@ Tarefas criadas durante o uso do app. O número só identifica a tarefa; a ordem
     5. **Final:** comparação completa e aprovação de ouvido.
   - **CPU:** nenhuma estimativa vale antes do protótipo do Dreamer. Medir em 48k/32, 48k/128, 96k/64 e 192k/32 e só então projetar os outros.
   - **Arquitetura:** cada amp é um bloco novo, como os pedais; o bloco Amp (capturas) não muda.
+- **Vale para todos os amps modelados (pedido do usuário, 2026-12-29):**
+  - **O Dreamer valida a abordagem** antes do Brit 800 (TBX-746) e do Brit 2000 (TBX-747): só depois dele, com a CPU medida, a solução é repetida.
+  - **O que cada fonte prova:**
+
+    | Validado por esquema e simulação (ngspice) | Comparado com capturas e referências sonoras |
+    |---|---|
+    | tensões de repouso de cada válvula, contra as do esquema quando ele as traz | equilíbrio geral de graves, médios e agudos |
+    | ganho e resposta de cada estágio, com cada knob em 0, 0,5 e 1 | quanto distorce e comprime em cada posição do ganho |
+    | interação do EQ, curva dos potenciômetros, efeito de cada chave | ataque e sustentação das notas |
+    | harmônicos e corte assimétrico com sinal forte; realimentação e presença | a audição do usuário, com guitarra real, que decide |
+
+    Captura diferente do modelo leva a investigar o circuito, nunca a ajustar o modelo para imitá-la. Toda captura usada fica registrada com amp, ajustes, microfone e licença.
+  - **CPU:** callback real, em 48k/32, 48k/128, 96k/64 e 192k/32, com média, p99 e pior caso, e com os knobs mexendo. Referência: o Amp por captura custa de 87 a 160 µs em 48k/128 (ADR-008).
+  - **Cenas (código lido em 2026-12-29): servem sem mudar o formato do preset.**
+    - Cada cena guarda todos os parâmetros do bloco. Canal, chaves e knobs dos dois canais viram parâmetros, e uma cena pode usar cada canal com o seu ajuste. Trocar de canal não apaga os knobs do outro.
+    - O EQ comum aos canais, como no original, pode ser diferente em cada cena: basta o parâmetro.
+    - Diferente do Amp por captura, cujo arquivo é o mesmo nas quatro cenas, o amp modelado muda inteiro por cena.
+    - **A resolver no protótipo:** trocar de canal muda o circuito, e uma rampa de knob não basta. Alternativas: rampa dos componentes, como as chaves dos pedais (50 ms), ou os dois canais juntos por 10 ms, o tempo das cenas (ADR-010 §7), com CPU dobrada nesse instante. Decidir por estalo e CPU medidos. A latência tem de ser a mesma em todos os canais e modos, para a cena não mexer na compensação da DAW.
+- **Dreamer, proposta para aprovação do usuário (2026-12-29):**
+  - **Revisão:** Deluxe Reverb **AB763**, folha de fábrica com tensões (±20 %, segundo a própria folha) e retificadora GZ34. A AB868, posterior, troca a retificadora por 5U4GB, com mais sag; fica fora.
+  - **Canal:** o Vibrato, sem o reverb nem o tremolo (decisão de 2026-12-18), mas com o que resta deles no caminho do som: o estágio extra depois do Volume (3,3 MΩ com 10 pF) e o capacitor de 47 pF no Volume, que dá mais brilho em volume baixo. O Normal não tem nenhum dos dois.
+  - **Controles:** Volume, Treble e Bass. O Middle do original é fixo (6,8 kΩ).
 - **Referências levantadas em 2026-12-22** (confirmar ao começar cada amp):
 
   | Amp | Esquema | Outras referências | Controles a confirmar |
@@ -1352,7 +1374,7 @@ Tarefas criadas durante o uso do app. O número só identifica a tarefa; a ordem
 - **Pendências antes de usar material de terceiros:** licença dos modelos SPICE de válvula; confirmar com o Tone3000 ou com o autor o uso de capturas como referência de medida. Achadas poucas capturas sem gabinete e com knobs descritos.
 - **Aceite:**
   - [x] referências, circuitos e caminhos levantados, com licenças (estudo acima)
-  - [ ] Dreamer: circuito e controles aprovados; cada estágio comparado com a simulação; amp completo comparado com captura desde a primeira versão; CPU e latência medidas; aproximações documentadas; aprovado de ouvido pelo usuário
+  - [ ] Dreamer: circuito e controles aprovados pelo usuário (proposta acima); cada estágio comparado com a simulação; amp completo comparado com captura desde a primeira versão; CPU e latência medidas; aproximações documentadas; aprovado de ouvido pelo usuário
   - [ ] ADR com a solução e o custo medido, depois do Dreamer
   - [ ] Vocare e Albus pelo mesmo plano, cada um com o próprio custo medido
 - **Evidências:**
@@ -2111,9 +2133,14 @@ Comum aos pedais novos (TBX-716 a TBX-720): pedido do usuário (2026-12-21). Cad
 - **Papel:** dsp-engineer + designer-ui · **Depende de:** TBX-713 (amps modelados: a solução e o custo saem do Dreamer) · **Relacionado a:** TBX-747 (Brit 2000)
 - **Origem:** pedido do usuário (2026-12-29). O nome Brit 800 é dele; a interface não usa a marca do original.
 - **Objetivo:** amp modelado do Marshall JCM800 de um canal com master volume, com knobs que se comportam como os do amp real. Bloco novo, como os outros amps modelados; o bloco Amp (capturas) não muda.
-- **Controles a confirmar no esquema:** Preamp Volume, Master, Bass, Middle, Treble e Presence, e as entradas High e Low.
-- **Referências (2026-12-29):** [esquemas da Marshall, 2203 e 2204](https://www.drtube.com/marshall-jcm800/) (pré de 1981 com três ECC83, e potência com EL34); [análise da potência da 2204](https://www.ampbooks.com/mobile/classic-circuits/marshall-jcm800-2204-power-amp/). O pré ainda precisa ser analisado estágio por estágio.
-- **A decidir ao começar:** 2203 (100 W) ou 2204 (50 W), e o ano do esquema.
+- **Decidido pelo usuário (2026-12-29):** o **2203**, de 100 W, com master volume.
+- **Revisão de referência (proposta, a aprovar ao começar):** folhas de fábrica de **24-4-1981, revisão 1**, do [pré](https://www.drtube.com/schematics/marshall/jcm800pr.gif) e da [potência](https://www.drtube.com/schematics/marshall/jcm800pw.gif). São as únicas que trazem as tensões de repouso de cada ponto, com coluna própria para o 100 W com master.
+  - **Conferência:** as folhas de 1988 ([pré, revisão 4](https://www.drtube.com/schematics/marshall/2203prem.gif), e [potência, revisão 6](https://www.drtube.com/schematics/marshall/2203pwrm.gif)), mais legíveis. Diferenças vistas: em 1988 há 100 pF entre placa e catodo no 1º estágio, e os potenciômetros são 220k e 22k no lugar de 250k e 25k. A folha de 1981 é manuscrita: valor duvidoso se confirma na de 1988.
+- **Circuito lido:** três estágios de ganho com ECC83, e o segundo com 10 kΩ sem capacitor no catodo, que corta de um lado só; seguidor de catodo; EQ passivo; Master; inversor; quatro EL34 a 468 V, polarizadas em −42 V; realimentação do terminal de 4 Ω, com o Presence dentro dela.
+- **Controles:** Preamp Volume, Bass, Middle, Treble, Master e Presence, e a chave High/Low da entrada. A Low pula o primeiro estágio: é outro som, e não só menos volume.
+- **O que preservar:** o capacitor de 1 nF no Preamp Volume (mais brilho com ele baixo), a interação dos três knobs do EQ e o Master antes do inversor: aberto, a potência também satura.
+- **Limitações já conhecidas:** o transformador de saída (C2668) não tem curva publicada, e a impedância do alto-falante é aproximada.
+- **Referências:** [lista da Dr. Tube](https://www.drtube.com/marshall-jcm800/); [análise da potência da 2204](https://www.ampbooks.com/mobile/classic-circuits/marshall-jcm800-2204-power-amp/), que é a de 50 W: serve para o método, não para os números.
 - **Aceite:** o mesmo plano da TBX-713
   - [ ] circuito e controles aprovados pelo usuário
   - [ ] cada estágio comparado com a simulação, e o amp completo comparado com captura desde a primeira versão
@@ -2125,13 +2152,38 @@ Comum aos pedais novos (TBX-716 a TBX-720): pedido do usuário (2026-12-21). Cad
 - **Papel:** dsp-engineer + designer-ui · **Depende de:** TBX-713 (amps modelados) · **Relacionado a:** TBX-746 (Brit 800); convém vir depois, porque o Lead 1 é descrito pela Marshall como um JCM800 2203 mais quente
 - **Origem:** pedido do usuário (2026-12-29). O nome Brit 2000 é dele; a interface não usa a marca do original.
 - **Objetivo:** amp modelado do Marshall JCM2000, com os canais e as chaves do original num bloco só.
-- **A decidir ao começar:** qual JCM2000. Proposta: o **DSL** (dois canais, Classic Gain e Ultra Gain, com EQ comum). O TSL tem três canais com EQ separado: é outro circuito e bem mais controles.
-- **Controles do DSL a confirmar no esquema:** Gain e Volume por canal, chave Clean/Crunch, chave Lead 1/Lead 2, Bass, Middle, Treble, Presence, Deep e Tone Shift. O Reverb do original não entra na proposta: o Timbrex tem blocos próprios.
-- **Referências (2026-12-29):** [esquemas da Marshall, DSL50 e DSL100](https://www.drtube.com/marshall-jcm2000-dsl/), em várias revisões; [manual](https://www.drtube.com/schematics/marshall/DSL50-100%20manual%20%282004%29.pdf); [captura feita de uma simulação do circuito](https://www.tone3000.com/tones/marshall-jcm2000-dsl100-livespice2nam-90676), útil só para comparar, com a licença a conferir.
+- **Decidido pelo usuário (2026-12-29):** o **DSL100**, com os canais Classic Gain e Ultra Gain e os modos da revisão escolhida.
+- **Revisão de referência (proposta, a aprovar ao começar):** o conjunto de **2001**, com as placas da mesma época: principal [JCM2-60-02, revisão 7](https://www.drtube.com/schematics/marshall/JCM2-60-02%20%282001%29%20iss7.pdf) (2-8-2001), canais e EQ [JCM2-61-00, revisão 5](https://www.drtube.com/schematics/marshall/JCM2-61-00%20%282001%29%20iss5.pdf) (29-5-2001), saída [JCM2-62-02, revisão 3](https://www.drtube.com/schematics/marshall/JCM2-62-02%20%282001%29%20iss3.pdf) (29-5-2001).
+  - **O que muda entre revisões** (folhas comparadas em 2026-12-29):
+
+    | Trecho | Antes | No conjunto de 2001 |
+    |---|---|---|
+    | Pré da placa principal | V1 e V2 iguais nas revisões 4, 5, 7 e 9; V3, na 5 e na 7 | sem mudança |
+    | Resistor de grade das quatro EL34 | 220 kΩ nas revisões 4, 5 e 6 | 5,6 kΩ, da 7 em diante (o mesmo valor do 2203) |
+    | Resistor em série com um dos Volumes | 10 kΩ na revisão 1 da placa de canais (1997) | 470 kΩ na revisão 5 |
+
+    O resistor de grade deve mudar a potência saturada; medir na simulação antes de afirmar quanto. Um DSL100 de 1998 soa, portanto, um pouco diferente do modelo.
+- **Circuito lido:** as válvulas e o EQ são os mesmos nos dois canais; relés trocam a rede de Gain e o Volume.
+- **Controles** ([manual de 1998](https://www.drtube.com/schematics/marshall/DSL50-100%20manual%20%281998%29.pdf)):
+
+  | Parte | Controles |
+  |---|---|
+  | Classic Gain | Gain, Volume, Clean/Crunch |
+  | Ultra Gain | Gain, Volume, Lead 1/Lead 2 |
+  | Comum | Channel, Treble, Middle, Bass, Presence, Tone Shift, Deep |
+
+  Fora: os dois Reverbs, porque o Timbrex tem blocos próprios, e o loop de efeitos. Proposta: o painel mostra os dois canais, com o inativo apagado, mas ainda editável.
+- **O que preservar:** cada modo troca componentes, não só o ganho; o Tone Shift reconfigura o EQ e depende do Middle; o Deep age na realimentação da potência, e não como um EQ na saída.
+- **Limitações já conhecidas:**
+  - As folhas avisam que servem para a lista de peças, e que a ligação está no desenho JCM2-68-02, não encontrado. A ligação lida precisa ser conferida pela simulação.
+  - Elas não trazem tensões de repouso: a polarização vem da simulação e das instruções de ajuste da Marshall.
+  - O transformador de saída (C3070) não tem curva publicada, e a impedância do alto-falante é aproximada.
+- **Só para comparação:** [captura feita de uma simulação do DSL100](https://www.tone3000.com/tones/marshall-jcm2000-dsl100-livespice2nam-90676). É simulação contra simulação: não substitui a captura de um amp real. Licença a conferir.
+- **Referências:** [lista da Dr. Tube](https://www.drtube.com/marshall-jcm2000-dsl/).
 - **Aceite:** o mesmo plano da TBX-713
-  - [ ] modelo, revisão do esquema e controles aprovados pelo usuário
+  - [ ] revisão do esquema e controles aprovados pelo usuário
   - [ ] cada estágio e cada modo comparados com a simulação, e o amp completo comparado com captura desde a primeira versão
-  - [ ] trocar de canal ou de modo tocando não estala
+  - [ ] trocar de canal ou de modo tocando, também por cena, não estala nem muda a latência; cada cena guarda canal, modos e knobs dos dois canais
   - [ ] CPU e latência medidas; aproximações documentadas
   - [ ] aprovado de ouvido pelo usuário, com guitarra real
 - **Evidências:**

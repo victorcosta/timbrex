@@ -76,6 +76,15 @@ BlockPanel::BlockPanel (TimbrexProcessor& p, const juce::String& instanceId, Lib
                 };
             }
             if (param->paramID == id + ".feedback") feedbackKnob = k;
+            if (style.ownParam != nullptr && param->paramID == id + "." + style.ownParam)
+            {
+                const juce::String note ("Added by Timbrex: sets this block's final level. The original amp has no such control.");
+                k->setTooltip (note);
+                k->setDescription (note);
+                ownKnob = k;
+                ownMark.setInterceptsMouseClicks (false, false);
+                knobHolder.addAndMakeVisible (ownMark);
+            }
             if (isMix && param->paramID.contains (".delay"))
                 k->setTooltip ("Delay this path before the Mix. Haas widening can cause comb filtering when the output is summed to mono.");
             if (! joined && param->paramID.contains (".pan"))   // o parâmetro continua na DAW: o motivo de não ter efeito fica à vista
@@ -160,7 +169,7 @@ BlockPanel::BlockPanel (TimbrexProcessor& p, const juce::String& instanceId, Lib
         loadButton.setButtonText ("Other file…"_u);
         loadButton.setTooltip ("Load a file from outside the library");
 
-        library = std::make_unique<LibraryBrowser> (libraryIndex, style.category == Category::amp ? LibraryItem::Kind::capture : LibraryItem::Kind::ir);
+        library = std::make_unique<LibraryBrowser> (libraryIndex, typeIdOf (id) == "amp" ? LibraryItem::Kind::capture : LibraryItem::Kind::ir);
         library->onChoose = [this] (const juce::File& f) { loadFile (f); };
         library->onChooseFolder = [this] { chooseLibraryFolder(); };
         addAndMakeVisible (*library);
@@ -168,7 +177,7 @@ BlockPanel::BlockPanel (TimbrexProcessor& p, const juce::String& instanceId, Lib
         addAndMakeVisible (clearButton);
         addChildComponent (locateButton);
 
-        if (style.category == Category::amp)   // DESIGN.md §6: estado vazio do amp aponta para o TONE3000
+        if (typeIdOf (id) == "amp")   // DESIGN.md §6: estado vazio do amp aponta para o TONE3000
         {
             tone3000 = std::make_unique<juce::HyperlinkButton> ("tone3000.com", juce::URL ("https://www.tone3000.com"));
             tone3000->setFont (font (Type::value), false, juce::Justification::centredLeft);
@@ -427,7 +436,7 @@ void BlockPanel::resized()
             echoLabel.setBounds (row);
     }
     emptyHintArea = {};
-    if (style.category == Category::amp && file == juce::File() && missing == juce::File())   // DESIGN.md §6
+    if (typeIdOf (id) == "amp" && file == juce::File() && missing == juce::File())   // DESIGN.md §6
     {
         const bool twoLines = juce::GlyphArrangement::getStringWidthInt (font (Type::value), emptyHint) > c.getWidth();
         const int textH = twoLines ? 36 : 20;
@@ -519,6 +528,30 @@ void BlockPanel::layoutKnobs()
     };
     if (! plan (Knob::Size::large, false))
         plan (Knob::Size::small, true);
+
+    if (ownKnob != nullptr)   // a linha e a legenda "Timbrex" ficam no vão antes do knob
+    {
+        const auto k = ownKnob->getBounds();
+        const auto before = knobs[knobs.indexOf (ownKnob) - 1]->getBounds();
+        const bool sameRow = before.getY() == k.getY();
+        ownMark.showsLine = sameRow;
+        ownMark.knobWidth = k.getWidth();
+        const int left = sameRow ? (before.getRight() + k.getX()) / 2 : k.getX();
+        ownMark.setBounds (juce::Rectangle<int>::leftTopRightBottom (left, juce::jmax (0, k.getY() - OwnMark::height), k.getRight(), k.getBottom()));
+        ownMark.toBack();
+    }
+}
+
+void BlockPanel::OwnMark::paint (juce::Graphics& g)
+{
+    if (showsLine)
+    {
+        g.setColour (Colours::line);
+        g.fillRect (getLocalBounds().removeFromLeft (1));
+    }
+    g.setColour (Colours::textMuted);
+    g.setFont (font (Type::label));
+    g.drawText (labelText ("Timbrex"), getLocalBounds().removeFromRight (knobWidth).removeFromTop (height), juce::Justification::centredTop, false);
 }
 
 void BlockPanel::paint (juce::Graphics& g)
@@ -558,7 +591,7 @@ void BlockPanel::paint (juce::Graphics& g)
     }
     g.setFont (font (Type::value));
     g.setColour (textSecondary);
-    g.drawText (joined ? style.subtitle : juce::String ("No Mix: path A goes to L and path B to R. A stereo path is summed to mono, and out-of-phase sound can cancel."),
+    g.drawText (joined ? style.subtitle + (style.hint.isEmpty() ? juce::String() : " · "_u + style.hint) : juce::String ("No Mix: path A goes to L and path B to R. A stereo path is summed to mono, and out-of-phase sound can cancel."),
                 h.removeFromTop (18), juce::Justification::centredLeft, true);
 
     if (! emptyHintArea.isEmpty())

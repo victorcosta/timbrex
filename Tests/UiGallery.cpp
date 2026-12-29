@@ -4135,9 +4135,9 @@ namespace
         Rig rig;
         auto& proc = rig.proc;
         const auto eq = proc.addBlock ("eq");
-        const juce::StringArray added { eq, proc.addBlock ("pitch"), proc.addBlock ("octaver") };   // TBX-409
+        const juce::StringArray added { eq, proc.addBlock ("pitch"), proc.addBlock ("octaver"), proc.addBlock ("dreamer") };   // TBX-409, TBX-713
         auto editor = makeEditor (proc);
-        for (const auto& blockId : juce::StringArray { added[0], "delay1", added[1], added[2], "amp1", "cab1" })   // amp e gabinete: TBX-417
+        for (const auto& blockId : juce::StringArray { added[0], "delay1", added[1], added[2], added[3], "amp1", "cab1" })   // amp e gabinete: TBX-417
             for (const auto size : { juce::Point<int> (1280, 800), juce::Point<int> (960, 600) })
             {
                 editor->setSize (size.x, size.y);
@@ -4182,6 +4182,14 @@ namespace
                     check (first->getValue() == before && view->getViewPosition().y > 0, tag + ": roda sobre o knob rola o painel e não muda o valor"_u);
                 }
                 savePng (*editor, dir.getChildFile ("painel-" + blockId + "-" + juce::String (size.x) + ".png"), 1.0f);
+                if (blockId == "dreamer1")   // TBX-713: modelado, sem biblioteca de capturas; o Output é do Timbrex, e o painel diz isso
+                {
+                    juce::StringArray names;
+                    for (auto* k : knobs) names.add (k->getTitle());
+                    auto* output = knobs.back();
+                    check (names == juce::StringArray { "Volume", "Treble", "Bass", "Output" } && findAll<ui::LibraryBrowser> (*panel).empty(), tag + ": Volume, Treble, Bass e Output, sem biblioteca de arquivos"_u);
+                    check (output->getTooltip().contains ("Added by Timbrex") && output->getDescription() == output->getTooltip(), tag + ": a dica e o leitor de tela dizem que o Output é do Timbrex"_u);
+                }
             }
 
         // amp sem captura na janela mínima: o caso mais apertado (aviso em 2 linhas). Com os 6 knobs do TBX-417 vale a regra do

@@ -46,6 +46,17 @@ Fora daqui: o **Yellow Custom** (DS-1W: um único traçado amador, sem referênc
 - Potenciômetros ideais: a curva A é a de 10 % no meio do curso.
 - Saída sem a carga do que vem depois.
 
+## Amps modelados (TBX-713)
+
+`amps.py` faz o mesmo para os amps e grava `Tests/AmpSpice.h`, usado pelo `TimbrexAmpTests`. Leva uns 3 minutos.
+
+```bash
+python3 Tests/spice/amps.py --op     # só as tensões de repouso, contra as anotadas no esquema
+python3 Tests/spice/amps.py          # refaz Tests/AmpSpice.h e cir/dreamer.cir
+```
+
+O DSP e a simulação usam as mesmas equações de válvula: a comparação prova que o circuito foi resolvido certo. As equações são conferidas à parte, contra as folhas da RCA e contra as tensões do esquema. As fontes de cada peça estão no começo de `amps.py`.
+
 ## Regra ao mexer num pedal
 
 Escreva o netlist a partir do esquema, nunca do código do Timbrex. A fórmula `linearResponse` de cada pedal não serve de referência: ela nasce da mesma leitura do esquema que o DSP, e foi assim que o Centauro, o BB Drive e o Cruncher antigo passaram nos testes com o circuito errado.

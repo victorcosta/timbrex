@@ -222,7 +222,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout TimbrexProcessor::createLayo
 
     // Uma pasta por instância ("Delay 1"), com "<id>.bypass" e os parâmetros do tipo (ADR-004 §1).
     constexpr int firstInstances = 2;   // as que existem desde o começo; as outras entram no fim da lista
-    const auto firstTypes = blockTypes().first (numFirstTypes), laterTypes = blockTypes().subspan (numFirstTypes);
+    const auto firstTypes = blockTypes().first (numFirstTypes), laterTypes = blockTypes().subspan (numFirstTypes, numTypesBeforeTempo - numFirstTypes);
     const auto addInstance = [&layout] (const BlockTypeInfo& type, int n, int bypassVersion)
     {
         const auto id = type.id + String (n);
@@ -307,6 +307,11 @@ juce::AudioProcessorValueTreeState::ParameterLayout TimbrexProcessor::createLayo
                 choice (".division", "Division", rhythm::names (rhythm::figures), t == "tremolo" ? "1/8" : "1/1");
             layout.add (std::move (group));
         }
+
+    // Tipos que vieram depois do tempo global: os amps modelados (TBX-713).
+    for (const auto& type : blockTypes().subspan (numTypesBeforeTempo))
+        for (int n = 1; n <= type.maxInstances; ++n)
+            addInstance (type, n, 7);
     return layout;
 }
 

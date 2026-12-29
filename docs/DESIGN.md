@@ -118,6 +118,10 @@ Fonte **Inter** (licença OFL), embutida no binário via `juce_add_binary_data`.
 - Desabilitado (parâmetro que não vale no modo atual, ex.: Feedback do chorus): trilho, arco e ponteiro apagados, sem resposta ao mouse.
 - Faixa sem efeito (quando o limite real depende de outro controle, ex.: atraso do chorus 5 a 30 ms e do flanger 0,2 a 10 ms): essa parte do trilho fica tracejada, o arco que a cobre fica apagado e o valor mostra "(limite)" quando é cortado.
 
+### Painel dos amps modelados (TBX-713)
+- Primeiro os knobs que o amp original tem, na ordem dele. Um knob que é do Timbrex (o Output) vem no fim, depois de uma linha vertical em `line` e sob a legenda "TIMBREX", em `text.muted`. A dica e o leitor de tela dizem que o original não tem esse controle.
+- Sem biblioteca de arquivos. Se o amp não traz gabinete, o subtítulo diz "Add a Cab after it".
+
 ### Painel Updates (TBX-736)
 - Abre em Settings → "Check for updates...", sob o botão: versão instalada, versão mais nova, mensagem, notas em texto simples e os botões "View on GitHub", "Check Again" e "Close". Não baixa nada.
 - 400 px de largura. Clicar fora ou Escape fecha e devolve o foco ao Settings. "View on GitHub" só é âmbar quando há versão nova.

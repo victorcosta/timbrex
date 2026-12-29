@@ -5,6 +5,7 @@
 
 ## [Unreleased]
 
+- Dreamer, the first amp modeled from the circuit: the Vibrato channel of a classic American combo, with Volume, Treble and Bass that behave like the original's, plus an Output level added by Timbrex. Use it with a Cab.
 - Global or per-preset tempo, Tap Tempo and host tempo sync for Delay, Dual Delay, Tremolo, Chorus, Phaser and Rotary.
 - Synced Tremolo, Chorus, Flanger and Phaser start each cycle on the beat: your DAW's while it plays, or your last tap.
 - Removed the Harmonizer. Presets and sessions that used it open without it, and Timbrex tells you before you save over them.

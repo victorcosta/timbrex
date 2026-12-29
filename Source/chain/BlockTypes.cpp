@@ -11,6 +11,7 @@
 #include "dsp/Cruncher.h"
 #include "dsp/CutFilter.h"
 #include "dsp/Delay.h"
+#include "dsp/Dreamer.h"
 #include "dsp/DualDelay.h"
 #include "dsp/GreenDrive.h"
 #include "dsp/MixLaw.h"
@@ -51,7 +52,7 @@ namespace
     }
     Attr pctAttributes() { return Attr().withStringFromValueFunction (formatPct).withValueFromStringFunction (parsePct); }
 
-    // versionHint: 2 nos parâmetros que já existiam; os que entram depois sobem (TBX-417: 3; as instâncias 3 e 4 inteiras, TBX-702: 3; Dual Delay, TBX-703: 4).
+    // versionHint: 2 nos parâmetros que já existiam; os que entram depois sobem (TBX-417: 3; as instâncias 3 e 4 inteiras, TBX-702: 3; Dual Delay, TBX-703: 4; Dreamer e Dreamer Cab, TBX-713 e TBX-751: 7).
     // Os antigos nunca mudam.
     ParameterID pid (const String& prefix, const char* param, int version = 2)
     {
@@ -81,9 +82,9 @@ namespace
         explicit OutputGain (const ParamSource& dbParam) : db (dbParam) {}
 
         // O id segue `gain` (presets e automação antigos); o nome exibido é o do bloco: "Output" no Amp, "Volume" no Gabinete (TBX-417).
-        static std::unique_ptr<Float> makeParameter (const String& prefix, const String& name, const char* label)
+        static std::unique_ptr<Float> makeParameter (const String& prefix, const String& name, const char* label, int version = 2)
         {
-            return std::make_unique<Float> (pid (prefix, "gain"), pname (name, label),
+            return std::make_unique<Float> (pid (prefix, "gain", version), pname (name, label),
                                             NormalisableRange<float> (-24.0f, 24.0f, 0.1f), 0.0f, Attr().withStringFromValueFunction (formatDb));
         }
 
@@ -114,7 +115,7 @@ namespace
     };
 
     // Corte do Gabinete (TBX-417): knob em escala logarítmica, passo de 1 Hz, "Off" no extremo; texto em Hz ou kHz.
-    std::unique_ptr<Float> makeCutParameter (const String& prefix, const String& name, const char* id, const char* label, CutFilter::Type type)
+    std::unique_ptr<Float> makeCutParameter (const String& prefix, const String& name, const char* id, const char* label, CutFilter::Type type, int version = 3)
     {
         const bool low = type == CutFilter::Type::lowCut;
         const float lo = low ? CutFilter::lowCutOffHz : CutFilter::highCutMinHz, hi = low ? CutFilter::lowCutMaxHz : CutFilter::highCutOffHz;
@@ -135,7 +136,7 @@ namespace
             const float v = t.retainCharacters ("0123456789.").getFloatValue();
             return t.containsIgnoreCase ("k") ? v * 1000.0f : v;
         };
-        return std::make_unique<Float> (pid (prefix, id, 3), pname (name, label), range, off,
+        return std::make_unique<Float> (pid (prefix, id, version), pname (name, label), range, off,
                                          Attr().withStringFromValueFunction (toText).withValueFromStringFunction (fromText));
     }
 
@@ -701,11 +702,11 @@ namespace
             : Block (instanceId, raw (s, instanceId, "bypass")), a (param (*this, s, instanceId, k1)), b (param (*this, s, instanceId, k2)), c (param (*this, s, instanceId, k3)) {}
 
         static void addKnobs (AudioProcessorParameterGroup& g, const String& prefix, const String& name,
-                              std::initializer_list<std::pair<const char*, const char*>> knobs)
+                              std::initializer_list<std::pair<const char*, const char*>> knobs, int version = 3)
         {
             const auto pct = pctAttributes();
             for (const auto& [id, label] : knobs)
-                g.addChild (std::make_unique<Float> (pid (prefix, id, 3), pname (name, label), NormalisableRange<float> (0.0f, 1.0f, 0.01f), 0.5f, pct));
+                g.addChild (std::make_unique<Float> (pid (prefix, id, version), pname (name, label), NormalisableRange<float> (0.0f, 1.0f, 0.01f), 0.5f, pct));
         }
 
         void prepare (const dsp::ProcessSpec& spec) override
@@ -1346,10 +1347,46 @@ namespace
         PitchShifter fx;
     };
 
+    // --- Amps modelados do circuito (TBX-713) ---------------------------------------------------
+    // O Dreamer: Volume, Treble e Bass, como no canal Vibrato do original, e o Output, que é do Timbrex: só ajusta o nível do bloco, sem mudar a saturação.
+    // Mono, como o Amp de captura.
+    class DreamerBlock final : public PedalBlock<Dreamer>
+    {
+    public:
+        DreamerBlock (AudioProcessorValueTreeState& s, const String& id) : PedalBlock (s, id, "volume", "treble", "bass"), output (param (*this, s, id, "gain")) {}
+
+        static void addParameters (AudioProcessorParameterGroup& g, const String& prefix, const String& name)
+        {
+            addKnobs (g, prefix, name, { { "volume", "Volume" }, { "treble", "Treble" }, { "bass", "Bass" } }, 7);
+            g.addChild (OutputGain::makeParameter (prefix, name, "Output", 7));
+        }
+
+        void prepare (const dsp::ProcessSpec& spec) override
+        {
+            PedalBlock::prepare ({ spec.sampleRate, spec.maximumBlockSize, 1 });
+            output.prepare (spec.sampleRate);
+        }
+
+        void process (dsp::ProcessContextReplacing<float>& ctx, const BlockContext&) noexcept override
+        {
+            pedal.setVolume (a.load());
+            pedal.setTreble (b.load());
+            pedal.setBass (c.load());
+            auto mono = ctx.getOutputBlock().getSubsetChannelBlock (0, 1);
+            pedal.process (dsp::ProcessContextReplacing<float> (mono));
+            output.process (mono.getChannelPointer (0), (int) mono.getNumSamples());
+        }
+
+        bool isMono() const noexcept override { return true; }
+
+    private:
+        OutputGain output;
+    };
+
     template <typename T>
     std::unique_ptr<Block> make (AudioProcessorValueTreeState& s, const String& id) { return std::make_unique<T> (s, id); }
 
-    const std::array<BlockTypeInfo, 28> types {{
+    const std::array<BlockTypeInfo, 29> types {{
         { BlockType::gate,   "gate",   "Gate",     4, GateBlock::addParameters,   make<GateBlock>, StereoRole::sum },
         { BlockType::amp,    "amp",    "Amp",      4, AmpBlock::addParameters,    make<AmpBlock>, StereoRole::sum },
         { BlockType::cab,    "cab",    "Cab", 4, CabBlock::addParameters,    make<CabBlock>, StereoRole::sum },
@@ -1378,6 +1415,7 @@ namespace
         { BlockType::bigFuzz,    "bigfuzz",    "Big Fuzz",      4, BigFuzzBlock::addParameters,    make<BigFuzzBlock>, StereoRole::keep },
         { BlockType::boost,      "boost",      "Boost",         4, BoostBlock::addParameters,      make<BoostBlock>, StereoRole::keep },
         { BlockType::dualDelay,  "dualdelay",  "Dual Delay",    4, DualDelayBlock::addParameters,  make<DualDelayBlock>, StereoRole::widen },
+        { BlockType::dreamer,    "dreamer",    "Dreamer",       4, DreamerBlock::addParameters,    make<DreamerBlock>, StereoRole::sum },
     }};
 }
 

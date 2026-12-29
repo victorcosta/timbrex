@@ -21,6 +21,8 @@ struct BlockStyle
     juce::String subtitle;
     juce::String fileFilter {};   // vazio: bloco sem arquivo
     juce::String fileNoun {};     // "capture", "IR"
+    const char* ownParam = nullptr;   // amps modelados: o knob que é do Timbrex, e não do amp original; o painel o separa dos outros
+    juce::String hint {};             // depois do subtítulo, só no painel: no cartão do seletor não cabe
 };
 
 inline juce::String typeIdOf (const juce::String& instanceId) { return instanceId.trimCharactersAtEnd ("0123456789"); }
@@ -32,6 +34,7 @@ inline BlockStyle blockStyle (const juce::String& instanceOrTypeId)
 
     if (t == "amp")                                         return { C::amp, "NAM capture", "*.nam", "capture" };
     if (t == "cab")                                         return { C::cabinet, "Impulse response", "*.wav;*.aif;*.aiff", "IR" };
+    if (t == "dreamer")                                     return { C::amp, "Modeled American combo", {}, {}, "gain", "Add a Cab after it" };
     if (t == "gate")                                        return { C::dynamics, "Noise gate" };
     if (t.contains ("comp"))                                return { C::dynamics, "Compressor" };
     if (t == "greendrive")                                  return { C::drive, "Mid-hump overdrive" };

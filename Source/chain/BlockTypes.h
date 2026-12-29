@@ -9,7 +9,7 @@
 #include <span>
 #include <vector>
 
-enum class BlockType { gate, amp, cab, delay, room, hall, plate, spring, cloud, compressor, eq, chorus, phaser, tremolo, wah, pitch, octaver, greenDrive, bbDrive, centauro, odc, rato, yellowDist, cruncher, rotary, bigFuzz, boost, dualDelay /* acrescentar no fim */ };
+enum class BlockType { gate, amp, cab, delay, room, hall, plate, spring, cloud, compressor, eq, chorus, phaser, tremolo, wah, pitch, octaver, greenDrive, bbDrive, centauro, odc, rato, yellowDist, cruncher, rotary, bigFuzz, boost, dualDelay, dreamer /* acrescentar no fim */ };
 
 /** O que o bloco faz com L e R, como sai do DSP (TBX-735). testSignalFlow mede cada tipo e confere. */
 enum class StereoRole
@@ -43,6 +43,8 @@ std::span<const BlockTypeInfo> blockTypes();
 
 /** Os tipos que existiam quando as instâncias 3 e 4 entraram (TBX-702). Os seguintes entram com as 4 instâncias no fim da lista de parâmetros. */
 inline constexpr size_t numFirstTypes = 27;
+/** Os que existiam quando o tempo global entrou (ADR-012). Os seguintes entram depois dele, com versionHint 7 ou mais (o AU ordena por ele). */
+inline constexpr size_t numTypesBeforeTempo = 28;
 
 /** O papel da instância com os parâmetros de agora: o do Dual Delay muda com o Mode e as divisões. */
 StereoRole stereoRoleNow (const juce::AudioProcessorValueTreeState&, const juce::String& instanceId);

@@ -226,6 +226,7 @@ target_sources(Timbrex PRIVATE
     Source/chain/PathEdit.cpp
     Source/dsp/NamAmp.cpp
     Source/dsp/Delay.cpp
+    Source/dsp/Dreamer.cpp
     Source/dsp/DualDelay.cpp
     Source/dsp/Tuner.cpp
     ${TIMBREX_UI_SOURCES}
@@ -283,7 +284,7 @@ endforeach()
 
 # ---------------------------------------------------------------------------
 # Testes (cmake -DTIMBREX_BUILD_TESTS=ON)
-# TIMBREX_TESTING=1 (só no TimbrexEffectsTestsA, que mede os pedais): liga as sondas e os contadores de Newton esgotado dos pedais (PedalBase.h);
+# TIMBREX_TESTING=1 (só no TimbrexEffectsTestsA e no TimbrexAmpTests, que medem os circuitos): liga as sondas e os contadores de Newton esgotado dos pedais (PedalBase.h);
 # o plugin e os demais alvos não o definem, e nada disso é escrito na thread de áudio deles.
 # ---------------------------------------------------------------------------
 option(TIMBREX_BUILD_TESTS "Compila os testes de linha de comando" OFF)
@@ -302,7 +303,8 @@ if(TIMBREX_BUILD_TESTS)
         Source/chain/PathEdit.cpp
         Source/dsp/NamAmp.cpp
         Source/dsp/Delay.cpp
-        Source/dsp/DualDelay.cpp
+        Source/dsp/Dreamer.cpp
+            Source/dsp/DualDelay.cpp
         Source/dsp/Tuner.cpp
         Source/dsp/GreenDrive.cpp
         Source/dsp/BBDrive.cpp
@@ -375,7 +377,8 @@ if(TIMBREX_BUILD_TESTS)
         Source/chain/PathEdit.cpp
         Source/dsp/NamAmp.cpp
         Source/dsp/Delay.cpp
-        Source/dsp/DualDelay.cpp
+        Source/dsp/Dreamer.cpp
+            Source/dsp/DualDelay.cpp
         Source/dsp/Tuner.cpp
         Source/dsp/GreenDrive.cpp
         Source/dsp/BBDrive.cpp
@@ -444,6 +447,22 @@ if(TIMBREX_BUILD_TESTS)
         juce::juce_recommended_config_flags
     )
     add_test(NAME TimbrexEffectsTestsA COMMAND TimbrexEffectsTestsA)
+    juce_add_console_app(TimbrexAmpTests PRODUCT_NAME "TimbrexAmpTests")
+    target_sources(TimbrexAmpTests PRIVATE
+        Tests/AmpTests.cpp
+        Source/dsp/Dreamer.cpp
+    )
+    target_include_directories(TimbrexAmpTests PRIVATE Source)
+    target_compile_definitions(TimbrexAmpTests PRIVATE
+        JUCE_WEB_BROWSER=0
+        JUCE_USE_CURL=0
+        TIMBREX_TESTING=1
+    )
+    target_link_libraries(TimbrexAmpTests PRIVATE
+        juce::juce_dsp
+        juce::juce_recommended_config_flags
+    )
+    add_test(NAME TimbrexAmpTests COMMAND TimbrexAmpTests)
     juce_add_console_app(TimbrexEffectsTestsB PRODUCT_NAME "TimbrexEffectsTestsB")
     target_sources(TimbrexEffectsTestsB PRIVATE
         Tests/EffectsTestsB.cpp

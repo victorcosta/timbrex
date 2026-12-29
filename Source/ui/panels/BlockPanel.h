@@ -80,6 +80,17 @@ private:
     juce::OwnedArray<Knob> knobs;
     Knob* delayKnob = nullptr;      // só no chorus: a faixa do atraso e a realimentação dependem do modo
     Knob* feedbackKnob = nullptr;
+
+    /** Separa o knob que é do Timbrex dos que o amp original tem (BlockStyle::ownParam). */
+    struct OwnMark final : juce::Component
+    {
+        void paint (juce::Graphics&) override;
+        static constexpr int height = 16;
+        bool showsLine = true;
+        int knobWidth = 0;
+    };
+    OwnMark ownMark;
+    Knob* ownKnob = nullptr;
     std::unique_ptr<juce::ParameterAttachment> modeAttachment;
     double delayLo = 0.0, delayHi = 0.0;
     juce::TextButton tapButton { "Tap" };   // só nos delays: escreve o Time ou o Tempo (desfazer inclui)

@@ -33,11 +33,14 @@ Source/
   chain/BlockTypes.*  tabela de tipos (parâmetros, criação) e os blocos gate, amp, cab, delay, reverb
   dsp/NamAmp.*        captura NAM com troca sem trava
   dsp/Resampler.h     reamostrador da captura
+  dsp/TubeCircuit.h   peças dos amps modelados: rede linear, válvulas em tabela e o Newton das portas (TBX-713)
+  dsp/Dreamer.*       amp modelado (Deluxe Reverb AB763, canal Vibrato), sobre o PedalBase
   dsp/Delay.*         delay estéreo
   dsp/DualDelay.*     delay duplo (Dual e Ping-Pong), uma figura por lado (TBX-703)
   dsp/Tuner.*         afinador (YIN numa thread própria)
   ui/                 tema, LookAndFeel e componentes (M3)
 Tests/TestMain.cpp    testes de linha de comando (ctest); --bench mede CPU
+Tests/AmpTests.cpp    amps modelados contra o ngspice (Tests/AmpSpice.h, gerado por Tests/spice/amps.py)
 Tests/UiGallery.cpp   galeria da interface (ctest)
 ```
 
@@ -107,7 +110,7 @@ struct BlockTypeInfo { BlockType type; const char* id; const char* displayName; 
 std::span<const BlockTypeInfo> blockTypes();   // BlockTypes.cpp: gate, amp, cab, delay, reverb (o M4 acrescenta no fim)
 ```
 
-- **Instâncias e parâmetros:** 4 por tipo (`kPoolSize` = 116). Os parâmetros são declarados no construtor (as instâncias 3 e 4 no fim da lista, `ParameterID` versão 3; os tipos depois dos 28 primeiros entram com as 4 instâncias no fim de tudo, com versão maior que a dos anteriores: o Dual Delay é 4); o bloco é criado e preparado por `obtainBlock` na primeira vez que entra na cadeia, com o `chainMutex`, antes de publicar. Só é apagado durante a sessão ao virar cauda (ADR-009 §6) ou quando um amp ou cab troca de arquivo com o áudio rodando (`swapIn`, ADR-009 §7), sempre depois de o áudio largar a cadeia que o usa. Id da instância `<tipo><n>` (`delay1`), id do parâmetro `<instância>.<parâmetro>` (`delay1.time`, `ParameterID` versão 2), nome "Delay 1: Time", uma pasta por instância. `<instância>.bypass` ("Delay 1: Bypass") é criado pelo processor para todos os tipos. Bloco lê seus parâmetros por `std::atomic<float>*` pegos no `create`.
+- **Instâncias e parâmetros:** 4 por tipo (`kPoolSize` = 120). Os parâmetros são declarados no construtor (as instâncias 3 e 4 no fim da lista, `ParameterID` versão 3; os tipos depois dos 28 primeiros entram com as 4 instâncias no fim de tudo, com versão maior que a dos anteriores: o Dual Delay é 4, e os amps modelados, 7, depois do tempo global); o bloco é criado e preparado por `obtainBlock` na primeira vez que entra na cadeia, com o `chainMutex`, antes de publicar. Só é apagado durante a sessão ao virar cauda (ADR-009 §6) ou quando um amp ou cab troca de arquivo com o áudio rodando (`swapIn`, ADR-009 §7), sempre depois de o áudio largar a cadeia que o usa. Id da instância `<tipo><n>` (`delay1`), id do parâmetro `<instância>.<parâmetro>` (`delay1.time`, `ParameterID` versão 2), nome "Delay 1: Time", uma pasta por instância. `<instância>.bypass` ("Delay 1: Bypass") é criado pelo processor para todos os tipos. Bloco lê seus parâmetros por `std::atomic<float>*` pegos no `create`.
 - **Troca da cadeia (ADR-004 §3, ADR-009):** a interface muda o `ChainModel` (ids em ordem, sob `chainMutex`), monta uma `Chain` (lista de ponteiros para o pool) e publica no `ChainRunner` (`std::atomic<Chain*>`). No começo do `process`, a thread de áudio compara a cadeia nova com a ativa:
   - **Um bloco entra, sai ou dá lugar a outro:** transição local. Na posição dele, os dois caminhos recebem o mesmo sinal. Quem entra recebe `reset()` e roda 10 ms sem se ouvir, com a entrada em rampa; depois a saída passa de um ao outro em 10 ms. O resto da cadeia não muda.
   - **Preset, reordenar, mais de um bloco, ou troca em que os dois juntos passariam de 85 % do prazo** (`replaceTransition`): fade-out de 10 ms da saída inteira, troca, `reset()` em quem entrou, 10 ms de silêncio com a entrada deles em rampa e fade-in de 10 ms. A entrada de quem guarda som (`Block::keepsSound`) segue o mesmo fade, senão o degrau voltaria no eco (ADR-009 §7).

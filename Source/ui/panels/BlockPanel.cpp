@@ -44,6 +44,12 @@ BlockPanel::BlockPanel (TimbrexProcessor& p, const juce::String& instanceId, Lib
             toggleAttachments.add (new juce::AudioProcessorValueTreeState::ButtonAttachment (state, param->paramID, *t));
             addAndMakeVisible (t);
         }
+        else if (param->paramID.startsWith ("dreamercab") && param->paramID == id + ".setup")
+        {
+            cabView = std::make_unique<CabView> (*param);
+            cabView->onChange = [this] { repaint (headerArea); };
+            addAndMakeVisible (*cabView);
+        }
         else if (auto* choice = dynamic_cast<juce::AudioParameterChoice*> (param))
         {
             auto* c = combos.add (new juce::ComboBox (label));
@@ -446,6 +452,14 @@ void BlockPanel::resized()
         emptyHintArea = c.removeFromTop ((tight ? Space::xs : Space::l) + textH).withTrimmedTop (tight ? Space::xs : Space::l);
         c.removeFromTop (tight ? 0 : Space::s);
     }
+    if (cabView != nullptr)   // os três knobs numa linha; na janela estreita, numa coluna
+    {
+        c.removeFromTop (Space::m);
+        const auto full = c;
+        const int one = Knob (juce::String()).getPreferredSize().x + 12;
+        c = c.removeFromRight (full.getWidth() >= 1100 ? 3 * one : one);
+        cabView->setBounds (full.withTrimmedRight (c.getWidth() + Space::l));
+    }
     knobsArea = c;
     layoutKnobs();
 
@@ -593,6 +607,17 @@ void BlockPanel::paint (juce::Graphics& g)
     g.setColour (textSecondary);
     g.drawText (joined ? style.subtitle + (style.hint.isEmpty() ? juce::String() : " · "_u + style.hint) : juce::String ("No Mix: path A goes to L and path B to R. A stereo path is summed to mono, and out-of-phase sound can cancel."),
                 h.removeFromTop (18), juce::Justification::centredLeft, true);
+
+    if (cabView != nullptr)   // o que está soando, à esquerda do liga/desliga
+    {
+        auto now = headerArea.withTrimmedRight (powerSize + Space::l).removeFromRight (260);
+        g.setFont (font (Type::title));
+        g.setColour (cat);
+        g.drawText (cabView->getMic() + " · "_u + cabView->getPosition(), now.removeFromTop (28), juce::Justification::centredRight, false);
+        g.setFont (font (Type::value));
+        g.setColour (textSecondary);
+        g.drawText (cabView->getPlacement(), now.removeFromTop (18), juce::Justification::centredRight, false);
+    }
 
     if (! emptyHintArea.isEmpty())
     {

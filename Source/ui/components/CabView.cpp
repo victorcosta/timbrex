@@ -1,0 +1,312 @@
+#include "CabView.h"
+
+#include "Text.h"
+#include "dsp/DreamerCab.h"
+
+using namespace Theme;
+
+namespace ui
+{
+
+namespace
+{
+    constexpr int labelHeight = 16, labelGap = 6, columnGap = 20, columnGapSmall = 12;
+    constexpr float frontW = 252.0f, frontH = 236.0f;
+    constexpr int pointLabelWidth = 88;
+
+    juce::Colour cabColour() { return categoryColour (Category::cabinet); }
+
+    struct MicInfo { const char* name; const char* kind; };
+    constexpr MicInfo micInfo[] { { "SM57", "Dynamic" }, { "i5", "Dynamic" }, { "MD421", "Dynamic" }, { "SM7B", "Dynamic" }, { "SM94", "Condenser" }, { "C414", "Condenser" }, { "R121", "Ribbon" } };
+
+    // Onde cada posição fica no falante e onde vai o rótulo
+    struct PointInfo { const char* position; const char* label; juce::Point<float> dot, text; };
+    const PointInfo pointInfo[] {
+        { "Cone Edge", "Cone Edge", { 177, 84 }, { 262, 84 } },   { "Cone", "Cone", { 161, 110 }, { 262, 112 } },
+        { "Cap Edge", "Cap Edge", { 148, 126 }, { 262, 140 } },   { "Cap", "Cap", { 126, 135 }, { 262, 168 } },
+    };
+
+    int find (const juce::String& mic, const juce::String& position)
+    {
+        const auto& all = DreamerCab::setups();
+        for (size_t i = 0; i < all.size(); ++i)
+            if (mic == all[i].mic && position == all[i].position)
+                return (int) i;
+        return -1;
+    }
+
+    /** O que o pacote não confirma fica dito aqui, em vez de suposto no desenho. */
+    juce::String help (const juce::String&)
+    {
+        return "Close to the speaker. The exact distance is not confirmed.";
+    }
+}
+
+/** Uma opção de um grupo em que só uma vale. Setas passam às vizinhas; Espaço e Enter escolhem. */
+class CabView::Choice : public juce::Button
+{
+public:
+    Choice (const juce::String& id, const juce::String& title) : juce::Button (title), choice (id)
+    {
+        setTitle (title);
+        setWantsKeyboardFocus (true);
+        setMouseClickGrabsKeyboardFocus (false);   // tocando, Espaço segue ligando e desligando o bloco
+    }
+
+    const juce::String choice;
+    std::function<void (int)> onArrow;
+
+    bool keyPressed (const juce::KeyPress& k) override
+    {
+        if (k == juce::KeyPress::spaceKey)
+        {
+            triggerClick();
+            return true;
+        }
+        // as quatro setas ficam no grupo: soltas, ← e → trocariam o preset
+        const bool back = k == juce::KeyPress::upKey || k == juce::KeyPress::leftKey, on = k == juce::KeyPress::downKey || k == juce::KeyPress::rightKey;
+        if (back || on)
+        {
+            if (onArrow) onArrow (back ? -1 : 1);
+            return true;
+        }
+        return juce::Button::keyPressed (k);
+    }
+
+    void focusGained (FocusChangeType cause) override { focusVisible = cause != focusChangedByMouseClick; repaint(); }
+    void focusLost (FocusChangeType) override         { focusVisible = false; repaint(); }
+
+    std::unique_ptr<juce::AccessibilityHandler> createAccessibilityHandler() override
+    {
+        struct Handler final : juce::AccessibilityHandler
+        {
+            explicit Handler (Choice& c)
+                : juce::AccessibilityHandler (c, juce::AccessibilityRole::radioButton, juce::AccessibilityActions().addAction (juce::AccessibilityActionType::press, [&c] { c.triggerClick(); })), button (c) {}
+            juce::AccessibleState getCurrentState() const override
+            {
+                const auto state = juce::AccessibilityHandler::getCurrentState().withCheckable();
+                return button.getToggleState() ? state.withChecked() : state;
+            }
+            juce::String getTitle() const override { return button.getTitle(); }
+            juce::String getHelp() const override  { return button.getTooltip(); }
+            Choice& button;
+        };
+        return std::make_unique<Handler> (*this);
+    }
+
+protected:
+    bool focusVisible = false;
+};
+
+class CabView::MicButton final : public Choice
+{
+public:
+    explicit MicButton (const MicInfo& m) : Choice (m.name, juce::String ("Microphone ") + m.name + ", " + juce::String (m.kind).toLowerCase()), kind (m.kind) {}
+
+    void paintButton (juce::Graphics& g, bool over, bool down) override
+    {
+        const bool on = getToggleState();
+        const auto r = getLocalBounds().toFloat().reduced (0.5f);
+        g.setColour (down ? Colours::bgSunken : over || on ? Colours::bgHover : Colours::bgPanel);
+        g.fillRoundedRectangle (r, Radius::control);
+        g.setColour (on ? cabColour() : Colours::lineStrong);
+        g.drawRoundedRectangle (r, Radius::control, 1.0f);
+        auto text = getLocalBounds().reduced (10, 0);
+        g.setFont (font (Type::bodyStrong));
+        g.setColour (on ? cabColour() : Colours::textPrimary);
+        g.drawText (choice, text, juce::Justification::centredLeft, false);
+        if (getWidth() >= 150)
+        {
+            g.setFont (font (Type::small));
+            g.setColour (Colours::textSecondary);
+            g.drawText (kind, text, juce::Justification::centredRight, false);
+        }
+        if (focusVisible)
+            drawFocusRing (g, getLocalBounds().toFloat(), Radius::control);
+    }
+
+private:
+    const juce::String kind;
+};
+
+class CabView::PointButton final : public Choice
+{
+public:
+    explicit PointButton (const PointInfo& p) : Choice (p.position, juce::String ("Position ") + juce::String (p.position)), info (p) { setTooltip (help (p.position)); }
+
+    const PointInfo& info;
+
+    /** Coordenadas da CabView: o ponto e o centro do rótulo (nos da frente, a borda esquerda). */
+    void place (juce::Point<float> dot, juce::Point<float> text)
+    {
+        const auto labelBox = juce::Rectangle<float> (text.x, text.y - 13.0f, (float) pointLabelWidth, 26.0f);
+        const auto box = labelBox.getUnion (juce::Rectangle<float> (24.0f, 24.0f).withCentre (dot)).getSmallestIntegerContainer();
+        setBounds (box);
+        at = dot - box.getPosition().toFloat();
+        label = labelBox - box.getPosition().toFloat();
+        repaint();
+    }
+
+    bool hitTest (int x, int y) override
+    {
+        const juce::Point<float> p ((float) x, (float) y);
+        return p.getDistanceFrom (at) <= 9.0f || label.contains (p);   // evita os pontos vizinhos se sobreporem na janela estreita; o rótulo mantém a área grande
+    }
+
+    void paintButton (juce::Graphics& g, bool over, bool) override
+    {
+        const bool on = getToggleState();
+        const auto to = label.getPosition().translated (-2.0f, label.getHeight() * 0.5f);
+        g.setColour (on ? cabColour() : Colours::lineStrong);
+        g.drawLine ({ at, to }, 1.0f);
+        const float r = on ? 7.0f : 5.0f;
+        const auto dot = juce::Rectangle<float> (2.0f * r, 2.0f * r).withCentre (at);
+        g.setColour (on ? cabColour() : Colours::bgPanel);
+        g.fillEllipse (dot);
+        g.setColour (on || over ? Colours::textPrimary : Colours::textSecondary);
+        g.drawEllipse (dot, 1.5f);
+        g.setFont (font (on ? Type::bodyStrong : Type::value));
+        g.setColour (on ? cabColour() : over ? Colours::textPrimary : Colours::textSecondary);
+        g.drawText (info.label, label.reduced (4.0f, 0.0f), juce::Justification::centredLeft, false);
+        if (focusVisible)
+            drawFocusRing (g, label, Radius::control);
+    }
+
+private:
+    juce::Point<float> at;
+    juce::Rectangle<float> label;
+};
+
+// ---------------------------------------------------------------------------
+CabView::CabView (juce::RangedAudioParameter& setup)
+{
+    setTitle ("Microphone and position");
+    for (const auto& m : micInfo)
+    {
+        auto* b = mics.add (new MicButton (m));
+        b->onClick = [this, b] { pickMic (b->choice); };
+        b->onArrow = [this] (int by) { step (true, by); };
+        addAndMakeVisible (b);
+    }
+    for (const auto& p : pointInfo)
+    {
+        auto* b = points.add (new PointButton (p));
+        b->onClick = [this, b] { pickPosition (b->choice); };
+        b->onArrow = [this] (int by) { step (false, by); };
+        addChildComponent (b);
+    }
+    attachment = std::make_unique<juce::ParameterAttachment> (setup, [this] (float v) { show (juce::roundToInt (v)); });
+    attachment->sendInitialUpdate();
+}
+
+CabView::~CabView() = default;
+
+juce::String CabView::getMic() const      { return DreamerCab::setups()[(size_t) index].mic; }
+juce::String CabView::getPosition() const { return DreamerCab::setups()[(size_t) index].position; }
+juce::String CabView::getPlacement() const { return "Close mic"; }
+
+void CabView::show (int newIndex)
+{
+    index = juce::jlimit (0, DreamerCab::numIrs - 1, newIndex);
+    for (auto* b : mics)
+        b->setToggleState (b->choice == getMic(), juce::dontSendNotification);
+    for (auto* b : points)
+    {
+        b->setVisible (find (getMic(), b->choice) >= 0);
+        b->setToggleState (b->choice == getPosition(), juce::dontSendNotification);
+        if (b->getToggleState()) b->toFront (false);
+    }
+    repaint();
+    if (onChange) onChange();
+}
+
+void CabView::set (int newIndex)
+{
+    if (newIndex >= 0 && newIndex != index)
+        attachment->setValueAsCompleteGesture ((float) newIndex);   // um gesto: um desfazer, e entra na cena atual
+}
+
+void CabView::pickPosition (const juce::String& position) { set (find (getMic(), position)); }
+
+void CabView::pickMic (const juce::String& mic)
+{
+    for (const auto& position : { getPosition(), juce::String ("Cap Edge") })
+        if (const int i = find (mic, position); i >= 0)
+            return set (i);
+    const auto& all = DreamerCab::setups();
+    set ((int) (std::find_if (all.begin(), all.end(), [&] (const auto& s) { return mic == s.mic; }) - all.begin()));
+}
+
+void CabView::step (bool forMics, int by)
+{
+    std::vector<Choice*> shown;
+    for (auto* b : forMics ? mics : points)
+        if (b->isVisible())
+            shown.push_back (b);
+    const auto now = std::find_if (shown.begin(), shown.end(), [] (auto* b) { return b->getToggleState(); });
+    const int to = juce::jlimit (0, (int) shown.size() - 1, (int) (now - shown.begin()) + by);
+    auto* target = shown[(size_t) to];
+    forMics ? pickMic (target->choice) : pickPosition (target->choice);
+    target->grabKeyboardFocus();
+}
+
+void CabView::resized()
+{
+    auto r = getLocalBounds();
+    const bool narrow = getWidth() < 650;
+    const int gap = narrow ? columnGapSmall : columnGap;
+    auto list = r.removeFromLeft (narrow ? 104 : 190).withTrimmedTop (labelHeight + labelGap);
+    const int rowGap = 4, rowHeight = juce::jmin (30, (list.getHeight() - 6 * rowGap) / 7);
+    for (auto* b : mics)
+    {
+        b->setBounds (list.removeFromTop (rowHeight));
+        list.removeFromTop (rowGap);
+    }
+    r.removeFromLeft (gap);
+    r.removeFromTop (labelHeight + labelGap);
+
+    const float scale = juce::jlimit (0.5f, 1.25f, juce::jmin ((float) r.getHeight() / frontH, ((float) r.getWidth() - pointLabelWidth - 10.0f) / frontW));
+    frontScale = scale;
+    frontArea = juce::Rectangle<float> (frontW * scale, frontH * scale).withCentre (r.toFloat().getCentre());
+    for (auto* c : points)
+    {
+        auto* b = static_cast<PointButton*> (c);
+        const auto dot = frontArea.getPosition() + b->info.dot * scale;
+        const auto text = juce::Point<float> (frontArea.getRight() + 8.0f,
+                                              frontArea.getY() + 135.0f * scale + (b->info.text.y - 126.0f) * juce::jmax (scale, 0.93f));
+        b->place (dot, text);
+    }
+}
+
+void CabView::paint (juce::Graphics& g)
+{
+    using namespace Theme::Colours;
+    const auto cone = cabColour().withMultipliedBrightness (0.42f).withMultipliedSaturation (0.8f), cap = cabColour().withMultipliedBrightness (0.58f).withMultipliedSaturation (0.8f);
+    g.setFont (font (Type::label));
+    g.setColour (textSecondary);
+    const auto heading = [&] (const char* text, float x) { g.drawText (labelText (text), juce::Rectangle<float> (x, 0.0f, 160.0f, (float) labelHeight), juce::Justification::centredLeft, false); };
+    heading ("Microphone", 0.0f);
+    heading ("Position", frontArea.getX());
+
+    // de frente: o combo, a tela e o falante
+    {
+        juce::Graphics::ScopedSaveState save (g);
+        g.addTransform (juce::AffineTransform::scale (frontScale).translated (frontArea.getPosition()));
+        const auto box = [&] (juce::Rectangle<float> r, float radius, juce::Colour fill, juce::Colour edge) { g.setColour (fill); g.fillRoundedRectangle (r, radius); g.setColour (edge); g.drawRoundedRectangle (r, radius, 1.0f); };
+        const auto disc = [&] (float radius) { return juce::Rectangle<float> (2.0f * radius, 2.0f * radius).withCentre ({ 126.0f, 135.0f }); };
+        box ({ 1.0f, 1.0f, 250.0f, 234.0f }, 10.0f, bgRaised, lineStrong);
+        box ({ 14.0f, 14.0f, 224.0f, 26.0f }, 4.0f, bgSunken, line);
+        g.setColour (lineStrong);
+        for (int i = 0; i < 6; ++i) g.fillEllipse (29.0f + 22.0f * (float) i, 22.0f, 10.0f, 10.0f);
+        box ({ 14.0f, 48.0f, 224.0f, 176.0f }, 4.0f, bgBase, line);
+        g.setColour (bgRaised);   g.fillEllipse (disc (82.0f));
+        g.setColour (lineStrong); g.drawEllipse (disc (82.0f), 2.0f);
+        g.setColour (cone);       g.fillEllipse (disc (74.0f));
+        g.setColour (cap.withAlpha (0.6f));
+        for (const float radius : { 66.0f, 58.0f, 50.0f, 42.0f }) g.drawEllipse (disc (radius), 1.0f);
+        g.setColour (cap);        g.fillEllipse (disc (24.0f));
+    }
+
+}
+
+} // namespace ui

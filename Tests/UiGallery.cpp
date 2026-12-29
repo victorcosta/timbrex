@@ -7,6 +7,7 @@
 #include <juce_audio_formats/juce_audio_formats.h>
 #include <juce_gui_basics/juce_gui_basics.h>
 
+#include "dsp/DreamerCab.h"
 #include "OneShotServer.h"
 #include "PluginEditor.h"
 #include "PluginProcessor.h"
@@ -4128,6 +4129,113 @@ namespace
         }
     }
 
+    /** Microfone e posição do Dreamer Cab (TBX-751), pela janela real: o que aparece, clique, teclado, leitor de tela e desfazer. */
+    void checkCabView (TimbrexProcessor& proc, TimbrexEditor& editor, ui::BlockPanel& panel, const juce::String& tag, const juce::File& dir, const juce::String& size)
+    {
+        auto* view = findAll<ui::CabView> (panel)[0];
+        const auto value = [&] { return juce::roundToInt (proc.apvts.getRawParameterValue ("dreamercab1.setup")->load()); };
+        const auto button = [&] (const juce::String& title) -> juce::Button*
+        {
+            for (auto* b : findAll<juce::Button> (*view))
+                if (b->getTitle().startsWith (title)) return b;
+            return nullptr;
+        };
+        const auto shown = [&] (const juce::String& prefix)
+        {
+            juce::StringArray out;
+            for (auto* b : findAll<juce::Button> (*view))
+                if (b->isVisible() && b->getTitle().startsWith (prefix)) out.add (b->getTitle().fromFirstOccurrenceOf (prefix, false, false));
+            return out;
+        };
+        proc.getUndoManager().clearUndoHistory();
+        check (findAll<juce::ComboBox> (panel).empty() && shown ("Microphone ").size() == 7 && value() == 1, tag + ": 7 microfones, sem lista de arquivos nem de combinações"_u);
+
+        // só o que foi medido, em cada microfone; e tudo dentro da área, sem um rótulo cobrir outro
+        const auto& all = DreamerCab::setups();
+        bool only = true, inside = true, apart = true;
+        for (const auto* mic : { "SM57", "i5", "MD421", "SM7B", "SM94", "C414", "R121" })
+        {
+            view->pickMic (mic);
+            juce::StringArray want;
+            for (const auto& s : all) if (juce::String (s.mic) == mic) want.add (s.position);
+            auto got = shown ("Position ");
+            want.sort (false); got.sort (false);
+            only = only && got == want && view->getMic() == mic;
+            std::vector<juce::Button*> points;
+            for (auto* b : findAll<juce::Button> (*view)) if (b->isVisible() && b->getTitle().startsWith ("Position ")) points.push_back (b);
+            for (auto* b : points)
+            {
+                inside = inside && view->getLocalBounds().contains (b->getBounds());
+                for (auto* other : points)   // o meio do rótulo de um não pode cair em outro
+                    if (other != b)
+                        for (int x = b->getX(); x < b->getRight(); x += 3)
+                            for (int y = b->getY(); y < b->getBottom(); y += 3)
+                                apart = apart && ! (b->hitTest (x - b->getX(), y - b->getY()) && other->getBounds().contains (x, y)
+                                                    && other->hitTest (x - other->getX(), y - other->getY()));
+            }
+            savePng (editor, dir.getChildFile ("dreamer-cab-" + juce::String (mic) + "-" + size + ".png"), 1.0f);
+        }
+        check (only, tag + ": cada microfone mostra só as posições que existem"_u);
+        check (inside && apart, tag + ": pontos e rótulos dentro da área, sem um cobrir o outro"_u);
+
+        view->pickMic ("C414");
+        view->pickPosition ("Cone Edge");
+        view->pickMic ("R121");
+        check (view->getMic() == "R121" && view->getPosition() == "Cone Edge", tag + ": trocar de microfone mantém a posição"_u);
+
+        // clique de verdade, no ponto e no rótulo: precisa da janela na tela
+        const bool wasOnDesktop = editor.isOnDesktop();
+        if (! wasOnDesktop)
+        {
+            editor.setAlwaysOnTop (true);
+            editor.addToDesktop (0);
+            editor.setVisible (true);
+            juce::Process::makeForegroundProcess();
+            settleUi();
+        }
+        view->pickMic ("SM57");
+        settleUi();
+        {
+            auto& b = *button ("Position Cone Edge");
+            realClick (editor, b, { b.getWidth() - 30, 14 });
+            settleUi();
+        }
+        check (view->getPosition() == "Cone Edge", tag + ": clique no rótulo escolhe a posição"_u);
+        realClick (editor, *button ("Microphone MD421"), { 30, 12 });
+        settleUi();
+        check (view->getMic() == "MD421" && view->getPosition() == "Cone Edge", tag + ": clique no microfone mantém a posição"_u);
+
+        // teclado: setas dentro do grupo (sem trocar o preset), Espaço escolhe (sem desligar o bloco)
+        const auto presetBefore = proc.getPresetName();
+        const auto press = [&] (const juce::String& title, juce::KeyPress k) { static_cast<juce::Component*> (button (title))->keyPressed (k); };
+        button ("Microphone MD421")->grabKeyboardFocus();
+        press ("Microphone MD421", key (juce::KeyPress::downKey));
+        const bool down = view->getMic() == "SM7B";
+        press ("Position Cone Edge", key (juce::KeyPress::rightKey));
+        const bool right = view->getPosition() == "Cone";
+        press ("Position Cap", key (juce::KeyPress::spaceKey));
+        settleUi();
+        check (down && right && view->getPosition().startsWith ("Cap") && proc.getPresetName() == presetBefore && proc.apvts.getRawParameterValue ("dreamercab1.bypass")->load() < 0.5f,
+               tag + ": setas e Espaço ficam no gabinete"_u);
+
+        // leitor de tela
+        bool read = true;
+        for (auto* b : findAll<juce::Button> (*view))
+            if (b->isVisible())
+            {
+                auto* h = b->getAccessibilityHandler();
+                read = read && b->getWantsKeyboardFocus() && h != nullptr && h->getRole() == juce::AccessibilityRole::radioButton && h->getTitle().isNotEmpty()
+                       && h->getCurrentState().isChecked() == b->getToggleState();
+            }
+        check (read, tag + ": cada opção tem foco, nome, papel e estado para o leitor de tela"_u);
+        check (button ("Position Cap")->getTooltip().contains ("exact distance is not confirmed"), tag + ": a dica diz que a distância de perto não é conhecida"_u);
+        view->pickMic ("SM57");
+        view->pickPosition ("Cap Edge");
+        settleUi();
+        if (! wasOnDesktop)
+            editor.removeFromDesktop();
+    }
+
     void testDensePanels (const juce::File& dir)
     {
         std::cout << "Painéis com muitos knobs (TBX-311)\n"_u;
@@ -4135,9 +4243,9 @@ namespace
         Rig rig;
         auto& proc = rig.proc;
         const auto eq = proc.addBlock ("eq");
-        const juce::StringArray added { eq, proc.addBlock ("pitch"), proc.addBlock ("octaver"), proc.addBlock ("dreamer") };   // TBX-409, TBX-713
+        const juce::StringArray added { eq, proc.addBlock ("pitch"), proc.addBlock ("octaver"), proc.addBlock ("dreamer"), proc.addBlock ("dreamercab") };   // TBX-409, TBX-713
         auto editor = makeEditor (proc);
-        for (const auto& blockId : juce::StringArray { added[0], "delay1", added[1], added[2], added[3], "amp1", "cab1" })   // amp e gabinete: TBX-417
+        for (const auto& blockId : juce::StringArray { added[0], "delay1", added[1], added[2], added[3], added[4], "amp1", "cab1" })   // amp e gabinete: TBX-417
             for (const auto size : { juce::Point<int> (1280, 800), juce::Point<int> (960, 600) })
             {
                 editor->setSize (size.x, size.y);
@@ -4182,6 +4290,8 @@ namespace
                     check (first->getValue() == before && view->getViewPosition().y > 0, tag + ": roda sobre o knob rola o painel e não muda o valor"_u);
                 }
                 savePng (*editor, dir.getChildFile ("painel-" + blockId + "-" + juce::String (size.x) + ".png"), 1.0f);
+                if (blockId == "dreamercab1")
+                    checkCabView (proc, *editor, *panel, tag, dir, juce::String (size.x));
                 if (blockId == "dreamer1")   // TBX-713: modelado, sem biblioteca de capturas; o Output é do Timbrex, e o painel diz isso
                 {
                     juce::StringArray names;

@@ -185,8 +185,18 @@ juce_add_binary_data(TimbrexAssets SOURCES
 )
 set_target_properties(TimbrexAssets PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
+# IRs do Dreamer Cab (TBX-751), CC BY 4.0: permissão privada e adaptações em LICENSE.md, na mesma pasta. A tabela que as usa está em Source/dsp/DreamerCab.cpp.
+file(GLOB TIMBREX_CAB_IRS CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/Resources/cabs/deluxe-reverb-1966-c12q/*.wav)
+list(LENGTH TIMBREX_CAB_IRS TIMBREX_CAB_IR_COUNT)
+if(NOT TIMBREX_CAB_IR_COUNT EQUAL 28)
+    message(FATAL_ERROR "Dreamer Cab: esperava 28 IRs em Resources/cabs/deluxe-reverb-1966-c12q, achei ${TIMBREX_CAB_IR_COUNT}")
+endif()
+juce_add_binary_data(TimbrexCabs NAMESPACE CabData HEADER_NAME CabData.h SOURCES ${TIMBREX_CAB_IRS})
+set_target_properties(TimbrexCabs PROPERTIES POSITION_INDEPENDENT_CODE ON)
+
 # Compilado direto em cada alvo (e não numa biblioteca): os módulos JUCE são compilados por alvo.
 set(TIMBREX_UI_SOURCES
+    Source/ui/components/CabView.cpp
     Source/ui/Theme.cpp
     Source/ui/Preferences.cpp
     Source/app/UpdateCheck.cpp
@@ -227,6 +237,7 @@ target_sources(Timbrex PRIVATE
     Source/dsp/NamAmp.cpp
     Source/dsp/Delay.cpp
     Source/dsp/Dreamer.cpp
+    Source/dsp/DreamerCab.cpp
     Source/dsp/DualDelay.cpp
     Source/dsp/Tuner.cpp
     ${TIMBREX_UI_SOURCES}
@@ -265,6 +276,7 @@ target_link_libraries(Timbrex
     PRIVATE
         nam_core
         TimbrexAssets
+        TimbrexCabs
         signalsmith-stretch
         ${TIMBREX_REVERB_LIBS}
         juce::juce_audio_utils
@@ -304,7 +316,8 @@ if(TIMBREX_BUILD_TESTS)
         Source/dsp/NamAmp.cpp
         Source/dsp/Delay.cpp
         Source/dsp/Dreamer.cpp
-            Source/dsp/DualDelay.cpp
+        Source/dsp/DreamerCab.cpp
+        Source/dsp/DualDelay.cpp
         Source/dsp/Tuner.cpp
         Source/dsp/GreenDrive.cpp
         Source/dsp/BBDrive.cpp
@@ -341,6 +354,7 @@ if(TIMBREX_BUILD_TESTS)
     target_link_libraries(TimbrexTests PRIVATE
         nam_core
         TimbrexAssets
+        TimbrexCabs
         signalsmith-stretch
         ${TIMBREX_REVERB_LIBS}
         juce::juce_audio_utils
@@ -378,7 +392,8 @@ if(TIMBREX_BUILD_TESTS)
         Source/dsp/NamAmp.cpp
         Source/dsp/Delay.cpp
         Source/dsp/Dreamer.cpp
-            Source/dsp/DualDelay.cpp
+        Source/dsp/DreamerCab.cpp
+        Source/dsp/DualDelay.cpp
         Source/dsp/Tuner.cpp
         Source/dsp/GreenDrive.cpp
         Source/dsp/BBDrive.cpp
@@ -411,6 +426,7 @@ if(TIMBREX_BUILD_TESTS)
     target_link_libraries(TimbrexUiGallery PRIVATE
         nam_core
         TimbrexAssets
+        TimbrexCabs
         signalsmith-stretch
         ${TIMBREX_REVERB_LIBS}
         juce::juce_audio_utils
@@ -463,6 +479,22 @@ if(TIMBREX_BUILD_TESTS)
         juce::juce_recommended_config_flags
     )
     add_test(NAME TimbrexAmpTests COMMAND TimbrexAmpTests)
+    juce_add_console_app(TimbrexCabTests PRODUCT_NAME "TimbrexCabTests")
+    target_sources(TimbrexCabTests PRIVATE
+        Tests/CabTests.cpp
+        Source/dsp/DreamerCab.cpp
+    )
+    target_include_directories(TimbrexCabTests PRIVATE Source)
+    target_compile_definitions(TimbrexCabTests PRIVATE
+        JUCE_WEB_BROWSER=0
+        JUCE_USE_CURL=0
+    )
+    target_link_libraries(TimbrexCabTests PRIVATE
+        TimbrexCabs
+        juce::juce_dsp
+        juce::juce_recommended_config_flags
+    )
+    add_test(NAME TimbrexCabTests COMMAND TimbrexCabTests)
     juce_add_console_app(TimbrexEffectsTestsB PRODUCT_NAME "TimbrexEffectsTestsB")
     target_sources(TimbrexEffectsTestsB PRIVATE
         Tests/EffectsTestsB.cpp

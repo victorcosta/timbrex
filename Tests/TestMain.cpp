@@ -1155,8 +1155,8 @@ namespace
         for (auto* p : proc.getParameters())
             if (auto* r = dynamic_cast<juce::RangedAudioParameter*> (p))
                 ids.addIfNotAlreadyThere (r->paramID);
-        check (ids.size() == proc.getParameters().size() && ids.size() == 749,   // + 20 do Dreamer (TBX-713: 4 x (bypass + Volume, Treble, Bass, Output)) - 24 do Harmonizer (TBX-744: 4 x (bypass + 5)) + 41 do tempo global (TBX-506: tempo; Sync de 5 tipos, Division de 3 e as duas do Rotary, x 4) + 7 da união dos caminhos (TBX-708) + 665 até o TBX-702 + 40 do Dual Delay (TBX-703: 4 x (bypass + 9)). As 665: 335 com 2 instâncias por tipo + 330 das instâncias 3 e 4 (TBX-702). As 335: - 10 do Drive genérico (TBX-715: 2 x (bypass + Mode, Gain, Tone, Level)) + 4 do Boost (TBX-720: 2 x (bypass + Gain)) + 10 do Big Fuzz (TBX-719: 2 x (bypass + Sustain, Tone, Volume + Version)) + 8 do Rotary (TBX-414: 2 x (bypass + Speed, Balance, Mix)) + 12 do Cruncher (TBX-718: 2 x (bypass + Volume, Drive, EQ, Air + Headroom)) + 10 do Yellow Distortion (TBX-716: 2 x (bypass + Distortion, Tone, Level + Mode)) + 10 do Rato (TBX-717: 2 x (bypass + Distortion, Filter, Volume + Mode)) + 2 da chave TS9/TS808 do Green Drive (TBX-714: 2 x 1) + 26 de BB Drive, Centauro e ODC (TBX-712: 2 x (4 + 4 + 5)) + 14 do TBX-417 (2 x (5 do Amp + 2 do Gabinete)) + 8 do Green Drive (TBX-712) + 2 globais do limitador de saída + 141 + 14 do delay (TBX-407) + 4 do reverb (TBX-408) + 4 do ganho de Amp e Gabinete - 4 (delay: Sync e ping-pong) - 4 (tremolo: Sync e Division), TBX-412 + 4 do reverb (Low Damp e Mod, TBX-413) + 28 de Pitch, Harmonizer e Octaver (TBX-409) + 52 do reverb virando um bloco por tipo (TBX-415: 2 x (7 + 7 + 7 + 5 + 8) - 16)
-               juce::String (ids.size()) + " parâmetros com id único (5 globais + 4 instâncias de 29 tipos + 7 da união + 41 do tempo)"_u);
+        check (ids.size() == proc.getParameters().size() && ids.size() == 769,   // + 20 do Dreamer Cab (TBX-751: 4 x (bypass + Mic Setup, Low Cut, High Cut, Volume)) + 20 do Dreamer (TBX-713: 4 x (bypass + Volume, Treble, Bass, Output)) - 24 do Harmonizer (TBX-744: 4 x (bypass + 5)) + 41 do tempo global (TBX-506: tempo; Sync de 5 tipos, Division de 3 e as duas do Rotary, x 4) + 7 da união dos caminhos (TBX-708) + 665 até o TBX-702 + 40 do Dual Delay (TBX-703: 4 x (bypass + 9)). As 665: 335 com 2 instâncias por tipo + 330 das instâncias 3 e 4 (TBX-702). As 335: - 10 do Drive genérico (TBX-715: 2 x (bypass + Mode, Gain, Tone, Level)) + 4 do Boost (TBX-720: 2 x (bypass + Gain)) + 10 do Big Fuzz (TBX-719: 2 x (bypass + Sustain, Tone, Volume + Version)) + 8 do Rotary (TBX-414: 2 x (bypass + Speed, Balance, Mix)) + 12 do Cruncher (TBX-718: 2 x (bypass + Volume, Drive, EQ, Air + Headroom)) + 10 do Yellow Distortion (TBX-716: 2 x (bypass + Distortion, Tone, Level + Mode)) + 10 do Rato (TBX-717: 2 x (bypass + Distortion, Filter, Volume + Mode)) + 2 da chave TS9/TS808 do Green Drive (TBX-714: 2 x 1) + 26 de BB Drive, Centauro e ODC (TBX-712: 2 x (4 + 4 + 5)) + 14 do TBX-417 (2 x (5 do Amp + 2 do Gabinete)) + 8 do Green Drive (TBX-712) + 2 globais do limitador de saída + 141 + 14 do delay (TBX-407) + 4 do reverb (TBX-408) + 4 do ganho de Amp e Gabinete - 4 (delay: Sync e ping-pong) - 4 (tremolo: Sync e Division), TBX-412 + 4 do reverb (Low Damp e Mod, TBX-413) + 28 de Pitch, Harmonizer e Octaver (TBX-409) + 52 do reverb virando um bloco por tipo (TBX-415: 2 x (7 + 7 + 7 + 5 + 8) - 16)
+               juce::String (ids.size()) + " parâmetros com id único (5 globais + 4 instâncias de 30 tipos + 7 da união + 41 do tempo)"_u);
 
         // TBX-702: as instâncias 3 e 4 entram depois de tudo o que já existia (o índice dos antigos não muda) e com versionHint 3 (ordem do AU)
         bool order = true;
@@ -1169,7 +1169,7 @@ namespace
         }
         check (order && ids[321] == ParamIDs::limiter && ids[322] == ParamIDs::limiterMode && ids[323] == "gate3.bypass" && ids[640] == "boost4.gain",
                "instâncias 3 e 4 no fim da lista, versionHint 3; os 323 de antes no mesmo índice (sem o Harmonizer, TBX-744)"_u);
-        bool later = ids[641] == "dualdelay1.bypass" && ids[680] == "dualdelay4.highpass" && ids[681] == "mix1.levela" && ids[685] == "mix1.invertb" && ids[686] == "mix1.delaya" && ids[687] == "mix1.delayb" && ids[688] == ParamIDs::tempo && ids[689] == "delay1.sync" && ids[692] == "delay4.sync" && ids[693] == "tremolo1.sync" && ids[694] == "tremolo1.division" && ids[728] == "rotary4.fastdiv" && ids[729] == "dreamer1.bypass" && ids[748] == "dreamer4.gain";   // novos parâmetros só entram no fim
+        bool later = ids[641] == "dualdelay1.bypass" && ids[680] == "dualdelay4.highpass" && ids[681] == "mix1.levela" && ids[685] == "mix1.invertb" && ids[686] == "mix1.delaya" && ids[687] == "mix1.delayb" && ids[688] == ParamIDs::tempo && ids[689] == "delay1.sync" && ids[692] == "delay4.sync" && ids[693] == "tremolo1.sync" && ids[694] == "tremolo1.division" && ids[728] == "rotary4.fastdiv" && ids[729] == "dreamer1.bypass" && ids[748] == "dreamer4.gain" && ids[749] == "dreamercab1.bypass" && ids[768] == "dreamercab4.gain";   // novos parâmetros só entram no fim
         std::set<int> hashes;
         for (int i = 0; i < ids.size(); ++i)
         {
@@ -2529,6 +2529,7 @@ namespace
             { "bigfuzz",    "bigfuzz1.version",    "Big Fuzz 1: Version",         { { "bigfuzz1.sustain", 0.7f }, { "bigfuzz1.volume", 0.5f } } },
             { "boost",      "boost1.gain",         "Boost 1: Gain",               { { "boost1.gain", 12.0f } } },
             { "dreamer",    "dreamer1.gain",       "Dreamer 1: Output",           {} },
+            { "dreamercab", "dreamercab1.setup",   "Dreamer Cab 1: Mic Setup",    {} },
         };
 
         const auto input = makeRichSignal ((int) sr, sr, 0.3, 0.0);
@@ -7282,6 +7283,111 @@ namespace
         }
     }
 
+    // TBX-751: o gabinete de referência no bloco, no preset, nas cenas, na automação e no desfazer. A convolução em si é do TimbrexCabTests.
+    void testDreamerCab()
+    {
+        std::cout << "Dreamer Cab no bloco: 28 medidas, preset, cenas, automação, desfazer (TBX-751)"_u << std::endl;
+        TempDir tmp;
+        const auto cab = [] (const juce::String& values) { return sceneBlock ("dreamercab", values); };
+        const auto input = makeRichSignal (24000, 48000.0, 0.3, 0.0);
+        const auto settled = [&] (TimbrexProcessor& q) { renderProcessor (q, input, 128); return renderProcessor (q, input, 128)[0]; };
+        const auto difference = [] (const std::vector<float>& x, const std::vector<float>& y)
+        {
+            float d = 0.0f, peak = 0.0f;
+            for (size_t i = 0; i < x.size(); ++i) { d = juce::jmax (d, std::abs (x[i] - y[i])); peak = juce::jmax (peak, std::abs (x[i])); }
+            return d / peak;
+        };
+        const auto turn = [] (TimbrexProcessor& q, const juce::String& id, float value)   // um gesto, como na interface
+        {
+            auto* p = q.apvts.getParameter (id);
+            p->beginChangeGesture();
+            p->setValueNotifyingHost (p->convertTo0to1 (value));
+            p->endChangeGesture();
+        };
+
+        TimbrexProcessor plain;
+        auto* setup = dynamic_cast<juce::AudioParameterChoice*> (findParam (plain, "dreamercab1.setup"));
+        // A lista fica congelada: a DAW guarda a automação como fração dela. Se este teste falhar, não o atualize: medidas novas vão para outro parâmetro.
+        const juce::String frozen = "SM57 - Cap|SM57 - Cap Edge|SM57 - Cone|SM57 - Cone Edge|i5 - Cap|i5 - Cap Edge|i5 - Cone|i5 - Cone Edge|"
+                                    "MD421 - Cap|MD421 - Cap Edge|MD421 - Cone|MD421 - Cone Edge|SM7B - Cap|SM7B - Cap Edge|SM7B - Cone|SM7B - Cone Edge|SM94 - Cap|SM94 - Cap Edge|SM94 - Cone|SM94 - Cone Edge|"
+                                    "C414 - Cap|C414 - Cap Edge|C414 - Cone|C414 - Cone Edge|R121 - Cap|R121 - Cap Edge|R121 - Cone|R121 - Cone Edge";
+        check (setup != nullptr && setup->choices.joinIntoString ("|") == frozen && setup->getIndex() == 1, "as 28 combinações, na ordem congelada, com SM57 - Cap Edge de padrão"_u);
+
+        {   // cada valor soa como a medida dele, e não há dois iguais; o valor sobrevive ao preset e à sessão
+            juce::StringArray bad;
+            std::vector<std::vector<float>> heard;
+            for (int i = 0; i < 28; ++i)
+            {
+                auto p = sceneProcessor ({ cab (juce::String (R"("setup": )") + juce::String (i)) });
+                heard.push_back (settled (*p));
+                TimbrexProcessor q;
+                useTempSettings (q, tmp);
+                juce::MemoryBlock saved;
+                p->getStateInformation (saved);
+                TimbrexProcessor host;
+                host.setStateInformation (saved.getData(), (int) saved.getSize());
+                if (! q.loadPresetJson (p->getPresetJson()).ok || ! near (param (q, "dreamercab1.setup"), (float) i) || ! near (param (host, "dreamercab1.setup"), (float) i))
+                    bad.add (juce::String (i));
+                for (int k = 0; k < i; ++k)
+                    if (difference (heard[(size_t) i], heard[(size_t) k]) < 0.01f)
+                        bad.add (juce::String (i) + "=" + juce::String (k));
+            }
+            check (bad.isEmpty(), "as 28 soam diferentes entre si e voltam iguais do preset e da sessão "_u + bad.joinIntoString (", "));
+            auto p = sceneProcessor ({ cab (R"("setup": 5)") });
+            bool exact = true;
+            for (const int i : { 27, 0, 20, 4 })
+            {
+                automate (*p, "dreamercab1.setup", (float) i);   // a DAW, pelo id
+                exact = exact && difference (heard[(size_t) i], settled (*p)) < 1.0e-4f;
+            }
+            check (exact && ! p->canUndo(), "automação: cada valor leva ao som da sua medida, sem entrar no desfazer"_u);
+        }
+        {   // qualquer amp antes dele, e o Dreamer com o Cab comum
+            const auto ir = makeTestIr();
+            auto a = sceneProcessor ({ sceneBlock ("dreamer", ""), cab ("") }), b = sceneProcessor ({ sceneBlock ("dreamer", ""), sceneBlock ("cab", "") }), c = sceneProcessor ({ sceneBlock ("yellowdist", ""), cab ("") });
+            check (b->loadBlockFile ("cab1", ir).isEmpty() && rms (settled (*a)) > 0.01f && rms (settled (*b)) > 0.01f && rms (settled (*c)) > 0.001f, "Dreamer com ele e com o Cab comum; e ele depois de outro bloco"_u);
+        }
+        {   // cortes e Volume: a mesma conta do Cab
+            auto base = sceneProcessor ({ cab ("") }), low = sceneProcessor ({ cab (R"("gain": -6)") });
+            const auto x = settled (*base), y = settled (*low);
+            check (std::abs (juce::Decibels::gainToDecibels (rms (y) / rms (x)) + 6.0f) < 0.05f, "Volume em -6 dB"_u);
+            const auto toned = [&] (const char* values, double hz)
+            {
+                const auto level = [&] (const juce::String& v) { auto p = sceneProcessor ({ cab (v) }); const auto s = makeSine (48000, 48000.0, hz, 0.2); renderProcessor (*p, s, 128); return rms (renderProcessor (*p, s, 128)[0]); };
+                return juce::Decibels::gainToDecibels (level (values) / level (""));
+            };
+            check (std::abs (toned (R"("lowcut": 200)", 200.0) + 3.0f) < 0.5f && std::abs (toned (R"("highcut": 3000)", 3000.0) + 3.0f) < 0.5f, "Low Cut e High Cut: -3 dB na frequência escolhida"_u);
+            TimbrexProcessor q;
+            useTempSettings (q, tmp);
+            const auto id = q.addBlock ("dreamercab");
+            setParam (q, id + ".lowcut", 90.0f); setParam (q, id + ".highcut", 6000.0f); setParam (q, id + ".gain", 2.0f);
+            const auto swapped = q.replaceBlock (id, "cab");
+            check (near (param (q, swapped + ".lowcut"), 90.0f) && near (param (q, swapped + ".highcut"), 6000.0f) && near (param (q, swapped + ".gain"), 2.0f), "Change Model para o Cab leva os cortes e o Volume"_u);
+        }
+        {   // um microfone por cena, com um amp antes
+            auto p = sceneProcessor ({ sceneBlock ("dreamer", R"("volume": 0.4)"), cab (R"("setup": 1)") });
+            const auto first = settled (*p);
+            p->selectScene (1);
+            turn (*p, "dreamercab1.setup", 21.0f);
+            turn (*p, "dreamercab1.lowcut", 120.0f);
+            const auto second = settled (*p);
+            p->selectScene (0);
+            const auto back = settled (*p);
+            p->selectScene (1);
+            check (near (param (*p, "dreamercab1.setup"), 21.0f) && difference (first, back) < 0.02f && difference (second, settled (*p)) < 0.02f && difference (first, second) > 0.1f, "cada cena volta ao seu microfone e aos seus cortes"_u);
+            TimbrexProcessor q;
+            useTempSettings (q, tmp);
+            q.loadPresetJson (p->getPresetJson());
+            check (q.getScene() == 1 && near (param (q, "dreamercab1.setup"), 21.0f), "o preset abre na cena salva, com o microfone dela"_u);
+            q.selectScene (0);
+            check (near (param (q, "dreamercab1.setup"), 1.0f), "e a outra cena traz o seu"_u);
+            q.getUndoManager().clearUndoHistory();
+            turn (q, "dreamercab1.setup", 12.0f);
+            q.undo();
+            check (near (param (q, "dreamercab1.setup"), 1.0f) && q.canRedo(), "desfazer devolve o microfone"_u);
+        }
+    }
+
     // TBX-735: o que cada tipo declara fazer com L e R é o que sai dele -----------------------
     void testSignalFlow (const juce::File& nam)
     {
@@ -9588,10 +9694,11 @@ int main (int argc, char** argv)
     }
     if (argc > 1 && juce::String (argv[1]) == "--latency")
         return testLatencyThreads (modelsDir.getChildFile ("wavenet.nam")), failures == 0 ? 0 : 1;
-    if (argc > 1 && juce::String (argv[1]) == "--dreamer")   // só o bloco do amp modelado
+    if (argc > 1 && juce::String (argv[1]) == "--dreamer")   // só os blocos do amp e do gabinete modelados
     {
         ui::Preferences::set ("outputLimiter", "00");   // como na suíte: o limitador atrasa 47 amostras ao ligar, e a comparação é amostra a amostra
         testDreamer();
+        testDreamerCab();
         return failures == 0 ? 0 : 1;
     }
     if (argc > 1 && juce::String (argv[1]) == "--updates")
@@ -9676,6 +9783,7 @@ int main (int argc, char** argv)
     testCruncherRevisedPresets();
     testBigFuzzVersionParameter();
     testDreamer();
+    testDreamerCab();
     testSignalFlow (wavenet);
     testSignalFlowInChain();
     testReplaceBlock (wavenet);

@@ -12,6 +12,7 @@
 #include "dsp/CutFilter.h"
 #include "dsp/Delay.h"
 #include "dsp/Dreamer.h"
+#include "dsp/DreamerCab.h"
 #include "dsp/DualDelay.h"
 #include "dsp/GreenDrive.h"
 #include "dsp/MixLaw.h"
@@ -1383,10 +1384,66 @@ namespace
         OutputGain output;
     };
 
+    // --- Dreamer Cab (TBX-751): o gabinete de referência do Dreamer, com microfone e posição ----------
+    // Medida -> Low Cut -> High Cut -> Volume, como no Cab. Microfone e posição são um parâmetro só: a DAW não consegue pedir uma combinação que não foi medida.
+    // "setup" é para sempre estas 28, nesta ordem: a DAW guarda a automação como fração da lista, e crescer ou reordenar mudaria a já gravada. Medidas novas do mesmo
+    // gabinete entram num parâmetro novo, com "Off" de padrão, que ligado substitui este.
+    class DreamerCabBlock final : public Block
+    {
+    public:
+        DreamerCabBlock (AudioProcessorValueTreeState& s, const String& instanceId)
+            : Block (instanceId, raw (s, instanceId, "bypass")), setup (param (*this, s, instanceId, "setup")), lowCutHz (param (*this, s, instanceId, "lowcut")),
+              highCutHz (param (*this, s, instanceId, "highcut")), gain (param (*this, s, instanceId, "gain")) {}
+
+        static void addParameters (AudioProcessorParameterGroup& g, const String& prefix, const String& name)
+        {
+            StringArray names;
+            for (const auto& m : DreamerCab::setups())
+                names.add (String (m.mic) + " - " + m.position);
+            g.addChild (std::make_unique<AudioParameterChoice> (pid (prefix, "setup", 7), pname (name, "Mic Setup"), names, DreamerCab::defaultSetup),
+                        makeCutParameter (prefix, name, "lowcut", "Low Cut", CutFilter::Type::lowCut, 7),
+                        makeCutParameter (prefix, name, "highcut", "High Cut", CutFilter::Type::highCut, 7),
+                        OutputGain::makeParameter (prefix, name, "Volume", 7));
+        }
+
+        void prepare (const dsp::ProcessSpec& spec) override
+        {
+            cab.prepare (spec.sampleRate);
+            lowCut.setCutoffHz (lowCutHz.load());
+            highCut.setCutoffHz (highCutHz.load());
+            lowCut.prepare (spec.sampleRate);
+            highCut.prepare (spec.sampleRate);
+            gain.prepare (spec.sampleRate);
+        }
+
+        void process (dsp::ProcessContextReplacing<float>& ctx, const BlockContext&) noexcept override
+        {
+            auto& block = ctx.getOutputBlock();
+            float* x = block.getChannelPointer (0);
+            const int n = (int) block.getNumSamples();
+            cab.setSetup (choiceIndex (setup, DreamerCab::numIrs - 1));
+            cab.process (x, n);
+            lowCut.setCutoffHz (lowCutHz.load());
+            highCut.setCutoffHz (highCutHz.load());
+            lowCut.process (x, n);
+            highCut.process (x, n);
+            gain.process (x, n);
+        }
+
+        void reset() noexcept override { cab.reset(); lowCut.reset(); highCut.reset(); }
+        bool isMono() const noexcept override { return true; }
+
+    private:
+        BlockParam setup, lowCutHz, highCutHz;
+        DreamerCab cab;
+        CutFilter lowCut { CutFilter::Type::lowCut }, highCut { CutFilter::Type::highCut };
+        OutputGain gain;
+    };
+
     template <typename T>
     std::unique_ptr<Block> make (AudioProcessorValueTreeState& s, const String& id) { return std::make_unique<T> (s, id); }
 
-    const std::array<BlockTypeInfo, 29> types {{
+    const std::array<BlockTypeInfo, 30> types {{
         { BlockType::gate,   "gate",   "Gate",     4, GateBlock::addParameters,   make<GateBlock>, StereoRole::sum },
         { BlockType::amp,    "amp",    "Amp",      4, AmpBlock::addParameters,    make<AmpBlock>, StereoRole::sum },
         { BlockType::cab,    "cab",    "Cab", 4, CabBlock::addParameters,    make<CabBlock>, StereoRole::sum },
@@ -1416,6 +1473,7 @@ namespace
         { BlockType::boost,      "boost",      "Boost",         4, BoostBlock::addParameters,      make<BoostBlock>, StereoRole::keep },
         { BlockType::dualDelay,  "dualdelay",  "Dual Delay",    4, DualDelayBlock::addParameters,  make<DualDelayBlock>, StereoRole::widen },
         { BlockType::dreamer,    "dreamer",    "Dreamer",       4, DreamerBlock::addParameters,    make<DreamerBlock>, StereoRole::sum },
+        { BlockType::dreamerCab, "dreamercab", "Dreamer Cab",   4, DreamerCabBlock::addParameters, make<DreamerCabBlock>, StereoRole::sum },
     }};
 }
 
@@ -1423,12 +1481,14 @@ std::span<const BlockTypeInfo> blockTypes() { return types; }
 
 juce::StringArray carriedParameters (const juce::String& fromType, const juce::String& toType)
 {
-    static const juce::StringArray reverbs { "room", "hall", "plate", "spring", "cloud" }, delays { "delay", "dualdelay" };
+    static const juce::StringArray reverbs { "room", "hall", "plate", "spring", "cloud" }, delays { "delay", "dualdelay" }, cabs { "cab", "dreamercab" };
     juce::StringArray carried { "bypass" };
     if (reverbs.contains (fromType) && reverbs.contains (toType))
         carried.add ("mix");
     if (delays.contains (fromType) && delays.contains (toType))
         carried.addArray ({ "mix", "feedback", "lowpass", "highpass" });
+    if (cabs.contains (fromType) && cabs.contains (toType))
+        carried.addArray ({ "lowcut", "highcut", "gain" });
     return carried;
 }
 

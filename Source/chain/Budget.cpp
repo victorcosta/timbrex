@@ -14,7 +14,7 @@ namespace
     // Gerar de novo ao acrescentar um tipo. Amp e cab são 0: o custo deles é o do arquivo (Item::fileLoad).
     // `hops`: trabalha em saltos, e o pico em µs cresce com a taxa (Octaver: 58 a 48 kHz, 213 a 192 kHz); nos outros ele quase não muda.
     struct Row { const char* type; float mean, stereoMean, excess; Channels out; bool hops = false; };
-    constexpr std::array<Row, 29> table {{
+    constexpr std::array<Row, 30> table {{
         { "gate", 0.8f, 0.8f, 0.1f, Channels::mono },
         { "amp", 0.0f, 0.0f, 20.1f, Channels::mono },
         { "cab", 0.0f, 0.0f, 5.6f, Channels::mono },
@@ -44,6 +44,7 @@ namespace
         { "boost", 26.5f, 39.4f, 1.7f, Channels::same },
         { "dualdelay", 0.9f, 0.9f, 0.1f, Channels::stereo },
         { "dreamer", 250.0f, 250.0f, 28.0f, Channels::mono },
+        { "dreamercab", 4.0f, 4.0f, 2.0f, Channels::mono },
     }};
 
     const Row& rowOf (const juce::String& type)

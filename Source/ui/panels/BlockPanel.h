@@ -2,6 +2,7 @@
 
 #include "../BlockStyle.h"
 #include "../components/Footswitch.h"
+#include "../components/CabView.h"
 #include "../components/Knob.h"
 #include "LibraryBrowser.h"
 #include "PluginProcessor.h"
@@ -91,6 +92,7 @@ private:
     };
     OwnMark ownMark;
     Knob* ownKnob = nullptr;
+    std::unique_ptr<CabView> cabView;   // só no Dreamer Cab, no lugar do combo de microfone e posição
     std::unique_ptr<juce::ParameterAttachment> modeAttachment;
     double delayLo = 0.0, delayHi = 0.0;
     juce::TextButton tapButton { "Tap" };   // só nos delays: escreve o Time ou o Tempo (desfazer inclui)

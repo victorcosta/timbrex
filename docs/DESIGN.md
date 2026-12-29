@@ -122,6 +122,11 @@ Fonte **Inter** (licença OFL), embutida no binário via `juce_add_binary_data`.
 - Primeiro os knobs que o amp original tem, na ordem dele. Um knob que é do Timbrex (o Output) vem no fim, depois de uma linha vertical em `line` e sob a legenda "TIMBREX", em `text.muted`. A dica e o leitor de tela dizem que o original não tem esse controle.
 - Sem biblioteca de arquivos. Se o amp não traz gabinete, o subtítulo diz "Add a Cab after it".
 
+### Painel do Dreamer Cab (TBX-751, `docs/design/dreamer-cab.html`)
+- Lista dos 7 microfones à esquerda; falante centralizado, de frente, com os quatro pontos; Low Cut, High Cut e Volume à direita (em coluna na janela estreita). O cabeçalho diz o que soa ("SM57 · Cap Edge" e "Close mic").
+- Só aparecem as posições que o microfone tem. Ponto escolhido em `cabinet`, maior; os outros com contorno em `text.secondary`. Cada opção tem foco, setas dentro do grupo e Espaço; para o leitor de tela, é um botão de opção com estado.
+- O que o pacote não confirma fica na dica, e não no desenho: a distância dos de perto.
+
 ### Painel Updates (TBX-736)
 - Abre em Settings → "Check for updates...", sob o botão: versão instalada, versão mais nova, mensagem, notas em texto simples e os botões "View on GitHub", "Check Again" e "Close". Não baixa nada.
 - 400 px de largura. Clicar fora ou Escape fecha e devolve o foco ao Settings. "View on GitHub" só é âmbar quando há versão nova.

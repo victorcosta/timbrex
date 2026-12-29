@@ -458,7 +458,8 @@ juce::String ChainView::keyValueFor (const juce::String& id) const
             const bool replaced = division != nullptr && (p->paramID == id + ".time" || p->paramID == id + ".rate");
             parts.add (decimalPoint ((replaced ? division : p)->getCurrentValueAsText()));
         }
-    return parts.joinIntoString (" · "_u);
+    const auto text = parts.joinIntoString (" · "_u);
+    return typeIdOf (id) == "dreamercab" ? text.replace (" - ", " · "_u) : text;   // "SM57 · Cap Edge"
 }
 
 // ---------------------------------------------------------------------------

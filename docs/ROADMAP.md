@@ -12,7 +12,7 @@ Plano mestre do projeto. Este topo diz onde cada tarefa está; o detalhe, com ac
 
 **Ao trabalhar aqui:** pegue a primeira tarefa da seção 2. Ao concluir, marque `[x]` no detalhe, preencha as **Evidências** e mude a tarefa de seção neste topo: para a 1 se falta o usuário testar, para a 3 depois que ele aprovar.
 
-Atualizado em 2026-12-28.
+Atualizado em 2026-12-29.
 
 ---
 
@@ -47,23 +47,24 @@ De tarefas já feitas. Nenhuma tem defeito conhecido: só não há registro do t
 |---|---|---|
 | **Versão atual** | | |
 | 1 | TBX-713 (amps modelados) | estudo feito e plano aprovado; começa pelo Dreamer |
-| 2 | TBX-709 (acoplamento da UI) | atualizar o graphify antes de iniciar |
-| 3 | TBX-707 (transposição da afinação) | |
-| 4 | TBX-411 (reverb por convolução) | |
-| 5 | TBX-601 (ícone e identidade visual) | |
-| 6 | TBX-605 (README com GIF e guia de uso) | |
-| 7 | TBX-603 (Instalador para Windows) | |
-| 8 | TBX-737 (Update Install) | exige ADR próprio; o usuário decide entre deixar de aceitar o macOS 11 e usar o Sparkle antigo |
+| 2 | TBX-746 (Brit 800) e TBX-747 (Brit 2000) | pedido do usuário (2026-12-29); depois do Dreamer, que define a solução |
+| 3 | TBX-709 (acoplamento da UI) | atualizar o graphify antes de iniciar |
+| 4 | TBX-707 (transposição da afinação) | |
+| 5 | TBX-411 (reverb por convolução) | |
+| 6 | TBX-601 (ícone e identidade visual) | |
+| 7 | TBX-605 (README com GIF e guia de uso) | |
+| 8 | TBX-603 (Instalador para Windows) | |
+| 9 | TBX-737 (Update Install) | exige ADR próprio; o usuário decide entre deixar de aceitar o macOS 11 e usar o Sparkle antigo |
 | **Controle ao vivo** | | |
-| 9 | TBX-501 (MIDI learn) e TBX-502 (pedal de expressão) | |
-| 10 | TBX-705 (oitavador polifônico) e TBX-706 (pitch bend) | depois do MIDI |
-| 11 | TBX-504 (Modo palco) e TBX-505 (Looper) | |
+| 10 | TBX-501 (MIDI learn) e TBX-502 (pedal de expressão) | |
+| 11 | TBX-705 (oitavador polifônico) e TBX-706 (pitch bend) | depois do MIDI |
+| 12 | TBX-504 (Modo palco) e TBX-505 (Looper) | |
 | **Versão futura** | | |
-| 12 | TBX-742 (Dual Input) | depois do MIDI; exige ADR |
-| 13 | TBX-606 (capturas do TONE3000 no app) | opcional; exige ADR |
+| 13 | TBX-742 (Dual Input) | depois do MIDI; exige ADR |
+| 14 | TBX-606 (capturas do TONE3000 no app) | opcional; exige ADR |
 | **Por último** | | |
-| 14 | TBX-602 (assinatura e notarização no macOS) | conta paga da Apple |
-| 15 | TBX-731 (Linux de volta ao CI) | |
+| 15 | TBX-602 (assinatura e notarização no macOS) | conta paga da Apple |
+| 16 | TBX-731 (Linux de volta ao CI) | |
 
 - **Decidido pelo usuário:** a ordem relativa de TBX-713, 709, 603 e 737; o MIDI antes de TBX-705, 706 e 742; TBX-602 e TBX-731 no fim. As demais posições são proposta, para ele ajustar.
 - **Sem custo financeiro por enquanto** (usuário, 2026-12-24): nada que exija pagamento entra na fila agora. Por isso a TBX-602 fica por último, e a TBX-737 vem antes dela, sem assinatura paga.
@@ -2105,3 +2106,32 @@ Comum aos pedais novos (TBX-716 a TBX-720): pedido do usuário (2026-12-21). Cad
 - **Aceite:**
   - [x] teste que reproduz a queda, e passa com a correção
 - **Evidências:** concluída na `develop` em 2026-12-28 (`760f80c`). O teste caía com código 139 antes e passa depois. A 0.2.0 publicada tem o defeito.
+
+### TBX-746: Brit 800
+- **Papel:** dsp-engineer + designer-ui · **Depende de:** TBX-713 (amps modelados: a solução e o custo saem do Dreamer) · **Relacionado a:** TBX-747 (Brit 2000)
+- **Origem:** pedido do usuário (2026-12-29). O nome Brit 800 é dele; a interface não usa a marca do original.
+- **Objetivo:** amp modelado do Marshall JCM800 de um canal com master volume, com knobs que se comportam como os do amp real. Bloco novo, como os outros amps modelados; o bloco Amp (capturas) não muda.
+- **Controles a confirmar no esquema:** Preamp Volume, Master, Bass, Middle, Treble e Presence, e as entradas High e Low.
+- **Referências (2026-12-29):** [esquemas da Marshall, 2203 e 2204](https://www.drtube.com/marshall-jcm800/) (pré de 1981 com três ECC83, e potência com EL34); [análise da potência da 2204](https://www.ampbooks.com/mobile/classic-circuits/marshall-jcm800-2204-power-amp/). O pré ainda precisa ser analisado estágio por estágio.
+- **A decidir ao começar:** 2203 (100 W) ou 2204 (50 W), e o ano do esquema.
+- **Aceite:** o mesmo plano da TBX-713
+  - [ ] circuito e controles aprovados pelo usuário
+  - [ ] cada estágio comparado com a simulação, e o amp completo comparado com captura desde a primeira versão
+  - [ ] CPU e latência medidas; aproximações documentadas
+  - [ ] aprovado de ouvido pelo usuário, com guitarra real
+- **Evidências:**
+
+### TBX-747: Brit 2000
+- **Papel:** dsp-engineer + designer-ui · **Depende de:** TBX-713 (amps modelados) · **Relacionado a:** TBX-746 (Brit 800); convém vir depois, porque o Lead 1 é descrito pela Marshall como um JCM800 2203 mais quente
+- **Origem:** pedido do usuário (2026-12-29). O nome Brit 2000 é dele; a interface não usa a marca do original.
+- **Objetivo:** amp modelado do Marshall JCM2000, com os canais e as chaves do original num bloco só.
+- **A decidir ao começar:** qual JCM2000. Proposta: o **DSL** (dois canais, Classic Gain e Ultra Gain, com EQ comum). O TSL tem três canais com EQ separado: é outro circuito e bem mais controles.
+- **Controles do DSL a confirmar no esquema:** Gain e Volume por canal, chave Clean/Crunch, chave Lead 1/Lead 2, Bass, Middle, Treble, Presence, Deep e Tone Shift. O Reverb do original não entra na proposta: o Timbrex tem blocos próprios.
+- **Referências (2026-12-29):** [esquemas da Marshall, DSL50 e DSL100](https://www.drtube.com/marshall-jcm2000-dsl/), em várias revisões; [manual](https://www.drtube.com/schematics/marshall/DSL50-100%20manual%20%282004%29.pdf); [captura feita de uma simulação do circuito](https://www.tone3000.com/tones/marshall-jcm2000-dsl100-livespice2nam-90676), útil só para comparar, com a licença a conferir.
+- **Aceite:** o mesmo plano da TBX-713
+  - [ ] modelo, revisão do esquema e controles aprovados pelo usuário
+  - [ ] cada estágio e cada modo comparados com a simulação, e o amp completo comparado com captura desde a primeira versão
+  - [ ] trocar de canal ou de modo tocando não estala
+  - [ ] CPU e latência medidas; aproximações documentadas
+  - [ ] aprovado de ouvido pelo usuário, com guitarra real
+- **Evidências:**

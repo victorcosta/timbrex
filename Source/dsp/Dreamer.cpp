@@ -8,20 +8,18 @@ namespace
         const tube::Triode ax7 { 7.544e-4, 2.9087, 96.511, 1.751, 0.7117 };          // 7025 = 12AX7A
         const tube::Triode at7 { 4.3014e-3, 1.5268, 58.282, 1.2, -0.19662 };
         const tube::GridDiode grid { 6.177e-4, 9.901, 1.314 }, grid6 { 3.83e-4, 9.901, 1.14 };
-        // 6V6GT: Ic = f (Vg2 / mu + Vgk); placa Ic (1 + lam Vp) 2/pi atan (Vp / k); tela Ic (a - b 2/pi atan (Vp / k2))
-        static constexpr double mu6 = 9.1601;
-        const tube::Curve<513> space6 { -64.0, 64.0, [] (double x) { return tube::smoothPower (x, 5.8733e-4, 0.19518, 1.5921); } };
-        const tube::Curve<2561> plate6 { -256.0, 1024.0, [] (double v)
-        {
-            constexpr double lam = 2.3812e-4, k = 14.798, c = 2.0 / juce::MathConstants<double>::pi;
-            if (v < 0.0) return std::pair { 0.0, 0.0 };   // placa negativa: ver `clampG`
-            return std::pair { (1.0 + lam * v) * c * std::atan (v / k), c * (lam * std::atan (v / k) + (1.0 + lam * v) * k / (k * k + v * v)) };
-        } };
-        const tube::Curve<2561> screen6 { -256.0, 1024.0, [] (double v)
-        {
-            constexpr double a = 0.98619, b = 0.94734, k = 7.7449, c = 2.0 / juce::MathConstants<double>::pi;
-            return std::pair { a - b * c * std::atan (v / k), -b * c * k / (k * k + v * v) };
-        } };
+        // 6V6GT: placa (1 + lam Vp) 2/pi atan (Vp / k); tela a - b 2/pi atan (Vp / k2)
+        const tube::Pentode v6 { 5.8733e-4, 0.19518, 9.1601, 1.5921, 0.0,
+            [] (double v)
+            {
+                constexpr double lam = 2.3812e-4, k = 14.798, c = 2.0 / juce::MathConstants<double>::pi;
+                return std::pair { (1.0 + lam * v) * c * std::atan (v / k), c * (lam * std::atan (v / k) + (1.0 + lam * v) * k / (k * k + v * v)) };
+            },
+            [] (double v)
+            {
+                constexpr double a = 0.98619, b = 0.94734, k = 7.7449, c = 2.0 / juce::MathConstants<double>::pi;
+                return std::pair { a - b * c * std::atan (v / k), -b * c * k / (k * k + v * v) };
+            } };
         // GZ34 com o 125P23B (330-0-330 V, 220,4 ohm): corrente média de carga contra a queda até o pico de 467 V
         const tube::Curve<513> rectifier { 0.0, 512.0, [] (double d)
         {
@@ -30,10 +28,6 @@ namespace
         } };
     };
     const Tubes& tubes() { static const Tubes t; return t; }
-
-    // Placa abaixo de zero: a válvula não puxa mais, e só o contragolpe do transformador chega lá. Vira uma condutância fixa, sem depender da grade: além de não ser físico,
-    // deixar a grade mandar ali punha o Newton em ciclo entre +250 e -300 V.
-    constexpr double clampG = 10.0e-3;
 
     constexpr double peakSupply = 467.0, biasVolts = -35.0;
     // Fonte. O choke (TR2) é estimado: 4 H e 125 ohm. O consumo fixo das telas inclui o acionador do reverb, que no original fica ligado (4,7 mA).
@@ -214,89 +208,27 @@ namespace
         static_assert (numNodes == 28);
     }
 
-    /** Partida do Newton: continua a reta das duas últimas amostras. */
-    template <size_t P>
-    void predict (std::array<double, P>& p, std::array<double, P>& before) noexcept
-    {
-        for (size_t i = 0; i < P; ++i)
-        {
-            const double next = 2.0 * p[i] - before[i];
-            before[i] = p[i];
-            p[i] = i % 2 == 0 ? tube::limitGrid (next, p[i]) : tube::limitPlate (next, p[i]);
-        }
-    }
-
-    // Resolve as portas de uma rede e devolve as correntes; `x` e `o` saem prontos
-    template <int P, int S, int U, int O, class Devices>
-    std::array<double, (size_t) P> step (const tube::Matrices<P, S, U, O>& n, const std::array<double, (size_t) U>& u, std::array<double, (size_t) S>& x,
-                                         std::array<double, (size_t) P>& p, std::array<double, (size_t) O>& o, Devices&& devices, int limit = tube::maxIterations) noexcept
-    {
-        std::array<double, (size_t) P> p0 {};
-        tube::addProduct (p0, n.Pu, u);
-        tube::addProduct (p0, n.Ps, x);
-        const auto i = tube::solve<P> (p, p0, n.K, devices, limit);
-        o = {};
-        tube::addProduct (o, n.Ou, u);
-        tube::addProduct (o, n.Os, x);
-        tube::addProduct<-1> (o, n.Ok, i);
-        std::array<double, (size_t) S> next {};
-        tube::addProduct (next, n.Xu, u);
-        tube::addProduct (next, n.Xs, x);
-        tube::addProduct<-1> (next, n.Xk, i);
-        x = next;
-        return i;
-    }
-
-    template <size_t P>
-    void triode (const tube::Triode& t, const tube::GridDiode& grid, size_t at, const std::array<double, P>& p, std::array<double, P>& i, tube::Slopes<(int) P>& d) noexcept
-    {
-        const auto o = t (p[at], p[at + 1], grid);
-        i[at] = o.ig;      d.own[at] = o.gg;
-        i[at + 1] = o.ip;  d.own[at + 1] = o.gp;  d.cross[at + 1] = o.gm;
-    }
-
     auto preamp (const Tubes& t)      // um triodo e a grade do seguinte
     {
         return [&t] (const std::array<double, 3>& p, std::array<double, 3>& i, tube::Slopes<3>& d) noexcept
         {
-            triode (t.ax7, t.grid, 0, p, i, d);
+            tube::triode (t.ax7, t.grid, 0, p, i, d);
             i[2] = t.grid (p[2], d.own[2]);
         };
     }
     auto single (const Tubes& t)
     {
-        return [&t] (const std::array<double, 2>& p, std::array<double, 2>& i, tube::Slopes<2>& d) noexcept { triode (t.ax7, t.grid, 0, p, i, d); };
+        return [&t] (const std::array<double, 2>& p, std::array<double, 2>& i, tube::Slopes<2>& d) noexcept { tube::triode (t.ax7, t.grid, 0, p, i, d); };
     }
-    /** Inversor e potência. A tela tem 470 ohm em série, sem capacitor: com a grade positiva a corrente dela puxa a própria tensão com ganho perto de 1, então ela é
-        resolvida junto (com uma amostra de atraso, o laço oscilava). `vs` = as duas telas, partida e resultado; `is` = as correntes. */
+    /** Inversor e potência. `vs` = as duas telas, partida e resultado; `is` = as correntes. */
     auto power (const Tubes& t, double vb, std::array<double, 2>& vs, std::array<double, 2>& is)
     {
         return [&t, vb, &vs, &is] (const std::array<double, 8>& p, std::array<double, 8>& i, tube::Slopes<8>& d) noexcept
         {
-            triode (t.at7, t.grid, 0, p, i, d);
-            triode (t.at7, t.grid, 2, p, i, d);
+            tube::triode (t.at7, t.grid, 0, p, i, d);
+            tube::triode (t.at7, t.grid, 2, p, i, d);
             for (size_t n = 0; n < 2; ++n)
-            {
-                const size_t g = 4 + 2 * n;
-                i[g] = t.grid6 (p[g], d.own[g]);
-                double dPlate, dScreen, slope = 0.0, ic = 0.0, h = 0.0;
-                const double plate = t.plate6 (p[g + 1], dPlate), r = Rscreen * t.screen6 (p[g + 1], dScreen);
-                for (int k = 0; k < 8; ++k)          // Vs = vb - r Ic (Vs / mu + Vg): crescente e convexa, o Newton não escapa; quase sempre uma volta basta
-                {
-                    ic = t.space6 (vs[n] / Tubes::mu6 + p[g], slope);
-                    h = r * slope / Tubes::mu6;
-                    const double e = (vs[n] - vb + r * ic) / (1.0 + h);
-                    vs[n] -= e;
-                    ic -= slope / Tubes::mu6 * e;
-                    if (std::abs (e) < 1.0e-4) break;
-                }
-                const double byGrid = slope / (1.0 + h), byPlate = -byGrid / Tubes::mu6 * Rscreen * ic * dScreen;   // com a tela acompanhando
-                const bool below = p[g + 1] < 0.0;
-                i[g + 1] = ic * plate + (below ? clampG * p[g + 1] : 0.0);
-                d.cross[g + 1] = byGrid * plate;
-                d.own[g + 1] = ic * dPlate + byPlate * plate + (below ? clampG : 0.0);
-                is[n] = ic * r / Rscreen;
-            }
+                tube::pentode (t.v6, t.grid6, 4 + 2 * n, vb, Rscreen, vs[n], is[n], p, i, d);
         };
     }
 
@@ -339,13 +271,13 @@ namespace
             r.idleA = idle (s.ka, s.vd);
             r.idleE = idle (s.ke, s.vd);
             u1 = { 0.0, s.vd, s.ka };
-            i1 = step (m1, u1, x1, s.p1, o1, preamp (t), 200);
+            i1 = tube::step (m1, u1, x1, s.p1, o1, preamp (t), 200);
             u2 = { 0.0, s.vd, s.ke, r.idleA };
-            i2 = step (m2, u2, x2, s.p2, o2, preamp (t), 200);
+            i2 = tube::step (m2, u2, x2, s.p2, o2, preamp (t), 200);
             u3 = { 0.0, s.vd, r.idleE };
-            i3 = step (m3, u3, x3, s.p3, o3, single (t), 200);
+            i3 = tube::step (m3, u3, x3, s.p3, o3, single (t), 200);
             u4 = { 0.0, s.va, s.vc, biasVolts, 0.0 };
-            i4 = step (m4, u4, x4, s.p4, o4, power (t, s.vb, s.vs, s.is), 200);
+            i4 = tube::step (m4, u4, x4, s.p4, o4, power (t, s.vb, s.vs, s.is), 200);
             s.ka += 0.2 * (o2[2] - s.ka);
             s.ke += 0.2 * (o3[2] - s.ke);
             // A fonte em corrente contínua: cada nó pela corrente que sai dele
@@ -423,11 +355,11 @@ double Dreamer::tickOs (Channel& s, double in) noexcept
     if (std::exchange (poisonNext, false)) s.x4[0] = std::numeric_limits<double>::quiet_NaN();
 #endif
     std::array<double, 2> o1; std::array<double, 3> o2, o3, o4;
-    predict (s.p1, s.q1); predict (s.p2, s.q2); predict (s.p3, s.q3); predict (s.p4, s.q4);
-    step (net1, { in, s.vd, s.ka }, s.x1, s.p1, o1, preamp (t));
-    step (net2, { o1[0], s.vd, s.ke, r.idleA }, s.x2, s.p2, o2, preamp (t));
-    step (net3, { o2[0], s.vd, r.idleE }, s.x3, s.p3, o3, single (t));
-    const auto i4 = step (net4, { o3[0] * b.unload3, s.va, s.vc, biasVolts, b.idleGain * (s.ka - r.bias.ka) }, s.x4, s.p4, o4, power (t, s.vb, s.vs, s.is));
+    tube::predict (s.p1, s.q1); tube::predict (s.p2, s.q2); tube::predict (s.p3, s.q3); tube::predict (s.p4, s.q4);
+    tube::step (net1, { in, s.vd, s.ka }, s.x1, s.p1, o1, preamp (t));
+    tube::step (net2, { o1[0], s.vd, s.ke, r.idleA }, s.x2, s.p2, o2, preamp (t));
+    tube::step (net3, { o2[0], s.vd, r.idleE }, s.x3, s.p3, o3, single (t));
+    const auto i4 = tube::step (net4, { o3[0] * b.unload3, s.va, s.vc, biasVolts, b.idleGain * (s.ka - r.bias.ka) }, s.x4, s.p4, o4, power (t, s.vb, s.vs, s.is));
     s.ka = o2[2];
     s.ke = o3[2];
 

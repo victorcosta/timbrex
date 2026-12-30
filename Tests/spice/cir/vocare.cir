@@ -1,0 +1,142 @@
+* Vocare (Vox AC30/6 Top Boost, JMI 1964, reconstrução OS/065 + OS/010), Volume, Treble e Bass em 0,5, Cut 0,3. Gerado por amps.py
+.options reltol=1e-4 abstol=1e-10 vntol=1e-6 method=gear maxord=2
+.nodeset v(vb)=320 v(vd)=290 v(ve)=290 v(p1)=170 v(k1)=1.6 v(pa)=180 v(ka)=1.65 v(kf)=180 v(p5)=230 v(p6)=230 v(k5)=56.5 v(tl)=55 v(kk)=10 v(va)=336 v(vc)=290 v(p7)=330 v(p8)=330
+.subckt ax7 p g k
+Be e 0 V=((2.9087*(v(p,k)/96.511+v(g,k)+(0.7117)))>30 ? (2.9087*(v(p,k)/96.511+v(g,k)+(0.7117))) : ln(1+exp(max(min((2.9087*(v(p,k)/96.511+v(g,k)+(0.7117))),30),-60))))
+Bh h 0 V=((9.901*v(g,k))>30 ? (9.901*v(g,k)) : ln(1+exp(max(min((9.901*v(g,k)),30),-60))))
+Bk p k I=v(p,k)>0 ? 0.0007544*pwr(max(v(e),1e-30)/2.9087,1.751)*(1-exp(-max(v(p,k),0)/6.0)) : 0
+Bg g k I=0.0006177*pwr(max(v(h),1e-30)/9.901,1.314)
+.ends
+.subckt el84 p s g k
+Be e 0 V=((0.48186*(v(s,k)/23.672+v(g,k)+max(v(p,k),0)/465.93))>30 ? (0.48186*(v(s,k)/23.672+v(g,k)+max(v(p,k),0)/465.93)) : ln(1+exp(max(min((0.48186*(v(s,k)/23.672+v(g,k)+max(v(p,k),0)/465.93)),30),-60))))
+Bh h 0 V=((9.901*v(g,k))>30 ? (9.901*v(g,k)) : ln(1+exp(max(min((9.901*v(g,k)),30),-60))))
+Bp p k I=v(p,k)<0 ? 10m*v(p,k) : 0.0086588*pwr(max(v(e),1e-30)/0.48186,1.1942)*max(v(p,k),0)/pwr(pwr(max(v(p,k),1e-9),2.5667)+pwr(52.192,2.5667),0.38960532980091167)
+Bs s k I=0.0086588*pwr(max(v(e),1e-30)/0.48186,1.1942)*(0.50014-0.39589*max(v(p,k),0)/pwr(pwr(max(v(p,k),1e-9),2.1848)+pwr(65.141,2.1848),0.4577077993409008))
+Bg g k I=0.000383*pwr(max(v(h),1e-30)/9.901,1.14)
+.ends
+Vin in 0 dc 0 ac 1 sin(0 0.1 220.0)
+* entrada Brilliant 1: 68k // 68k
+Rin in g1 34k
+X1 p1 g1 k1 ax7
+Cgp1 g1 p1 1.7p
+Cgk1 g1 k1 1.6p
+Rk1 k1 0 1500
+Ck1 k1 0 25u
+Rp1 vd p1 220k
+* o triodo do canal Normal, parado, no mesmo catodo e na mesma fonte (V1 é dupla)
+X1n p1n g1n k1 ax7
+Rg1n g1n 0 1
+Rp1n vd p1n 220k
+* Volume Brilliant (VR2, 500k log). O 100 pF vai do cursor a uma ponta do pot, e as folhas discordam de qual; a chave Mode do bloco escolhe:
+*   Bright: a do sinal (VSL OS/013, 1969; Dallas SC/V/1313, 1974)
+*   Dark: a do terra (JMI OS/010, issue 3, 1965, a folha-base do Top Boost; E.M.E., 1968; VSL, 1971)
+C3 p1 v 500p
+Rva v g2 450000.0
+Rvb g2 0 50000.0
+Cbr g2 v 100p
+* Top Boost: 12AX7 com 100k / 1,5k // 25 uF, seguidor de catodo de 56k, Treble 1M log e Bass 1M log
+X2 pa g2 ka ax7
+Cgp2 g2 pa 1.7p
+Cgk2 g2 ka 1.6p
+Rka ka 0 1500
+Cka ka 0 25u
+Rpa ve pa 100k
+X3 ve pa kf ax7
+Cgp3 pa ve 1.7p
+Cgk3 pa kf 1.6p
+Rkf kf 0 56k
+C43 kf t1 50p
+Rta t1 tw 900000.0
+Rtb tw tb 100000.0
+R78 kf j 100k
+C44 j tb 0.022u
+C45 j w 0.022u
+R80 w 0 10k
+Rba tb w 100000.0
+Rbb w 0 900000.0
+* a saída do Top Boost entra no R9 (220k) da OS/065, contra o R7 (220k) do Volume do canal Normal; com o Normal em 0, esse lado fica no terra
+R9 tw x 220k
+R7 x 0 220k
+C5 x g5 0.047u
+C7 g6 0 0.047u
+* inversor de cauda longa, sem realimentação da saída
+X5 p5 g5 k5 ax7
+X6 p6 g6 k5 ax7
+Cgp5 g5 p5 1.7p
+Cgk5 g5 k5 1.6p
+Cgp6 g6 p6 1.7p
+Cgk6 g6 k5 1.6p
+R8 g5 tl 1meg
+R17 g6 tl 1meg
+R16 k5 tl 1200
+R15 tl 0 47k
+R18 vc p5 100k
+R19 vc p6 100k
+C6 p5 ga 0.15u
+C9 p6 gb 0.15u
+R20 ga 0 220k
+R21 gb 0 220k
+* Cut (VR3, 250k log) com 4,7 nF entre as duas grades
+Rcut ga cu 64606.31927351945
+C10 cu gb 0.0047u
+Rs0 ga gg0 1500
+Rsc0 vb sc0 100
+Xp0 p7 sc0 gg0 kk el84
+Rs1 ga gg1 1500
+Rsc1 vb sc1 100
+Xp1 p7 sc1 gg1 kk el84
+Rs2 gb gg2 1500
+Rsc2 vb sc2 100
+Xp2 p8 sc2 gg2 kk el84
+Rs3 gb gg3 1500
+Rsc3 vb sc3 100
+Xp3 p8 sc3 gg3 kk el84
+* bias de catodo comum: 50 ohm // 250 uF (OS/065 issue 2, 14-6-1963: era 80)
+Rkk kk 0 50.0
+Ckk kk 0 250u
+* transformador: as metades bem acopladas, como no Dreamer
+V7 a7 p7 0
+V8 a8 p8 0
+R17t va7 a7 70.3
+R18t va8 a8 70.3
+E7 va va7 e 0 0.5
+E8 va8 va e 0 0.5
+F7 0 e V7 0.5
+F8 e 0 V8 0.5
+* a indutância do primário só foi medida a 1 V (6,3 H); com a corrente de trabalho ela sobe: 30 H põe os graves onde Zollner mediu no amp físico
+Lm e 0 30
+Cw e 0 100p
+Ll e e2 5.14m
+Rl e2 e3 180.0
+E9 e3 e4 out 0 22.360679774997898
+Vl e4 0 0
+F9 0 out Vl 22.360679774997898
+* dois Celestion Blue de 16 ohm em paralelo = um de 8: a curva do Blue de 8 ohm
+Re out sp1 6.3662
+Lv1 sp1 sp2 0.00033177
+Lv2 sp2 sp3 0.00070034
+Rv2 sp2 sp3 8.0144
+Rm2 sp3 0 100.68
+Lm2 sp3 0 0.018308301104369127
+Cm2 sp3 0 0.00018483289845762254
+* fonte: GZ34, C39 de 16 uF, choke de 15 H (o meio dos 10 a 20 H da OS/065) e 450 ohm (E.M.E. 1968), C40 nas telas; R11 ao inversor, R10 ao pré, R75 ao Top Boost
+Bch 0 va I=1.026e-4*pwr(max(445.0-v(va),1e-6),1.62)
+Ca va 0 16u
+Lch va lc 15
+Rch lc vb 450
+Cb vb 0 16u
+* o que fica ligado nas telas sem estar no circuito modelado: o canal Vib-Trem e o oscilador (estimativa, 4,8 mA)
+Ib vb 0 4.8m
+R11 vb vc 22k
+Cc vc 0 8u
+R10 vb vd 22k
+Cd vd 0 8u
+R75 vb ve 10k
+Ce ve 0 32u
+.control
+op
+print v(vb) v(p1) v(kf) v(p5) v(kk) v(p7)
+ac dec 60 20 20k
+plot vdb(out)
+.endc
+.end

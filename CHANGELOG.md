@@ -6,6 +6,7 @@
 ## [Unreleased]
 
 - Dreamer, the first amp modeled from the circuit: the Vibrato channel of a classic American combo, with Volume, Treble and Bass that behave like the original's, plus an Output level added by Timbrex. Use it with a Cab.
+- Vocare, an amp modeled from the circuit: the Top Boost channel of a classic British combo, with Volume, Treble, Bass and Cut, plus an Output level and a Bright/Dark switch added by Timbrex. Use it with a Cab.
 - Dreamer Cab: a 1x12 open-back cabinet with a Jensen C12Q, available through seven microphones in 28 setups. Pick the mic and where it sits; works with any amp.
 - Global or per-preset tempo, Tap Tempo and host tempo sync for Delay, Dual Delay, Tremolo, Chorus, Phaser and Rotary.
 - Synced Tremolo, Chorus, Flanger and Phaser start each cycle on the beat: your DAW's while it plays, or your last tap.

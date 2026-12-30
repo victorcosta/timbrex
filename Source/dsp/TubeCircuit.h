@@ -113,6 +113,24 @@ namespace tube
         const Curve<2049> curve;
     };
 
+    /** Pentodo: Ic = f (Vg2 / mu + Vgk + Vp / muA), a mesma lei do triodo; placa Ic plateShare (Vp); tela Ic screenShare (Vp). `G` já conta as válvulas em paralelo.
+        `invMuA` = quanto a placa ainda manda na corrente (0 = nada, só o que estiver em plateShare). */
+    struct Pentode
+    {
+        template <class Plate, class Screen>   // f (v) -> { valor, derivada }, para v >= 0
+        Pentode (double G, double C, double muIn, double e, double invMuAIn, Plate&& plateShare, Screen&& screenShare)
+            : mu (muIn), invMuA (invMuAIn), space (-64.0, 64.0, [=] (double x) { return smoothPower (x, G, C, e); }),
+              plate (-256.0, 1024.0, [&] (double v) { return v < 0.0 ? std::pair { 0.0, 0.0 } : plateShare (v); }),   // placa negativa: ver `clampG`
+              screen (-256.0, 1024.0, screenShare) {}
+
+        // Placa abaixo de zero: a válvula não puxa mais, e só o contragolpe do transformador chega lá. Vira uma condutância fixa, sem depender da grade: além de não ser físico,
+        // deixar a grade mandar ali punha o Newton em ciclo entre +250 e -300 V.
+        static constexpr double clampG = 10.0e-3;
+        const double mu, invMuA;
+        const Curve<513> space;
+        const Curve<2561> plate, screen;
+    };
+
     /** Matrizes de uma rede de P portas, S capacitores e indutores, U entradas e O saídas:
           portas  p = Pu u + Ps x - K i (p)      estados  x' = Xu u + Xs x - Xk i      saídas  o = Ou u + Os x - Ok i
         Guardadas por coluna, m[coluna][linha]: o produto vira soma de colunas, que o compilador vetoriza sem mudar o arredondamento. */
@@ -286,6 +304,23 @@ namespace tube
         int states = 0, ports = 0, outs = 0;
     };
 
+    /** Um knob dentro de uma rede grande: ela é compilada uma vez com o knob como última porta, e aqui a porta é fechada com a condutância `g` (atualização de posto 1).
+        Custa uns mil produtos, contra dezenas de milhares de compilar a rede de novo a cada amostra da rampa. */
+    template <int P, int S, int U, int O>
+    inline void closePort (const Matrices<P + 1, S, U, O>& a, double g, Matrices<P, S, U, O>& r) noexcept
+    {
+        constexpr auto q = (size_t) P;
+        const double h = g / (1.0 + g * a.K[q][q]);          // corrente da porta por volt que ela teria aberta
+        const auto close = [h] (const auto& m, const auto& seen, const auto& push, auto& out)
+        {
+            for (size_t c = 0; c < out.size(); ++c)
+                for (size_t n = 0; n < out[c].size(); ++n) out[c][n] = m[c][n] - push[n] * h * seen[c][q];
+        };
+        close (a.Pu, a.Pu, a.K[q], r.Pu);    close (a.Ps, a.Ps, a.K[q], r.Ps);    close (a.K, a.K, a.K[q], r.K);
+        close (a.Xu, a.Pu, a.Xk[q], r.Xu);   close (a.Xs, a.Ps, a.Xk[q], r.Xs);   close (a.Xk, a.K, a.Xk[q], r.Xk);
+        close (a.Ou, a.Pu, a.Ok[q], r.Ou);   close (a.Os, a.Ps, a.Ok[q], r.Os);   close (a.Ok, a.K, a.Ok[q], r.Ok);
+    }
+
     /** Derivadas das correntes pelas tensões das portas, que vêm aos pares (grade, placa): di[2k] só depende de p[2k]; di[2k+1], das duas. Uma porta ímpar no fim é só uma grade. */
     template <int P>
     struct Slopes { std::array<double, (size_t) P> own {}, cross {}; };   // cross[2k+1] = d i[2k+1] / d p[2k]
@@ -373,5 +408,73 @@ namespace tube
             for (size_t c = 0; c < n; ++c)
                 i[c] -= d.own[c] * f[c] + (c % 2 == 1 ? d.cross[c] * f[c - 1] : 0.0);
         return i;
+    }
+
+    /** Partida do Newton: continua a reta das duas últimas amostras. */
+    template <size_t P>
+    inline void predict (std::array<double, P>& p, std::array<double, P>& before) noexcept
+    {
+        for (size_t i = 0; i < P; ++i)
+        {
+            const double next = 2.0 * p[i] - before[i];
+            before[i] = p[i];
+            p[i] = i % 2 == 0 ? limitGrid (next, p[i]) : limitPlate (next, p[i]);
+        }
+    }
+
+    // Resolve as portas de uma rede e devolve as correntes; `x` e `o` saem prontos
+    template <int P, int S, int U, int O, class Devices>
+    std::array<double, (size_t) P> step (const Matrices<P, S, U, O>& n, const std::array<double, (size_t) U>& u, std::array<double, (size_t) S>& x,
+                                         std::array<double, (size_t) P>& p, std::array<double, (size_t) O>& o, Devices&& devices, int limit = maxIterations) noexcept
+    {
+        std::array<double, (size_t) P> p0 {};
+        addProduct (p0, n.Pu, u);
+        addProduct (p0, n.Ps, x);
+        const auto i = solve<P> (p, p0, n.K, devices, limit);
+        o = {};
+        addProduct (o, n.Ou, u);
+        addProduct (o, n.Os, x);
+        addProduct<-1> (o, n.Ok, i);
+        std::array<double, (size_t) S> next {};
+        addProduct (next, n.Xu, u);
+        addProduct (next, n.Xs, x);
+        addProduct<-1> (next, n.Xk, i);
+        x = next;
+        return i;
+    }
+
+    template <size_t P>
+    inline void triode (const Triode& t, const GridDiode& grid, size_t at, const std::array<double, P>& p, std::array<double, P>& i, Slopes<(int) P>& d) noexcept
+    {
+        const auto o = t (p[at], p[at + 1], grid);
+        i[at] = o.ig;      d.own[at] = o.gg;
+        i[at + 1] = o.ip;  d.own[at + 1] = o.gp;  d.cross[at + 1] = o.gm;
+    }
+
+    /** Um pentodo nas portas `at` (grade) e `at + 1` (placa). A tela tem o resistor `r` em série, sem capacitor: com a grade positiva a corrente dela puxa a própria tensão com
+        ganho perto de 1, então ela é resolvida junto (com uma amostra de atraso, o laço oscilava). `vb` = a fonte da tela e `vs` = a tela, medidas do catodo. */
+    template <size_t P>
+    inline void pentode (const Pentode& t, const GridDiode& grid, size_t at, double vb, double r, double& vs, double& is,
+                         const std::array<double, P>& p, std::array<double, P>& i, Slopes<(int) P>& d) noexcept
+    {
+        i[at] = grid (p[at], d.own[at]);
+        const bool below = p[at + 1] < 0.0;
+        const double invMuA = below ? 0.0 : t.invMuA, drive = p[at] + p[at + 1] * invMuA;
+        double dPlate, dScreen, slope = 0.0, ic = 0.0, h = 0.0;
+        const double plate = t.plate (p[at + 1], dPlate), rs = r * t.screen (p[at + 1], dScreen);
+        for (int k = 0; k < 8; ++k)          // Vs = vb - r Ic (Vs / mu + ...): crescente e convexa, o Newton não escapa; quase sempre uma volta basta
+        {
+            ic = t.space (vs / t.mu + drive, slope);
+            h = rs * slope / t.mu;
+            const double e = (vs - vb + rs * ic) / (1.0 + h);
+            vs -= e;
+            ic -= slope / t.mu * e;
+            if (std::abs (e) < 1.0e-4) break;
+        }
+        const double byGrid = slope / (1.0 + h), byPlate = byGrid * (invMuA - r * ic * dScreen / t.mu);   // com a tela acompanhando
+        i[at + 1] = ic * plate + (below ? Pentode::clampG * p[at + 1] : 0.0);
+        d.cross[at + 1] = byGrid * plate;
+        d.own[at + 1] = ic * dPlate + byPlate * plate + (below ? Pentode::clampG : 0.0);
+        is = ic * rs / r;
     }
 }

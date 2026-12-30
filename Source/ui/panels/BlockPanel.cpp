@@ -56,6 +56,12 @@ BlockPanel::BlockPanel (TimbrexProcessor& p, const juce::String& instanceId, Lib
             c->setTitle (label);
             c->addItemList (choice->choices, 1);
             comboAttachments.add (new juce::AudioProcessorValueTreeState::ComboBoxAttachment (state, param->paramID, *c));
+            if (typeIdOf (id) == "vocare")   // é do Timbrex, como o Output: o original não tem a chave
+            {
+                const juce::String note ("Added by Timbrex: factory drawings of this circuit disagree on where one treble capacitor goes. Bright follows the 1969 drawing, Dark the 1965 one.");
+                c->setTooltip (note);
+                c->setDescription (note);
+            }
             addAndMakeVisible (c);
 
             auto* l = comboLabels.add (new juce::Label ({}, label));

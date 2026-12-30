@@ -189,7 +189,7 @@ namespace
         const auto type = preset::typeOf (id);
         if (type == "delay")   // a modulação tem fase própria
             return inEveryScene (scenes, [&] (const SceneValues& s) { return valueOf (s, id + ".moddepth") <= 0.0f; });
-        return isAny (type, { "gate", "amp", "cab", "compressor", "eq", "wah", "greendrive", "bbdrive", "centauro", "odc", "rato", "yellowdist", "cruncher", "bigfuzz", "boost", "dreamer", "dreamercab",
+        return isAny (type, { "gate", "amp", "cab", "compressor", "eq", "wah", "greendrive", "bbdrive", "centauro", "odc", "rato", "yellowdist", "cruncher", "bigfuzz", "boost", "dreamer", "dreamercab", "vocare",
                               "dualdelay", "spring" });
     }
     /** A cópia continua de onde o original está, ou os dois recomeçam juntos. Room e Cloud têm sorteio próprio; Pitch e Octaver não se copiam no áudio. */

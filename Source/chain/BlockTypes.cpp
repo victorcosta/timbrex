@@ -13,6 +13,7 @@
 #include "dsp/Delay.h"
 #include "dsp/Dreamer.h"
 #include "dsp/DreamerCab.h"
+#include "dsp/Vocare.h"
 #include "dsp/DualDelay.h"
 #include "dsp/GreenDrive.h"
 #include "dsp/MixLaw.h"
@@ -53,7 +54,7 @@ namespace
     }
     Attr pctAttributes() { return Attr().withStringFromValueFunction (formatPct).withValueFromStringFunction (parsePct); }
 
-    // versionHint: 2 nos parâmetros que já existiam; os que entram depois sobem (TBX-417: 3; as instâncias 3 e 4 inteiras, TBX-702: 3; Dual Delay, TBX-703: 4; Dreamer e Dreamer Cab, TBX-713 e TBX-751: 7).
+    // versionHint: 2 nos parâmetros que já existiam; os que entram depois sobem (TBX-417: 3; as instâncias 3 e 4 inteiras, TBX-702: 3; Dual Delay, TBX-703: 4; Dreamer, Vocare e Dreamer Cab, TBX-713 e TBX-751: 7).
     // Os antigos nunca mudam.
     ParameterID pid (const String& prefix, const char* param, int version = 2)
     {
@@ -1349,32 +1350,33 @@ namespace
     };
 
     // --- Amps modelados do circuito (TBX-713) ---------------------------------------------------
-    // O Dreamer: Volume, Treble e Bass, como no canal Vibrato do original, e o Output, que é do Timbrex: só ajusta o nível do bloco, sem mudar a saturação.
+    // Volume, Treble e Bass, como no canal modelado do original, e o Output, que é do Timbrex: só ajusta o nível do bloco, sem mudar a saturação.
     // Mono, como o Amp de captura.
-    class DreamerBlock final : public PedalBlock<Dreamer>
+    template <class Amp>
+    class ModeledAmpBlock : public PedalBlock<Amp>
     {
     public:
-        DreamerBlock (AudioProcessorValueTreeState& s, const String& id) : PedalBlock (s, id, "volume", "treble", "bass"), output (param (*this, s, id, "gain")) {}
+        ModeledAmpBlock (AudioProcessorValueTreeState& s, const String& id) : PedalBlock<Amp> (s, id, "volume", "treble", "bass"), output (param (*this, s, id, "gain")) {}
 
         static void addParameters (AudioProcessorParameterGroup& g, const String& prefix, const String& name)
         {
-            addKnobs (g, prefix, name, { { "volume", "Volume" }, { "treble", "Treble" }, { "bass", "Bass" } }, 7);
+            PedalBlock<Amp>::addKnobs (g, prefix, name, { { "volume", "Volume" }, { "treble", "Treble" }, { "bass", "Bass" } }, 7);
             g.addChild (OutputGain::makeParameter (prefix, name, "Output", 7));
         }
 
         void prepare (const dsp::ProcessSpec& spec) override
         {
-            PedalBlock::prepare ({ spec.sampleRate, spec.maximumBlockSize, 1 });
+            PedalBlock<Amp>::prepare ({ spec.sampleRate, spec.maximumBlockSize, 1 });
             output.prepare (spec.sampleRate);
         }
 
         void process (dsp::ProcessContextReplacing<float>& ctx, const BlockContext&) noexcept override
         {
-            pedal.setVolume (a.load());
-            pedal.setTreble (b.load());
-            pedal.setBass (c.load());
+            this->pedal.setVolume (this->a.load());
+            this->pedal.setTreble (this->b.load());
+            this->pedal.setBass (this->c.load());
             auto mono = ctx.getOutputBlock().getSubsetChannelBlock (0, 1);
-            pedal.process (dsp::ProcessContextReplacing<float> (mono));
+            this->pedal.process (dsp::ProcessContextReplacing<float> (mono));
             output.process (mono.getChannelPointer (0), (int) mono.getNumSamples());
         }
 
@@ -1382,6 +1384,32 @@ namespace
 
     private:
         OutputGain output;
+    };
+    using DreamerBlock = ModeledAmpBlock<Dreamer>;
+
+    // O Vocare tem mais um knob do original, o Cut, entre o Bass e o Output, e a chave Mode, que é do Timbrex: onde vai um capacitor em que as folhas de fábrica discordam.
+    class VocareBlock final : public ModeledAmpBlock<Vocare>
+    {
+    public:
+        VocareBlock (AudioProcessorValueTreeState& s, const String& id) : ModeledAmpBlock (s, id), cut (param (*this, s, id, "cut")), mode (param (*this, s, id, "mode")) {}
+
+        static void addParameters (AudioProcessorParameterGroup& g, const String& prefix, const String& name)
+        {
+            addKnobs (g, prefix, name, { { "volume", "Volume" }, { "treble", "Treble" }, { "bass", "Bass" } }, 7);
+            g.addChild (std::make_unique<Float> (pid (prefix, "cut", 7), pname (name, "Cut"), NormalisableRange<float> (0.0f, 1.0f, 0.01f), 0.3f, pctAttributes()));   // no meio já corta uns 8 dB em 3 kHz
+            g.addChild (OutputGain::makeParameter (prefix, name, "Output", 7));
+            g.addChild (std::make_unique<AudioParameterChoice> (pid (prefix, "mode", 7), pname (name, "Mode"), StringArray { "Bright", "Dark" }, 0));
+        }
+
+        void process (dsp::ProcessContextReplacing<float>& ctx, const BlockContext& context) noexcept override
+        {
+            pedal.setCut (cut.load());
+            pedal.setMode (choiceIndex (mode, 1) == 1 ? Vocare::Mode::dark : Vocare::Mode::bright);
+            ModeledAmpBlock::process (ctx, context);
+        }
+
+    private:
+        BlockParam cut, mode;
     };
 
     // --- Dreamer Cab (TBX-751): o gabinete de referência do Dreamer, com microfone e posição ----------
@@ -1443,7 +1471,7 @@ namespace
     template <typename T>
     std::unique_ptr<Block> make (AudioProcessorValueTreeState& s, const String& id) { return std::make_unique<T> (s, id); }
 
-    const std::array<BlockTypeInfo, 30> types {{
+    const std::array<BlockTypeInfo, 31> types {{
         { BlockType::gate,   "gate",   "Gate",     4, GateBlock::addParameters,   make<GateBlock>, StereoRole::sum },
         { BlockType::amp,    "amp",    "Amp",      4, AmpBlock::addParameters,    make<AmpBlock>, StereoRole::sum },
         { BlockType::cab,    "cab",    "Cab", 4, CabBlock::addParameters,    make<CabBlock>, StereoRole::sum },
@@ -1474,6 +1502,7 @@ namespace
         { BlockType::dualDelay,  "dualdelay",  "Dual Delay",    4, DualDelayBlock::addParameters,  make<DualDelayBlock>, StereoRole::widen },
         { BlockType::dreamer,    "dreamer",    "Dreamer",       4, DreamerBlock::addParameters,    make<DreamerBlock>, StereoRole::sum },
         { BlockType::dreamerCab, "dreamercab", "Dreamer Cab",   4, DreamerCabBlock::addParameters, make<DreamerCabBlock>, StereoRole::sum },
+        { BlockType::vocare,     "vocare",     "Vocare",        4, VocareBlock::addParameters,     make<VocareBlock>, StereoRole::sum },
     }};
 }
 

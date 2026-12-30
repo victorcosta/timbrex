@@ -120,6 +120,7 @@ Fonte **Inter** (licença OFL), embutida no binário via `juce_add_binary_data`.
 
 ### Painel dos amps modelados (TBX-713)
 - Primeiro os knobs que o amp original tem, na ordem dele. Um knob que é do Timbrex (o Output) vem no fim, depois de uma linha vertical em `line` e sob a legenda "TIMBREX", em `text.muted`. A dica e o leitor de tela dizem que o original não tem esse controle.
+- Uma chave que o original não tem (o Mode do Vocare) fica na linha das chaves, embaixo, e a dica e o leitor de tela também dizem que é do Timbrex.
 - Sem biblioteca de arquivos. Se o amp não traz gabinete, o subtítulo diz "Add a Cab after it".
 
 ### Painel do Dreamer Cab (TBX-751, `docs/design/dreamer-cab.html`)

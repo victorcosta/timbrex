@@ -4243,9 +4243,9 @@ namespace
         Rig rig;
         auto& proc = rig.proc;
         const auto eq = proc.addBlock ("eq");
-        const juce::StringArray added { eq, proc.addBlock ("pitch"), proc.addBlock ("octaver"), proc.addBlock ("dreamer"), proc.addBlock ("dreamercab") };   // TBX-409, TBX-713
+        const juce::StringArray added { eq, proc.addBlock ("pitch"), proc.addBlock ("octaver"), proc.addBlock ("dreamer"), proc.addBlock ("dreamercab"), proc.addBlock ("vocare") };   // TBX-409, TBX-713
         auto editor = makeEditor (proc);
-        for (const auto& blockId : juce::StringArray { added[0], "delay1", added[1], added[2], added[3], added[4], "amp1", "cab1" })   // amp e gabinete: TBX-417
+        for (const auto& blockId : juce::StringArray { added[0], "delay1", added[1], added[2], added[3], added[4], added[5], "amp1", "cab1" })   // amp e gabinete: TBX-417
             for (const auto size : { juce::Point<int> (1280, 800), juce::Point<int> (960, 600) })
             {
                 editor->setSize (size.x, size.y);
@@ -4292,12 +4292,19 @@ namespace
                 savePng (*editor, dir.getChildFile ("painel-" + blockId + "-" + juce::String (size.x) + ".png"), 1.0f);
                 if (blockId == "dreamercab1")
                     checkCabView (proc, *editor, *panel, tag, dir, juce::String (size.x));
-                if (blockId == "dreamer1")   // TBX-713: modelado, sem biblioteca de capturas; o Output é do Timbrex, e o painel diz isso
+                if (blockId == "dreamer1" || blockId == "vocare1")   // TBX-713: modelado, sem biblioteca de capturas; o Output é do Timbrex, e o painel diz isso
                 {
                     juce::StringArray names;
                     for (auto* k : knobs) names.add (k->getTitle());
                     auto* output = knobs.back();
-                    check (names == juce::StringArray { "Volume", "Treble", "Bass", "Output" } && findAll<ui::LibraryBrowser> (*panel).empty(), tag + ": Volume, Treble, Bass e Output, sem biblioteca de arquivos"_u);
+                    const auto want = blockId == "dreamer1" ? juce::StringArray { "Volume", "Treble", "Bass", "Output" } : juce::StringArray { "Volume", "Treble", "Bass", "Cut", "Output" };
+                    check (names == want && findAll<ui::LibraryBrowser> (*panel).empty(), tag + ": "_u + want.joinIntoString (", ") + ", sem biblioteca de arquivos"_u);
+                    if (blockId == "vocare1")
+                    {
+                        const auto combos = findAll<juce::ComboBox> (*panel);
+                        check (combos.size() == 1 && combos[0]->getTitle() == "Mode" && combos[0]->getText() == "Bright" && combos[0]->getItemText (1) == "Dark" && combos[0]->getWantsKeyboardFocus()
+                                   && combos[0]->getTooltip().contains ("Added by Timbrex") && combos[0]->getDescription() == combos[0]->getTooltip(), tag + ": chave Mode com Bright e Dark, por teclado, e a dica diz que é do Timbrex"_u);
+                    }
                     check (output->getTooltip().contains ("Added by Timbrex") && output->getDescription() == output->getTooltip(), tag + ": a dica e o leitor de tela dizem que o Output é do Timbrex"_u);
                 }
             }

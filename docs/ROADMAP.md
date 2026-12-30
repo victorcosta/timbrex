@@ -24,7 +24,6 @@ Atualizado em 2026-12-30.
 |---|---|---|
 | TBX-736 (Update Check) | na `main` | testar o painel (Settings → "Check for updates...") e aprovar |
 | TBX-751 (Dreamer Cab) | na `develop` (`c38713d`), aprovado de ouvido | e-mail original do autor; aviso de licença nos pacotes (TBX-752) |
-| TBX-753 (Vocare Cab) | na `develop` (IRs em `da5e5cd`), aprovado de ouvido (2026-12-30) | crédito obrigatório das IRs nos pacotes (TBX-752) |
 | TBX-604 (Release automática) | 0.2.0 publicada pelo usuário em 2026-12-28; README na `main` (PR #15) | registrar o teste dos pacotes no Mac e no Windows |
 | TBX-752 (Third-Party Notices) | rascunho do arquivo guardado com o usuário, fora do repositório; nada no projeto | aprovar o arquivo e a mudança no workflow; conferir os zips do CI |
 
@@ -115,6 +114,7 @@ Testes que falharam uma vez e passaram ao repetir, sem mudança no código. **A 
 | | TBX-503 (Preset Scenes, ADR-010) | 2026-12-28 |
 | **Trocas com som tocando** | TBX-727 (Local Block Transition, ADR-009), TBX-729 (Delay Echo Click), TBX-732 (Capture Swap Click) | 2026-12-23 |
 | | TBX-730 (Preset Tails) | 2026-12-28 |
+| **Amps e gabinetes** | TBX-753 (Vocare Cab) | 2026-12-30 |
 
 ---
 
@@ -2561,7 +2561,7 @@ Comum aos pedais novos (TBX-716 a TBX-720): pedido do usuário (2026-12-21). Cad
   - [ ] arquivo e mudança no workflow aprovados pelo usuário
   - [ ] arquivo nos pacotes do Mac e do Windows, conferido nos zips do CI
   - [x] o aviso das IRs do Dreamer Cab incluído, com licença e adaptações
-  - [ ] o crédito das IRs do Vocare Cab incluído (CC BY 4.0, obrigatório; texto em `Resources/cabs/vocare-blue-ac-2x12/LICENSE.md`)
+  - **Vocare Cab:** sem crédito nos pacotes, por decisão do usuário (2026-12-30), que é o titular das IRs. A licença e o crédito pedido a terceiros continuam em `Resources/cabs/vocare-blue-ac-2x12/LICENSE.md`.
   - [ ] README (Créditos) apontando para o arquivo e regra de dependência nova no `AGENTS.md` §4
   - [ ] decidido o que fazer com a 0.2.0 já publicada
 - **Evidências (2026-12-29):** os textos de licença do arquivo foram comparados com 19 originais, ignorando espaços e quebras de linha; todos batem.
@@ -2576,7 +2576,7 @@ Comum aos pedais novos (TBX-716 a TBX-720): pedido do usuário (2026-12-21). Cad
 - **Estado e interação:** salvar a captação, Regular/EQ, cortes e Volume em preset, sessão e cada cena; expor todos à automação; trocar IR durante o áudio sem estalo, silêncio ou salto de volume perceptível.
 - **Interface:** preparar primeiro uma maquete de escuta e uma maquete visual, como na TBX-751 (Dreamer Cab). A interface mostra somente escolhas sustentadas pelos arquivos, com teclado e leitor de tela, seguindo `docs/DESIGN.md`. Pedidos do usuário (2026-12-30): microfones e misturas em duas colunas ("Microphone" e "Blend"), sem aviso sobre a posição, e nenhum texto do painel, dica ou leitor de tela diz que o som vem de captura ou gravação; o EQ é descrito só pelo som ("EQ is brighter and more polished.").
 - **Validação planejada:** convolução contra referência direta; distinção das 22 opções; troca durante sinal; estado, cenas, undo/redo e automação; ausência de alocação na thread de áudio; CPU na cadeia real e orçamento; suíte completa; aprovação visual e de ouvido pelo usuário com guitarra real.
-- **Licença:** CC BY 4.0, escolhida pelo usuário em 2026-12-30: uso, modificação e redistribuição livres, inclusive comercialmente, com crédito a João Victor Dias, link para a licença e indicação de alterações. Na integração, incluir a licença, o crédito e as adaptações em `Resources/cabs/.../LICENSE.md` e na TBX-752 (Third-Party Notices). Não atribuir propriedade ao Timbrex e não criar arquivo separado de autoria.
+- **Licença:** CC BY 4.0, escolhida pelo usuário em 2026-12-30: uso, modificação e redistribuição livres, inclusive comercialmente, com crédito a João Victor Dias, link para a licença e indicação de alterações. Na integração, incluir a licença, o crédito e as adaptações em `Resources/cabs/.../LICENSE.md`; nos pacotes não entra (decisão do usuário, 2026-12-30). Não atribuir propriedade ao Timbrex e não criar arquivo separado de autoria.
 - **Aceite:**
   - [x] inventário e plano registrados
   - [x] licença pública das IRs escolhida pelo usuário: CC BY 4.0, crédito a João Victor Dias (2026-12-30)
@@ -2593,4 +2593,4 @@ Comum aos pedais novos (TBX-716 a TBX-720): pedido do usuário (2026-12-21). Cad
   - **Estado:** ordem congelada; preset, sessão do host, cenas, desfazer, automação e Change Model testados. Pool, orçamento e lista de parâmetros cresceram apenas no fim.
   - **Interface:** galeria completa verde, com nome, papel e estado de cada opção para o leitor de tela; layout conferido nas imagens da galeria em 1280×800 e 960×600, e não por captura do app aberto. Abaixo de 1160 px de largura, Regular/EQ ficam acima dos knobs, conforme ajuste pedido pelo usuário.
   - **Revisão independente:** nenhum bloqueador na thread de áudio. Achou o Voicing espremido entre 980 e 1030 px; corrigido, com teste em seis larguras.
-  - **Nível, a decidir antes da release:** com as guitarras gravadas, o Vocare Cab soa em média 5 LU mais alto que o Dreamer Cab (−34,1 e −39,4 LUFS) e varia 3,9 LU entre as captações. Aprovado de ouvido assim; calibrar depois mudaria o volume de presets salvos.
+  - **Nível (decisão do usuário, 2026-12-30: não igualar ao Dreamer Cab):** com as guitarras gravadas, o Vocare Cab soa em média 5 LU mais alto que o Dreamer Cab (−34,1 e −39,4 LUFS) e varia 3,9 LU entre as captações. Aprovado de ouvido assim; calibrar depois mudaria o volume de presets salvos.

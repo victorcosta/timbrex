@@ -2433,7 +2433,7 @@ Comum aos pedais novos (TBX-716 a TBX-720): pedido do usuário (2026-12-21). Cad
   - [x] microfone e posição por preset, cena, desfazer e automação, com teste das 28 combinações
   - [x] painel conferido a 1280×800 e 960×600, com teclado e o que o leitor de tela recebe (VoiceOver de verdade não testado)
   - [x] CPU no callback real e na tabela do orçamento
-  - [ ] licença das IRs nos pacotes (TBX-752)
+  - [x] licença das IRs nos pacotes (TBX-752)
   - [x] aprovado de ouvido pelo usuário, tocando (2026-12-29)
 - **Evidências (2026-12-29):**
   - **Implementado:** bloco `dreamercab` (`DreamerCabBlock`, em `BlockTypes.cpp`), painel `CabView`, IRs embutidas no app pelo `CMakeLists.txt` (o build para se não achar as 28). Parâmetros `setup` (as 28 combinações, na ordem congelada), `lowcut`, `highcut` e `gain`, com versionHint 7, no fim da lista: os 749 anteriores não mudam de lugar. `kPoolSize` 116 → 120.

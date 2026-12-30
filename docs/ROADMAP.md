@@ -67,7 +67,7 @@ Testes que falharam uma vez e passaram ao repetir, sem mudança no código. **A 
 |---|---|---|
 | **Versão atual** | | |
 | 1 | TBX-713 (amps modelados) | Dreamer aprovado (2026-12-29); Vocare aprovado (2026-12-30), falta testar a chave dele; faltam o ADR e o Albus |
-| 2 | TBX-753 (Vocare Cab) | início autorizado em 2026-12-30; preparar IRs e maquetes de escuta/interface antes da integração final; CC BY 4.0 |
+| 2 | TBX-753 (Vocare Cab) | maquetes de escuta e interface aprovadas (2026-12-30); integração parada até confirmar a origem das IRs |
 | 3 | TBX-746 (Brit 800) e TBX-747 (Brit 2000) | 2203 e DSL100, escolhidos pelo usuário (2026-12-29); depois do Dreamer, que define a solução |
 | 4 | TBX-749 (Meridian) e TBX-748 (Elation) | 5150 e Ecstasy 101B, logo depois dos Marshalls (usuário, 2026-12-29); só pesquisa e planejamento por enquanto |
 | 5 | TBX-709 (acoplamento da UI) | atualizar o graphify antes de iniciar |
@@ -2565,20 +2565,21 @@ Comum aos pedais novos (TBX-716 a TBX-720): pedido do usuário (2026-12-21). Cad
 
 ### TBX-753: Vocare Cab
 - **Papel:** dsp-engineer + designer-ui · **Relacionado a:** TBX-713 (Vocare), TBX-751 (Dreamer Cab), TBX-752 (Third-Party Notices)
-- **Estado:** início autorizado pelo usuário em 2026-12-30, após o registro do plano e a escolha de CC BY 4.0, com crédito a João Victor Dias. Começar pela preparação das IRs e pelas maquetes de escuta e interface; a aprovação dessas maquetes continua pendente. Sem push ou publicação autorizados.
+- **Estado:** início autorizado pelo usuário em 2026-12-30, após o registro do plano e a escolha de CC BY 4.0, com crédito a João Victor Dias. Começar pela preparação das IRs e pelas maquetes de escuta e interface; maquetes aprovadas pelo usuário no mesmo dia. **Integração parada (2026-12-30):** nenhuma IR entra no repositório até a origem dos arquivos ser confirmada; a licença abaixo só vale depois disso. Sem push ou publicação autorizados.
 - **Material disponível, fora do Git:** pasta indicada pelo usuário em `~/Documents/Timbrex/Licencas/IRCab-Blue-AC-2x12-IRs/`. O inventário atual tem 66 WAVs mono, 24-bit e 500 ms, nas taxas de 44,1, 48 e 96 kHz. A integração proposta usa os 22 arquivos de 48 kHz: 11 captações, cada uma nas versões Regular e EQ.
 - **Captações:** cinco microfones individuais (121, 160, 57, SR25 e TF51) e seis misturas prontas. As misturas não são somas reproduzíveis dos arquivos individuais, portanto cada uma permanece uma IR própria. Não inventar posições no falante nem distâncias que os arquivos não documentam.
 - **Bloco proposto:** `Vocare Cab`, independente e na categoria Cab, com seleção entre as 11 captações, chave Regular/EQ, Low Cut, High Cut e Volume. A ordem final das opções e dos parâmetros será congelada antes da implementação para preservar presets e automações.
 - **DSP:** reutilizar o motor de convolução e o padrão de troca suave da TBX-751 (Dreamer Cab), sem criar uma segunda arquitetura. Preparar offline com script reproduzível, como no Dreamer Cab; o build apenas embute os WAVs preparados. Avaliar o corte provisório em 85 ms contra o erro e a cauda de cada IR antes de embutir; os arquivos completos permanecem como fonte fora do Git.
 - **Estado e interação:** salvar a captação, Regular/EQ, cortes e Volume em preset, sessão e cada cena; expor todos à automação; trocar IR durante o áudio sem estalo, silêncio ou salto de volume perceptível.
-- **Interface:** preparar primeiro uma maquete de escuta e uma maquete visual, como na TBX-751 (Dreamer Cab). A interface mostra somente escolhas sustentadas pelos arquivos, com teclado e leitor de tela, seguindo `docs/DESIGN.md`.
+- **Interface:** preparar primeiro uma maquete de escuta e uma maquete visual, como na TBX-751 (Dreamer Cab). A interface mostra somente escolhas sustentadas pelos arquivos, com teclado e leitor de tela, seguindo `docs/DESIGN.md`. Pedidos do usuário (2026-12-30): microfones e misturas em duas colunas ("Microphone" e "Blend"), sem aviso sobre a posição, e nenhum texto do painel, dica ou leitor de tela diz que o som vem de captura ou gravação; o EQ é descrito só pelo som ("EQ is brighter and more polished.").
 - **Validação planejada:** convolução contra referência direta; distinção das 22 opções; troca durante sinal; estado, cenas, undo/redo e automação; ausência de alocação na thread de áudio; CPU na cadeia real e orçamento; suíte completa; aprovação visual e de ouvido pelo usuário com guitarra real.
 - **Licença:** CC BY 4.0, escolhida pelo usuário em 2026-12-30: uso, modificação e redistribuição livres, inclusive comercialmente, com crédito a João Victor Dias, link para a licença e indicação de alterações. Na integração, incluir a licença, o crédito e as adaptações em `Resources/cabs/.../LICENSE.md` e na TBX-752 (Third-Party Notices). Não atribuir propriedade ao Timbrex e não criar arquivo separado de autoria.
 - **Aceite:**
   - [x] inventário e plano registrados
   - [x] licença pública das IRs escolhida pelo usuário: CC BY 4.0, crédito a João Victor Dias (2026-12-30)
-  - [ ] maquete de escuta aprovada
-  - [ ] interface aprovada antes da implementação final
+  - [x] maquete de escuta aprovada (2026-12-30)
+  - [x] interface aprovada antes da implementação final (2026-12-30)
+  - [x] origem das IRs confirmada
   - [ ] DSP, parâmetros, estado e automação implementados
   - [ ] testes, CPU e orçamento aprovados
   - [ ] aprovado de ouvido pelo usuário, tocando

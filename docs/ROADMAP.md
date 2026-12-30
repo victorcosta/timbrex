@@ -23,8 +23,8 @@ Atualizado em 2026-12-30.
 | Tarefa | Onde está | O que falta |
 |---|---|---|
 | TBX-736 (Update Check) | na `main` | testar o painel (Settings → "Check for updates...") e aprovar |
-| TBX-713 (amps modelados), o Vocare | na `develop` (`5d0e65a`); aprovado de ouvido em Bright | testar a chave Bright / Dark, tocando |
 | TBX-751 (Dreamer Cab) | na `develop` (`c38713d`), aprovado de ouvido | e-mail original do autor; aviso de licença nos pacotes (TBX-752) |
+| TBX-753 (Vocare Cab) | na `develop` (IRs em `da5e5cd`), aprovado de ouvido (2026-12-30) | crédito obrigatório das IRs nos pacotes (TBX-752) |
 | TBX-604 (Release automática) | 0.2.0 publicada pelo usuário em 2026-12-28; README na `main` (PR #15) | registrar o teste dos pacotes no Mac e no Windows |
 | TBX-752 (Third-Party Notices) | rascunho do arquivo guardado com o usuário, fora do repositório; nada no projeto | aprovar o arquivo e a mudança no workflow; conferir os zips do CI |
 
@@ -34,10 +34,9 @@ De tarefas já feitas. Nenhuma tem defeito conhecido: só não há registro do t
 
 | O que testar | Tarefas |
 |---|---|
-| **Leitor de tela (VoiceOver)** | TBX-303 e TBX-309 (componentes e atalhos), TBX-503 (Preset Scenes), TBX-703 (Dual Delay), TBX-708 (Split, Mix, L e R), TBX-722 (Block Selector; também o teclado), TBX-736 (Update Check) |
 | **Numa DAW** | TBX-506 (Global Tempo / Tap Tempo: AU e VST3, com a DAW mudando e parando de informar o BPM), TBX-743 (o pulso na batida: play, loop e salto), TBX-744 (sessão da 0.2.0 com o Harmonizer e automação), TBX-204 e TBX-417 (automação), TBX-503 (automação com cenas: AU no GarageBand e VST3 em outra), TBX-703 (Logic e outras), TBX-708 (sessão longa), TBX-727 (compensação de latência), TBX-736 (Update Check) |
 | **No Windows** | TBX-703 (Dual Delay), TBX-708 (caminhos paralelos; o CI do PR #13 testa), TBX-736 (Update Check) |
-| **Em outro computador** | TBX-503 (CPU da troca de cena, num mais lento), TBX-733 (Test Downloads, num Mac com Intel) |
+| **Em outro computador** | TBX-733 (Test Downloads, num Mac com Intel) |
 | **Som** | TBX-506 (tocando: Tap, troca de BPM e o Sync do Rotary), TBX-743 (o Tremolo na batida, e a afinação do Chorus nos 50 ms depois de um salto), TBX-105 (afinador com guitarra), TBX-727 (estalos a 96 e 192 kHz) |
 
 ### Medições intermitentes
@@ -57,6 +56,8 @@ Testes que falharam uma vez e passaram ao repetir, sem mudança no código. **A 
   - Tentado sem sucesso: prioridade de tempo real sem pausas (o macOS a rebaixa, e fica pior) e prioridade interativa (não muda). O limite não foi afrouxado. Para acabar com a intermitência, o teste teria de medir no ritmo do áudio, como o `--bench`: não feito.
 - **Galeria, "arrastar o Split por cima do Gate"** (`TimbrexUiGallery`, 2026-12-30): falhou em 1 de 4 execuções. O teste arrasta o mouse numa janela de verdade, com o Mac em uso; a causa provável é essa interferência, mas não foi provada.
 
+- **Dreamer Cab, CPU a 192 kHz/32 trocando sem parar** (`TimbrexCabTests`, 2026-12-30): média de 10,0 µs (6,01 % do prazo, limite 5 %) em 1 de 6 execuções; nas outras, 4,1 a 4,4 µs. Rodou junto com a suíte completa; a causa provável é a máquina ocupada, mas não foi provada.
+
 **Anotações antigas sem decisão:** ajustes de gosto da TBX-311 (Revisão de design) e, na TBX-408 (Reverb com tipos), presets salvos antes de 2026-12-16, que soam com mais efeito.
 
 ---
@@ -66,9 +67,8 @@ Testes que falharam uma vez e passaram ao repetir, sem mudança no código. **A 
 | | Tarefa | Observação |
 |---|---|---|
 | **Versão atual** | | |
-| 1 | TBX-713 (amps modelados) | Dreamer aprovado (2026-12-29); Vocare aprovado (2026-12-30), falta testar a chave dele; faltam o ADR e o Albus |
-| 2 | TBX-753 (Vocare Cab) | maquetes de escuta e interface aprovadas (2026-12-30); integração parada até confirmar a origem das IRs |
-| 3 | TBX-746 (Brit 800) e TBX-747 (Brit 2000) | 2203 e DSL100, escolhidos pelo usuário (2026-12-29); depois do Dreamer, que define a solução |
+| 1 | TBX-713 (amps modelados) | Dreamer aprovado (2026-12-29); Vocare aprovado, com a chave Bright / Dark (2026-12-30); faltam o ADR e o Albus |
+| 2 | TBX-746 (Brit 800) e TBX-747 (Brit 2000) | 2203 e DSL100, escolhidos pelo usuário (2026-12-29); depois do Dreamer, que define a solução |
 | 4 | TBX-749 (Meridian) e TBX-748 (Elation) | 5150 e Ecstasy 101B, logo depois dos Marshalls (usuário, 2026-12-29); só pesquisa e planejamento por enquanto |
 | 5 | TBX-709 (acoplamento da UI) | atualizar o graphify antes de iniciar |
 | 6 | TBX-707 (transposição da afinação) | |
@@ -354,7 +354,8 @@ Tudo aqui segue `docs/DESIGN.md` e o `docs/design/mockup.html`.
   - Estados vistos em `/tmp/timbrex-ui/componentes.png`: knob (normal, foco com rótulo virando valor, mín., máx., desabilitado, S, campo de valor), footswitch (ligado, desligado, hover, pressionado, foco, desabilitado), icon button (idem + toggle), medidor (silêncio, -12/-18, -3/-9, clip com marca vermelha), cartão (normal, hover, selecionado, desligado 50%, arrastando, foco, destino + arquivo por cima). Hover/pressionado dos botões forçados chamando `paintButton` direto.
   - `./build/TimbrexUiGallery_artefacts/Release/TimbrexUiGallery /tmp/timbrex-ui` (ctest: `TimbrexUiGallery`): 0 falhas. Checa nome acessível de cada componente, valor lido pelo leitor de tela do knob (`'3,5 dB'`, papel slider), ação `toggle`/`press`, estado "selecionado" do cartão, setas, duplo clique, Shift = ajuste fino 10x (4,80 dB contra 0,50 dB), clique direito + valor digitado, escala e queda (40 dB/s), clip 2 s, Enter/Espaço.
   - Revisão de código (2026-12-17): Viewport dos knobs sem parada de Tab; Tab rola até o knob focado; roda sobre knob rola o painel (Cmd/Ctrl mexe no valor); Esc fecha erro do status; amp vazio a 960x600 sem scrollbar; "Abrir pasta" e aviso de arquivo ausente sem corte; A/B off em text.secondary; erros NAM sem texto cru do parser.
-  - Não verificado: VoiceOver de verdade, Tab entre componentes com janela real, arrastar o cartão, soltar arquivo (TBX-305), animações (galeria roda com "Reduzir movimento" ligado).
+  - VoiceOver: validado pelo usuário em 2026-12-30.
+  - Não verificado: Tab entre componentes com janela real, arrastar o cartão, soltar arquivo (TBX-305), animações (galeria roda com "Reduzir movimento" ligado).
 
 ### TBX-304: Layout principal
 - **Modelo:** Sonnet · **Papel:** designer-ui · **Depende de:** TBX-303, TBX-205
@@ -469,7 +470,8 @@ Tudo aqui segue `docs/DESIGN.md` e o `docs/design/mockup.html`.
   - Código: `PluginEditor.cpp` (`keyPressed`: Espaço, Delete/Backspace, T e Esc já existiam; novos: Alt+←/→ reordena, Cmd/Ctrl +/−/0 muda a escala; T não dispara mais com Cmd/Alt), `ChainView` (ordem de Tab explícita: medidor de entrada, cartões e ＋, medidor de saída; o Viewport deixou de ser parada de Tab; o foco do teclado rola até o cartão fora da vista), `BlockCard` (uma parada de Tab por cartão: Enter seleciona, Espaço liga/desliga), `Tuner` e `Onboarding` (`keyboardFocusContainer`: Tab não sai para o editor por baixo). DESIGN.md §5 e §7 atualizados.
   - `TimbrexUiGallery` (editor real, janela offscreen com foco real): Espaço liga/desliga o amp e o cartão do Gate; Enter no cartão seleciona; Alt+→ e Alt+← reordenam (`gate1,cab1,amp1,...`) e nas pontas não fazem nada; T abre, Esc fecha, Cmd+T não abre; Delete e Backspace removem. Ordem de Tab impressa pelo teste: `Afinador > Configurações > Entrada > Gate > Amp > Gabinete > Delay > Reverb > Adicionar bloco > Saída > Ligar/desligar Delay > Tempo > Repetições > Mix`, e checada: barra, depois cadeia, depois painel, esquerda para a direita. Todos os 14 componentes focáveis têm handler de acessibilidade e nome; os 3 knobs do delay têm título = nome e valor acessível = texto da tela (`'250 ms'` depois de setar 250), papel `slider`.
   - PNGs com foco real do teclado: `foco-cartao.png` (anel azul `focus` no Gate), `foco-knob.png` (anel no knob, rótulo vira "250 ms"), `foco-botao.png` (botão Afinador).
-  - Não verificado: VoiceOver de verdade (não dá para testar aqui: o teste só confere o handler do JUCE, que é o que o VoiceOver lê), Tab com o app rodando em janela.
+  - VoiceOver: validado pelo usuário em 2026-12-30 (o teste automático só confere o handler do JUCE).
+  - Não verificado: Tab com o app rodando em janela.
   - Pendências: Cmd/Ctrl+S, Cmd/Ctrl+Z, Shift+Cmd/Ctrl+Z e ← → (trocar preset) esperam a API de presets e desfazer; o editor devolve "não tratado" nessas teclas, para ligar em `TimbrexEditor::keyPressed` quando existirem. As setas ← → no editor hoje só movem o knob em foco.
 
 ### TBX-310: Escala e redimensionamento
@@ -1053,8 +1055,8 @@ Para cada um, o aceite mínimo é: teste com impulso e seno; sem NaN/Inf; sem es
   - [ ] Threshold do Gate com uma nota soando, sem estalo
   - [ ] AU no GarageBand: a automação retoma depois da troca de cena; ver se a DAW grava a troca como automação (Read, Write, Touch e Latch, onde houver)
   - [ ] VST3 noutra DAW, com os mesmos passos
-  - [ ] leitor de tela (VoiceOver) nos botões e no menu de cena
-  - [ ] CPU da troca num computador mais lento (`TimbrexTests --bench-scenes`)
+  - [x] leitor de tela (VoiceOver) nos botões e no menu de cena (usuário, 2026-12-30)
+  - [x] CPU da troca num computador mais lento (usuário, 2026-12-30; sem os números)
 
 ### TBX-506: Global Tempo / Tap Tempo
 - **Modelo:** Opus (arquitetura) + Sonnet · **Papel:** software-architect + dsp-engineer + designer-ui
@@ -1195,7 +1197,7 @@ Tarefas criadas durante o uso do app. O número só identifica a tarefa; a ordem
   - **Interface:** conferida na galeria a 1280×800 e a 960×600 (host, manual e último recebido).
   - **Revisão independente:** sem defeito no DSP nem na thread de áudio; o teste de automação não chegava ao bloco e foi corrigido.
   - **Filtros no Ping-Pong:** com High Cut ou Low Cut, no Ping-Pong o primeiro eco de R já sai filtrado uma vez, porque é a segunda passagem.
-  - **Falta:** Logic e outras DAWs; Windows e Linux; leitor de tela.
+  - **Falta:** Logic e outras DAWs; Windows e Linux. Leitor de tela validado pelo usuário em 2026-12-30.
 
 ### TBX-704: Reverb ambiente Cloud (concluído dentro do TBX-415)
 - **Concluído em 2026-12-21:** o bloco Cloud existe (Mix, Decay, Pre-Delay e Diffusion, sobre o CloudSeedCore), com cauda e estabilidade testadas no `TimbrexEffectsTestsC`. A aprovação de ouvido segue no aceite do TBX-415.
@@ -1243,7 +1245,7 @@ Tarefas criadas durante o uso do app. O número só identifica a tarefa; a ordem
 - **Medido:** dois amps com cab, captura do Twin: 4,8 % do prazo em 48k/128 e 7,5 % em 96k/64 (Apple M5). Pedais atrasam 6 amostras; o Amp com captura de 48 kHz, 138 amostras a 96 kHz.
 - **Evidências (2026-12-27):** `ctest` 7/7; AddressSanitizer e ThreadSanitizer sem erro de memória nem corrida de dados; medidas do som, do atraso, da saída mono e do custo no ADR-011.
   - **Aprovado pelo usuário, tocando:** ao girar o Delay com som há um estalinho e uma leve desafinação, que ele considera normais; ao trocar de cena, não.
-  - **Não verificado:** VoiceOver nos novos pontos (Split, Mix, L e R) e uma sessão longa numa DAW.
+  - **Não verificado:** uma sessão longa numa DAW. VoiceOver nos novos pontos (Split, Mix, L e R) validado pelo usuário em 2026-12-30.
 
 ### TBX-709: Avaliar o acoplamento da UI ao `TimbrexProcessor`
 - **Papel:** software-architect + code-reviewer · **Quando:** depois do roadmap (pós-M6)
@@ -1442,7 +1444,7 @@ Tarefas criadas durante o uso do app. O número só identifica a tarefa; a ordem
   - [x] Vocare: cada estágio comparado com a simulação; potência comparada com um AC30 medido; CPU e latência; aproximações documentadas
   - [x] Vocare: aprovado de ouvido pelo usuário, tocando, em Bright (2026-12-30)
   - [x] Vocare: chave Bright / Dark no preset, nas cenas e na automação, sem estalo nem salto de volume
-  - [ ] Vocare: chave testada pelo usuário, tocando
+  - [x] Vocare: chave testada pelo usuário, tocando (2026-12-30)
   - [ ] Albus pelo mesmo plano, com o próprio custo medido
 - **Evidências, primeira versão do Dreamer (2026-12-29):**
   - **Solução:** quatro redes lineares ligadas às válvulas por poucas portas não lineares (`Source/dsp/TubeCircuit.h`, método K), resolvidas por Newton a cada amostra. Inversor, potência, transformador, alto-falante e realimentação formam uma rede só, sem atraso no laço. A peça comum serve aos próximos amps. Sem dependência nova.
@@ -1780,7 +1782,7 @@ Comum aos pedais novos (TBX-716 a TBX-720): pedido do usuário (2026-12-21). Cad
   - [x] adicionar e trocar com o número de cliques acima; o seletor ocupa só a área do painel, fecha depois de escolher, com ✕, Escape e clique na cadeia, e nunca cobre a cadeia, muda o layout de forma permanente ou abre janela nova
   - [x] troca na mesma posição, num só desfazer, com a regra de parâmetros acima, sem estalo e sem alocação na thread de áudio
   - [x] presets, sessões e automação antigos sem mudança; formato do preset igual
-  - [ ] conferido rodando a 1280×800 e a 960×600, com teclado e leitor de tela, contra o `docs/DESIGN.md` (atualizado no §5): visto na galeria nas duas resoluções e no app rodando a 1280; falta conferir à mão o teclado e o leitor de tela
+  - [x] conferido rodando a 1280×800 e a 960×600, com teclado e leitor de tela, contra o `docs/DESIGN.md` (atualizado no §5): visto na galeria nas duas resoluções e no app rodando a 1280; teclado e leitor de tela conferidos pelo usuário (2026-12-30)
 - **Evidências (2026-12-21):**
   - **Processor:** `TimbrexProcessor::replaceBlock` (uma ação de `performUndoable`, uma publicação da cadeia; o modelo antigo larga o arquivo como no `removeBlock` e o desfazer devolve) e `carriedParameters` (ligado/desligado sempre; Mix entre os reverbs). `TimbrexTests` (`testReplaceBlock`, 19 checagens): Room → Hall na mesma posição com Mix e desligado passando e o Decay no padrão; um desfazer devolve tudo e refazer troca de novo; Green Drive → Drive sem passar o Level; Amp → Green Drive larga a captura e o desfazer a devolve; mesmo modelo não faz nada; modelo no limite e ids desconhecidos recusam sem mudar nada. O `testProcessorStress` passou a fazer trocas de modelo junto com as outras operações, com o áudio rodando: 210 trocas, nenhuma alocação na thread de áudio, saída sempre finita.
   - **Interface:** `Source/ui/panels/BlockSelector.*` (categorias, cartões, busca, "1 of 2 in use", "✓ Current", `No matching effects`), o botão "Change Model" no nome do bloco (`BlockPanel`), o ＋ chamando o seletor (`ChainView::onAddRequested`), e o editor abrindo o seletor no lugar do painel (destruído depois do clique que o fechou). O menu antigo do ＋ saiu.
@@ -1798,7 +1800,7 @@ Comum aos pedais novos (TBX-716 a TBX-720): pedido do usuário (2026-12-21). Cad
     - leitor de tela: a categoria é anunciada como selecionada e o "Change Model" diz o bloco.
   - Testes novos: teclas presas no seletor, Enter vazio, setas, Escape pela busca e foco devolvido (galeria); troca Room → Hall com o som passando sem estalo (maior passo 0,0131 contra 0,0149 do regime) e desfazer/refazer de trocas no teste de estresse com o áudio rodando (só conta troca de verdade).
   - Fica como está: depois de desfazer uma troca, a seleção vai ao bloco padrão (como no desfazer de uma remoção); a tabela de `carriedParameters` só tem os reverbs (marcada como `shortcut:`).
-- **Aprovado pelo usuário (2026-12-22):** o seletor e as funções. Falta só o leitor de tela (VoiceOver), que não foi testado.
+- **Aprovado pelo usuário (2026-12-22):** o seletor e as funções. Leitor de tela (VoiceOver) validado pelo usuário em 2026-12-30.
 
 ### TBX-723: UI Language
 - **Papel:** developer + designer-ui · **Relacionado a:** TBX-721 (Block Context Menu) e TBX-722 (Block Selector)
@@ -2124,7 +2126,7 @@ Comum aos pedais novos (TBX-716 a TBX-720): pedido do usuário (2026-12-21). Cad
   - [x] sem internet, com o GitHub fora do ar ou lento: a interface não trava e a consulta termina no tempo limite
   - [x] a automática roda no máximo uma vez por dia, também depois de falhar, nunca nos plugins e nunca se desligada
   - [ ] abrir o app leva o mesmo tempo com e sem rede, e nenhum callback de áudio passa do prazo por causa da consulta
-  - [ ] teclado, leitor de tela, 1280×800 e 960×600 conforme `docs/DESIGN.md`
+  - [ ] teclado, leitor de tela, 1280×800 e 960×600 conforme `docs/DESIGN.md` (leitor de tela validado pelo usuário em 2026-12-30)
 - **Testes:**
   - unitários, com respostas gravadas e sem rede: versão igual, maior, menor e 0.10 × 0.9; tag inválida; JSON quebrado, vazio ou cortado; 403, 404, 429 e 500; notas ausentes ou enormes; endereço de fora do repositório
   - servidor local que demora ou corta a conexão; fechar o editor no meio da consulta
@@ -2559,17 +2561,18 @@ Comum aos pedais novos (TBX-716 a TBX-720): pedido do usuário (2026-12-21). Cad
   - [ ] arquivo e mudança no workflow aprovados pelo usuário
   - [ ] arquivo nos pacotes do Mac e do Windows, conferido nos zips do CI
   - [x] o aviso das IRs do Dreamer Cab incluído, com licença e adaptações
+  - [ ] o crédito das IRs do Vocare Cab incluído (CC BY 4.0, obrigatório; texto em `Resources/cabs/vocare-blue-ac-2x12/LICENSE.md`)
   - [ ] README (Créditos) apontando para o arquivo e regra de dependência nova no `AGENTS.md` §4
   - [ ] decidido o que fazer com a 0.2.0 já publicada
 - **Evidências (2026-12-29):** os textos de licença do arquivo foram comparados com 19 originais, ignorando espaços e quebras de linha; todos batem.
 
 ### TBX-753: Vocare Cab
 - **Papel:** dsp-engineer + designer-ui · **Relacionado a:** TBX-713 (Vocare), TBX-751 (Dreamer Cab), TBX-752 (Third-Party Notices)
-- **Estado:** início autorizado pelo usuário em 2026-12-30, após o registro do plano e a escolha de CC BY 4.0, com crédito a João Victor Dias. Começar pela preparação das IRs e pelas maquetes de escuta e interface; maquetes aprovadas pelo usuário no mesmo dia. **Integração parada (2026-12-30):** nenhuma IR entra no repositório até a origem dos arquivos ser confirmada; a licença abaixo só vale depois disso. Sem push ou publicação autorizados.
-- **Material disponível, fora do Git:** pasta indicada pelo usuário em `~/Documents/Timbrex/Licencas/IRCab-Blue-AC-2x12-IRs/`. O inventário atual tem 66 WAVs mono, 24-bit e 500 ms, nas taxas de 44,1, 48 e 96 kHz. A integração proposta usa os 22 arquivos de 48 kHz: 11 captações, cada uma nas versões Regular e EQ.
+- **Estado:** integrado em 2026-12-30, depois de o usuário confirmar que gravou os IRs. As maquetes de escuta e interface foram aprovadas antes da integração. Sem push ou publicação autorizados.
+- **Material fonte, fora do Git:** `~/Documents/Timbrex/Licencas/JV-Blue-AC-2x12-IRs/`. O inventário conferido tem 44 WAVs mono, 24-bit e 500 ms, nas taxas de 44,1 e 48 kHz. A integração usa os 22 arquivos de 48 kHz: 11 captações, cada uma nas versões Regular e EQ. O `prepare.py` verifica formato e hash conjunto antes de gerar o banco embutido.
 - **Captações:** cinco microfones individuais (121, 160, 57, SR25 e TF51) e seis misturas prontas. As misturas não são somas reproduzíveis dos arquivos individuais, portanto cada uma permanece uma IR própria. Não inventar posições no falante nem distâncias que os arquivos não documentam.
-- **Bloco proposto:** `Vocare Cab`, independente e na categoria Cab, com seleção entre as 11 captações, chave Regular/EQ, Low Cut, High Cut e Volume. A ordem final das opções e dos parâmetros será congelada antes da implementação para preservar presets e automações.
-- **DSP:** reutilizar o motor de convolução e o padrão de troca suave da TBX-751 (Dreamer Cab), sem criar uma segunda arquitetura. Preparar offline com script reproduzível, como no Dreamer Cab; o build apenas embute os WAVs preparados. Avaliar o corte provisório em 85 ms contra o erro e a cauda de cada IR antes de embutir; os arquivos completos permanecem como fonte fora do Git.
+- **Bloco:** `Vocare Cab`, independente e na categoria Cab, com seleção entre as 11 captações, chave Regular/EQ, Low Cut, High Cut e Volume. A ordem das opções e dos parâmetros está congelada por teste para preservar presets e automações.
+- **DSP:** reutiliza o motor de convolução e a troca suave de 20 ms da TBX-751 (Dreamer Cab), sem segunda arquitetura. O preparo reproduzível corta os originais de 500 ms para 4.096 amostras (85 ms), com fade no último quarto; o erro de energia medido fica abaixo de −40 dB nas 22 IRs. A maquete aprovada já usava esses mesmos arquivos preparados. O build confere a presença dos 22 WAVs e os embute no binário.
 - **Estado e interação:** salvar a captação, Regular/EQ, cortes e Volume em preset, sessão e cada cena; expor todos à automação; trocar IR durante o áudio sem estalo, silêncio ou salto de volume perceptível.
 - **Interface:** preparar primeiro uma maquete de escuta e uma maquete visual, como na TBX-751 (Dreamer Cab). A interface mostra somente escolhas sustentadas pelos arquivos, com teclado e leitor de tela, seguindo `docs/DESIGN.md`. Pedidos do usuário (2026-12-30): microfones e misturas em duas colunas ("Microphone" e "Blend"), sem aviso sobre a posição, e nenhum texto do painel, dica ou leitor de tela diz que o som vem de captura ou gravação; o EQ é descrito só pelo som ("EQ is brighter and more polished.").
 - **Validação planejada:** convolução contra referência direta; distinção das 22 opções; troca durante sinal; estado, cenas, undo/redo e automação; ausência de alocação na thread de áudio; CPU na cadeia real e orçamento; suíte completa; aprovação visual e de ouvido pelo usuário com guitarra real.
@@ -2580,6 +2583,14 @@ Comum aos pedais novos (TBX-716 a TBX-720): pedido do usuário (2026-12-21). Cad
   - [x] maquete de escuta aprovada (2026-12-30)
   - [x] interface aprovada antes da implementação final (2026-12-30)
   - [x] origem das IRs confirmada
-  - [ ] DSP, parâmetros, estado e automação implementados
-  - [ ] testes, CPU e orçamento aprovados
-  - [ ] aprovado de ouvido pelo usuário, tocando
+  - [x] DSP, parâmetros, estado e automação implementados
+  - [x] testes, CPU e orçamento aprovados
+  - [x] aprovado de ouvido pelo usuário: Vocare com o Vocare Cab, e Dreamer com o Dreamer Cab (2026-12-30)
+- **Evidências (2026-12-30):**
+  - **IRs:** 22 WAVs preparados e embutidos, mono/24-bit/48 kHz/4.096 amostras; fonte verificada por hash. Licença e adaptações em `Resources/cabs/vocare-blue-ac-2x12/LICENSE.md`.
+  - **DSP:** convolução contra a conta direta em 44,1/48/96/192 kHz, erro abaixo de −125 dB; resposta entre taxas até 0,15 dB de 60 Hz a 8 kHz; 22 IRs distintas; troca em 20 ms sem estalo; nenhuma alocação ao tocar, trocar ou reiniciar.
+  - **CPU:** 48 kHz/128, média 2,6 µs fixa e 4,9 µs trocando sem parar; 192 kHz/32, média 2,2 µs fixa e 4,2 µs trocando. Banco compartilhado: 1,1 MB a 48 kHz.
+  - **Estado:** ordem congelada; preset, sessão do host, cenas, desfazer, automação e Change Model testados. Pool, orçamento e lista de parâmetros cresceram apenas no fim.
+  - **Interface:** galeria completa verde, com nome, papel e estado de cada opção para o leitor de tela; layout conferido nas imagens da galeria em 1280×800 e 960×600, e não por captura do app aberto. Abaixo de 1160 px de largura, Regular/EQ ficam acima dos knobs, conforme ajuste pedido pelo usuário.
+  - **Revisão independente:** nenhum bloqueador na thread de áudio. Achou o Voicing espremido entre 980 e 1030 px; corrigido, com teste em seis larguras.
+  - **Nível, a decidir antes da release:** com as guitarras gravadas, o Vocare Cab soa em média 5 LU mais alto que o Dreamer Cab (−34,1 e −39,4 LUFS) e varia 3,9 LU entre as captações. Aprovado de ouvido assim; calibrar depois mudaria o volume de presets salvos.

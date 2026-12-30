@@ -459,7 +459,11 @@ juce::String ChainView::keyValueFor (const juce::String& id) const
             parts.add (decimalPoint ((replaced ? division : p)->getCurrentValueAsText()));
         }
     const auto text = parts.joinIntoString (" · "_u);
-    return typeIdOf (id) == "dreamercab" ? text.replace (" - ", " · "_u) : text;   // "SM57 · Cap Edge"
+    if (typeIdOf (id) == "dreamercab") return text.replace (" - ", " · "_u);   // "SM57 · Cap Edge"
+    if (typeIdOf (id) == "vocarecab")
+        return processor.apvts.getParameter (id + ".setup")->getCurrentValueAsText() + " · "_u
+             + processor.apvts.getParameter (id + ".voicing")->getCurrentValueAsText();
+    return text;
 }
 
 // ---------------------------------------------------------------------------

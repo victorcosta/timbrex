@@ -6,10 +6,11 @@
 #include <memory>
 #include <vector>
 
-/** Gabinete de referência do Dreamer (TBX-751): 1x12 aberto, Jensen C12Q, medido com 7 microfones. 28 IRs embutidas, CC BY 4.0 (Resources/cabs, com a licença e as adaptações).
-    Mono, sem latência. Convolução própria, e não a do JUCE: aquela carrega a IR em segundo plano, e aqui a troca de microfone precisa cair no callback da cena. As 28 ficam prontas
+class VocareCab;
+
+/** Convolução de gabinete por IR embutida (TBX-751, TBX-753). Mono, sem latência. Convolução própria, e não a do JUCE: aquela carrega a IR em segundo plano, e aqui a troca de microfone precisa cair no callback da cena. As IRs de cada banco ficam prontas
     na memória, uma vez por taxa e divididas por todas as instâncias; trocar é um crossfade de 20 ms entre duas convoluções da mesma entrada.
-    Começo da IR em FIR direta (uma partição), o resto por FFT em partições iguais. */
+    Começo da IR em FIR direta (uma partição), o resto por FFT em partições iguais. DreamerCab e VocareCab são o mesmo motor em bancos diferentes. */
 class DreamerCab
 {
 public:
@@ -31,18 +32,25 @@ public:
     size_t getSharedBytes() const;
 
 private:
-    struct Set   // tudo o que não muda numa taxa
-    {
-        Set (double rate);
-        int part = 128, parts = 0;                   // amostras por partição, e quantas
-        std::array<std::vector<float>, numIrs> ir;
-        std::array<std::vector<float>, numIrs> spectra;   // parts x (2 part + 2): reais e imaginários intercalados
-    };
-    static std::shared_ptr<const Set> setFor (double rate);
+    friend class VocareCab;
+    enum class Bank { dreamer, vocare };
 
+    struct Set   // tudo o que não muda num banco numa taxa
+    {
+        Set (double rate, Bank bank);
+        int part = 128, parts = 0;                   // amostras por partição, e quantas
+        std::vector<std::vector<float>> ir;
+        std::vector<std::vector<float>> spectra;     // parts x (2 part + 2): reais e imaginários intercalados
+    };
+    static std::shared_ptr<const Set> setFor (double rate, Bank bank);
+    static const char* resource (Bank bank, int index);
+    static int count (Bank bank);
+
+    void prepare (double sampleRate, Bank bank);
     void computeTail (int ir, std::vector<float>& tail) noexcept;
     void finishPartition() noexcept;
 
+    Bank bank = Bank::dreamer;
     std::shared_ptr<const Set> set;
     std::unique_ptr<juce::dsp::FFT> fft;
     std::vector<float> input;                        // a partição anterior e a atual

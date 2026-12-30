@@ -185,13 +185,18 @@ juce_add_binary_data(TimbrexAssets SOURCES
 )
 set_target_properties(TimbrexAssets PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
-# IRs do Dreamer Cab (TBX-751), CC BY 4.0: permissão privada e adaptações em LICENSE.md, na mesma pasta. A tabela que as usa está em Source/dsp/DreamerCab.cpp.
-file(GLOB TIMBREX_CAB_IRS CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/Resources/cabs/deluxe-reverb-1966-c12q/*.wav)
-list(LENGTH TIMBREX_CAB_IRS TIMBREX_CAB_IR_COUNT)
-if(NOT TIMBREX_CAB_IR_COUNT EQUAL 28)
-    message(FATAL_ERROR "Dreamer Cab: esperava 28 IRs em Resources/cabs/deluxe-reverb-1966-c12q, achei ${TIMBREX_CAB_IR_COUNT}")
+# IRs embutidas dos Cabs modelados. As tabelas que as usam estão em Source/dsp/DreamerCab.cpp.
+file(GLOB TIMBREX_DREAMER_CAB_IRS CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/Resources/cabs/deluxe-reverb-1966-c12q/*.wav)
+list(LENGTH TIMBREX_DREAMER_CAB_IRS TIMBREX_DREAMER_CAB_IR_COUNT)
+if(NOT TIMBREX_DREAMER_CAB_IR_COUNT EQUAL 28)
+    message(FATAL_ERROR "Dreamer Cab: esperava 28 IRs em Resources/cabs/deluxe-reverb-1966-c12q, achei ${TIMBREX_DREAMER_CAB_IR_COUNT}")
 endif()
-juce_add_binary_data(TimbrexCabs NAMESPACE CabData HEADER_NAME CabData.h SOURCES ${TIMBREX_CAB_IRS})
+file(GLOB TIMBREX_VOCARE_CAB_IRS CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/Resources/cabs/vocare-blue-ac-2x12/*.wav)
+list(LENGTH TIMBREX_VOCARE_CAB_IRS TIMBREX_VOCARE_CAB_IR_COUNT)
+if(NOT TIMBREX_VOCARE_CAB_IR_COUNT EQUAL 22)
+    message(FATAL_ERROR "Vocare Cab: esperava 22 IRs em Resources/cabs/vocare-blue-ac-2x12, achei ${TIMBREX_VOCARE_CAB_IR_COUNT}")
+endif()
+juce_add_binary_data(TimbrexCabs NAMESPACE CabData HEADER_NAME CabData.h SOURCES ${TIMBREX_DREAMER_CAB_IRS} ${TIMBREX_VOCARE_CAB_IRS})
 set_target_properties(TimbrexCabs PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 # Compilado direto em cada alvo (e não numa biblioteca): os módulos JUCE são compilados por alvo.

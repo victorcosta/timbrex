@@ -14,6 +14,7 @@
 #include "dsp/Dreamer.h"
 #include "dsp/DreamerCab.h"
 #include "dsp/Vocare.h"
+#include "dsp/VocareCab.h"
 #include "dsp/DualDelay.h"
 #include "dsp/GreenDrive.h"
 #include "dsp/MixLaw.h"
@@ -1468,10 +1469,62 @@ namespace
         OutputGain gain;
     };
 
+    // --- Vocare Cab (TBX-753): 11 captações, cada uma em Regular e EQ ------------------------------
+    class VocareCabBlock final : public Block
+    {
+    public:
+        VocareCabBlock (AudioProcessorValueTreeState& s, const String& instanceId)
+            : Block (instanceId, raw (s, instanceId, "bypass")), setup (param (*this, s, instanceId, "setup")), voicing (param (*this, s, instanceId, "voicing")),
+              lowCutHz (param (*this, s, instanceId, "lowcut")), highCutHz (param (*this, s, instanceId, "highcut")), gain (param (*this, s, instanceId, "gain")) {}
+
+        static void addParameters (AudioProcessorParameterGroup& g, const String& prefix, const String& name)
+        {
+            g.addChild (std::make_unique<AudioParameterChoice> (pid (prefix, "setup", 7), pname (name, "Mic Setup"),
+                                                                StringArray { "SM57", "121", "160", "SR25", "TF51", "121 + 57", "121 + SR25", "121 + TF51", "160 + 57", "160 + SR25", "160 + TF51" }, 0),
+                        std::make_unique<AudioParameterChoice> (pid (prefix, "voicing", 7), pname (name, "Voicing"), StringArray { "Regular", "EQ" }, 0),
+                        makeCutParameter (prefix, name, "lowcut", "Low Cut", CutFilter::Type::lowCut, 7),
+                        makeCutParameter (prefix, name, "highcut", "High Cut", CutFilter::Type::highCut, 7),
+                        OutputGain::makeParameter (prefix, name, "Volume", 7));
+        }
+
+        void prepare (const dsp::ProcessSpec& spec) override
+        {
+            cab.prepare (spec.sampleRate);
+            lowCut.setCutoffHz (lowCutHz.load());
+            highCut.setCutoffHz (highCutHz.load());
+            lowCut.prepare (spec.sampleRate);
+            highCut.prepare (spec.sampleRate);
+            gain.prepare (spec.sampleRate);
+        }
+
+        void process (dsp::ProcessContextReplacing<float>& ctx, const BlockContext&) noexcept override
+        {
+            auto& block = ctx.getOutputBlock();
+            float* x = block.getChannelPointer (0);
+            const int n = (int) block.getNumSamples();
+            cab.setSetup (VocareCab::flattened (choiceIndex (setup, VocareCab::numSetups - 1), choiceIndex (voicing, VocareCab::numVoicings - 1)));
+            cab.process (x, n);
+            lowCut.setCutoffHz (lowCutHz.load());
+            highCut.setCutoffHz (highCutHz.load());
+            lowCut.process (x, n);
+            highCut.process (x, n);
+            gain.process (x, n);
+        }
+
+        void reset() noexcept override { cab.reset(); lowCut.reset(); highCut.reset(); }
+        bool isMono() const noexcept override { return true; }
+
+    private:
+        BlockParam setup, voicing, lowCutHz, highCutHz;
+        VocareCab cab;
+        CutFilter lowCut { CutFilter::Type::lowCut }, highCut { CutFilter::Type::highCut };
+        OutputGain gain;
+    };
+
     template <typename T>
     std::unique_ptr<Block> make (AudioProcessorValueTreeState& s, const String& id) { return std::make_unique<T> (s, id); }
 
-    const std::array<BlockTypeInfo, 31> types {{
+    const std::array<BlockTypeInfo, 32> types {{
         { BlockType::gate,   "gate",   "Gate",     4, GateBlock::addParameters,   make<GateBlock>, StereoRole::sum },
         { BlockType::amp,    "amp",    "Amp",      4, AmpBlock::addParameters,    make<AmpBlock>, StereoRole::sum },
         { BlockType::cab,    "cab",    "Cab", 4, CabBlock::addParameters,    make<CabBlock>, StereoRole::sum },
@@ -1503,6 +1556,7 @@ namespace
         { BlockType::dreamer,    "dreamer",    "Dreamer",       4, DreamerBlock::addParameters,    make<DreamerBlock>, StereoRole::sum },
         { BlockType::dreamerCab, "dreamercab", "Dreamer Cab",   4, DreamerCabBlock::addParameters, make<DreamerCabBlock>, StereoRole::sum },
         { BlockType::vocare,     "vocare",     "Vocare",        4, VocareBlock::addParameters,     make<VocareBlock>, StereoRole::sum },
+        { BlockType::vocareCab,  "vocarecab",  "Vocare Cab",    4, VocareCabBlock::addParameters,  make<VocareCabBlock>, StereoRole::sum },
     }};
 }
 
@@ -1510,7 +1564,7 @@ std::span<const BlockTypeInfo> blockTypes() { return types; }
 
 juce::StringArray carriedParameters (const juce::String& fromType, const juce::String& toType)
 {
-    static const juce::StringArray reverbs { "room", "hall", "plate", "spring", "cloud" }, delays { "delay", "dualdelay" }, cabs { "cab", "dreamercab" };
+    static const juce::StringArray reverbs { "room", "hall", "plate", "spring", "cloud" }, delays { "delay", "dualdelay" }, cabs { "cab", "dreamercab", "vocarecab" };
     juce::StringArray carried { "bypass" };
     if (reverbs.contains (fromType) && reverbs.contains (toType))
         carried.add ("mix");

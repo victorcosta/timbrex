@@ -15,6 +15,7 @@
 #include "dsp/NamAmp.h"
 #include "dsp/Tuner.h"
 #include "dsp/Resampler.h"
+#include "dsp/VocareCab.h"
 #include "PluginProcessor.h"
 #include "app/UpdateCheck.h"
 #include "ui/Preferences.h"
@@ -1139,6 +1140,7 @@ namespace
             { "amp1.input", "Amp 1: Gain" }, { "amp2.bass", "Amp 2: Bass" }, { "amp1.middle", "Amp 1: Middle" }, { "amp1.treble", "Amp 1: Treble" },
             { "amp2.presence", "Amp 2: Presence" }, { "cab1.lowcut", "Cab 1: Low Cut" }, { "cab2.highcut", "Cab 2: High Cut" },
             { "gate1.threshold", "Gate 1: Threshold" }, { "cab2.bypass", "Cab 2: Bypass" }, { "room2.damping", "Room 2: High Damp" }, { "room1.size", "Room 1: Decay" }, { "room1.lowdamp", "Room 1: Low Damp" }, { "room2.mod", "Room 2: Mod" },
+            { "vocarecab1.setup", "Vocare Cab 1: Mic Setup" }, { "vocarecab1.voicing", "Vocare Cab 1: Voicing" },
             { "inputGain", "Input Gain" },
         };
         bool namesOk = true;
@@ -1155,8 +1157,8 @@ namespace
         for (auto* p : proc.getParameters())
             if (auto* r = dynamic_cast<juce::RangedAudioParameter*> (p))
                 ids.addIfNotAlreadyThere (r->paramID);
-        check (ids.size() == proc.getParameters().size() && ids.size() == 797,   // + 28 do Vocare (TBX-713: 4 x (bypass + Volume, Treble, Bass, Cut, Output, Mode)) + 20 do Dreamer Cab (TBX-751: 4 x (bypass + Mic Setup, Low Cut, High Cut, Volume)) + 20 do Dreamer (TBX-713: 4 x (bypass + Volume, Treble, Bass, Output)) - 24 do Harmonizer (TBX-744: 4 x (bypass + 5)) + 41 do tempo global (TBX-506: tempo; Sync de 5 tipos, Division de 3 e as duas do Rotary, x 4) + 7 da união dos caminhos (TBX-708) + 665 até o TBX-702 + 40 do Dual Delay (TBX-703: 4 x (bypass + 9)). As 665: 335 com 2 instâncias por tipo + 330 das instâncias 3 e 4 (TBX-702). As 335: - 10 do Drive genérico (TBX-715: 2 x (bypass + Mode, Gain, Tone, Level)) + 4 do Boost (TBX-720: 2 x (bypass + Gain)) + 10 do Big Fuzz (TBX-719: 2 x (bypass + Sustain, Tone, Volume + Version)) + 8 do Rotary (TBX-414: 2 x (bypass + Speed, Balance, Mix)) + 12 do Cruncher (TBX-718: 2 x (bypass + Volume, Drive, EQ, Air + Headroom)) + 10 do Yellow Distortion (TBX-716: 2 x (bypass + Distortion, Tone, Level + Mode)) + 10 do Rato (TBX-717: 2 x (bypass + Distortion, Filter, Volume + Mode)) + 2 da chave TS9/TS808 do Green Drive (TBX-714: 2 x 1) + 26 de BB Drive, Centauro e ODC (TBX-712: 2 x (4 + 4 + 5)) + 14 do TBX-417 (2 x (5 do Amp + 2 do Gabinete)) + 8 do Green Drive (TBX-712) + 2 globais do limitador de saída + 141 + 14 do delay (TBX-407) + 4 do reverb (TBX-408) + 4 do ganho de Amp e Gabinete - 4 (delay: Sync e ping-pong) - 4 (tremolo: Sync e Division), TBX-412 + 4 do reverb (Low Damp e Mod, TBX-413) + 28 de Pitch, Harmonizer e Octaver (TBX-409) + 52 do reverb virando um bloco por tipo (TBX-415: 2 x (7 + 7 + 7 + 5 + 8) - 16)
-               juce::String (ids.size()) + " parâmetros com id único (5 globais + 4 instâncias de 31 tipos + 7 da união + 41 do tempo)"_u);
+        check (ids.size() == proc.getParameters().size() && ids.size() == 821,   // + 24 do Vocare Cab (TBX-753: 4 x (bypass + setup, voicing, cortes e Volume)) + 797 anteriores
+               juce::String (ids.size()) + " parâmetros com id único (5 globais + 4 instâncias de 32 tipos + 7 da união + 41 do tempo)"_u);
 
         // TBX-702: as instâncias 3 e 4 entram depois de tudo o que já existia (o índice dos antigos não muda) e com versionHint 3 (ordem do AU)
         bool order = true;
@@ -1169,7 +1171,7 @@ namespace
         }
         check (order && ids[321] == ParamIDs::limiter && ids[322] == ParamIDs::limiterMode && ids[323] == "gate3.bypass" && ids[640] == "boost4.gain",
                "instâncias 3 e 4 no fim da lista, versionHint 3; os 323 de antes no mesmo índice (sem o Harmonizer, TBX-744)"_u);
-        bool later = ids[641] == "dualdelay1.bypass" && ids[680] == "dualdelay4.highpass" && ids[681] == "mix1.levela" && ids[685] == "mix1.invertb" && ids[686] == "mix1.delaya" && ids[687] == "mix1.delayb" && ids[688] == ParamIDs::tempo && ids[689] == "delay1.sync" && ids[692] == "delay4.sync" && ids[693] == "tremolo1.sync" && ids[694] == "tremolo1.division" && ids[728] == "rotary4.fastdiv" && ids[729] == "dreamer1.bypass" && ids[748] == "dreamer4.gain" && ids[749] == "dreamercab1.bypass" && ids[768] == "dreamercab4.gain" && ids[769] == "vocare1.bypass" && ids[796] == "vocare4.mode";   // novos parâmetros só entram no fim
+        bool later = ids[641] == "dualdelay1.bypass" && ids[680] == "dualdelay4.highpass" && ids[681] == "mix1.levela" && ids[685] == "mix1.invertb" && ids[686] == "mix1.delaya" && ids[687] == "mix1.delayb" && ids[688] == ParamIDs::tempo && ids[689] == "delay1.sync" && ids[692] == "delay4.sync" && ids[693] == "tremolo1.sync" && ids[694] == "tremolo1.division" && ids[728] == "rotary4.fastdiv" && ids[729] == "dreamer1.bypass" && ids[748] == "dreamer4.gain" && ids[749] == "dreamercab1.bypass" && ids[768] == "dreamercab4.gain" && ids[769] == "vocare1.bypass" && ids[796] == "vocare4.mode" && ids[797] == "vocarecab1.bypass" && ids[820] == "vocarecab4.gain";   // novos parâmetros só entram no fim
         std::set<int> hashes;
         for (int i = 0; i < ids.size(); ++i)
         {
@@ -7496,6 +7498,93 @@ namespace
         }
     }
 
+    // TBX-753: o Vocare Cab no bloco, com a ordem que presets e automação passam a guardar.
+    void testVocareCab()
+    {
+        std::cout << "Vocare Cab no bloco: 11 captações, Regular/EQ e estado (TBX-753)"_u << std::endl;
+        TimbrexProcessor plain;
+        auto* setup = dynamic_cast<juce::AudioParameterChoice*> (findParam (plain, "vocarecab1.setup"));
+        auto* voicing = dynamic_cast<juce::AudioParameterChoice*> (findParam (plain, "vocarecab1.voicing"));
+        const juce::String frozen = "SM57|121|160|SR25|TF51|121 + 57|121 + SR25|121 + TF51|160 + 57|160 + SR25|160 + TF51";
+        check (setup != nullptr && setup->choices.joinIntoString ("|") == frozen && setup->getIndex() == 0,
+               "as 11 captações na ordem congelada, com SM57 de padrão"_u);
+        check (voicing != nullptr && voicing->choices == juce::StringArray { "Regular", "EQ" } && voicing->getIndex() == 0,
+               "Regular e EQ na ordem congelada, com Regular de padrão"_u);
+
+        const auto block = [] (const juce::String& values) { return sceneBlock ("vocarecab", values); };
+        const auto input = makeRichSignal (24000, 48000.0, 0.3, 0.0);
+        const auto heard = [&] (TimbrexProcessor& p) { renderProcessor (p, input, 128); return renderProcessor (p, input, 128)[0]; };
+        const auto difference = [] (const std::vector<float>& a, const std::vector<float>& b)
+        {
+            double d = 0.0, e = 0.0;
+            for (size_t i = 0; i < a.size(); ++i) { d += juce::square ((double) a[i] - b[i]); e += juce::square ((double) a[i]); }
+            return d / juce::jmax (e, 1.0e-20);
+        };
+
+        auto regular = sceneProcessor ({ block (R"("setup": 6, "voicing": 0)") });
+        auto eq = sceneProcessor ({ block (R"("setup": 6, "voicing": 1)") });
+        check (difference (heard (*regular), heard (*eq)) > 1.0e-4, "Regular e EQ da mesma captação mudam o som"_u);
+
+        juce::StringArray wrong;   // cada par de escolhas soa como a IR dele: vc(2 x captação + voicing)
+        for (int i = 0; i < 22; ++i)
+        {
+            auto p = sceneProcessor ({ block (juce::String (R"("setup": )") + juce::String (i / 2) + R"(, "voicing": )" + juce::String (i % 2)) });
+            const auto y = heard (*p);
+            VocareCab direct;
+            direct.prepare (48000.0);
+            direct.setSetup (i);
+            auto x = input;
+            direct.process (x.data(), (int) x.size());
+            x = input;
+            direct.process (x.data(), (int) x.size());
+            double xy = 0.0, xx = 0.0;   // o ganho de saída não importa aqui
+            for (size_t k = 0; k < x.size(); ++k) { xy += (double) x[k] * y[k]; xx += (double) x[k] * x[k]; }
+            for (auto& v : x) v *= (float) (xy / xx);
+            if (difference (x, y) > 1.0e-6) wrong.add (juce::String (i));
+        }
+        check (wrong.isEmpty(), "cada captação e voicing toca a sua IR "_u + wrong.joinIntoString (", "));
+
+        TimbrexProcessor fromPreset;
+        check (fromPreset.loadPresetJson (eq->getPresetJson()).ok && near (param (fromPreset, "vocarecab1.setup"), 6.0f)
+                   && near (param (fromPreset, "vocarecab1.voicing"), 1.0f),
+               "setup e voicing voltam do preset"_u);
+        juce::MemoryBlock state;
+        eq->getStateInformation (state);
+        TimbrexProcessor fromHost;
+        fromHost.setStateInformation (state.getData(), (int) state.getSize());
+        check (near (param (fromHost, "vocarecab1.setup"), 6.0f) && near (param (fromHost, "vocarecab1.voicing"), 1.0f),
+               "setup e voicing voltam da sessão do host"_u);
+
+        auto perScene = sceneProcessor ({ block (R"("setup": 0, "voicing": 0)") });
+        perScene->selectScene (1);
+        setParam (*perScene, "vocarecab1.setup", 10.0f);
+        setParam (*perScene, "vocarecab1.voicing", 1.0f);
+        perScene->selectScene (0);
+        const bool sceneA = near (param (*perScene, "vocarecab1.setup"), 0.0f) && near (param (*perScene, "vocarecab1.voicing"), 0.0f);
+        perScene->selectScene (1);
+        check (sceneA && near (param (*perScene, "vocarecab1.setup"), 10.0f) && near (param (*perScene, "vocarecab1.voicing"), 1.0f),
+               "cada cena guarda a sua captação e o seu voicing"_u);
+
+        fromPreset.getUndoManager().clearUndoHistory();
+        auto* setupParam = fromPreset.apvts.getParameter ("vocarecab1.setup");
+        setupParam->beginChangeGesture();
+        setupParam->setValueNotifyingHost (setupParam->convertTo0to1 (2.0f));
+        setupParam->endChangeGesture();
+        fromPreset.undo();
+        check (near (param (fromPreset, "vocarecab1.setup"), 6.0f) && fromPreset.canRedo(), "desfazer devolve a captação"_u);
+        automate (fromPreset, "vocarecab1.setup", 4.0f);
+        automate (fromPreset, "vocarecab1.voicing", 0.0f);
+        check (near (param (fromPreset, "vocarecab1.setup"), 4.0f) && near (param (fromPreset, "vocarecab1.voicing"), 0.0f),
+               "automação pelo id troca captação e voicing"_u);
+
+        TimbrexProcessor swap;
+        const auto id = swap.addBlock ("vocarecab");
+        setParam (swap, id + ".lowcut", 90.0f); setParam (swap, id + ".highcut", 6000.0f); setParam (swap, id + ".gain", 2.0f);
+        const auto changed = swap.replaceBlock (id, "dreamercab");
+        check (near (param (swap, changed + ".lowcut"), 90.0f) && near (param (swap, changed + ".highcut"), 6000.0f) && near (param (swap, changed + ".gain"), 2.0f),
+               "Change Model para o Dreamer Cab leva os cortes e o Volume"_u);
+    }
+
     // TBX-735: o que cada tipo declara fazer com L e R é o que sai dele -----------------------
     void testSignalFlow (const juce::File& nam)
     {
@@ -9809,6 +9898,7 @@ int main (int argc, char** argv)
         testModeledAmp ("vocare", "Vocare", { "Volume", "Treble", "Bass", "Cut" }, { "Mode" });
         testVocareMode();
         testDreamerCab();
+        testVocareCab();
         return failures == 0 ? 0 : 1;
     }
     if (argc > 1 && juce::String (argv[1]) == "--updates")
@@ -9896,6 +9986,7 @@ int main (int argc, char** argv)
     testModeledAmp ("vocare", "Vocare", { "Volume", "Treble", "Bass", "Cut" }, { "Mode" });
     testVocareMode();
     testDreamerCab();
+    testVocareCab();
     testSignalFlow (wavenet);
     testSignalFlowInChain();
     testReplaceBlock (wavenet);

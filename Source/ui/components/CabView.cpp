@@ -309,4 +309,278 @@ void CabView::paint (juce::Graphics& g)
 
 }
 
+// ---------------------------------------------------------------------------
+// Vocare Cab (TBX-753)
+
+namespace
+{
+    constexpr int vocareLabelH = 16, vocareLabelGap = 6, vocareRowGap = 4, vocareColGap = 12;
+    constexpr int vocareMicH = 28, vocareMicHSmall = 26, vocareVoiceH = 36, vocareVoiceW = 200, vocareVoiceWSmall = 160;
+
+    juce::String micKind (const juce::String& name)
+    {
+        if (name == "SM57") return "Dynamic";
+        if (name == "121" || name == "160") return "Ribbon";
+        if (name == "SR25" || name == "TF51") return "Condenser";
+        return {};
+    }
+
+    bool isBlend (const juce::String& name) { return name.contains (" + "); }
+
+    juce::StringArray choiceNames (juce::RangedAudioParameter& p)
+    {
+        if (auto* c = dynamic_cast<juce::AudioParameterChoice*> (&p))
+            return c->choices;
+        return {};
+    }
+}
+
+class VocareCabView::Pick final : public juce::Button
+{
+public:
+    Pick (const juce::String& title, const juce::String& faceText, const juce::String& kindToShow)
+        : juce::Button (title), face (faceText), kind (kindToShow)
+    {
+        setTitle (title);
+        setWantsKeyboardFocus (true);
+        setMouseClickGrabsKeyboardFocus (false);   // tocando, Espaço segue ligando e desligando o bloco
+    }
+
+    const juce::String face, kind;
+    std::function<void (int)> onArrow;
+
+    bool keyPressed (const juce::KeyPress& k) override
+    {
+        if (k == juce::KeyPress::spaceKey)
+        {
+            triggerClick();
+            return true;
+        }
+        const bool back = k == juce::KeyPress::upKey || k == juce::KeyPress::leftKey, on = k == juce::KeyPress::downKey || k == juce::KeyPress::rightKey;
+        if (back || on)
+        {
+            if (onArrow) onArrow (back ? -1 : 1);
+            return true;
+        }
+        return juce::Button::keyPressed (k);
+    }
+
+    void focusGained (FocusChangeType cause) override { focusVisible = cause != focusChangedByMouseClick; repaint(); }
+    void focusLost (FocusChangeType) override         { focusVisible = false; repaint(); }
+
+    std::unique_ptr<juce::AccessibilityHandler> createAccessibilityHandler() override
+    {
+        struct Handler final : juce::AccessibilityHandler
+        {
+            explicit Handler (Pick& c)
+                : juce::AccessibilityHandler (c, juce::AccessibilityRole::radioButton, juce::AccessibilityActions().addAction (juce::AccessibilityActionType::press, [&c] { c.triggerClick(); })), button (c) {}
+            juce::AccessibleState getCurrentState() const override
+            {
+                const auto state = juce::AccessibilityHandler::getCurrentState().withCheckable();
+                return button.getToggleState() ? state.withChecked() : state;
+            }
+            juce::String getTitle() const override { return button.getTitle(); }
+            juce::String getHelp() const override  { return button.getTooltip(); }
+            Pick& button;
+        };
+        return std::make_unique<Handler> (*this);
+    }
+
+    void paintButton (juce::Graphics& g, bool over, bool down) override
+    {
+        const bool on = getToggleState();
+        const auto r = getLocalBounds().toFloat().reduced (0.5f);
+        g.setColour (down ? Colours::bgSunken : over || on ? Colours::bgHover : Colours::bgPanel);
+        g.fillRoundedRectangle (r, Radius::control);
+        g.setColour (on ? cabColour() : Colours::lineStrong);
+        g.drawRoundedRectangle (r, Radius::control, 1.0f);
+        auto text = getLocalBounds().reduced (10, 0);
+        g.setFont (font (Type::bodyStrong));
+        g.setColour (on ? cabColour() : Colours::textPrimary);
+        g.drawText (face, text, juce::Justification::centredLeft, false);
+        if (kind.isNotEmpty() && getWidth() >= 120)
+        {
+            g.setFont (font (Type::small));
+            g.setColour (Colours::textSecondary);
+            g.drawText (kind, text, juce::Justification::centredRight, false);
+        }
+        if (focusVisible)
+            drawFocusRing (g, getLocalBounds().toFloat(), Radius::control);
+    }
+
+private:
+    bool focusVisible = false;
+};
+
+VocareCabView::VocareCabView (juce::RangedAudioParameter& setup, juce::RangedAudioParameter& voicing)
+    : setupNames (choiceNames (setup)), voicingNames (choiceNames (voicing))
+{
+    setTitle ("Microphone, blend and voicing");
+    setInterceptsMouseClicks (false, true);   // no compacto, a área vazia cobre a coluna dos knobs; só os botões recebem clique
+    for (int i = 0; i < setupNames.size(); ++i)
+    {
+        const auto& name = setupNames[i];
+        const bool blend = isBlend (name);
+        const auto kind = blend ? juce::String() : micKind (name);
+        const auto title = blend ? "Blend " + name
+                                 : "Microphone " + name + (kind.isEmpty() ? juce::String() : ", " + kind.toLowerCase());
+        auto* b = (blend ? blends : mics).add (new Pick (title, name, kind));
+        b->onClick = [this, i] { pickSetup (i); };
+        b->onArrow = [this, blend] (int by) { step (blend ? blends : mics, by); };
+        addAndMakeVisible (b);
+    }
+    for (int i = 0; i < voicingNames.size(); ++i)
+    {
+        const auto& name = voicingNames[i];
+        auto* b = voices.add (new Pick ("Voicing " + name, name, {}));
+        if (name == "EQ")
+            b->setTooltip ("EQ is brighter and more polished.");
+        b->onClick = [this, i] { pickVoicing (i); };
+        b->onArrow = [this] (int by) { step (voices, by); };
+        addAndMakeVisible (b);
+    }
+    note.setText ("EQ is brighter and more polished.", juce::dontSendNotification);
+    note.setFont (font (Type::small));
+    note.setColour (juce::Label::textColourId, Colours::textMuted);
+    note.setInterceptsMouseClicks (false, false);
+    addAndMakeVisible (note);
+
+    setupAttachment = std::make_unique<juce::ParameterAttachment> (setup, [this] (float v) { showSetup (juce::roundToInt (v)); });
+    voicingAttachment = std::make_unique<juce::ParameterAttachment> (voicing, [this] (float v) { showVoicing (juce::roundToInt (v)); });
+    setupAttachment->sendInitialUpdate();
+    voicingAttachment->sendInitialUpdate();
+}
+
+VocareCabView::~VocareCabView() = default;
+
+void VocareCabView::setCompactRightColumn (int width)
+{
+    if (compactRightWidth != width)
+    {
+        compactRightWidth = width;
+        resized();
+        repaint();
+    }
+}
+
+juce::String VocareCabView::getSetup() const
+{
+    return juce::isPositiveAndBelow (setupIndex, setupNames.size()) ? setupNames[setupIndex] : juce::String();
+}
+
+juce::String VocareCabView::getVoicing() const
+{
+    return juce::isPositiveAndBelow (voicingIndex, voicingNames.size()) ? voicingNames[voicingIndex] : juce::String();
+}
+
+juce::String VocareCabView::getPlacement() const { return isBlend (getSetup()) ? "Blend" : "Single mic"; }
+
+void VocareCabView::showSetup (int newIndex)
+{
+    setupIndex = juce::jlimit (0, juce::jmax (0, setupNames.size() - 1), newIndex);
+    const auto name = getSetup();
+    for (auto* b : mics)   b->setToggleState (b->face == name, juce::dontSendNotification);
+    for (auto* b : blends) b->setToggleState (b->face == name, juce::dontSendNotification);
+    repaint();
+    if (onChange) onChange();
+}
+
+void VocareCabView::showVoicing (int newIndex)
+{
+    voicingIndex = juce::jlimit (0, juce::jmax (0, voicingNames.size() - 1), newIndex);
+    const auto name = getVoicing();
+    for (auto* b : voices)
+        b->setToggleState (b->face == name, juce::dontSendNotification);
+    if (onChange) onChange();
+}
+
+void VocareCabView::pickSetup (int index)
+{
+    if (index >= 0 && index != setupIndex)
+        setupAttachment->setValueAsCompleteGesture ((float) index);
+}
+
+void VocareCabView::pickVoicing (int index)
+{
+    if (index >= 0 && index != voicingIndex)
+        voicingAttachment->setValueAsCompleteGesture ((float) index);
+}
+
+void VocareCabView::step (juce::OwnedArray<Pick>& group, int by)
+{
+    if (group.isEmpty())
+        return;
+    const auto now = std::find_if (group.begin(), group.end(), [] (auto* b) { return b->getToggleState(); });
+    const int from = now == group.end() ? 0 : (int) (now - group.begin());
+    auto* target = group[juce::jlimit (0, group.size() - 1, from + by)];
+    target->triggerClick();
+    target->grabKeyboardFocus();
+}
+
+void VocareCabView::resized()
+{
+    auto r = getLocalBounds();
+    auto voiceArea = compactRightWidth > 0 ? r.removeFromRight (compactRightWidth) : juce::Rectangle<int>();
+    if (compactRightWidth > 0)
+        r.removeFromRight (Space::l);
+
+    const bool narrow = r.getWidth() < 520;
+    const int rowH = narrow ? vocareMicHSmall : vocareMicH;
+    auto caps = r.removeFromLeft (juce::jmin (r.getWidth(), narrow ? 280 : 520));
+    const int colW = (caps.getWidth() - vocareColGap) / 2;
+    auto left = caps.removeFromLeft (colW).withTrimmedTop (vocareLabelH + vocareLabelGap);
+    caps.removeFromLeft (vocareColGap);
+    auto right = caps.withTrimmedTop (vocareLabelH + vocareLabelGap);
+    for (auto* b : mics)
+    {
+        b->setBounds (left.removeFromTop (rowH));
+        left.removeFromTop (vocareRowGap);
+    }
+    for (auto* b : blends)
+    {
+        b->setBounds (right.removeFromTop (rowH));
+        right.removeFromTop (vocareRowGap);
+    }
+
+    if (compactRightWidth > 0)
+    {
+        voiceArea.removeFromTop (vocareLabelH + vocareLabelGap);
+        const int gap = Space::s, width = (voiceArea.getWidth() - gap) / 2;
+        for (int i = 0; i < voices.size(); ++i)
+        {
+            voices[i]->setBounds (voiceArea.removeFromLeft (width).removeFromTop (vocareVoiceH));
+            if (i == 0) voiceArea.removeFromLeft (gap);
+        }
+        note.setVisible (false);
+        note.setBounds ({});
+    }
+    else
+    {
+        r.removeFromLeft (narrow ? vocareColGap : 20);
+        auto eq = r.removeFromLeft (juce::jmin (r.getWidth(), narrow ? vocareVoiceWSmall : vocareVoiceW));
+        eq.removeFromTop (vocareLabelH + vocareLabelGap);
+        for (auto* b : voices)
+        {
+            b->setBounds (eq.removeFromTop (vocareVoiceH).withWidth (eq.getWidth()));
+            eq.removeFromTop (Space::s);
+        }
+        note.setVisible (true);
+        note.setBounds (eq.removeFromTop (32));
+    }
+}
+
+void VocareCabView::paint (juce::Graphics& g)
+{
+    g.setFont (font (Type::label));
+    g.setColour (Colours::textSecondary);
+    const auto heading = [&] (const char* text, juce::Component* first)
+    {
+        if (first == nullptr) return;
+        g.drawText (labelText (text), juce::Rectangle<int> (first->getX(), 0, first->getWidth(), vocareLabelH), juce::Justification::centredLeft, false);
+    };
+    heading ("Microphone", mics.isEmpty() ? nullptr : mics.getFirst());
+    heading ("Blend", blends.isEmpty() ? nullptr : blends.getFirst());
+    heading ("Voicing", voices.isEmpty() ? nullptr : voices.getFirst());
+}
+
 } // namespace ui

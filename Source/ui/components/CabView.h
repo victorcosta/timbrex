@@ -45,4 +45,43 @@ private:
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (CabView)
 };
 
+/** Painel do Vocare Cab (TBX-753): microfones e misturas em duas colunas, e Regular/EQ.
+    Os nomes vêm das choices de "setup" e "voicing"; mistura é a choice com " + ". */
+class VocareCabView final : public juce::Component
+{
+public:
+    VocareCabView (juce::RangedAudioParameter& setup, juce::RangedAudioParameter& voicing);
+    ~VocareCabView() override;
+
+    juce::String getSetup() const;
+    juce::String getVoicing() const;
+    /** "Single mic" ou "Blend". */
+    juce::String getPlacement() const;
+    std::function<void()> onChange;
+
+    void pickSetup (int index);
+    void pickVoicing (int index);
+    /** Em janela compacta, reserva o topo da coluna dos knobs para Regular/EQ. Zero mantém o layout lateral. */
+    void setCompactRightColumn (int width);
+    static constexpr int compactVoicingHeight = 68;
+
+    void paint (juce::Graphics&) override;
+    void resized() override;
+
+private:
+    class Pick;
+
+    void showSetup (int newIndex);
+    void showVoicing (int newIndex);
+    void step (juce::OwnedArray<Pick>& group, int by);
+
+    int setupIndex = 0, voicingIndex = 0, compactRightWidth = 0;
+    juce::StringArray setupNames, voicingNames;
+    juce::OwnedArray<Pick> mics, blends, voices;
+    juce::Label note;
+    std::unique_ptr<juce::ParameterAttachment> setupAttachment, voicingAttachment;
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (VocareCabView)
+};
+
 } // namespace ui

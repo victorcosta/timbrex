@@ -7,12 +7,14 @@
 #include <cmath>
 #include <map>
 #include <mutex>
+#include <utility>
 
 namespace
 {
     constexpr double irRate = 48000.0;
     constexpr int irLength = 4096;
     // Põe a IR no nível do Cab de IRs, que normaliza pela energia (média das 28, com guitarra gravada). Ver prepare.py.
+    // O Vocare Cab usa o mesmo ganho, sem calibração própria: as IRs dele têm em média 3,8 dB a mais de energia que as do Dreamer Cab.
     constexpr double levelDb = -22.92;
 
     /** PCM de 24 bits, 48 kHz, mono: o formato que o prepare.py grava. */
@@ -42,6 +44,12 @@ namespace
             sum[k + 1] += a[k] * b[k + 1] + a[k + 1] * b[k];
         }
     }
+
+    constexpr const char* vocareFiles[22] {
+        "vc00_wav", "vc01_wav", "vc02_wav", "vc03_wav", "vc04_wav", "vc05_wav", "vc06_wav", "vc07_wav",
+        "vc08_wav", "vc09_wav", "vc10_wav", "vc11_wav", "vc12_wav", "vc13_wav", "vc14_wav", "vc15_wav",
+        "vc16_wav", "vc17_wav", "vc18_wav", "vc19_wav", "vc20_wav", "vc21_wav"
+    };
 }
 
 const std::array<DreamerCab::Setup, DreamerCab::numIrs>& DreamerCab::setups()
@@ -59,26 +67,39 @@ const std::array<DreamerCab::Setup, DreamerCab::numIrs>& DreamerCab::setups()
     return table;
 }
 
+int DreamerCab::count (Bank bank)
+{
+    return bank == Bank::vocare ? 22 : numIrs;
+}
+
+const char* DreamerCab::resource (Bank bank, int index)
+{
+    return bank == Bank::vocare ? vocareFiles[index] : setups()[(size_t) index].file;
+}
+
 size_t DreamerCab::getSharedBytes() const
 {
     size_t n = 0;
-    for (size_t i = 0; i < (size_t) numIrs; ++i) n += (set->ir[i].size() + set->spectra[i].size()) * sizeof (float);
+    for (size_t i = 0; i < set->ir.size(); ++i) n += (set->ir[i].size() + set->spectra[i].size()) * sizeof (float);
     return n;
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------- IRs
-DreamerCab::Set::Set (double rate)
+DreamerCab::Set::Set (double rate, Bank whichBank)
 {
     part = rate > 100.0e3 ? 512 : rate > 50.0e3 ? 256 : 128;
     const int length = (int) std::ceil (irLength * rate / irRate);
     parts = (length + part - 1) / part;
     const juce::dsp::FFT transform (juce::roundToInt (std::log2 (2.0 * part)));
     const auto gain = (float) (juce::Decibels::decibelsToGain (levelDb) * irRate / rate);   // mais amostras por segundo, cada uma menor
+    const int n = count (whichBank);
+    ir.resize ((size_t) n);
+    spectra.resize ((size_t) n);
 
-    for (int index = 0; index < numIrs; ++index)
+    for (int index = 0; index < n; ++index)
     {
         int size = 0;
-        const char* data = CabData::getNamedResource (setups()[(size_t) index].file, size);
+        const char* data = CabData::getNamedResource (resource (whichBank, index), size);
         jassert (data != nullptr);
         const auto source = readIr (data, size);
 
@@ -110,16 +131,16 @@ DreamerCab::Set::Set (double rate)
     }
 }
 
-std::shared_ptr<const DreamerCab::Set> DreamerCab::setFor (double rate)
+std::shared_ptr<const DreamerCab::Set> DreamerCab::setFor (double rate, Bank bank)
 {
     static std::mutex lock;
-    static std::map<int, std::weak_ptr<const Set>> cache;   // some quando o último bloco nessa taxa sai
+    static std::map<std::pair<int, int>, std::weak_ptr<const Set>> cache;   // some quando o último bloco nesse banco e taxa sai
     const std::scoped_lock guard (lock);
-    auto& entry = cache[juce::roundToInt (rate)];
+    auto& entry = cache[{ (int) bank, juce::roundToInt (rate) }];
     auto found = entry.lock();
     if (found == nullptr)
     {
-        found = std::make_shared<const Set> (rate);
+        found = std::make_shared<const Set> (rate, bank);
         entry = found;
     }
     return found;
@@ -128,8 +149,14 @@ std::shared_ptr<const DreamerCab::Set> DreamerCab::setFor (double rate)
 // ---------------------------------------------------------------------------------------------------------------------------- áudio
 void DreamerCab::prepare (double sampleRate)
 {
+    prepare (sampleRate, Bank::dreamer);
+}
+
+void DreamerCab::prepare (double sampleRate, Bank which)
+{
+    bank = which;
     sampleRate = sampleRate > 0.0 ? sampleRate : irRate;
-    set = setFor (sampleRate);
+    set = setFor (sampleRate, bank);
     const auto part = (size_t) set->part;
     fft = std::make_unique<juce::dsp::FFT> (juce::roundToInt (std::log2 (2.0 * set->part)));
     input.assign (2 * part, 0.0f);
@@ -149,7 +176,7 @@ void DreamerCab::reset() noexcept
 
 void DreamerCab::setSetup (int index) noexcept
 {
-    wanted = juce::jlimit (0, numIrs - 1, index);
+    wanted = juce::jlimit (0, count (bank) - 1, index);
     if (std::exchange (fresh, false))
         current = next = wanted;
 }

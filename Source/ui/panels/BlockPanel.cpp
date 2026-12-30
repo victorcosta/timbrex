@@ -50,6 +50,16 @@ BlockPanel::BlockPanel (TimbrexProcessor& p, const juce::String& instanceId, Lib
             cabView->onChange = [this] { repaint (headerArea); };
             addAndMakeVisible (*cabView);
         }
+        else if (typeIdOf (id) == "vocarecab" && (param->paramID == id + ".setup" || param->paramID == id + ".voicing"))
+        {
+            if (vocareView == nullptr)
+                if (auto* setup = state.getParameter (id + ".setup"), *voicing = state.getParameter (id + ".voicing"); setup != nullptr && voicing != nullptr)
+                {
+                    vocareView = std::make_unique<VocareCabView> (*setup, *voicing);
+                    vocareView->onChange = [this] { repaint (headerArea); };
+                    addAndMakeVisible (*vocareView);
+                }
+        }
         else if (auto* choice = dynamic_cast<juce::AudioParameterChoice*> (param))
         {
             auto* c = combos.add (new juce::ComboBox (label));
@@ -458,13 +468,26 @@ void BlockPanel::resized()
         emptyHintArea = c.removeFromTop ((tight ? Space::xs : Space::l) + textH).withTrimmedTop (tight ? Space::xs : Space::l);
         c.removeFromTop (tight ? 0 : Space::s);
     }
-    if (cabView != nullptr)   // os três knobs numa linha; na janela estreita, numa coluna
+    if (cabView != nullptr || vocareView != nullptr)   // os três knobs numa linha; na janela estreita, numa coluna
     {
         c.removeFromTop (Space::m);
         const auto full = c;
         const int one = Knob (juce::String()).getPreferredSize().x + 12;
-        c = c.removeFromRight (full.getWidth() >= 1100 ? 3 * one : one);
-        cabView->setBounds (full.withTrimmedRight (c.getWidth() + Space::l));
+        // o Vocare Cab mantém os três knobs em linha. Na janela mínima, o Voicing usa o topo da mesma coluna.
+        c = c.removeFromRight (full.getWidth() >= (vocareView != nullptr ? 700 : 1100) ? 3 * one : one);
+        const bool compactVocare = vocareView != nullptr && full.getWidth() < 1080;   // 1080: microfones, blends, Voicing e os três knobs lado a lado, inteiros
+        if (vocareView != nullptr)
+        {
+            vocareView->setCompactRightColumn (compactVocare ? c.getWidth() : 0);
+            vocareView->setBounds (compactVocare ? full : full.withTrimmedRight (c.getWidth() + Space::l));
+            if (compactVocare)
+            {
+                c.removeFromTop (VocareCabView::compactVoicingHeight);
+                vocareView->toFront (false);
+            }
+        }
+        else
+            cabView->setBounds (full.withTrimmedRight (c.getWidth() + Space::l));
     }
     knobsArea = c;
     layoutKnobs();
@@ -614,15 +637,17 @@ void BlockPanel::paint (juce::Graphics& g)
     g.drawText (joined ? style.subtitle + (style.hint.isEmpty() ? juce::String() : " · "_u + style.hint) : juce::String ("No Mix: path A goes to L and path B to R. A stereo path is summed to mono, and out-of-phase sound can cancel."),
                 h.removeFromTop (18), juce::Justification::centredLeft, true);
 
-    if (cabView != nullptr)   // o que está soando, à esquerda do liga/desliga
+    if (cabView != nullptr || vocareView != nullptr)   // o que está soando, à esquerda do liga/desliga
     {
         auto now = headerArea.withTrimmedRight (powerSize + Space::l).removeFromRight (260);
         g.setFont (font (Type::title));
         g.setColour (cat);
-        g.drawText (cabView->getMic() + " · "_u + cabView->getPosition(), now.removeFromTop (28), juce::Justification::centredRight, false);
+        g.drawText (cabView != nullptr ? cabView->getMic() + " · "_u + cabView->getPosition()
+                                       : vocareView->getSetup() + " · "_u + vocareView->getVoicing(),
+                    now.removeFromTop (28), juce::Justification::centredRight, false);
         g.setFont (font (Type::value));
         g.setColour (textSecondary);
-        g.drawText (cabView->getPlacement(), now.removeFromTop (18), juce::Justification::centredRight, false);
+        g.drawText (cabView != nullptr ? cabView->getPlacement() : vocareView->getPlacement(), now.removeFromTop (18), juce::Justification::centredRight, false);
     }
 
     if (! emptyHintArea.isEmpty())

@@ -128,6 +128,11 @@ Fonte **Inter** (licença OFL), embutida no binário via `juce_add_binary_data`.
 - Só aparecem as posições que o microfone tem. Ponto escolhido em `cabinet`, maior; os outros com contorno em `text.secondary`. Cada opção tem foco, setas dentro do grupo e Espaço; para o leitor de tela, é um botão de opção com estado.
 - O que o pacote não confirma fica na dica, e não no desenho: a distância dos de perto.
 
+### Painel do Vocare Cab (TBX-753)
+- Cinco microfones e seis blends em duas colunas, seguidos de Regular/EQ; Low Cut, High Cut e Volume ficam à direita. O cabeçalho diz a captação e o voicing ("SM57 · Regular") e se é "Single mic" ou "Blend".
+- Abaixo de 1160 px de largura, Regular e EQ ficam lado a lado acima dos três knobs. A frase auxiliar cede espaço; a dica e o nome acessível do EQ continuam dizendo "EQ is brighter and more polished.".
+- Cada escolha é um botão de opção com foco, setas dentro do grupo e Espaço. O painel não afirma posição, distância, captura ou gravação.
+
 ### Painel Updates (TBX-736)
 - Abre em Settings → "Check for updates...", sob o botão: versão instalada, versão mais nova, mensagem, notas em texto simples e os botões "View on GitHub", "Check Again" e "Close". Não baixa nada.
 - 400 px de largura. Clicar fora ou Escape fecha e devolve o foco ao Settings. "View on GitHub" só é âmbar quando há versão nova.

@@ -4236,6 +4236,199 @@ namespace
             editor.removeFromDesktop();
     }
 
+    /** Microfone, mistura e voicing do Vocare Cab (TBX-753): duas colunas, clique, teclado, leitor de tela, e nenhum texto de captura. */
+    void checkVocareCabView (TimbrexProcessor& proc, TimbrexEditor& editor, ui::BlockPanel& panel, const juce::String& tag, const juce::File& dir, const juce::String& size)
+    {
+        auto views = findAll<ui::VocareCabView> (panel);
+        check (! views.empty(), tag + ": o painel do Vocare Cab tem o seletor de microfone"_u);
+        if (views.empty())
+            return;
+        auto* view = views[0];
+        const auto setupValue = [&] { return juce::roundToInt (proc.apvts.getRawParameterValue ("vocarecab1.setup")->load()); };
+        const auto voiceValue = [&] { return juce::roundToInt (proc.apvts.getRawParameterValue ("vocarecab1.voicing")->load()); };
+        auto* setupChoice = dynamic_cast<juce::AudioParameterChoice*> (proc.apvts.getParameter ("vocarecab1.setup"));
+        auto* voiceChoice = dynamic_cast<juce::AudioParameterChoice*> (proc.apvts.getParameter ("vocarecab1.voicing"));
+        check (setupChoice != nullptr && voiceChoice != nullptr, tag + ": setup e voicing são escolhas"_u);
+        if (setupChoice == nullptr || voiceChoice == nullptr)
+            return;
+
+        const auto button = [&] (const juce::String& title) -> juce::Button*
+        {
+            for (auto* b : findAll<juce::Button> (*view))
+                if (b->getTitle() == title || b->getTitle().startsWith (title + ",")) return b;
+            return nullptr;
+        };
+        juce::StringArray micTitles, blendTitles, voiceTitles;
+        for (int i = 0; i < setupChoice->choices.size(); ++i)
+            (setupChoice->choices[i].contains (" + ") ? blendTitles : micTitles).add (setupChoice->choices[i]);
+        for (const auto& name : voiceChoice->choices)
+            voiceTitles.add (name);
+
+        proc.getUndoManager().clearUndoHistory();
+        check (findAll<juce::ComboBox> (panel).empty() && findAll<ui::LibraryBrowser> (panel).empty()
+                   && micTitles.size() == 5 && blendTitles.size() == 6 && voiceTitles == juce::StringArray { "Regular", "EQ" },
+               tag + ": 5 microfones, 6 misturas e Regular/EQ, sem combo nem biblioteca"_u);
+
+        bool inside = true, twoCols = ! micTitles.isEmpty() && ! blendTitles.isEmpty();
+        juce::Rectangle<int> micCol, blendCol;
+        for (const auto& name : micTitles)
+            if (auto* b = button ("Microphone " + name))
+            {
+                inside = inside && view->getLocalBounds().contains (b->getBounds());
+                micCol = micCol.isEmpty() ? b->getBounds() : micCol.getUnion (b->getBounds());
+            }
+            else twoCols = false;
+        for (const auto& name : blendTitles)
+            if (auto* b = button ("Blend " + name))
+            {
+                inside = inside && view->getLocalBounds().contains (b->getBounds());
+                blendCol = blendCol.isEmpty() ? b->getBounds() : blendCol.getUnion (b->getBounds());
+            }
+            else twoCols = false;
+        twoCols = twoCols && micCol.getRight() <= blendCol.getX();
+        check (inside && twoCols, tag + ": microfones e misturas em duas colunas, dentro da área"_u);
+
+        juce::Rectangle<int> voiceArea;
+        bool voicesInside = ! voiceTitles.isEmpty();
+        for (const auto& name : voiceTitles)
+            if (auto* b = button ("Voicing " + name))
+            {
+                voicesInside = voicesInside && view->getLocalBounds().contains (b->getBounds());
+                const auto inPanel = panel.getLocalArea (b, b->getLocalBounds());
+                voiceArea = voiceArea.isEmpty() ? inPanel : voiceArea.getUnion (inPanel);
+            }
+            else voicesInside = false;
+        check (voicesInside, tag + ": Regular e EQ inteiros dentro do painel"_u);
+        if (size == "960")
+        {
+            juce::Rectangle<int> knobArea;
+            for (auto* k : findAll<ui::Knob> (panel))
+            {
+                const auto inPanel = panel.getLocalArea (k, k->getLocalBounds());
+                knobArea = knobArea.isEmpty() ? inPanel : knobArea.getUnion (inPanel);
+            }
+            check (! knobArea.isEmpty() && voiceArea.getBottom() <= knobArea.getY() && voiceArea.getHorizontalRange().getIntersectionWith (knobArea.getHorizontalRange()).getLength() > 0,
+                   tag + ": Voicing fica acima dos knobs"_u);
+        }
+
+        auto* eqNote = [&] () -> juce::Label*
+        {
+            for (auto* l : findAll<juce::Label> (*view))
+                if (l->getText().contains ("EQ is brighter")) return l;
+            return nullptr;
+        }();
+        check (size == "960" || (eqNote != nullptr && eqNote->getText() == "EQ is brighter and more polished."),
+               tag + ": no layout largo, o EQ é descrito só pelo som"_u);
+
+        const auto forbidden = [] (juce::String s)
+        {
+            s = s.toLowerCase();
+            return s.contains ("capture") || s.contains ("captura") || s.contains ("record") || s.contains ("grava");
+        };
+        bool clean = ! forbidden (panel.getTitle()) && ! forbidden (view->getTitle());
+        std::function<void (juce::Component&)> scan = [&] (juce::Component& c)
+        {
+            clean = clean && ! forbidden (c.getTitle()) && ! forbidden (c.getDescription());
+            if (auto* client = dynamic_cast<juce::TooltipClient*> (&c)) clean = clean && ! forbidden (client->getTooltip());
+            if (auto* b = dynamic_cast<juce::Button*> (&c)) clean = clean && ! forbidden (b->getButtonText());
+            if (auto* l = dynamic_cast<juce::Label*> (&c))  clean = clean && ! forbidden (l->getText());
+            for (auto* child : c.getChildren())
+                scan (*child);
+        };
+        scan (panel);
+        check (clean, tag + ": nenhum texto do painel fala em captura ou gravação"_u);
+
+        const juce::StringArray knobsWant { "Low Cut", "High Cut", "Volume" };
+        juce::StringArray knobNames;
+        for (auto* k : findAll<ui::Knob> (panel)) knobNames.add (k->getTitle());
+        check (knobNames == knobsWant, tag + ": Low Cut, High Cut e Volume"_u);
+
+        view->pickSetup (0);
+        view->pickVoicing (0);
+        settleUi();
+        check (view->getSetup() == setupChoice->choices[0] && view->getVoicing() == "Regular" && view->getPlacement() == "Single mic", tag + ": o cabeçalho parte de um microfone em Regular"_u);
+
+        const bool wasOnDesktop = editor.isOnDesktop();
+        if (! wasOnDesktop)
+        {
+            editor.setAlwaysOnTop (true);
+            editor.addToDesktop (0);
+            editor.setVisible (true);
+            juce::Process::makeForegroundProcess();
+            settleUi();
+        }
+        if (auto* blend = button ("Blend " + blendTitles[0]))
+        {
+            realClick (editor, *blend, blend->getLocalBounds().getCentre());
+            settleUi();
+        }
+        check (view->getPlacement() == "Blend" && setupValue() == setupChoice->choices.indexOf (blendTitles[0]), tag + ": clique na mistura escolhe o blend"_u);
+        if (auto* eq = button ("Voicing EQ"))
+        {
+            eq->triggerClick();
+            settleUi();
+        }
+        check (view->getVoicing() == "EQ" && voiceValue() == 1, tag + ": clique em EQ troca o voicing"_u);
+
+        const auto presetBefore = proc.getPresetName();
+        const auto press = [&] (const juce::String& title, juce::KeyPress k)
+        {
+            if (auto* b = button (title)) static_cast<juce::Component*> (b)->keyPressed (k);
+            settleUi();   // Espaço e setas escolhem por triggerClick(), que o JUCE entrega pela fila de mensagens
+        };
+        if (auto* firstMic = button ("Microphone " + micTitles[0]))
+        {
+            firstMic->grabKeyboardFocus();
+            press (firstMic->getTitle(), key (juce::KeyPress::downKey));
+        }
+        const bool down = micTitles.size() > 1 && view->getSetup() == micTitles[1];
+        press ("Voicing EQ", key (juce::KeyPress::upKey));
+        const bool up = view->getVoicing() == "Regular";
+        press ("Voicing Regular", key (juce::KeyPress::spaceKey));
+        settleUi();
+        check (down && up && proc.getPresetName() == presetBefore && proc.apvts.getRawParameterValue ("vocarecab1.bypass")->load() < 0.5f,
+               tag + ": setas e Espaço ficam no gabinete"_u);
+
+        bool read = true;
+        for (auto* b : findAll<juce::Button> (*view))
+            if (b->isVisible())
+            {
+                auto* h = b->getAccessibilityHandler();
+                read = read && b->getWantsKeyboardFocus() && h != nullptr && h->getRole() == juce::AccessibilityRole::radioButton && h->getTitle().isNotEmpty()
+                       && h->getCurrentState().isChecked() == b->getToggleState();
+            }
+        check (read, tag + ": cada opção tem foco, nome, papel e estado para o leitor de tela"_u);
+        check (button ("Voicing EQ") != nullptr && button ("Voicing EQ")->getTooltip() == "EQ is brighter and more polished.", tag + ": a dica do EQ descreve o som"_u);
+
+        view->pickSetup (0);
+        view->pickVoicing (0);
+        settleUi();
+        savePng (editor, dir.getChildFile ("vocare-cab-" + size + ".png"), 1.0f);
+        if (size == "960")   // entre a mínima e a padrão: o Voicing muda de lugar no meio do caminho
+        {
+            for (const int width : { 980, 1024, 1100, 1159, 1160, 1200 })
+            {
+                editor.setSize (width, 640);
+                settleUi();
+                bool fits = true;
+                for (const auto& name : voiceTitles)
+                {
+                    auto* b = button ("Voicing " + name);
+                    const auto box = panel.getLocalArea (b, b->getLocalBounds());
+                    fits = fits && b->getWidth() >= juce::GlyphArrangement::getStringWidthInt (font (Type::bodyStrong), name) + 20;
+                    for (auto* k : findAll<ui::Knob> (panel)) fits = fits && ! box.intersects (panel.getLocalArea (k, k->getLocalBounds()));
+                    for (const auto& blend : blendTitles) fits = fits && ! b->getBounds().intersects (button ("Blend " + blend)->getBounds());
+                }
+                check (fits, "vocarecab1 em " + juce::String (width) + " px: Regular e EQ com o texto inteiro, sem cobrir knobs nem blends"_u);
+                if (width == 1024) savePng (editor, dir.getChildFile ("vocare-cab-1024.png"), 1.0f);
+            }
+            editor.setSize (960, 600);
+            settleUi();
+        }
+        if (! wasOnDesktop)
+            editor.removeFromDesktop();
+    }
+
     void testDensePanels (const juce::File& dir)
     {
         std::cout << "Painéis com muitos knobs (TBX-311)\n"_u;
@@ -4243,9 +4436,9 @@ namespace
         Rig rig;
         auto& proc = rig.proc;
         const auto eq = proc.addBlock ("eq");
-        const juce::StringArray added { eq, proc.addBlock ("pitch"), proc.addBlock ("octaver"), proc.addBlock ("dreamer"), proc.addBlock ("dreamercab"), proc.addBlock ("vocare") };   // TBX-409, TBX-713
+        const juce::StringArray added { eq, proc.addBlock ("pitch"), proc.addBlock ("octaver"), proc.addBlock ("dreamer"), proc.addBlock ("dreamercab"), proc.addBlock ("vocare"), proc.addBlock ("vocarecab") };   // TBX-409, TBX-713, TBX-753
         auto editor = makeEditor (proc);
-        for (const auto& blockId : juce::StringArray { added[0], "delay1", added[1], added[2], added[3], added[4], added[5], "amp1", "cab1" })   // amp e gabinete: TBX-417
+        for (const auto& blockId : juce::StringArray { added[0], "delay1", added[1], added[2], added[3], added[4], added[5], added[6], "amp1", "cab1" })   // amp e gabinete: TBX-417
             for (const auto size : { juce::Point<int> (1280, 800), juce::Point<int> (960, 600) })
             {
                 editor->setSize (size.x, size.y);
@@ -4292,6 +4485,8 @@ namespace
                 savePng (*editor, dir.getChildFile ("painel-" + blockId + "-" + juce::String (size.x) + ".png"), 1.0f);
                 if (blockId == "dreamercab1")
                     checkCabView (proc, *editor, *panel, tag, dir, juce::String (size.x));
+                if (blockId == "vocarecab1")
+                    checkVocareCabView (proc, *editor, *panel, tag, dir, juce::String (size.x));
                 if (blockId == "dreamer1" || blockId == "vocare1")   // TBX-713: modelado, sem biblioteca de capturas; o Output é do Timbrex, e o painel diz isso
                 {
                     juce::StringArray names;

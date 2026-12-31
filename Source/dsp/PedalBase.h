@@ -328,6 +328,7 @@ namespace analog
     `Derived` fornece (todos noexcept, na thread de áudio):
       - `prepareFilters()`: depois de `sampleRate`/`osRate` conhecidos; zera os suavizadores e calcula os filtros fixos;
       - `snap()`: leva os knobs aos alvos, sem rampa, e recalcula os filtros;
+      - (opcional) `int orderFor (double taxa) const`: a ordem do oversampling pela taxa do host;
       - (opcional) `Channel restState() const`: o estado de repouso, quando não for zero (a recuperação de NaN e o `snap` partem dele);
       - `bool isMoving()`: algum knob em rampa;
       - `updateFilters (int baseSamples)`: avança os suavizadores e recalcula os filtros da taxa sobreamostrada;
@@ -340,12 +341,14 @@ public:
     void prepare (const juce::dsp::ProcessSpec& spec)
     {
         sampleRate = spec.sampleRate > 0.0 ? spec.sampleRate : 48000.0;
+        const int order = self().orderFor (sampleRate);
+        factor = 1 << order;
         osRate = sampleRate * factor;
         maxBlock = juce::jmax (1, (int) spec.maximumBlockSize);
         numChannels = juce::jlimit (1, maxChannels, (int) spec.numChannels);
 
         oversampling = std::make_unique<juce::dsp::Oversampling<float>> (
-            (size_t) numChannels, (size_t) osOrder, juce::dsp::Oversampling<float>::filterHalfBandPolyphaseIIR, true, true);
+            (size_t) numChannels, (size_t) order, juce::dsp::Oversampling<float>::filterHalfBandPolyphaseIIR, true, true);
         oversampling->initProcessing ((size_t) maxBlock);
         latency.store ((int) std::lround (oversampling->getLatencyInSamples()));
 
@@ -363,9 +366,9 @@ public:
 
     int getLatencySamples() const noexcept { return latency.load(); }
 
-    void process (juce::dsp::ProcessContextReplacing<float>& context) noexcept
+    void process (const juce::dsp::ProcessContextReplacing<float>& context) noexcept
     {
-        auto& block = context.getOutputBlock();
+        auto block = context.getOutputBlock();
         jassert ((int) block.getNumChannels() <= numChannels);
         const int channels = juce::jmin ((int) block.getNumChannels(), numChannels);
         const int total = (int) block.getNumSamples();
@@ -428,13 +431,16 @@ public:
     }
 
 protected:
-    static constexpr int maxChannels = 2, factor = 1 << osOrder;
+    static constexpr int maxChannels = 2;
 
     Derived& self() noexcept { return static_cast<Derived&> (*this); }
 
     /** Estado de um canal em repouso: é para onde um NaN/Inf interno leva o estado. Zero por padrão; o `Derived` esconde esta função com a sua quando o
         repouso não é zero (o Yellow Distortion: transistor no ponto de operação e capacitores carregados). */
     Channel restState() const noexcept { return {}; }
+
+    /** Ordem do oversampling em cada taxa do host: a mesma em todas, a não ser que o `Derived` esconda esta função com a sua. */
+    int orderFor (double) const noexcept { return osOrder; }
 
     // Os estados são só doubles: considera iguais os que diferem menos que 1e-12 (relativo)
     bool statesConverged() const noexcept
@@ -452,7 +458,8 @@ protected:
     std::unique_ptr<juce::dsp::Oversampling<float>> oversampling;
     std::atomic<int> latency { 0 };   // escrito no prepare, lido pelo timer do processor
     int maxBlock = 0, numChannels = 0;
-    double sampleRate = 48000.0, osRate = 48000.0 * factor;
+    int factor = 1 << osOrder;
+    double sampleRate = 48000.0, osRate = 48000.0 * (1 << osOrder);
     std::array<Channel, maxChannels> state {};
     bool snapToTargets = true;
 };

@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tempo global do Timbrex</title>
+<style>
+@font-face{font-family:Inter;font-weight:400;src:url(../../Resources/fonts/Inter-Regular.ttf)}
+@font-face{font-family:Inter;font-weight:500;src:url(../../Resources/fonts/Inter-Medium.ttf)}
+@font-face{font-family:Inter;font-weight:600 700;src:url(../../Resources/fonts/Inter-SemiBold.ttf)}
+svg{fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.big{display:flex;gap:28px;flex-wrap:wrap}.big div{display:flex;flex-direction:column;align-items:center;gap:8px;font-size:12px;color:var(--t2);width:150px;text-align:center}
+.big .k{width:96px;height:96px;border-radius:14px;border:1px solid var(--lineS);background:var(--raised);color:var(--t1);display:grid;place-items:center}.big .k.go{background:var(--accent);color:#121316;border:0}
+.tip{background:var(--hover);border:1px solid var(--lineS);border-radius:6px;padding:4px 10px;font-size:12px;color:var(--t1)}
+.b svg{margin-right:6px}.b.i svg{margin:0}.box{gap:8px}.box span{color:var(--t2);display:flex}.box em{font-style:normal;overflow:hidden;text-overflow:ellipsis}
+:root{--sunken:#0D0E10;--base:#121316;--raised:#1B1D22;--panel:#23262D;--hover:#2A2E36;--line:#2E323A;--lineS:#3D424C;
+--t1:#ECEDEF;--t2:#A3A8B3;--t3:#878D99;--accent:#F2A93B;--focus:#8AB4FF;color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;background:var(--base);color:var(--t1);font:14px/1.5 Inter,system-ui,-apple-system,"Segoe UI",sans-serif;padding:32px 16px 64px}
+main{max-width:1280px;margin:0 auto;display:flex;flex-direction:column;gap:36px}
+h1{font-size:26px;margin:0 0 4px}h2{font-size:18px;margin:0}p{margin:0;color:var(--t2);max-width:75ch}
+section{display:flex;flex-direction:column;gap:8px}
+.lab{color:var(--t2);font-size:13px;margin-top:8px}
+.scroll{overflow-x:auto}
+.top{height:56px;background:var(--raised);border-bottom:1px solid var(--line);display:flex;align-items:center;padding:0 16px;white-space:nowrap}
+.logo{font-size:18px;font-weight:700}.logo b{color:var(--accent);font-size:27px;line-height:0}
+.box{height:36px;background:var(--panel);border:1px solid var(--line);border-radius:6px;display:flex;align-items:center;justify-content:space-between;padding:0 12px;font-weight:600;font-size:18px}
+.b{height:32px;border:1px solid var(--lineS);background:var(--raised);color:var(--t1);border-radius:6px;padding:0 12px;display:inline-flex;align-items:center;justify-content:center;font:600 13px Inter,system-ui,sans-serif}
+.b.go{background:var(--accent);color:#121316;border-color:transparent}.b.i{width:32px;padding:0}
+.ic{color:var(--t2);width:34px;text-align:center;font-size:17px}
+.sc{display:flex}.sc span{width:34px;height:32px;display:grid;place-items:center;border:1px dashed var(--lineS);color:var(--t3);font-weight:600;font-size:13px}.sc .on{border-style:solid;color:var(--accent);box-shadow:inset 0 -2px var(--accent)}
+.tempo{height:36px;display:flex;background:var(--panel);border:1px solid var(--line);border-radius:6px;overflow:hidden;flex:none;align-self:center}
+.states .tempo{align-self:flex-start}
+.val{width:82px;display:flex;flex-direction:column;justify-content:center;align-items:center;line-height:1.15}
+.val b{font-size:14px;font-variant-numeric:tabular-nums}.val b i{font-style:normal;font-weight:500;color:var(--t2);font-size:11px}.val small{font-size:11px;color:var(--t2)}
+.tap{width:46px;border-left:1px solid var(--line);display:grid;place-items:center;font-weight:600;font-size:13px}
+.tap.hit{background:var(--accent);color:#121316}
+.locked .tap{color:var(--t3);opacity:.5}.locked .val small{color:var(--accent)}
+.states{display:flex;gap:28px;flex-wrap:wrap}.states>div{display:flex;flex-direction:column;gap:6px;width:270px}.states span{font-size:13px;color:var(--t2)}
+.row{display:flex;gap:24px;flex-wrap:wrap;align-items:flex-start}
+.pop{width:340px;max-width:100%;background:var(--panel);border:1px solid var(--lineS);border-radius:8px;padding:16px;display:flex;flex-direction:column;gap:12px;font-size:13px}
+.pop .in{display:flex;gap:8px;align-items:center}
+.field{width:104px;height:36px;background:var(--sunken);border:1px solid var(--lineS);border-radius:6px;display:flex;align-items:center;padding:0 10px;font-size:18px;font-weight:600;font-variant-numeric:tabular-nums}
+.field.off{color:var(--t3);border-color:var(--line)}
+.opt{display:flex;gap:10px}.opt i{flex:none;width:16px;height:16px;border-radius:50%;border:1px solid var(--lineS);background:var(--sunken);margin-top:2px}
+.opt.on i{border:5px solid var(--accent);background:#121316}.opt.sq i{border-radius:3px}.opt.sq.on i{border:0;background:var(--accent)}
+.opt em{display:block;font-style:normal;color:var(--t2);font-size:12px}
+.hr{border-top:1px solid var(--line)}.note{color:var(--t2);display:flex;justify-content:space-between;align-items:center;gap:8px}
+h3{font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--t2);margin:0;font-weight:500}
+.fx{width:430px;max-width:100%;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:16px;display:flex;flex-direction:column;gap:14px}
+.sw{width:34px;height:20px;border-radius:10px;background:var(--accent);position:relative}.sw::after{content:"";position:absolute;right:3px;top:3px;width:14px;height:14px;border-radius:50%;background:#fff}
+.sw.no{background:var(--lineS)}.sw.no::after{right:auto;left:3px}
+.fr{display:flex;align-items:center;gap:12px;flex-wrap:wrap}.sel{background:var(--sunken);border:1px solid var(--lineS);border-radius:6px;padding:4px 12px}
+.off2{opacity:.45}
+</style></head><body><main>
+<header><h1>Tempo global (ADR-012, proposta)</h1><p>Maquete para validar antes de implementar. Textos da interface em inglês, como no app. Os valores são de exemplo.</p></header>
+
+<section><h2>Barra superior</h2>
+<div class="lab">1280 px: cabe no espaço livre, antes do Tuner</div>
+<div class="scroll"><div class="top" style="width:1280px;gap:16px" id="w"></div></div>
+<div class="lab">Hoje, em 960 px, sem o tempo</div>
+<div class="scroll"><div class="top" style="width:960px;gap:12px" id="n0"></div></div>
+<div class="lab"><b style="color:var(--t1)">Opção A</b>, 960 px: New, Save e Tuner só com ícone. O ＋ de New é igual ao de acrescentar bloco</div>
+<div class="scroll"><div class="top" style="width:960px;gap:12px" id="na"></div></div>
+<div class="lab"><b style="color:var(--t1)">Opção B (recomendada)</b>, 960 px: Save mantém o texto; New ganha um ícone de documento novo, e o Tuner, um diapasão</div>
+<div class="scroll"><div class="top" style="width:960px;gap:12px" id="nb"></div></div></section>
+
+<section><h2>Os ícones de perto</h2><p>Botões de 32 px, com ícone de 16 px. Cada um tem o nome na dica e no leitor de tela.</p>
+<div class="big" id="ic"></div></section>
+
+<section><h2>Quem está no comando</h2>
+<div class="states" id="s"></div></section>
+
+<section><h2>Painel do tempo</h2><p>Abre com um clique no BPM, já com o número selecionado para digitar.</p>
+<div class="row">
+<div><div class="lab" style="margin:0 0 8px">No app</div><div class="pop">
+<div class="in"><div class="field">96</div><span style="color:var(--t2)">BPM</span><span class="b" style="margin-left:auto">Tap (B)</span></div>
+<div class="hr"></div><h3>When I change presets</h3>
+<div class="opt on"><i></i><div>Use each preset's BPM<em>Saved with the preset. A preset without one keeps the current BPM.</em></div></div>
+<div class="opt"><i></i><div>Keep this BPM (Global)<em>Presets don't change the tempo.</em></div></div></div></div>
+
+<div><div class="lab" style="margin:0 0 8px">Depois de passar de Global para Preset</div><div class="pop">
+<div class="in"><div class="field">120</div><span style="color:var(--t2)">BPM</span><span class="b" style="margin-left:auto">Tap (B)</span></div>
+<div class="note"><span>Saved in this preset: 96 BPM</span><span class="b" style="height:28px">Use 96</span></div>
+<div class="hr"></div><h3>When I change presets</h3>
+<div class="opt on"><i></i><div>Use each preset's BPM</div></div><div class="opt"><i></i><div>Keep this BPM (Global)</div></div></div></div>
+
+<div><div class="lab" style="margin:0 0 8px">No plugin, com a DAW no comando</div><div class="pop">
+<div class="in"><div class="field off">128</div><span style="color:var(--t2)">BPM</span><span class="b off2" style="margin-left:auto">Tap (B)</span></div>
+<div class="opt sq on"><i></i><div>Follow host tempo<em>Your DAW sets the BPM. Turn this off to type or tap it here.</em></div></div>
+<div class="hr"></div><h3 class="off2">When I change presets</h3>
+<div class="opt on off2"><i></i><div>Use each preset's BPM</div></div><div class="opt off2"><i></i><div>Keep this BPM (Global)</div></div></div></div>
+
+<div><div class="lab" style="margin:0 0 8px">A DAW parou de informar</div><div class="pop">
+<div class="in"><div class="field off">128</div><span style="color:var(--t2)">BPM</span><span class="b off2" style="margin-left:auto">Tap (B)</span></div>
+<div class="note"><span>Your DAW stopped sending the tempo. Keeping 128 BPM.</span></div>
+<div><span class="b" style="height:28px">Use Timbrex tempo</span></div>
+<div class="opt sq on"><i></i><div>Follow host tempo</div></div></div></div>
+</div></section>
+
+<section><h2>No painel do efeito</h2>
+<div class="row">
+<div class="fx"><b>Tremolo</b><div class="fr"><span class="sw"></span>Sync <span class="sel">1/8 dotted ▾</span><span style="margin-left:auto;color:var(--t2)">96 BPM · 2.13 Hz</span></div><div class="fr off2">Rate: follows the tempo. Turn Sync off to use it.</div></div>
+<div class="fx"><b>Tremolo</b><div class="fr"><span class="sw no"></span>Sync <span class="sel off2">1/8 dotted ▾</span><span style="margin-left:auto;color:var(--t2)">4.00 Hz</span></div><div class="fr">Rate: 4.00 Hz</div></div>
+</div></section>
+</main><script>
+const I=(p,n=16)=>`<svg width="${n}" height="${n}" viewBox="0 0 16 16">${p}</svg>`;
+const plus="<path d='M8 2v12M2 8h12'/>",doc="<path d='M9 2H3v12h10V6z'/><path d='M9 2v4h4M8 7.8v4M6 9.8h4'/>",sv="<path d='M2 2h8l2 2v8H2z'/><path d='M4 2v3h5V2M4 12V8h6v4'/>",tn="<path d='M2 11a6 6 0 0 1 12 0'/><path d='m8 11 3-5'/>",fork="<path d='M5 2v5a3 3 0 0 0 6 0V2M8 10v4'/>",gear="<circle cx='8' cy='8' r='2.2'/><path d='M8 1v2M8 13v2M1 8h2M13 8h2M3 3l1.4 1.4M11.6 11.6 13 13M3 13l1.4-1.4M11.6 4.4 13 3'/>",un="<path d='M5 3 2 6l3 3'/><path d='M2 6h7a4 4 0 0 1 0 8H6'/>",re="<path d='m11 3 3 3-3 3'/><path d='M14 6H7a4 4 0 0 0 0 8h3'/>",cl="<path d='m10 3-5 5 5 5'/>",cr="<path d='m6 3 5 5-5 5'/>",brk="<path d='M6.5 4.5 8 3a3 3 0 0 1 4.2 4.2L10.7 8.7M9.5 11.5 8 13a3 3 0 0 1-4.2-4.2L5.3 7.3M3 3l1.5 1.5M13 13l-1.5-1.5'/>";
+const t=(v,o,c='')=>`<div class="tempo ${c}"><div class="val"><b>${v} <i>BPM</i></b><small>${o==='Host (last)'?I(brk,10)+' ':''}${o}</small></div><div class="tap ${c==='hit'?'hit':''}">Tap</div></div>`;
+const sc='<div class="sc"><span class="on">A</span><span>B</span><span>C</span><span>D</span></div>',logo='<span class="logo">timbre<b>X</b></span>';
+const box=(n,w)=>`<div class="box" style="${w}"><span>${I(cl)}</span><em>${n}</em><span>${I(cr)}</span></div>`;
+const ur=`<span class="ic">${I(un)}</span><span class="ic">${I(re)}</span>`,st=`<span class="ic">${I(gear)}</span>`,name='Clean Ambient Verse';
+const B=(p,x,c='')=>`<span class="b ${c}">${I(p,14)}${x}</span>`,O=(p,c='')=>`<span class="b i ${c}">${I(p)}</span>`,f='flex:1;min-width:0';
+const put=(id,h)=>document.getElementById(id).innerHTML=h;
+put('w',logo+box(name,'width:348px')+B(plus,'New')+B(sv,'Save','go')+sc+ur+'<span style="flex:1"></span>'+t(96,'Preset')+B(tn,'Tuner')+st);
+put('n0',logo+box(name,f)+B(plus,'New')+B(sv,'Save','go')+sc+ur+B(tn,'Tuner')+st);
+put('na',logo+box(name,f)+O(plus)+O(sv,'go')+sc+ur+t(96,'Preset')+O(tn)+st);
+put('nb',logo+box(name,f)+O(doc)+B(sv,'Save','go')+sc+ur+t(96,'Preset')+O(fork)+st);
+put('ic',[[plus,'','New (opção A)','New preset (Cmd/Ctrl+N)'],[doc,'','New (opção B)','New preset (Cmd/Ctrl+N)'],[sv,'go','Save (opção A)','Save (Cmd/Ctrl+S)'],[tn,'','Tuner (opção A)','Tuner (T)'],[fork,'','Tuner (opção B)','Tuner (T)']].map(x=>`<div><span class="k ${x[1]}">${I(x[0],48)}</span>${x[2]}<span class="tip">${x[3]}</span></div>`).join(''));
+put('s',[[96,'Preset','','O BPM veio do preset ou foi mudado nele.'],[120,'Global','','O BPM fica ao trocar de preset.'],[104,'Global','hit','Um toque: o botão pisca.'],[128,'Host','locked','A DAW manda. Tap e campo desativados; a dica diz como mudar.'],[128,'Host (last)','locked','A DAW parou de informar. Vale o último valor, com o ícone de elo partido.'],[300,'Host','locked','Fora da faixa manual: segue exatamente a DAW.']].map(x=>`<div>${t(x[0],x[1],x[2])}<span>${x[3]}</span></div>`).join(''));
+</script></body></html>

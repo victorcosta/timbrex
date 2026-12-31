@@ -185,8 +185,29 @@ juce_add_binary_data(TimbrexAssets SOURCES
 )
 set_target_properties(TimbrexAssets PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
+# IRs embutidas dos Cabs modelados. As tabelas que as usam estão em Source/dsp/DreamerCab.cpp.
+file(GLOB TIMBREX_DREAMER_CAB_IRS CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/Resources/cabs/deluxe-reverb-1966-c12q/*.wav)
+list(LENGTH TIMBREX_DREAMER_CAB_IRS TIMBREX_DREAMER_CAB_IR_COUNT)
+if(NOT TIMBREX_DREAMER_CAB_IR_COUNT EQUAL 28)
+    message(FATAL_ERROR "Dreamer Cab: esperava 28 IRs em Resources/cabs/deluxe-reverb-1966-c12q, achei ${TIMBREX_DREAMER_CAB_IR_COUNT}")
+endif()
+file(GLOB TIMBREX_VOCARE_CAB_IRS CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/Resources/cabs/vocare-blue-ac-2x12/*.wav)
+list(LENGTH TIMBREX_VOCARE_CAB_IRS TIMBREX_VOCARE_CAB_IR_COUNT)
+if(NOT TIMBREX_VOCARE_CAB_IR_COUNT EQUAL 22)
+    message(FATAL_ERROR "Vocare Cab: esperava 22 IRs em Resources/cabs/vocare-blue-ac-2x12, achei ${TIMBREX_VOCARE_CAB_IR_COUNT}")
+endif()
+file(GLOB TIMBREX_ALBUS_CAB_IRS CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/Resources/cabs/albus-g12-65-evm12l/*.wav)
+list(LENGTH TIMBREX_ALBUS_CAB_IRS TIMBREX_ALBUS_CAB_IR_COUNT)
+if(NOT TIMBREX_ALBUS_CAB_IR_COUNT EQUAL 4)
+    message(FATAL_ERROR "Albus Cab: esperava 4 IRs em Resources/cabs/albus-g12-65-evm12l, achei ${TIMBREX_ALBUS_CAB_IR_COUNT}")
+endif()
+juce_add_binary_data(TimbrexCabs NAMESPACE CabData HEADER_NAME CabData.h SOURCES ${TIMBREX_DREAMER_CAB_IRS} ${TIMBREX_VOCARE_CAB_IRS} ${TIMBREX_ALBUS_CAB_IRS})
+set_target_properties(TimbrexCabs PROPERTIES POSITION_INDEPENDENT_CODE ON)
+
 # Compilado direto em cada alvo (e não numa biblioteca): os módulos JUCE são compilados por alvo.
 set(TIMBREX_UI_SOURCES
+    Source/ui/components/CabView.cpp
+    Source/ui/components/OptionButton.cpp
     Source/ui/Theme.cpp
     Source/ui/Preferences.cpp
     Source/app/UpdateCheck.cpp
@@ -209,6 +230,8 @@ set(TIMBREX_UI_SOURCES
     Source/ui/panels/Onboarding.cpp
     Source/ui/panels/PresetBrowser.cpp
     Source/ui/panels/BlockSelector.cpp
+    Source/ui/components/TempoBox.cpp
+    Source/ui/panels/TempoPanel.cpp
     Source/ui/panels/UpdatePanel.cpp
     Source/ui/panels/LibraryBrowser.cpp
 )
@@ -224,6 +247,10 @@ target_sources(Timbrex PRIVATE
     Source/chain/PathEdit.cpp
     Source/dsp/NamAmp.cpp
     Source/dsp/Delay.cpp
+    Source/dsp/Dreamer.cpp
+    Source/dsp/DreamerCab.cpp
+    Source/dsp/Vocare.cpp
+    Source/dsp/Albus.cpp
     Source/dsp/DualDelay.cpp
     Source/dsp/Tuner.cpp
     ${TIMBREX_UI_SOURCES}
@@ -247,7 +274,6 @@ target_sources(Timbrex PRIVATE
     Source/dsp/Wah.cpp
     ${TIMBREX_REVERB_SOURCES}
     Source/dsp/PitchShifter.cpp
-    Source/dsp/Harmonizer.cpp
 )
 
 target_include_directories(Timbrex PRIVATE Source)
@@ -263,6 +289,7 @@ target_link_libraries(Timbrex
     PRIVATE
         nam_core
         TimbrexAssets
+        TimbrexCabs
         signalsmith-stretch
         ${TIMBREX_REVERB_LIBS}
         juce::juce_audio_utils
@@ -282,7 +309,7 @@ endforeach()
 
 # ---------------------------------------------------------------------------
 # Testes (cmake -DTIMBREX_BUILD_TESTS=ON)
-# TIMBREX_TESTING=1 (só no TimbrexEffectsTestsA, que mede os pedais): liga as sondas e os contadores de Newton esgotado dos pedais (PedalBase.h);
+# TIMBREX_TESTING=1 (só no TimbrexEffectsTestsA e no TimbrexAmpTests, que medem os circuitos): liga as sondas e os contadores de Newton esgotado dos pedais (PedalBase.h);
 # o plugin e os demais alvos não o definem, e nada disso é escrito na thread de áudio deles.
 # ---------------------------------------------------------------------------
 option(TIMBREX_BUILD_TESTS "Compila os testes de linha de comando" OFF)
@@ -301,6 +328,10 @@ if(TIMBREX_BUILD_TESTS)
         Source/chain/PathEdit.cpp
         Source/dsp/NamAmp.cpp
         Source/dsp/Delay.cpp
+        Source/dsp/Dreamer.cpp
+        Source/dsp/DreamerCab.cpp
+        Source/dsp/Vocare.cpp
+        Source/dsp/Albus.cpp
         Source/dsp/DualDelay.cpp
         Source/dsp/Tuner.cpp
         Source/dsp/GreenDrive.cpp
@@ -323,7 +354,6 @@ if(TIMBREX_BUILD_TESTS)
         Source/dsp/Wah.cpp
         ${TIMBREX_REVERB_SOURCES}
         Source/dsp/PitchShifter.cpp
-        Source/dsp/Harmonizer.cpp
         ${TIMBREX_UI_SOURCES}
     )
     target_include_directories(TimbrexTests PRIVATE Source)
@@ -333,11 +363,13 @@ if(TIMBREX_BUILD_TESTS)
         JucePlugin_Name="Timbrex"
         JucePlugin_VersionString="${PROJECT_VERSION}"
         JUCE_MODAL_LOOPS_PERMITTED=1
+        TIMBREX_TESTS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/Tests"
         TIMBREX_EXAMPLE_MODELS="${NAM_DIR}/example_models"
     )
     target_link_libraries(TimbrexTests PRIVATE
         nam_core
         TimbrexAssets
+        TimbrexCabs
         signalsmith-stretch
         ${TIMBREX_REVERB_LIBS}
         juce::juce_audio_utils
@@ -374,6 +406,10 @@ if(TIMBREX_BUILD_TESTS)
         Source/chain/PathEdit.cpp
         Source/dsp/NamAmp.cpp
         Source/dsp/Delay.cpp
+        Source/dsp/Dreamer.cpp
+        Source/dsp/DreamerCab.cpp
+        Source/dsp/Vocare.cpp
+        Source/dsp/Albus.cpp
         Source/dsp/DualDelay.cpp
         Source/dsp/Tuner.cpp
         Source/dsp/GreenDrive.cpp
@@ -396,7 +432,6 @@ if(TIMBREX_BUILD_TESTS)
         Source/dsp/Wah.cpp
         ${TIMBREX_REVERB_SOURCES}
         Source/dsp/PitchShifter.cpp
-        Source/dsp/Harmonizer.cpp
         ${TIMBREX_UI_SOURCES}
     )
     target_include_directories(TimbrexUiGallery PRIVATE Source)
@@ -408,6 +443,7 @@ if(TIMBREX_BUILD_TESTS)
     target_link_libraries(TimbrexUiGallery PRIVATE
         nam_core
         TimbrexAssets
+        TimbrexCabs
         signalsmith-stretch
         ${TIMBREX_REVERB_LIBS}
         juce::juce_audio_utils
@@ -444,6 +480,40 @@ if(TIMBREX_BUILD_TESTS)
         juce::juce_recommended_config_flags
     )
     add_test(NAME TimbrexEffectsTestsA COMMAND TimbrexEffectsTestsA)
+    juce_add_console_app(TimbrexAmpTests PRODUCT_NAME "TimbrexAmpTests")
+    target_sources(TimbrexAmpTests PRIVATE
+        Tests/AmpTests.cpp
+        Source/dsp/Dreamer.cpp
+        Source/dsp/Vocare.cpp
+        Source/dsp/Albus.cpp
+    )
+    target_include_directories(TimbrexAmpTests PRIVATE Source)
+    target_compile_definitions(TimbrexAmpTests PRIVATE
+        JUCE_WEB_BROWSER=0
+        JUCE_USE_CURL=0
+        TIMBREX_TESTING=1
+    )
+    target_link_libraries(TimbrexAmpTests PRIVATE
+        juce::juce_dsp
+        juce::juce_recommended_config_flags
+    )
+    add_test(NAME TimbrexAmpTests COMMAND TimbrexAmpTests)
+    juce_add_console_app(TimbrexCabTests PRODUCT_NAME "TimbrexCabTests")
+    target_sources(TimbrexCabTests PRIVATE
+        Tests/CabTests.cpp
+        Source/dsp/DreamerCab.cpp
+    )
+    target_include_directories(TimbrexCabTests PRIVATE Source)
+    target_compile_definitions(TimbrexCabTests PRIVATE
+        JUCE_WEB_BROWSER=0
+        JUCE_USE_CURL=0
+    )
+    target_link_libraries(TimbrexCabTests PRIVATE
+        TimbrexCabs
+        juce::juce_dsp
+        juce::juce_recommended_config_flags
+    )
+    add_test(NAME TimbrexCabTests COMMAND TimbrexCabTests)
     juce_add_console_app(TimbrexEffectsTestsB PRODUCT_NAME "TimbrexEffectsTestsB")
     target_sources(TimbrexEffectsTestsB PRIVATE
         Tests/EffectsTestsB.cpp
@@ -491,7 +561,6 @@ if(TIMBREX_BUILD_TESTS)
     target_sources(TimbrexEffectsTestsD PRIVATE
         Tests/EffectsTestsD.cpp
         Source/dsp/PitchShifter.cpp
-        Source/dsp/Harmonizer.cpp
         Source/dsp/Tuner.cpp
     )
     target_include_directories(TimbrexEffectsTestsD PRIVATE Source)

@@ -21,6 +21,8 @@ struct BlockStyle
     juce::String subtitle;
     juce::String fileFilter {};   // vazio: bloco sem arquivo
     juce::String fileNoun {};     // "capture", "IR"
+    const char* ownParam = nullptr;   // amps modelados: o knob que é do Timbrex, e não do amp original; o painel o separa dos outros
+    juce::String hint {};             // depois do subtítulo, só no painel: no cartão do seletor não cabe
 };
 
 inline juce::String typeIdOf (const juce::String& instanceId) { return instanceId.trimCharactersAtEnd ("0123456789"); }
@@ -32,6 +34,12 @@ inline BlockStyle blockStyle (const juce::String& instanceOrTypeId)
 
     if (t == "amp")                                         return { C::amp, "NAM capture", "*.nam", "capture" };
     if (t == "cab")                                         return { C::cabinet, "Impulse response", "*.wav;*.aif;*.aiff", "IR" };
+    if (t == "dreamer")                                     return { C::amp, "Modeled American combo", {}, {}, "gain", "Add a Cab after it" };
+    if (t == "vocare")                                      return { C::amp, "Modeled British combo", {}, {}, "gain", "Add a Cab after it" };
+    if (t == "albus")                                       return { C::amp, "Modeled boutique head", {}, {}, "gain", "Add a Cab after it" };
+    if (t == "dreamercab")                                  return { C::cabinet, "1x12 open back, Jensen C12Q" };
+    if (t == "albuscab")                                    return { C::cabinet, "Celestion G12-65 or EV EVM12L" };
+    if (t == "vocarecab")                                   return { C::cabinet, "2x12 · Celestion Alnico Blue"_u };
     if (t == "gate")                                        return { C::dynamics, "Noise gate" };
     if (t.contains ("comp"))                                return { C::dynamics, "Compressor" };
     if (t == "greendrive")                                  return { C::drive, "Mid-hump overdrive" };
@@ -58,7 +66,6 @@ inline BlockStyle blockStyle (const juce::String& instanceOrTypeId)
     if (t == "spring")                                      return { C::reverb, "Spring reverb" };
     if (t == "cloud")                                       return { C::reverb, "Ambient reverb" };
     if (t == "pitch")                                       return { C::pitch, "Pitch shift" };
-    if (t == "harmonizer")                                  return { C::pitch, "Harmonizer" };
     if (t == "octaver")                                     return { C::pitch, "Octaver" };
     if (t == "mix")                                         return { C::dynamics, "Where the two paths join" };
     return { C::dynamics, {} };
@@ -119,7 +126,7 @@ inline juce::Array<juce::RangedAudioParameter*> blockParameters (const juce::Aud
 {
     juce::Array<juce::RangedAudioParameter*> out;
     for (auto* group : p.getParameterTree().getSubgroups (false))
-        if (group->getID() == instanceId)
+        if (group->getID() == instanceId || group->getID() == instanceId + ".tempo")   // o Sync veio depois, num grupo no fim da lista (ADR-012 §7)
             for (auto* param : group->getParameters (true))
                 if (auto* r = dynamic_cast<juce::RangedAudioParameter*> (param); r != nullptr && r->paramID != instanceId + ".bypass")
                     out.add (r);

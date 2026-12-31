@@ -1,0 +1,149 @@
+* Dreamer (Fender Deluxe Reverb AB763, canal Vibrato), knobs em 0,5. Gerado por amps.py
+.options reltol=1e-4 abstol=1e-10 vntol=1e-6 method=gear maxord=2
+.nodeset v(va)=420 v(vb)=415 v(vc)=325 v(p1)=170 v(k1)=1.3 v(p2)=170 v(ka)=1.3 v(p4)=180 v(ke)=1.3 v(pa)=170 v(pb)=180 v(k5)=77 v(tl)=75.5 v(p7)=415 v(p8)=415 v(vd)=266 v(p3)=180 v(p2n)=175 v(g7)=-35 v(g8)=-35 v(s7)=415 v(s8)=415
+.subckt ax7 p g k
+Be e 0 V=((2.9087*(v(p,k)/96.511+v(g,k)+(0.7117)))>30 ? (2.9087*(v(p,k)/96.511+v(g,k)+(0.7117))) : ln(1+exp(max(min((2.9087*(v(p,k)/96.511+v(g,k)+(0.7117))),30),-60))))
+Bh h 0 V=((9.901*v(g,k))>30 ? (9.901*v(g,k)) : ln(1+exp(max(min((9.901*v(g,k)),30),-60))))
+Bk p k I=v(p,k)>0 ? 0.0007544*pwr(max(v(e),1e-30)/2.9087,1.751)*(1-exp(-max(v(p,k),0)/6.0)) : 0
+Bg g k I=0.0006177*pwr(max(v(h),1e-30)/9.901,1.314)
+.ends
+.subckt at7 p g k
+Be e 0 V=((1.5268*(v(p,k)/58.282+v(g,k)+(-0.19662)))>30 ? (1.5268*(v(p,k)/58.282+v(g,k)+(-0.19662))) : ln(1+exp(max(min((1.5268*(v(p,k)/58.282+v(g,k)+(-0.19662))),30),-60))))
+Bh h 0 V=((9.901*v(g,k))>30 ? (9.901*v(g,k)) : ln(1+exp(max(min((9.901*v(g,k)),30),-60))))
+Bk p k I=v(p,k)>0 ? 0.0043014*pwr(max(v(e),1e-30)/1.5268,1.2)*(1-exp(-max(v(p,k),0)/6.0)) : 0
+Bg g k I=0.0006177*pwr(max(v(h),1e-30)/9.901,1.314)
+.ends
+.subckt v6 p s g k
+Be e 0 V=((0.19518*(v(s,k)/9.1601+v(g,k)))>30 ? (0.19518*(v(s,k)/9.1601+v(g,k))) : ln(1+exp(max(min((0.19518*(v(s,k)/9.1601+v(g,k))),30),-60))))
+Bh h 0 V=((9.901*v(g,k))>30 ? (9.901*v(g,k)) : ln(1+exp(max(min((9.901*v(g,k)),30),-60))))
+Bp p k I=v(p,k)<0 ? 10m*v(p,k) : 0.00058733*pwr(max(v(e),1e-30)/0.19518,1.5921)*(1+0.00023812*v(p,k))*0.6366197723675814*atan(v(p,k)/14.798)
+Bs s k I=0.00058733*pwr(max(v(e),1e-30)/0.19518,1.5921)*(0.98619-0.94734*0.6366197723675814*atan(v(p,k)/7.7449))
+Bg g k I=0.000383*pwr(max(v(h),1e-30)/9.901,1.14)
+.ends
+Vin in 0 dc 0 ac 1 sin(0 0.1 220.0)
+* entrada 1: 68k // 68k
+Rin in g1 34k
+X1 p1 g1 k1 ax7
+Cgp1 g1 p1 1.7p
+Cgk1 g1 k1 1.6p
+Rk1 k1 0 1500
+Ck1 k1 0 25u
+Rp1 vd p1 100k
+C1 p1 t1 250p
+R1 p1 s 100k
+C2 s t3 0.1u
+C3 s m 0.047u
+Rta t1 tw 225000.0
+Rtb tw t3 25000.0
+Rb t3 m 25000.0
+Rm m 0 6800
+Rva tw g2 900000.0
+Rvb g2 0 100000.0
+Cbr tw g2 47p
+X2 p2 g2 ka ax7
+Cgp2 g2 p2 1.7p
+Cgk2 g2 ka 1.6p
+Rp2 vd p2 100k
+Rka ka 0 820
+Cka ka 0 25u
+* segundo triodo do canal Normal, parado, no mesmo catodo
+X2n p2n g2n ka ax7
+Rg2n g2n 0 1
+Rp2n vd p2n 100k
+C4 p2 n1 0.02u
+C5 n1 r1 500p
+Rr1 r1 0 1meg
+R5 n1 g4 3.3meg
+C6 n1 g4 10p
+R6 g4 0 220k
+R7 g4 0 470k
+X4 p4 g4 ke ax7
+Cgp4 g4 p4 1.7p
+Cgk4 g4 ke 1.6p
+Rp4 vd p4 100k
+Rke ke 0 820
+Cke ke 0 25u
+* recuperador do reverb, parado, no mesmo catodo
+X3 p3 g3 ke ax7
+Rg3 g3 0 220k
+Rp3 vd p3 100k
+C7 p4 q 0.1u
+Rint q 0 50k
+R8 q x 220k
+C8 p2n xn 0.047u
+R9 xn x 220k
+C9 x gp1 0.001u
+X5 pa gp1 k5 at7
+X6 pb gp2 k5 at7
+Cgpa gp1 pa 1.5p
+Cgka gp1 k5 2.2p
+Cgpb gp2 pb 1.5p
+Cgkb gp2 k5 2.2p
+Rga gp1 tl 1meg
+Rgb gp2 tl 1meg
+Rkk k5 tl 470
+Rtl tl fb 22k
+C10 gp2 fb 0.1u
+Rfa fb 0 47
+Rfb out fb 820
+Rpa vc pa 82k
+Rpb vc pb 100k
+C11 pa ga 0.1u
+C12 pb gb 0.1u
+Rba ga bias 220k
+Rbb gb bias 220k
+Vb bias 0 -35
+Rsa ga g7 1500
+Rsb gb g8 1500
+X7 p7 s7 g7 0 v6
+X8 p8 s8 g8 0 v6
+Rs7 vb s7 470
+Rs8 vb s8 470
+* transformador: metades bem acopladas; e = tensão de placa a placa refletida
+V7 a7 p7 0
+V8 a8 p8 0
+R17 va7 a7 214
+R18 va8 a8 214
+E7 va va7 e 0 0.5
+E8 va8 va e 0 0.5
+F7 0 e V7 0.5
+F8 e 0 V8 0.5
+Lm e 0 21.4
+* capacitância do enrolamento: estimativa, a folha não traz
+Cw e 0 100p
+Ll e e2 13.54m
+Rl e2 e3 338.24999999999994
+* a folha não marca a fase do secundário: é a que torna a realimentação negativa
+E9 e3 e4 0 out 28.722813232690143
+Vl e4 0 0
+F9 out 0 Vl 28.722813232690143
+Re out sp1 7.145
+Lv1 sp1 sp2 0.0005291
+Lv2 sp2 sp3 0.001113
+Rv2 sp2 sp3 9.243
+Rm2 sp3 0 174.7
+Lm2 sp3 0 0.03433496467716202
+Cm2 sp3 0 0.00013000729537509677
+* fonte: GZ34 + 125P23B, corrente média de carga contra a queda; capacitores e resistores do esquema; choke TR2 estimado (4 H, 125 ohm)
+Bch 0 va I=7.69e-5*pwr(max(467-v(va),1e-6),1.66)
+Ca va 0 32u
+Lch va lc 4
+Rch lc vb 125
+Cb vb 0 16u
+Ib vb 0 4.7m
+Rcc vb vc 10k
+Cc vc 0 16u
+Rdd vc vd 10k
+Cd vd 0 16u
+* 1o triodo do canal Normal
+Rp1n vd p1n 100k
+X1n p1n 0 k1n ax7
+Rk1n k1n 0 1500
+Ck1n k1n 0 25u
+.control
+op
+print v(va) v(p1) v(pa) v(pb) v(k5) v(p7)
+ac dec 60 20 20k
+plot vdb(out)
+.endc
+.end

@@ -16,10 +16,11 @@ void Tremolo::prepare (const juce::dsp::ProcessSpec& spec)
 void Tremolo::reset() noexcept
 {
     phase = 0.0;
+    beat.reset();
     gainState = 1.0f;
 }
 
-void Tremolo::setRate (float hz) noexcept      { rateHz = hz;    rateSm.setTargetValue (juce::jlimit (0.1f, 20.0f, hz)); }
+void Tremolo::setRate (float hz) noexcept      { rateHz = hz;    rateSm.setTargetValue (syncedHz > 0.0f ? syncedHz : juce::jlimit (0.1f, 20.0f, hz)); }
 void Tremolo::setDepth (float amount) noexcept { depth = amount; depthSm.setTargetValue (juce::jlimit (0.0f, 1.0f, amount)); }
 
 float Tremolo::beatsPerCycle (Division d) noexcept
@@ -50,15 +51,16 @@ void Tremolo::process (juce::dsp::ProcessContextReplacing<float>& context, doubl
     }
     else
     {
-        rateSm.setTargetValue (juce::jlimit (0.1f, 20.0f, rateHz));
+        rateSm.setTargetValue (syncedHz > 0.0f ? syncedHz : juce::jlimit (0.1f, 20.0f, rateHz));
     }
 
     const int numChannels = (int) block.getNumChannels();
     const int numSamples  = (int) block.getNumSamples();
 
+    beat.begin (phase, (double) rateSm.getCurrentValue() / sampleRate, sampleRate);
     for (int i = 0; i < numSamples; ++i)
     {
-        phase += (double) rateSm.getNextValue() / sampleRate;
+        phase += (double) rateSm.getNextValue() / sampleRate + beat.next();
         phase -= std::floor (phase);
 
         const float p = (float) phase;

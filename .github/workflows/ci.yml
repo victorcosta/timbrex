@@ -91,6 +91,7 @@ jobs:
                 build/Timbrex_artefacts/Release/AU/Timbrex.component dist/Timbrex/
           for b in dist/Timbrex/Timbrex.*; do codesign --force --deep --sign - "$b" && codesign --verify --deep --strict "$b"; done
           cp LICENSE dist/Timbrex/
+          cp Resources/cabs/albus-g12-65-evm12l/LICENSE.md dist/Timbrex/LICENSE-Albus-Cab-IRs.md   # CC BY-SA 4.0: o crédito acompanha os IRs embutidos
           ditto -c -k --keepParent dist/Timbrex dist/timbrex-macOS.zip
 
       - name: Empacotar (Windows)
@@ -99,6 +100,7 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force dist/Timbrex | Out-Null
           Copy-Item build/Timbrex_artefacts/Release/Standalone/Timbrex.exe, LICENSE dist/Timbrex/
+          Copy-Item Resources/cabs/albus-g12-65-evm12l/LICENSE.md dist/Timbrex/LICENSE-Albus-Cab-IRs.md
           Copy-Item -Recurse build/Timbrex_artefacts/Release/VST3/Timbrex.vst3 dist/Timbrex/
           Compress-Archive -Path dist/Timbrex -DestinationPath dist/timbrex-Windows.zip
 

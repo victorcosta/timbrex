@@ -18,7 +18,7 @@ Janela padrão de 1280×800 na tela (escala 100%), redimensionável, com escala 
 
 ```
 ┌──────────────────────────────────────────────────────────────────────────┐
-│ BARRA SUPERIOR (56)  logo · ◀ preset ▶ · novo · salvar · ABCD · ↶ ↷ · afinador · ⚙ │
+│ BARRA SUPERIOR (56)  logo · ◀ preset ▶ · novo · salvar · ABCD · ↶ ↷ · BPM · afinador · ⚙ │
 ├────┬──────────────────────────────────────────────────────┬─────┬────────┤
 │ IN │  CADEIA (240)                                        │ VOL │  OUT   │
 │ ▮  │  [Gate]──[Drive]──[Amp NAM]──[Cab]───────[Delay]──＋  │  ◠  │   ▮    │
@@ -30,7 +30,7 @@ Janela padrão de 1280×800 na tela (escala 100%), redimensionável, com escala 
 └──────────────────────────────────────────────────────────────────────────┘
 ```
 
-- **Barra superior:** marca, seletor de preset (setas para anterior e próximo; clique no nome abre o navegador), indicador de modificado (ponto âmbar), New (preset novo), salvar, as quatro cenas do preset (A, B, C e D), desfazer/refazer, afinador e configurações de áudio.
+- **Barra superior:** marca, seletor de preset (setas para anterior e próximo; clique no nome abre o navegador), indicador de modificado (ponto âmbar), New (preset novo), salvar, as quatro cenas do preset (A, B, C e D), desfazer/refazer, tempo (BPM com a origem, e Tap), afinador e configurações de áudio. Na janela estreita, New (documento novo) e Tuner (diapasão) ficam só com o ícone, e o nome vai para a dica; o Save mantém o texto.
 - **Cadeia:** cartões de bloco ligados por um "cabo". O medidor de entrada fica na ponta esquerda. Na ponta direita, o **volume de saída** (`outputGain`, knob S com rótulo "Volume" numa coluna estreita, categoria Dynamics; no host o parâmetro se chama "Output Volume") fica imediatamente antes do medidor OUT — último controle pelo qual o sinal passa, sempre visível, sem precisar selecionar um bloco. O botão ＋ no fim da faixa (e entre blocos, ao passar o mouse) adiciona um bloco.
 - **Cadeia compacta (TBX-724):** com a janela abaixo de 700 px de altura lógica (ex.: 960×600, ou 1280×800 com escala de 125%), a cadeia passa de 240 para 104 px. Os cartões ficam com 64 px de altura: ícone de 16 px e nome na 1ª linha, valor-chave na 2ª (com reticências), footswitch à direita, faixa da categoria no topo; os medidores encolhem para 56 px. Seleção, footswitch, arraste, clique direito, teclado e leitor de tela continuam iguais. A altura que sobra vai para o painel do bloco.
 - **Painel do bloco:** controles do bloco selecionado, em tamanho confortável. No amp e no gabinete, o lado direito vira o navegador de arquivos (capturas `.nam`, IRs `.wav`).
@@ -118,6 +118,30 @@ Fonte **Inter** (licença OFL), embutida no binário via `juce_add_binary_data`.
 - Desabilitado (parâmetro que não vale no modo atual, ex.: Feedback do chorus): trilho, arco e ponteiro apagados, sem resposta ao mouse.
 - Faixa sem efeito (quando o limite real depende de outro controle, ex.: atraso do chorus 5 a 30 ms e do flanger 0,2 a 10 ms): essa parte do trilho fica tracejada, o arco que a cobre fica apagado e o valor mostra "(limite)" quando é cortado.
 
+### Painel dos amps modelados (TBX-713)
+- Primeiro os knobs que o amp original tem, na ordem dele. Um knob que é do Timbrex (o Output) vem no fim, depois de uma linha vertical em `line` e sob a legenda "TIMBREX", em `text.muted`. A dica e o leitor de tela dizem que o original não tem esse controle.
+- Uma chave que o original não tem (o Mode do Vocare) fica na linha das chaves, embaixo, e a dica e o leitor de tela também dizem que é do Timbrex.
+- Sem biblioteca de arquivos. Se o amp não traz gabinete, o subtítulo diz "Add a Cab after it".
+
+### Painel do Albus (TBX-713, ADR-013, `docs/design/albus.html`)
+- Uma linha de knobs grandes em quatro grupos, com a legenda em cima e uma linha vertical entre eles: Clean, Overdrive, Power e Timbrex. As chaves ficam embaixo do grupo que mudam, e não no rodapé.
+- Voice (Rock, Jazz, PAB) são botões encostados, sempre à vista; Deep, Bright e o canal overdrive ("On") são interruptores.
+- O que não tem efeito fica com 50 % de opacidade, mas continua girando: o Bass no PAB, e Overdrive e Ratio com o canal desligado. A dica diz o motivo.
+
+### Painel do Albus Cab (TBX-754, `docs/design/albus-cab.html`)
+- Um cartão por falante, com o desenho da caixa e os microfones dele. O cartão que soa tem a borda em `cabinet`; o desenho do outro fica apagado. O cabeçalho diz o falante, o microfone e a caixa.
+- Clicar no cartão escolhe o falante e volta ao último microfone usado nele. Cada microfone é um botão de opção com foco, setas e Espaço.
+
+### Painel do Dreamer Cab (TBX-751, `docs/design/dreamer-cab.html`)
+- Lista dos 7 microfones à esquerda; falante centralizado, de frente, com os quatro pontos; Low Cut, High Cut e Volume à direita (em coluna na janela estreita). O cabeçalho diz o que soa ("SM57 · Cap Edge" e "Close mic").
+- Só aparecem as posições que o microfone tem. Ponto escolhido em `cabinet`, maior; os outros com contorno em `text.secondary`. Cada opção tem foco, setas dentro do grupo e Espaço; para o leitor de tela, é um botão de opção com estado.
+- O que o pacote não confirma fica na dica, e não no desenho: a distância dos de perto.
+
+### Painel do Vocare Cab (TBX-753)
+- Cinco microfones e seis blends em duas colunas, seguidos de Regular/EQ; Low Cut, High Cut e Volume ficam à direita. O cabeçalho diz a captação e o voicing ("SM57 · Regular") e se é "Single mic" ou "Blend".
+- Abaixo de 1160 px de largura, Regular e EQ ficam lado a lado acima dos três knobs. A frase auxiliar cede espaço; a dica e o nome acessível do EQ continuam dizendo "EQ is brighter and more polished.".
+- Cada escolha é um botão de opção com foco, setas dentro do grupo e Espaço. O painel não afirma posição, distância, captura ou gravação.
+
 ### Painel Updates (TBX-736)
 - Abre em Settings → "Check for updates...", sob o botão: versão instalada, versão mais nova, mensagem, notas em texto simples e os botões "View on GitHub", "Check Again" e "Close". Não baixa nada.
 - 400 px de largura. Clicar fora ou Escape fecha e devolve o foco ao Settings. "View on GitHub" só é âmbar quando há versão nova.
@@ -159,9 +183,14 @@ Fonte **Inter** (licença OFL), embutida no binário via `juce_add_binary_data`.
 ### Dicas (tooltips)
 - Caixa em `bg.hover` com borda `line` e raio 6, texto em `type.small`, à esquerda, até 320 px de largura. Abre para o lado do mouse com mais espaço, sem cobri-lo.
 
+### Tempo (TBX-506, ADR-012, maquete `global-tempo.html`)
+- **Na barra:** caixa de 134×32 px. À esquerda o BPM e, embaixo, a origem: `Preset`, `Global`, `Host` ou `Host (last)`. As duas da DAW em `accent`; `Host (last)` leva também o ícone de elo partido, para não depender só da cor. À direita, o Tap, que acende em `accent` por 120 ms a cada toque e conta quando o botão desce.
+- **Painel:** clique no BPM. O número já vem selecionado; Enter aplica e fecha, Escape cancela, e um valor inválido volta ao anterior com "Enter 40 to 240 BPM" na barra de status. No plugin aparece Follow host tempo; com a DAW no comando, o resto fica desativado.
+- **Efeito com Sync:** o controle que o tempo substitui (Rate, Time, Tempo e Tap) se apaga, com o motivo na dica. O cabeçalho das modulações mostra "120 BPM · 4.00 Hz", o rodapé do Delay o eco real, e o cartão a figura no lugar do Rate ou do Time.
+
 ### Painel do Dual Delay
-- No cabeçalho, à esquerda do liga/desliga, duas linhas em `text.secondary`: de onde vem o andamento (`Manual tempo`, `Host tempo` ou `Host tempo … (last received)`) e o tempo real dos ecos. No Ping-Pong, `L 375 ms, then R +500 ms`, porque R conta a partir de L.
-- Com o host no comando, Tap e Tempo ficam desativados, e a dica diz para desligar o Sync.
+- No cabeçalho, à esquerda do liga/desliga, duas linhas em `text.secondary`: de onde vem o andamento (`Manual tempo`, `Timbrex tempo`, `Host tempo` ou `Host tempo … (last received)`) e o tempo real dos ecos. No Ping-Pong, `L 375 ms, then R +500 ms`, porque R conta a partir de L.
+- Com Sync, Tap e Tempo ficam desativados, e a dica diz para desligar o Sync.
 
 ### Medidor
 - Vertical, 10 px de largura, em `bg.sunken`. Pico e RMS (RMS mais opaco). Verde-âmbar até -6 dBFS, âmbar até -1 e `danger` a partir daí, com retenção de clip de 2 s (clique zera).
@@ -216,6 +245,7 @@ Fonte **Inter** (licença OFL), embutida no binário via `juce_add_binary_data`.
 | Excluir preset | Delete/Backspace na lista do navegador, lixeira da linha ou clique direito → **Delete**; sempre com confirmação (TBX-726) |
 | Desfazer / refazer | Cmd/Ctrl+Z / Shift+Cmd/Ctrl+Z |
 | Tuner | T |
+| Tocar o tempo (Tap) | B; não age enquanto se digita, com o navegador de presets, o seletor de blocos ou a primeira abertura abertos, nem com a DAW no comando |
 | Trocar de cena | botões A a D, ou teclas 1 a 4 |
 | Copiar ou resetar uma cena | clique direito no botão dela, Shift+F10 com ele em foco, ou o menu do leitor de tela |
 | Reordenar sem o mouse | Alt+← / Alt+→ com o bloco selecionado; com caminhos, atravessa o Split e o Mix, e Alt+↑ / Alt+↓ troca de caminho |

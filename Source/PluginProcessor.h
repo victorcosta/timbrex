@@ -11,12 +11,14 @@
 #include "chain/PathEdit.h"
 #include "chain/Scenes.h"
 #include "dsp/OutputLimiter.h"
+#include "dsp/TapTempo.h"
 #include "dsp/Tuner.h"
 #include "presets/PresetFormat.h"
 #include "presets/PresetManager.h"
 
 #include <functional>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <vector>
@@ -30,6 +32,7 @@ namespace ParamIDs
     // Limitador da saída (OutputLimiter): ajuste do app, fora do preset, como o tunerMute
     inline constexpr auto limiter     = "limiter";
     inline constexpr auto limiterMode = "limiterMode";   // 0 = com antecipação, 1 = sem latência
+    inline constexpr auto tempo       = "tempo";         // o BPM do Timbrex (ADR-012)
 }
 
 /**
@@ -153,6 +156,9 @@ public:
     /** O preset de agora veio de uma versão mais nova do formato: salvar por cima perde o que esta versão não entendeu (ADR-005 §3).
         A UI avisa antes de salvar. Também em preset::LoadResult::newerVersion. Volta a false depois de salvar. */
     bool isPresetFromNewerVersion() const;
+    /** O que o preset ou a sessão tinha na cadeia e ficou de fora (tipo que saiu do app, falta de instância), pronto para mostrar; vazio = nada.
+        Salvar por cima apaga isso do arquivo: a UI avisa antes. Some depois de salvar. */
+    juce::String getSkippedBlocks() const;
     /** Carrega um preset. Falha (ok = false) sem mudar nada com JSON inválido; o resto vira `warnings`.
         `presetFolder`: onde procurar o arquivo de captura em último caso. Limpa o histórico de desfazer.
         `keepTails`: os delays e reverbs do fim da cadeia terminam de soar (TBX-730); false ao abrir sessão. */
@@ -179,9 +185,32 @@ public:
 
     double getCurrentSampleRate() const { return currentSampleRate.load(); }
 
-    /** Andamento do host: o último BPM válido (0 = nunca informou) e se ele informou no último callback. */
-    struct HostTempo { double bpm; bool live; };
-    HostTempo getHostTempo() const noexcept { return { hostBpm.load(), hostBpmLive.load() }; }
+    /** O andamento que os efeitos com Sync seguem, e de onde ele vem (ADR-012 §2). Só a thread da interface muda. */
+    struct Tempo
+    {
+        enum class Source { preset, global, host, hostLast };   // hostLast: a DAW parou de informar, e vale o último valor
+        double bpm;
+        Source source;
+        bool isHost() const noexcept { return source == Source::host || source == Source::hostLast; }
+    };
+    static constexpr double minTempo = 40.0, maxTempo = 240.0;   // o que se digita ou toca; da DAW valem de preset::minBpm a maxBpm
+    Tempo getTempo() const;
+    /** Falso, sem mudar nada, se o valor não vale ou se é a DAW que manda. O do preset aberto vale mesmo fora da faixa manual. Um passo de desfazer. */
+    bool setTempo (double bpm);
+    /** Um toque do Tap, no relógio monotônico em ms (o botão, a tecla e, na TBX-501, o MIDI). Uma série é um passo de desfazer. */
+    void tapTempo (double nowMs);
+    /** Global: o BPM fica ao trocar de preset. Senão, vem de cada preset. Mudar não altera o BPM que está soando. */
+    void setTempoGlobal (bool);
+    bool isTempoGlobal() const noexcept { return tempoGlobal.load(); }
+    /** No plugin: seguir a DAW, se ela informa. Ao desligar, fica o BPM que soava. */
+    void setFollowHost (bool);
+    bool isFollowingHost() const noexcept { return followHost.load(); }
+    /** A DAW está mandando um valor que não vale (zero, negativo, abaixo de 20 ou acima de 999). */
+    bool isHostTempoRefused() const noexcept { return hostRefused.load(); }
+    double getRefusedHostTempo() const noexcept { return hostRefusedBpm.load(); }
+    static constexpr juce::uint32 hostLostMs = 500;   // só depois disso sem valor a fonte vira hostLast, para a tela não piscar
+    /** O BPM salvo no preset aberto. */
+    std::optional<double> getPresetBpm() const;
 
     // --- Medidores (lidos pela interface) ----------------------------------
     float getInputPeak() noexcept  { return inputPeak.exchange (0.0f); }
@@ -324,6 +353,7 @@ private:
     std::map<juce::String, BlockFile> blockFiles;   // com chainMutex; só blocos com arquivo ou com arquivo ausente
     juce::String presetName;                    // com chainMutex
     bool newerVersion = false;                  // com chainMutex
+    juce::String skippedBlocks;                 // com chainMutex
     PresetManager presetManager;
     juce::UndoManager undoManager;
     class GestureTracker;                       // um gesto de parâmetro (arrastar, clicar) vira uma ação desfazível
@@ -339,9 +369,26 @@ private:
     int idleTicks = 1;                             // só o timer: leituras seguidas sem callback
     std::atomic<bool> audioRunning { false };
     std::atomic<double> currentSampleRate { 0.0 };
-    std::atomic<double> hostBpm { 0.0 };
+    std::atomic<double> hostBpm { 0.0 };       // o último BPM válido da DAW; 0 = nunca informou
+    std::atomic<bool> tempoGlobal { false }, followHost { true };
+    std::atomic<float>* pTempo = nullptr;
+    double ownBpm = 120.0;                     // com chainMutex: o BPM que o usuário ou o preset pôs (a automação muda só o parâmetro)
+    std::optional<double> presetBpm;           // com chainMutex: o do preset aberto
+    TapTempo tap;                              // só a interface, como os dois abaixo
+    double lastTapMs = -1.0e9;
+    std::atomic<juce::uint32> beatRestarts { 0 };   // toques do Tap: cada um é uma batida, e os ciclos com Sync recomeçam nela (TBX-743)
+    juce::uint32 seenRestarts = 0;                  // os dois só na thread de áudio
+    double ownBeat = 0.0;                           // semínimas desde o último toque
+    std::shared_ptr<double> tapStep;           // para onde vai o passo de desfazer da série de toques em andamento
+    double activeHostBpm() const noexcept { return followHost.load() ? hostBpm.load() : 0.0; }
+    void applyTempo (double bpm);
+    void updateTailSeconds();
+    void keepOldTempo (preset::Preset&, juce::StringArray& warnings) const;
     std::atomic<double> tailSeconds { 4.0 };   // publishChain escreve; o host pode ler de qualquer thread
     std::atomic<bool> hostBpmLive { false };
+    std::atomic<juce::uint32> hostBpmAt { 0 };   // quando a DAW informou pela última vez (ms)
+    std::atomic<bool> hostRefused { false };     // ela informa um valor fora da faixa aceita
+    std::atomic<double> hostRefusedBpm { 0.0 };
     std::atomic<int> blockSize { 0 };
     std::atomic<float> cpuLoad { 0.0f };
     std::atomic<float> cpuPeak { 0.0f };       // o callback guarda o maior; o timer lê e zera
@@ -362,6 +409,10 @@ private:
 
     /** Latência da cadeia + a do limitador (pelos parâmetros; o limitador em si é da thread de áudio). */
     int totalLatency() const;
+    /** Informa a latência ao host, no prepareToPlay (a thread que o host quiser) e no timer. A espera tem prazo: setLatencySamples chama o host, que
+        pode estar parado à espera da outra thread. Se o prazo passar, o próximo timer (100 ms) confere. */
+    void reportLatency (int waitMs);
+    std::recursive_timed_mutex latencyMutex;   // recursiva: ao ser avisado, o host pode chamar o prepareToPlay de volta
     juce::String limiterPrefValue() const;
     juce::String savedLimiter;   // só o timer
 

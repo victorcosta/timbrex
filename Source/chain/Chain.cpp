@@ -508,8 +508,9 @@ bool ChainRunner::adopt (const BlockContext& context) noexcept
     return true;
 }
 
-float ChainRunner::process (juce::AudioBuffer<float>& buffer, juce::AudioBuffer<float>& scratch, const BlockContext& context) noexcept
+float ChainRunner::process (juce::AudioBuffer<float>& buffer, juce::AudioBuffer<float>& scratch, const BlockContext& whole) noexcept
 {
+    auto context = whole;
     float newVolume = -1.0f;
     const auto writes = paramWrites.load();   // antes do pendente
     if (const auto* next = pending.load(); active != nullptr && (next == nullptr || next->lastScene <= active->generation) && fetchParams (*active, writes))
@@ -543,13 +544,14 @@ float ChainRunner::process (juce::AudioBuffer<float>& buffer, juce::AudioBuffer<
 
     if (active != nullptr && maxChunk > 0)
     {
-        const auto whole = juce::dsp::AudioBlock<float> (buffer).getSubsetChannelBlock (0, numChannels);
+        const auto signal = juce::dsp::AudioBlock<float> (buffer).getSubsetChannelBlock (0, numChannels);
         const auto dryWhole = juce::dsp::AudioBlock<float> (scratch).getSubsetChannelBlock (0, numChannels);
 
         for (int start = 0; start < total; start += maxChunk)
         {
             const auto n = (size_t) juce::jmin (maxChunk, total - start);
-            const auto main = whole.getSubBlock ((size_t) start, n);
+            const auto main = signal.getSubBlock ((size_t) start, n);
+            context.beat = whole.beat + start * whole.beatsPerSample;
             const auto dry = dryWhole.getSubBlock (0, n);
             if (swapping)
                 for (size_t i = 0; i < n; ++i)

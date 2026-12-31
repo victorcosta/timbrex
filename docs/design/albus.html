@@ -1,0 +1,65 @@
+<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Maquete do Albus</title><style>
+:root{color-scheme:dark;--sunken:#0D0E10;--base:#121316;--raised:#1B1D22;--panel:#23262D;--hover:#2A2E36;--line:#2E323A;--strong:#3D424C;--t1:#ECEDEF;--t2:#A3A8B3;--t3:#878D99;--amp:#F2A93B;--focus:#8AB4FF}
+*{box-sizing:border-box}body{margin:0;background:var(--base);color:var(--t1);font:14px/1.5 Inter,system-ui,sans-serif;padding:24px 16px 64px}
+main{max-width:1280px;margin:auto;display:flex;flex-direction:column;gap:16px}h1{font-size:22px;margin:0}h2{font-size:17px;margin:12px 0 0}p,li{margin:0;color:var(--t2);max-width:78ch}ul{margin:0;padding-left:20px}
+.tools{display:flex;flex-wrap:wrap;gap:8px 20px;align-items:center}.tools>div{display:flex;gap:6px;align-items:center;flex-wrap:wrap}.tools span{color:var(--t2)}#msg{min-height:21px;color:var(--t1)}
+button{font:600 13px Inter,system-ui,sans-serif;color:var(--t1);background:var(--panel);border:1px solid var(--strong);border-radius:6px;padding:7px 12px;cursor:pointer}button:hover{background:var(--hover)}
+button:focus-visible,.k:focus-visible{outline:2px solid var(--focus);outline-offset:2px;border-radius:6px}button[aria-pressed=true],button[aria-checked=true]{border-color:var(--amp);color:var(--amp);background:var(--hover)}
+.scroll{overflow-x:auto}.app{width:1248px;height:444px;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:20px 24px;display:flex;flex-direction:column;user-select:none;-webkit-user-select:none}.app.small{width:928px;height:380px;padding:20px 24px 14px}
+header{display:flex;align-items:center;gap:14px;height:52px;flex:none}.chip{width:36px;height:36px;border-radius:9px;background:rgba(242,169,59,.14);display:grid;place-items:center}.name{font-size:26px;font-weight:600;line-height:32px}.sub{color:var(--t2);font-size:13px;line-height:18px}
+.led{width:30px;height:30px;border-radius:50%;border:2px solid var(--strong);display:grid;place-items:center;margin-left:auto}.led:after{content:"";width:8px;height:8px;border-radius:50%;background:var(--amp);box-shadow:0 0 8px var(--amp)}
+.body{flex:1;display:flex;align-items:center;justify-content:center;min-height:0}.g{display:flex;flex-direction:column;align-items:center;gap:14px;padding:0 20px;border-left:1px solid var(--line)}.g:first-child{border:0}.small .g{padding:0 10px;gap:10px}
+.lab{font:500 11px/16px Inter,system-ui,sans-serif;letter-spacing:.06em;text-transform:uppercase;color:var(--t2);white-space:nowrap}.g>.lab{color:var(--t3)}.row{display:flex;gap:10px}.small .row{gap:0}
+.k{width:104px;text-align:center;cursor:ns-resize;touch-action:none}.small .k{width:86px}.k svg{width:72px;display:block;margin:0 auto 6px}.small .k svg{width:64px}.k.off{opacity:.5}
+.sw{display:flex;gap:16px;height:32px;align-items:center}.small .sw{gap:10px}.seg{display:flex}.seg button{border-radius:0;margin-left:-1px;height:30px;padding:0 12px;position:relative}.seg button:first-child{border-radius:6px 0 0 6px;margin:0}.seg button:last-child{border-radius:0 6px 6px 0}.seg button[aria-checked=true]{z-index:1}
+.t{display:flex;align-items:center;gap:8px;background:none;border:0;padding:4px 2px;font-weight:500;color:var(--t2)}.t:hover{background:none;color:var(--t1)}.t[aria-checked=true]{background:none;color:var(--t1)}.t i{width:34px;height:20px;border-radius:10px;background:var(--sunken);border:1px solid var(--strong);position:relative}.t i:after{content:"";position:absolute;left:3px;top:3px;width:12px;height:12px;border-radius:50%;background:var(--t2)}.t[aria-checked=true] i{background:rgba(242,169,59,.25);border-color:var(--amp)}.t[aria-checked=true] i:after{left:17px;background:var(--amp)}
+</style></head><body><main>
+<div><h1>Albus: maquete para validar</h1><p>Mexa nas chaves para ver e ouvir. Os knobs giram (arraste, setas ou duplo clique para voltar), mas <b>não mudam o som</b>: a gravação usa as posições em que o painel abre.</p></div>
+<div class="tools" id="tools"></div><p id="msg" role="status"></p>
+<div class="scroll"><section class="app" id="app" aria-label="Painel do bloco Albus"></section></div>
+<h2>O que você está ouvindo</h2>
+<ul><li>Guitarra real, gravada sem amp, passando pelo circuito do nº 124 no simulador (ngspice). Ainda não é o som do app.</li><li>Os trechos têm quase o mesmo volume, para comparar só o timbre. No amp, com estes knobs, o Overdrive sai uns 16 a 22 dB mais alto que o limpo.</li><li>A 6L6 e o alto-falante da simulação são provisórios. Pesam pouco no som, porque a distorção vem do pré; aparecem mais nos ataques fortes com o PAB.</li><li><b>G12-65:</b> o falante de Mayer e de Robben Ford, aqui num Marshall 4x12 com um e906. Os deles são 2x12, então o grave é outro.</li><li><b>EVM12L:</b> o falante preferido de Dumble, num 1x12, com SM57, com microfone de fita ou com os dois somados.</li><li>Nesses quatro, os agudos já estão cortados em 8 ou 10 kHz, como o autor dos IRs recomenda. O Dreamer Cab e o Vocare Cab ficam só para comparar.</li></ul>
+<h2>O que decidir</h2>
+<ul><li><b>Gabinete:</b> qual dos quatro novos tem o som que você quer, e se algum deve ficar de fora.</li></ul><h2>Decidido em 2026-12-30</h2>
+<ul><li>Layout por grupo, com cada chave junto dos knobs que ela muda.</li><li>Bass apagado no PAB, porque no circuito ele não age ali. Overdrive e Ratio apagados com o canal desligado. Todos continuam girando.</li></ul>
+</main><script>
+const $=q=>document.querySelector(q),V=["Rock","Jazz","PAB"];
+const K=[["volume","Volume",50],["treble","Treble",50],["middle","Middle",60],["bass","Bass",45],["overdrive","Overdrive",60],["ratio","Ratio",50],["master","Master",35],["presence","Presence",40],["output","Output",50]];
+const TIP={overdrive:"Gain between the two overdrive stages.",ratio:"Level of the overdrive channel against the clean one.",output:"Added by Timbrex: sets this block's final level. The original amp has no such control."};
+const val=Object.fromEntries(K.map(k=>[k[0],k[2]]));
+let voice=0,deep=0,bright=0,od=0,small=false,clip="mayer",cab="g1265",on=false;
+const text=(id,v)=>id=="output"?((v-50)*.48).toFixed(1)+" dB":v+"%";
+const A=[new Audio,new Audio];let a=0;A.forEach(x=>{x.loop=true;x.onerror=()=>{if(!on)return;on=false;$("#msg").textContent="Sem os áudios nesta pasta. Abra a cópia em ~/Documents/Timbrex/Escuta/albus-2026-12-30/index.html.";tools()}});
+function sound(){if(!on)return;const o=A[a],n=A[a^=1],t=o.currentTime||0;n.src=`som/${clip}-${V[voice].toLowerCase()}-${deep}${bright}${od}-${cab}.m4a`;n.volume=0;n.onloadedmetadata=()=>{n.currentTime=t%n.duration};
+const p=n.play();if(p)p.catch(e=>{if(e.name!="AbortError"&&on)$("#msg").textContent="O navegador não tocou o som. Clique em Tocar de novo."});let i=0;const f=setInterval(()=>{i++;n.volume=Math.min(1,i/5);o.volume=Math.max(0,1-i/5);if(i>=5){clearInterval(f);o.pause()}},8)}
+const pt=(a,r)=>{const t=(a*270-135)*Math.PI/180;return `${36+r*Math.sin(t)} ${36-r*Math.cos(t)}`};
+const dim=id=>(id=="bass"&&voice==2)||((id=="overdrive"||id=="ratio")&&!od);
+function knobSvg(id){const x=val[id]/100;return `<svg viewBox="0 0 72 72" aria-hidden="true"><path d="M${pt(0,31)}A31 31 0 1 1 ${pt(1,31)}" fill="none" stroke="#0D0E10" stroke-width="5" stroke-linecap="round"/>${x>0?`<path d="M${pt(0,31)}A31 31 0 ${x>2/3?1:0} 1 ${pt(x,31)}" fill="none" stroke="#F2A93B" stroke-width="5" stroke-linecap="round"/>`:""}<circle cx="36" cy="36" r="22" fill="#31353E" stroke="#3D424C"/><path d="M${pt(x,9)}L${pt(x,18)}" stroke="#ECEDEF" stroke-width="3" stroke-linecap="round"/></svg>`}
+const knob=id=>{const n=K.find(k=>k[0]==id)[1],tip=dim(id)?(id=="bass"?"With PAB, Bass has no effect, as in the original circuit.":"The overdrive channel is off."):TIP[id]||"";return `<div class="k${dim(id)?" off":""}" tabindex="0" role="slider" data-k="${id}" title="${tip}" aria-label="${n}" aria-description="${tip}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${val[id]}" aria-valuetext="${text(id,val[id])}">${knobSvg(id)}<div class="lab">${n}</div></div>`};
+const tog=(id,n,v,tip,say=n)=>`<button class="t" role="switch" data-t="${id}" aria-label="${say}" aria-checked="${!!v}" title="${tip}"><i></i>${n}</button>`;
+const seg=()=>`<div class="seg" role="radiogroup" aria-label="Voice">${V.map((n,i)=>`<button role="radio" data-v="${i}" aria-checked="${i==voice}" tabindex="${i==voice?0:-1}" title="${["Full tone stack, more low end.","Leaner low end and less gain, with more independent bands.","Preamp boost: lifts the tone stack for more gain and mids."][i]}">${n}</button>`).join("")}</div>`;
+const row=a=>`<div class="row">${a.map(knob).join("")}</div>`,D=()=>tog("deep","Deep",deep,"Boosts the mids. The original panel calls it Deep."),B=()=>tog("bright","Bright",bright,"Adds treble at low Volume; no effect with Volume at maximum."),O=()=>tog("od","On",od,"Switches between the clean and overdrive channels.","Overdrive channel");
+function draw(focus){const e=$("#app");e.className="app"+(small?" small":"");
+const body=`<div class="g"><div class="lab">Clean</div>${row(["volume","treble","middle","bass"])}<div class="sw">${seg()}${D()}${B()}</div></div><div class="g"><div class="lab">Overdrive</div>${row(["overdrive","ratio"])}<div class="sw">${O()}</div></div><div class="g"><div class="lab">Power</div>${row(["master","presence"])}<div class="sw"></div></div><div class="g"><div class="lab">Timbrex</div>${row(["output"])}<div class="sw"></div></div>`;
+e.innerHTML=`<header><div class="chip"><svg viewBox="0 0 24 24" style="width:24px" fill="none" stroke="#F2A93B" stroke-width="2" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="2.5"/><path d="M2 11h20"/><circle cx="8" cy="15" r="1.4"/><circle cx="12.5" cy="15" r="1.4"/><circle cx="17" cy="15" r="1.4"/></svg></div><div><div class="name">Albus <span style="font-size:18px;color:var(--t2)">⌄</span></div><div class="sub">Modeled boutique head · Add a Cab after it</div></div><div class="led"></div></header><div class="body">${body}</div>`;
+if(focus){const f=e.querySelector(focus);if(f)f.focus()}}
+const pick=(l,v,cur,k)=>`<button data-${k}="${v}" aria-pressed="${v==cur}">${l}</button>`;
+function tools(){$("#tools").innerHTML=`<div><button id="play" aria-pressed="${on}">${on?"■ Parar":"▶ Tocar"}</button></div><div><span>Guitarra</span>${pick("Dedilhado","mayer",clip,"clip")}${pick("Solo","lead",clip,"clip")}</div><div><span>Gabinete para ouvir</span>${[["G12-65 · 4x12","g1265"],["EVM12L · SM57","ev57"],["EVM12L · fita","evn22"],["EVM12L · os dois","evsum"],["Dreamer Cab","dreamer"],["Vocare Cab","vocare"]].map(c=>pick(c[0],c[1],cab,"cab")).join("")}</div><div><span>Janela</span>${pick("1280×800","0",small?"1":"0","win")}${pick("960×600","1",small?"1":"0","win")}</div>`}
+document.addEventListener("click",e=>{const b=e.target.closest("button");if(!b)return;const d=b.dataset;
+if(b.id=="play"){on=!on;$("#msg").textContent="";if(on)sound();else A.forEach(x=>x.pause());tools();$("#play").focus();return}
+if(d.v!=null){voice=+d.v;draw(`[data-v="${voice}"]`);return sound()}
+if(d.t){if(d.t=="deep")deep^=1;else if(d.t=="bright")bright^=1;else od^=1;draw(`[data-t="${d.t}"]`);return sound()}
+if(d.clip){clip=d.clip;sound()}else if(d.cab){cab=d.cab;sound()}else if(d.win)small=d.win=="1";else return;
+tools();draw();const k=Object.keys(d)[0];const f=$(`#tools [data-${k}="${d[k]}"]`);if(f)f.focus()});
+function set(el,v,show=true){const id=el.dataset.k;val[id]=Math.max(0,Math.min(100,Math.round(v)));el.querySelector("svg").outerHTML=knobSvg(id);el.setAttribute("aria-valuenow",val[id]);el.setAttribute("aria-valuetext",text(id,val[id]));el.querySelector(".lab").textContent=show?text(id,val[id]):K.find(k=>k[0]==id)[1]}
+const app=$("#app");let drag=null;
+app.addEventListener("pointerdown",e=>{const k=e.target.closest(".k");if(!k)return;drag={k,y:e.clientY,v:val[k.dataset.k]};k.setPointerCapture(e.pointerId);set(k,drag.v)});
+app.addEventListener("pointermove",e=>{if(drag)set(drag.k,drag.v+(drag.y-e.clientY)*(e.shiftKey?.05:.5))});
+addEventListener("pointerup",()=>drag=null);addEventListener("pointercancel",()=>drag=null);
+app.addEventListener("pointerover",e=>{const k=e.target.closest(".k");if(k)set(k,val[k.dataset.k])});
+app.addEventListener("pointerout",e=>{const k=e.target.closest(".k");if(k&&!k.contains(e.relatedTarget)&&!drag)set(k,val[k.dataset.k],false)});
+app.addEventListener("dblclick",e=>{const k=e.target.closest(".k");if(k)set(k,K.find(x=>x[0]==k.dataset.k)[2])});
+app.addEventListener("keydown",e=>{const k=e.target.closest(".k"),s={ArrowUp:1,ArrowRight:1,ArrowDown:-1,ArrowLeft:-1}[e.key];if(!s)return;
+if(k){e.preventDefault();set(k,val[k.dataset.k]+s)}else if(e.target.dataset.v!=null){e.preventDefault();voice=(voice+s+3)%3;draw(`[data-v="${voice}"]`);sound()}});
+tools();draw();
+</script></body></html>

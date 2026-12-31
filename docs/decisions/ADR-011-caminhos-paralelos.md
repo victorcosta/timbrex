@@ -181,7 +181,7 @@ Os dois caminhos rodam um depois do outro, na mesma thread de áudio, e a estima
 - **Agora:** uma divisão. Um arquivo com mais de uma abre com a primeira; as outras ficam só com o caminho A delas, com aviso.
 - **Quando houver várias:**
   - um arquivo de hoje é uma lista de um item e abre igual, sem conversão;
-  - gravar mais de uma sobe o formato para a versão 6, para este Timbrex avisar antes de salvar por cima e perder as outras;
+  - gravar mais de uma sobe o formato para a versão 7 (a 6 ficou com o tempo global, ADR-012), para este Timbrex avisar antes de salvar por cima e perder as outras;
   - os parâmetros `mix1.*` ficam como estão, e a segunda divisão acrescenta `mix2.*` no fim da lista do host. A automação de hoje continua valendo.
 - **Garantia para o futuro:** na etapa 2 entram no repositório arquivos da versão 5 (caso de referência, caminho vazio de cada lado, divisão no começo e no fim, Mix diferente por cena) com a saída de áudio medida. Quem ampliar o suporte tem de abri-los com o mesmo som.
 - **O que muda no código para ampliar:** o motor hoje tem quatro trechos fixos (antes, A, B e depois) e uma união. Transições, caudas, alinhamento e estimativa já trabalham por trecho; os limites, a união e os atrasos passam a ser uma lista. A tela precisa de mais espaço.
@@ -195,9 +195,9 @@ Os dois caminhos rodam um depois do outro, na mesma thread de áudio, e a estima
   - **Numa sessão da DAW de versão mais nova:** o app avisa ao abrir a janela. Quem salva a sessão é a DAW; o Timbrex não consegue impedir. *Já implementado.*
   - **Arquivo diz o que se perde:** o preset de formato 5 com divisão leva `"downgrade": "Only path A of the split is loaded. It may sound different."`. Desta versão em diante, um Timbrex mais antigo que o arquivo mostra esse texto em vez do aviso genérico. Vale para as próximas mudanças de formato também.
 - **O que não dá para mudar:** as builds de teste já baixadas (formato 3) abrem só o caminho A, mostram o aviso genérico e gravam por cima sem perguntar. Ainda não há versão publicada, então o risco fica só com quem testa a build de teste.
-- **Várias divisões no futuro:** gravar mais de uma sobe o formato para 6, e esta versão abre a primeira divisão e avisa com o texto do arquivo.
+- **Várias divisões no futuro:** gravar mais de uma sobe o formato para 7, e esta versão abre a primeira divisão e avisa com o texto do arquivo.
 - **Alternativa descartada:** gravar de um jeito que as versões antigas recusem o arquivo. O original ficaria protegido, mas uma sessão da DAW abriria sem o som do projeto, o que é pior.
-- **Testes:** arquivos de formato 5 no repositório, com o som medido (caso de referência, sem Mix, caminho vazio, divisão no começo e no fim, Mix por cena), mais um arquivo de formato 6 feito à mão com duas divisões, aberto por esta versão.
+- **Testes:** arquivos de formato 5 no repositório, com o som medido (caso de referência, sem Mix, caminho vazio, divisão no começo e no fim, Mix por cena), mais um arquivo de formato 7 feito à mão com duas divisões, aberto por esta versão.
 
 ### 8. Interface
 

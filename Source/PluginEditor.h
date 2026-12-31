@@ -15,6 +15,7 @@
 #include "ui/panels/StatusBar.h"
 #include "ui/panels/TopBar.h"
 #include "ui/panels/Tuner.h"
+#include "ui/panels/TempoPanel.h"
 #include "ui/panels/UpdatePanel.h"
 
 /** Tela principal (DESIGN.md §2): barra superior, cadeia, painel do bloco selecionado e status;
@@ -30,6 +31,7 @@ public:
     void paint (juce::Graphics&) override;
     void resized() override;
     bool keyPressed (const juce::KeyPress&) override;
+    bool keyStateChanged (bool isKeyDown) override;
 
     /** Seleciona o bloco e monta o painel dele (vazio = nenhum). */
     void selectBlock (const juce::String& instanceId);
@@ -64,6 +66,10 @@ public:
     /** A automática, silenciosa: só no app, no máximo uma por dia, se ligada. */
     void checkForUpdatesIfDue();
     ui::UpdatePanel& getUpdatePanel() { return updatePanel; }
+
+    // --- Tempo (TBX-506, ADR-012) ---
+    void openTempoPanel();
+    ui::TempoPanel& getTempoPanel() { return tempoPanel; }
 
     // --- Cenas (TBX-503, ADR-010 §8 e §9) ---
     void selectScene (int scene);
@@ -101,6 +107,9 @@ private:
     void saveAs (const juce::String& name, const juce::String& folder);
     void syncPresetBar();
     void syncUpdate();   // o ponto no Settings
+    void syncTempo();
+    void tapTempo();
+    void tapKey();       // a tecla B: segurada, a repetição não conta
     /** Pergunta antes de substituir ajustes de cena; se eles mudarem com a faixa aberta, o "sim" não vale. */
     void askAboutScenes (const juce::String& question, const juce::String& action, std::function<void()> yes);
     void copySceneRequested (int from, const std::vector<int>& to);
@@ -143,6 +152,8 @@ private:
     ui::ConfirmBanner confirm;
     ui::CpuPanel cpuPanel;
     ui::UpdatePanel updatePanel;
+    ui::TempoPanel tempoPanel;
+    bool toldTempoLost = false, beatKeyHeld = false;
     update::Checker updates;
     float acceptedPeak = 0.0f;                      // o pico estimado do último "sim" (desce com a cadeia); 0 = nenhum em vigor
     juce::String acceptedSession, acceptedState;    // preset e áudio dele; e a cadeia da última conferência

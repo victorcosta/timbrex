@@ -145,6 +145,14 @@ void PresetSession::adopt (const std::optional<Entry>& e)
     baseline = processor.getPresetJsonInSceneA();
 }
 
+void PresetSession::setTempoGlobal (bool global)
+{
+    const bool untouched = ! isModified() && ! processor.getPresetBpm();
+    processor.setTempoGlobal (global);
+    if (untouched)
+        baseline = processor.getPresetJsonInSceneA();
+}
+
 preset::LoadResult PresetSession::load (const Entry& e)
 {
     const auto result = e.isFactory() ? processor.loadPresetJson (withCurrentGlobal (factoryJson (e.factory), processor))

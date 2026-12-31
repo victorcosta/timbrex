@@ -11,13 +11,19 @@
 #include "dsp/Cruncher.h"
 #include "dsp/CutFilter.h"
 #include "dsp/Delay.h"
+#include "dsp/Dreamer.h"
+#include "dsp/DreamerCab.h"
+#include "dsp/Albus.h"
+#include "dsp/AlbusCab.h"
+#include "dsp/Vocare.h"
+#include "dsp/VocareCab.h"
 #include "dsp/DualDelay.h"
 #include "dsp/GreenDrive.h"
-#include "dsp/Harmonizer.h"
 #include "dsp/MixLaw.h"
 #include "dsp/NamAmp.h"
 #include "dsp/ODC.h"
 #include "dsp/Rato.h"
+#include "dsp/Rhythm.h"
 #include "dsp/Rotary.h"
 #include "dsp/YellowDist.h"
 #include "dsp/ParametricEq.h"
@@ -44,8 +50,14 @@ namespace
     String formatHz (float v, int)  { return (v < 10.0f ? String (v, 2) : v < 100.0f ? String (v, 1) : String (roundToInt (v))) + " Hz"; }
     String formatRatio (float v, int) { return String (v, 1) + ":1"; }
     String formatPct (float v, int) { return String (roundToInt (v * 100.0f)) + "%"; }
+    float parsePct (const String& text)
+    {
+        const auto value = text.trim().trimCharactersAtEnd ("%").getFloatValue();
+        return text.containsChar ('%') || std::abs (value) > 1.0f ? value * 0.01f : value;
+    }
+    Attr pctAttributes() { return Attr().withStringFromValueFunction (formatPct).withValueFromStringFunction (parsePct); }
 
-    // versionHint: 2 nos parâmetros que já existiam; os que entram depois sobem (TBX-417: 3; as instâncias 3 e 4 inteiras, TBX-702: 3; Dual Delay, TBX-703: 4).
+    // versionHint: 2 nos parâmetros que já existiam; os que entram depois sobem (TBX-417: 3; as instâncias 3 e 4 inteiras, TBX-702: 3; Dual Delay, TBX-703: 4; os amps e gabinetes modelados, TBX-713, TBX-751, TBX-753 e TBX-754: 7).
     // Os antigos nunca mudam.
     ParameterID pid (const String& prefix, const char* param, int version = 2)
     {
@@ -75,9 +87,9 @@ namespace
         explicit OutputGain (const ParamSource& dbParam) : db (dbParam) {}
 
         // O id segue `gain` (presets e automação antigos); o nome exibido é o do bloco: "Output" no Amp, "Volume" no Gabinete (TBX-417).
-        static std::unique_ptr<Float> makeParameter (const String& prefix, const String& name, const char* label)
+        static std::unique_ptr<Float> makeParameter (const String& prefix, const String& name, const char* label, int version = 2)
         {
-            return std::make_unique<Float> (pid (prefix, "gain"), pname (name, label),
+            return std::make_unique<Float> (pid (prefix, "gain", version), pname (name, label),
                                             NormalisableRange<float> (-24.0f, 24.0f, 0.1f), 0.0f, Attr().withStringFromValueFunction (formatDb));
         }
 
@@ -108,7 +120,7 @@ namespace
     };
 
     // Corte do Gabinete (TBX-417): knob em escala logarítmica, passo de 1 Hz, "Off" no extremo; texto em Hz ou kHz.
-    std::unique_ptr<Float> makeCutParameter (const String& prefix, const String& name, const char* id, const char* label, CutFilter::Type type)
+    std::unique_ptr<Float> makeCutParameter (const String& prefix, const String& name, const char* id, const char* label, CutFilter::Type type, int version = 3)
     {
         const bool low = type == CutFilter::Type::lowCut;
         const float lo = low ? CutFilter::lowCutOffHz : CutFilter::highCutMinHz, hi = low ? CutFilter::lowCutMaxHz : CutFilter::highCutOffHz;
@@ -129,7 +141,7 @@ namespace
             const float v = t.retainCharacters ("0123456789.").getFloatValue();
             return t.containsIgnoreCase ("k") ? v * 1000.0f : v;
         };
-        return std::make_unique<Float> (pid (prefix, id, 3), pname (name, label), range, off,
+        return std::make_unique<Float> (pid (prefix, id, version), pname (name, label), range, off,
                                          Attr().withStringFromValueFunction (toText).withValueFromStringFunction (fromText));
     }
 
@@ -388,6 +400,31 @@ namespace
         std::atomic<bool> irLoaded { false };
     };
 
+    /** O BPM que um bloco com Sync segue. O do Timbrex chega com os outros parâmetros da cadeia; o da DAW, pelo contexto. Congelado, fica o que estava
+        soando: a cauda de um preset termina no tempo em que nasceu (ADR-012 §5). */
+    class BlockTempo
+    {
+    public:
+        BlockTempo (Block& owner, AudioProcessorValueTreeState& s) : own (ParamSource { owner, s.getRawParameterValue ("tempo") }) {}
+        double get (const BlockContext& context) noexcept
+        {
+            if (! frozen.load())
+                held = context.hostBpm > 0.0 ? context.hostBpm : (double) own.load();
+            return held;
+        }
+        /** Onde está um ciclo de `beats` semínimas, de 0 a 1; negativo = não se sabe (TBX-743). */
+        double phase (const BlockContext& context, double beats) const noexcept
+        {
+            return context.hasBeat && ! frozen.load() ? context.beat / beats - std::floor (context.beat / beats) : -1.0;
+        }
+        void freeze() noexcept { own.freeze(); frozen.store (true); }
+
+    private:
+        BlockParam own;
+        double held = 120.0;   // só quem processa o bloco
+        std::atomic<bool> frozen { false };
+    };
+
     // --- Delay --------------------------------------------------------------------------------
     class DelayBlock final : public Block
     {
@@ -395,12 +432,12 @@ namespace
         DelayBlock (AudioProcessorValueTreeState& s, const String& instanceId)
             : Block (instanceId, raw (s, instanceId, "bypass")), time (param (*this, s, instanceId, "time")), feedback (param (*this, s, instanceId, "feedback")), mix (param (*this, s, instanceId, "mix")),
               division (param (*this, s, instanceId, "division")), lowpass (param (*this, s, instanceId, "lowpass")), highpass (param (*this, s, instanceId, "highpass")),
-              modRate (param (*this, s, instanceId, "modrate")), modDepth (param (*this, s, instanceId, "moddepth")) {}
+              modRate (param (*this, s, instanceId, "modrate")), modDepth (param (*this, s, instanceId, "moddepth")), sync (param (*this, s, instanceId, "sync")), tempo (*this, s) {}
 
         static void addParameters (AudioProcessorParameterGroup& g, const String& prefix, const String& name)
         {
             const auto ms = Attr().withStringFromValueFunction (formatMs);
-            const auto pct = Attr().withStringFromValueFunction (formatPct);
+            const auto pct = pctAttributes();
             const auto hz = Attr().withStringFromValueFunction (formatHz);
             g.addChild (std::make_unique<Float> (pid (prefix, "time"), pname (name, "Time"),
                                                  NormalisableRange<float> (Delay::minTimeMs, Delay::maxTimeMs, 1.0f, 0.5f), 380.0f, ms),
@@ -424,12 +461,15 @@ namespace
 
         void prepare (const dsp::ProcessSpec& spec) override { delay.prepare (spec); }
 
-        void process (dsp::ProcessContextReplacing<float>& ctx, const BlockContext&) noexcept override
+        void process (dsp::ProcessContextReplacing<float>& ctx, const BlockContext& context) noexcept override
         {
+            const double bpm = sync.load() > 0.5f ? tempo.get (context) : 0.0;
+            delay.setTempo (bpm);
             delay.setParameters (time.load(), feedback.load(), mix.load());
             delay.setDivision ((Delay::Division) choiceIndex (division, 6));
             delay.setFilter (lowpass.load(), highpass.load());
             delay.setModulation (modRate.load(), modDepth.load());
+            tailGap.store (juce::jmax (2.1, 0.001 * Delay::echoTimeMs (bpm > 0.0 ? (float) (60000.0 / bpm) : time.load(), (Delay::Division) choiceIndex (division, 6)) + 0.1));
             delay.process (ctx.getOutputBlock());
         }
 
@@ -437,11 +477,13 @@ namespace
         bool keepsSound() const noexcept override { return true; }
         double getFillSeconds() const noexcept override { return 2.5; }   // leve, e o primeiro eco pode demorar
         float getDryGain() const noexcept override { return isOn() ? MixLaw::dry (mix.load()) : 1.0f; }
-        double getTailGap() const noexcept override { return mix.load() > 0.0f ? 2.1 : 0.0; }
-        void freeze() noexcept override { Block::freeze(); freezeAll (time, feedback, mix, division, lowpass, highpass, modRate, modDepth); }
+        double getTailGap() const noexcept override { return mix.load() > 0.0f ? tailGap.load() : 0.0; }
+        void freeze() noexcept override { Block::freeze(); freezeAll (time, feedback, mix, division, lowpass, highpass, modRate, modDepth, sync); tempo.freeze(); }
 
     private:
-        BlockParam time, feedback, mix, division, lowpass, highpass, modRate, modDepth;
+        BlockParam time, feedback, mix, division, lowpass, highpass, modRate, modDepth, sync;
+        BlockTempo tempo;
+        std::atomic<double> tailGap { 2.1 };   // o maior silêncio entre dois ecos no tempo de agora: só depois dele a cauda acabou
         Delay delay;
     };
 
@@ -450,13 +492,13 @@ namespace
     {
     public:
         DualDelayBlock (AudioProcessorValueTreeState& s, const String& instanceId)
-            : Block (instanceId, raw (s, instanceId, "bypass")), mode (param (*this, s, instanceId, "mode")), sync (param (*this, s, instanceId, "sync")), tempo (param (*this, s, instanceId, "tempo")),
+            : Block (instanceId, raw (s, instanceId, "bypass")), mode (param (*this, s, instanceId, "mode")), sync (param (*this, s, instanceId, "sync")), ownTempo (param (*this, s, instanceId, "tempo")), tempo (*this, s),
               divisionL (param (*this, s, instanceId, "divl")), divisionR (param (*this, s, instanceId, "divr")), feedback (param (*this, s, instanceId, "feedback")), mix (param (*this, s, instanceId, "mix")),
               lowpass (param (*this, s, instanceId, "lowpass")), highpass (param (*this, s, instanceId, "highpass")) {}
 
         static void addParameters (AudioProcessorParameterGroup& g, const String& prefix, const String& name)
         {
-            const auto pct = Attr().withStringFromValueFunction (formatPct);
+            const auto pct = pctAttributes();
             const auto hz = Attr().withStringFromValueFunction (formatHz);
             const auto bpm = Attr().withStringFromValueFunction ([] (float v, int) { return String (v, 1).replace (".0", "") + " BPM"; });
             const auto divisions = DualDelay::divisionNames();
@@ -480,8 +522,10 @@ namespace
 
         void process (dsp::ProcessContextReplacing<float>& ctx, const BlockContext& context) noexcept override
         {
-            const bool host = sync.load() > 0.5f && context.hostBpm > 0.0;   // a mesma regra do painel (BlockPanel::refreshTempo)
-            delay.setTimes (host ? context.hostBpm : (double) tempo.load(), choiceIndex (divisionL, DualDelay::numDivisions - 1), choiceIndex (divisionR, DualDelay::numDivisions - 1));
+            const double bpm = sync.load() > 0.5f ? tempo.get (context) : (double) ownTempo.load();   // a mesma regra do painel (BlockPanel::refreshTempo)
+            const int left = choiceIndex (divisionL, DualDelay::numDivisions - 1), right = choiceIndex (divisionR, DualDelay::numDivisions - 1);
+            delay.setTimes (bpm, left, right);
+            tailGap.store (juce::jmax (2.1, DualDelay::echoSeconds (bpm, left) + DualDelay::echoSeconds (bpm, right) + 0.1));   // no Ping-Pong os dois se somam
             delay.setMode ((DualDelay::Mode) choiceIndex (mode, 1));
             delay.setFeedback (feedback.load());
             delay.setMix (mix.load());
@@ -493,11 +537,14 @@ namespace
         bool keepsSound() const noexcept override { return true; }
         double getFillSeconds() const noexcept override { return 2.5; }
         float getDryGain() const noexcept override { return isOn() ? MixLaw::dry (mix.load()) : 1.0f; }
-        double getTailGap() const noexcept override { return mix.load() > 0.0f ? 2.0 * DualDelay::maxEchoSeconds + 0.1 : 0.0; }
-        void freeze() noexcept override { Block::freeze(); freezeAll (mode, sync, tempo, divisionL, divisionR, feedback, mix, lowpass, highpass); }
+        double getTailGap() const noexcept override { return mix.load() > 0.0f ? tailGap.load() : 0.0; }
+        void freeze() noexcept override { Block::freeze(); freezeAll (mode, sync, ownTempo, divisionL, divisionR, feedback, mix, lowpass, highpass); tempo.freeze(); }
 
     private:
-        BlockParam mode, sync, tempo, divisionL, divisionR, feedback, mix, lowpass, highpass;
+        BlockParam mode, sync, ownTempo;
+        BlockTempo tempo;
+        BlockParam divisionL, divisionR, feedback, mix, lowpass, highpass;
+        std::atomic<double> tailGap { 2.0 * DualDelay::maxEchoSeconds + 0.1 };   // como no Delay
         DualDelay delay;
     };
 
@@ -520,7 +567,7 @@ namespace
 
         static void addParameters (AudioProcessorParameterGroup& g, const String& prefix, const String& name)
         {
-            const auto pct = Attr().withStringFromValueFunction (formatPct);
+            const auto pct = pctAttributes();
             auto knob = [&] (const char* id, const char* label, float def)
             {
                 g.addChild (std::make_unique<Float> (pid (prefix, id), pname (name, label), NormalisableRange<float> (0.0f, 1.0f, 0.01f), def, pct));
@@ -617,7 +664,7 @@ namespace
 
         static void addParameters (AudioProcessorParameterGroup& g, const String& prefix, const String& name)
         {
-            const auto pct = Attr().withStringFromValueFunction (formatPct);
+            const auto pct = pctAttributes();
             for (const auto& [id, label] : { std::pair { "drive", "Drive" }, { "tone", "Tone" }, { "level", "Level" } })
                 g.addChild (std::make_unique<Float> (pid (prefix, id), pname (name, label), NormalisableRange<float> (0.0f, 1.0f, 0.01f), 0.5f, pct));
             g.addChild (std::make_unique<AudioParameterChoice> (pid (prefix, "mode", 3), pname (name, "Mode"), StringArray { "TS9", "TS808" }, 0));
@@ -660,11 +707,11 @@ namespace
             : Block (instanceId, raw (s, instanceId, "bypass")), a (param (*this, s, instanceId, k1)), b (param (*this, s, instanceId, k2)), c (param (*this, s, instanceId, k3)) {}
 
         static void addKnobs (AudioProcessorParameterGroup& g, const String& prefix, const String& name,
-                              std::initializer_list<std::pair<const char*, const char*>> knobs)
+                              std::initializer_list<std::pair<const char*, const char*>> knobs, int version = 3)
         {
-            const auto pct = Attr().withStringFromValueFunction (formatPct);
+            const auto pct = pctAttributes();
             for (const auto& [id, label] : knobs)
-                g.addChild (std::make_unique<Float> (pid (prefix, id, 3), pname (name, label), NormalisableRange<float> (0.0f, 1.0f, 0.01f), 0.5f, pct));
+                g.addChild (std::make_unique<Float> (pid (prefix, id, version), pname (name, label), NormalisableRange<float> (0.0f, 1.0f, 0.01f), 0.5f, pct));
         }
 
         void prepare (const dsp::ProcessSpec& spec) override
@@ -888,7 +935,7 @@ namespace
                         std::make_unique<Float> (pid (prefix, "makeup"), pname (name, "Makeup"),
                                                  NormalisableRange<float> (0.0f, 24.0f, 0.1f), 0.0f, Attr().withStringFromValueFunction (formatDb)),
                         std::make_unique<Float> (pid (prefix, "mix"), pname (name, "Mix"),
-                                                 NormalisableRange<float> (0.0f, 1.0f, 0.01f), 1.0f, Attr().withStringFromValueFunction (formatPct)));
+                                                 NormalisableRange<float> (0.0f, 1.0f, 0.01f), 1.0f, pctAttributes()));
         }
 
         void prepare (const dsp::ProcessSpec& spec) override { comp.prepare (spec); }
@@ -980,7 +1027,8 @@ namespace
     public:
         ChorusBlock (AudioProcessorValueTreeState& s, const String& instanceId)
             : Block (instanceId, raw (s, instanceId, "bypass")), mode (param (*this, s, instanceId, "mode")), rate (param (*this, s, instanceId, "rate")), depth (param (*this, s, instanceId, "depth")),
-              delay (param (*this, s, instanceId, "delay")), feedback (param (*this, s, instanceId, "feedback")), mix (param (*this, s, instanceId, "mix")) {}
+              delay (param (*this, s, instanceId, "delay")), feedback (param (*this, s, instanceId, "feedback")), mix (param (*this, s, instanceId, "mix")),
+              sync (param (*this, s, instanceId, "sync")), division (param (*this, s, instanceId, "division")), tempo (*this, s) {}
 
         static void addParameters (AudioProcessorParameterGroup& g, const String& prefix, const String& name)
         {
@@ -994,16 +1042,20 @@ namespace
                         std::make_unique<Float> (pid (prefix, "delay"), pname (name, "Delay"),
                                                  NormalisableRange<float> (0.2f, 30.0f, 0.1f, 0.4f), 12.0f, Attr().withStringFromValueFunction (formatMs)),
                         std::make_unique<Float> (pid (prefix, "feedback"), pname (name, "Feedback"),
-                                                 NormalisableRange<float> (-0.9f, 0.9f, 0.01f), 0.0f, Attr().withStringFromValueFunction (formatPct)),
+                                                 NormalisableRange<float> (-0.9f, 0.9f, 0.01f), 0.0f, pctAttributes()),
                         std::make_unique<Float> (pid (prefix, "mix"), pname (name, "Mix"),
-                                                 NormalisableRange<float> (0.0f, 1.0f, 0.01f), 0.5f, Attr().withStringFromValueFunction (formatPct)));
+                                                 NormalisableRange<float> (0.0f, 1.0f, 0.01f), 0.5f, pctAttributes()));
         }
 
         void prepare (const dsp::ProcessSpec& spec) override { fx.prepare (spec); }
 
-        void process (dsp::ProcessContextReplacing<float>& ctx, const BlockContext&) noexcept override
+        void process (dsp::ProcessContextReplacing<float>& ctx, const BlockContext& context) noexcept override
         {
             fx.setMode ((Chorus::Mode) choiceIndex (mode, 1));
+            const bool synced = sync.load() > 0.5f;
+            const int figure = choiceIndex (division, (int) rhythm::figures.size() - 1);
+            fx.setSyncedRate (synced ? (float) rhythm::cycleHz (rhythm::figures, tempo.get (context), figure) : 0.0f);
+            fx.setBeatPhase (synced ? tempo.phase (context, rhythm::figures[(size_t) figure].beats) : -1.0);
             fx.setRate (rate.load());
             fx.setDepth (depth.load());
             fx.setDelay (delay.load());
@@ -1016,7 +1068,8 @@ namespace
         bool copyStateFrom (const Block& other) noexcept override { fx = static_cast<const ChorusBlock&> (other).fx; return true; }
 
     private:
-        BlockParam mode, rate, depth, delay, feedback, mix;
+        BlockParam mode, rate, depth, delay, feedback, mix, sync, division;
+        BlockTempo tempo;
         Chorus fx;
     };
 
@@ -1026,28 +1079,33 @@ namespace
     public:
         PhaserBlock (AudioProcessorValueTreeState& s, const String& instanceId)
             : Block (instanceId, raw (s, instanceId, "bypass")), rate (param (*this, s, instanceId, "rate")), depth (param (*this, s, instanceId, "depth")), centre (param (*this, s, instanceId, "centre")),
-              feedback (param (*this, s, instanceId, "feedback")), mix (param (*this, s, instanceId, "mix")), stages (param (*this, s, instanceId, "stages")) {}
+              feedback (param (*this, s, instanceId, "feedback")), mix (param (*this, s, instanceId, "mix")), stages (param (*this, s, instanceId, "stages")),
+              sync (param (*this, s, instanceId, "sync")), division (param (*this, s, instanceId, "division")), tempo (*this, s) {}
 
         static void addParameters (AudioProcessorParameterGroup& g, const String& prefix, const String& name)
         {
             g.addChild (std::make_unique<Float> (pid (prefix, "rate"), pname (name, "Rate"),
                                                  NormalisableRange<float> (0.05f, 10.0f, 0.01f, 0.4f), 0.5f, Attr().withStringFromValueFunction (formatHz)),
                         std::make_unique<Float> (pid (prefix, "depth"), pname (name, "Depth"),
-                                                 NormalisableRange<float> (0.0f, 1.0f, 0.01f), 0.6f, Attr().withStringFromValueFunction (formatPct)),
+                                                 NormalisableRange<float> (0.0f, 1.0f, 0.01f), 0.6f, pctAttributes()),
                         std::make_unique<Float> (pid (prefix, "centre"), pname (name, "Center"),
                                                  NormalisableRange<float> (100.0f, 4000.0f, 1.0f, 0.4f), 800.0f, Attr().withStringFromValueFunction (formatHz)),
                         std::make_unique<Float> (pid (prefix, "feedback"), pname (name, "Feedback"),
-                                                 NormalisableRange<float> (-0.9f, 0.9f, 0.01f), 0.3f, Attr().withStringFromValueFunction (formatPct)),
+                                                 NormalisableRange<float> (-0.9f, 0.9f, 0.01f), 0.3f, pctAttributes()),
                         std::make_unique<Float> (pid (prefix, "mix"), pname (name, "Mix"),
-                                                 NormalisableRange<float> (0.0f, 1.0f, 0.01f), 0.5f, Attr().withStringFromValueFunction (formatPct)),
+                                                 NormalisableRange<float> (0.0f, 1.0f, 0.01f), 0.5f, pctAttributes()),
                         std::make_unique<AudioParameterChoice> (pid (prefix, "stages"), pname (name, "Stages"),
                                                                 StringArray { "2", "4", "6", "8", "10", "12" }, 1));
         }
 
         void prepare (const dsp::ProcessSpec& spec) override { fx.prepare (spec); }
 
-        void process (dsp::ProcessContextReplacing<float>& ctx, const BlockContext&) noexcept override
+        void process (dsp::ProcessContextReplacing<float>& ctx, const BlockContext& context) noexcept override
         {
+            const bool synced = sync.load() > 0.5f;
+            const int figure = choiceIndex (division, (int) rhythm::figures.size() - 1);
+            fx.setSyncedRate (synced ? (float) rhythm::cycleHz (rhythm::figures, tempo.get (context), figure) : 0.0f);
+            fx.setBeatPhase (synced ? tempo.phase (context, rhythm::figures[(size_t) figure].beats) : -1.0);
             fx.setRate (rate.load());
             fx.setDepth (depth.load());
             fx.setCentre (centre.load());
@@ -1061,7 +1119,8 @@ namespace
         bool copyStateFrom (const Block& other) noexcept override { fx = static_cast<const PhaserBlock&> (other).fx; return true; }
 
     private:
-        BlockParam rate, depth, centre, feedback, mix, stages;
+        BlockParam rate, depth, centre, feedback, mix, stages, sync, division;
+        BlockTempo tempo;
         Phaser fx;
     };
 
@@ -1070,22 +1129,27 @@ namespace
     {
     public:
         TremoloBlock (AudioProcessorValueTreeState& s, const String& instanceId)
-            : Block (instanceId, raw (s, instanceId, "bypass")), rate (param (*this, s, instanceId, "rate")), depth (param (*this, s, instanceId, "depth")), wave (param (*this, s, instanceId, "wave")) {}
+            : Block (instanceId, raw (s, instanceId, "bypass")), rate (param (*this, s, instanceId, "rate")), depth (param (*this, s, instanceId, "depth")), wave (param (*this, s, instanceId, "wave")),
+              sync (param (*this, s, instanceId, "sync")), division (param (*this, s, instanceId, "division")), tempo (*this, s) {}
 
         static void addParameters (AudioProcessorParameterGroup& g, const String& prefix, const String& name)
         {
             g.addChild (std::make_unique<Float> (pid (prefix, "rate"), pname (name, "Rate"),
                                                  NormalisableRange<float> (0.1f, 20.0f, 0.01f, 0.4f), 4.0f, Attr().withStringFromValueFunction (formatHz)),
                         std::make_unique<Float> (pid (prefix, "depth"), pname (name, "Depth"),
-                                                 NormalisableRange<float> (0.0f, 1.0f, 0.01f), 0.5f, Attr().withStringFromValueFunction (formatPct)),
+                                                 NormalisableRange<float> (0.0f, 1.0f, 0.01f), 0.5f, pctAttributes()),
                         std::make_unique<AudioParameterChoice> (pid (prefix, "wave"), pname (name, "Wave"),
                                                                 StringArray { "Sine", "Triangle" }, 0));   // Sync e Division voltam com o tempo global (TBX-506)
         }
 
         void prepare (const dsp::ProcessSpec& spec) override { fx.prepare (spec); }
 
-        void process (dsp::ProcessContextReplacing<float>& ctx, const BlockContext&) noexcept override
+        void process (dsp::ProcessContextReplacing<float>& ctx, const BlockContext& context) noexcept override
         {
+            const bool synced = sync.load() > 0.5f;
+            const int figure = choiceIndex (division, (int) rhythm::figures.size() - 1);
+            fx.setSyncedRate (synced ? (float) rhythm::cycleHz (rhythm::figures, tempo.get (context), figure) : 0.0f);
+            fx.setBeatPhase (synced ? tempo.phase (context, rhythm::figures[(size_t) figure].beats) : -1.0);
             fx.setRate (rate.load());
             fx.setDepth (depth.load());
             fx.setWave ((Tremolo::Wave) choiceIndex (wave, 1));
@@ -1096,7 +1160,8 @@ namespace
         bool copyStateFrom (const Block& other) noexcept override { fx = static_cast<const TremoloBlock&> (other).fx; return true; }
 
     private:
-        BlockParam rate, depth, wave;
+        BlockParam rate, depth, wave, sync, division;
+        BlockTempo tempo;
         Tremolo fx;
     };
 
@@ -1108,7 +1173,8 @@ namespace
     {
     public:
         RotaryBlock (AudioProcessorValueTreeState& s, const String& instanceId)
-            : Block (instanceId, raw (s, instanceId, "bypass")), speed (param (*this, s, instanceId, "speed")), balance (param (*this, s, instanceId, "balance")), mix (param (*this, s, instanceId, "mix")) {}
+            : Block (instanceId, raw (s, instanceId, "bypass")), speed (param (*this, s, instanceId, "speed")), balance (param (*this, s, instanceId, "balance")), mix (param (*this, s, instanceId, "mix")),
+              sync (param (*this, s, instanceId, "sync")), slowDivision (param (*this, s, instanceId, "slowdiv")), fastDivision (param (*this, s, instanceId, "fastdiv")), tempo (*this, s) {}
 
         static void addParameters (AudioProcessorParameterGroup& g, const String& prefix, const String& name)
         {
@@ -1119,17 +1185,30 @@ namespace
                                                                                      {
                                                                                          const int pct = roundToInt (std::abs (v - 0.5f) * 200.0f);
                                                                                          return pct == 0 ? String ("Even") : String (v < 0.5f ? "Bass " : "Treble ") + String (pct) + "%";
+                                                                                     })
+                                                       .withValueFromStringFunction ([] (const String& text)
+                                                                                     {
+                                                                                         if (text.trim().equalsIgnoreCase ("Even")) return 0.5f;
+                                                                                         const float amount = parsePct (text.fromFirstOccurrenceOf (" ", false, false));
+                                                                                         return text.trimStart().startsWithIgnoreCase ("Bass") ? 0.5f - 0.5f * amount : 0.5f + 0.5f * amount;
                                                                                      })),
                         std::make_unique<Float> (pid (prefix, "mix", 3), pname (name, "Mix"),
-                                                 NormalisableRange<float> (0.0f, 1.0f, 0.01f), 1.0f, Attr().withStringFromValueFunction (formatPct)));
+                                                 NormalisableRange<float> (0.0f, 1.0f, 0.01f), 1.0f, pctAttributes()));
         }
 
         // O reset do DSP põe os rotores na velocidade do alvo: o Speed do parâmetro tem de chegar antes dele, no prepare
         // (preset aberto em Fast) e no reset (Speed mudado com o bloco desligado). No process só vale a transição suave.
         void prepare (const dsp::ProcessSpec& spec) override { applySpeed(); fx.prepare (spec); }
 
-        void process (dsp::ProcessContextReplacing<float>& ctx, const BlockContext&) noexcept override
+        void process (dsp::ProcessContextReplacing<float>& ctx, const BlockContext& context) noexcept override
         {
+            if (sync.load() > 0.5f)
+            {
+                const double bpm = tempo.get (context);
+                fx.setHornRates ((float) rhythm::cycleHz (rhythm::slowRotary, bpm, choiceIndex (slowDivision, 2)), (float) rhythm::cycleHz (rhythm::fastRotary, bpm, choiceIndex (fastDivision, 2)));
+            }
+            else
+                fx.setHornRates();
             applySpeed();
             fx.setBalance (balance.load());
             fx.setMix (mix.load());
@@ -1142,7 +1221,8 @@ namespace
     private:
         void applySpeed() noexcept { fx.setSpeed ((Rotary::Speed) choiceIndex (speed, 1)); }
 
-        BlockParam speed, balance, mix;
+        BlockParam speed, balance, mix, sync, slowDivision, fastDivision;
+        BlockTempo tempo;
         Rotary fx;
     };
 
@@ -1156,7 +1236,7 @@ namespace
 
         static void addParameters (AudioProcessorParameterGroup& g, const String& prefix, const String& name)
         {
-            const auto pct = Attr().withStringFromValueFunction (formatPct);
+            const auto pct = pctAttributes();
             g.addChild (std::make_unique<AudioParameterChoice> (pid (prefix, "mode"), pname (name, "Mode"),
                                                                 StringArray { "Pedal", "Auto" }, 0),
                         std::make_unique<Float> (pid (prefix, "pedal"), pname (name, "Pedal"),
@@ -1189,9 +1269,9 @@ namespace
         Wah fx;
     };
 
-    // --- Pitch, Harmonizer e Octaver (TBX-409, ADR-006) ----------------------------------------
+    // --- Pitch e Octaver (TBX-409, ADR-006) ------------------------------------------------------
     // Estéreo: a voz transposta sai da média de L e R e entra igual nos dois; o seco segue sem atraso e intacto.
-    // A voz chega atrasada (43 ms no Pitch/Octaver, ~29 ms no Harmonizer) e a latência informada ao host é 0.
+    // A voz chega atrasada (43 ms) e a latência informada ao host é 0.
     String formatSemitones (float v, int) { const int s = roundToInt (v); return (s > 0 ? "+" : "") + String (s); }
     String formatCents (float v, int)     { const int c = roundToInt (v); return (c > 0 ? "+" : "") + String (c) + " cents"; }
 
@@ -1204,7 +1284,7 @@ namespace
     std::unique_ptr<Float> levelParameter (const String& prefix, const char* id, const String& name, float def)
     {
         return std::make_unique<Float> (pid (prefix, id), name, NormalisableRange<float> (0.0f, 1.0f, 0.01f), def,
-                                        Attr().withStringFromValueFunction (formatPct));
+                                        pctAttributes());
     }
 
     class PitchBlock final : public Block
@@ -1240,42 +1320,6 @@ namespace
         PitchShifter fx;
     };
 
-    class HarmonizerBlock final : public Block
-    {
-    public:
-        HarmonizerBlock (AudioProcessorValueTreeState& s, const String& instanceId)
-            : Block (instanceId, raw (s, instanceId, "bypass")), voice1 (param (*this, s, instanceId, "voice1")), level1 (param (*this, s, instanceId, "level1")),
-              voice2 (param (*this, s, instanceId, "voice2")), level2 (param (*this, s, instanceId, "level2")), mix (param (*this, s, instanceId, "mix")) {}
-
-        static void addParameters (AudioProcessorParameterGroup& g, const String& prefix, const String& name)
-        {
-            g.addChild (semitonesParameter (prefix, "voice1", pname (name, "Voice 1"), 4.0f),
-                        levelParameter (prefix, "level1", pname (name, "Level 1"), 1.0f),
-                        semitonesParameter (prefix, "voice2", pname (name, "Voice 2"), 7.0f),
-                        levelParameter (prefix, "level2", pname (name, "Level 2"), 0.5f),
-                        levelParameter (prefix, "mix", pname (name, "Mix"), 0.5f));
-        }
-
-        void prepare (const dsp::ProcessSpec& spec) override { fx.prepare (spec.sampleRate, (int) spec.maximumBlockSize); }
-
-        void process (dsp::ProcessContextReplacing<float>& ctx, const BlockContext&) noexcept override
-        {
-            const float m = mix.load(), wet = MixLaw::wet (m);
-            fx.setVoice (0, voice1.load(), level1.load() * wet);
-            fx.setVoice (1, voice2.load(), level2.load() * wet);
-            fx.setDryGain (MixLaw::dry (m));
-            fx.process (ctx.getOutputBlock());
-        }
-
-        void reset() noexcept override { fx.reset(); }
-        bool keepsSound() const noexcept override { return true; }
-        bool copyStateFrom (const Block& other) noexcept override { fx = static_cast<const HarmonizerBlock&> (other).fx; return true; }
-
-    private:
-        BlockParam voice1, level1, voice2, level2, mix;
-        Harmonizer fx;
-    };
-
     class OctaverBlock final : public Block
     {
     public:
@@ -1308,10 +1352,238 @@ namespace
         PitchShifter fx;
     };
 
+    // --- Amps modelados do circuito (TBX-713) ---------------------------------------------------
+    // Volume, Treble e Bass, como no canal modelado do original, e o Output, que é do Timbrex: só ajusta o nível do bloco, sem mudar a saturação.
+    // Mono, como o Amp de captura.
+    template <class Amp>
+    class ModeledAmpBlock : public PedalBlock<Amp>
+    {
+    public:
+        ModeledAmpBlock (AudioProcessorValueTreeState& s, const String& id) : PedalBlock<Amp> (s, id, "volume", "treble", "bass"), output (param (*this, s, id, "gain")) {}
+
+        static void addParameters (AudioProcessorParameterGroup& g, const String& prefix, const String& name)
+        {
+            PedalBlock<Amp>::addKnobs (g, prefix, name, { { "volume", "Volume" }, { "treble", "Treble" }, { "bass", "Bass" } }, 7);
+            g.addChild (OutputGain::makeParameter (prefix, name, "Output", 7));
+        }
+
+        void prepare (const dsp::ProcessSpec& spec) override
+        {
+            PedalBlock<Amp>::prepare ({ spec.sampleRate, spec.maximumBlockSize, 1 });
+            output.prepare (spec.sampleRate);
+        }
+
+        void process (dsp::ProcessContextReplacing<float>& ctx, const BlockContext&) noexcept override
+        {
+            this->pedal.setVolume (this->a.load());
+            this->pedal.setTreble (this->b.load());
+            this->pedal.setBass (this->c.load());
+            auto mono = ctx.getOutputBlock().getSubsetChannelBlock (0, 1);
+            this->pedal.process (dsp::ProcessContextReplacing<float> (mono));
+            output.process (mono.getChannelPointer (0), (int) mono.getNumSamples());
+        }
+
+        bool isMono() const noexcept override { return true; }
+
+    private:
+        OutputGain output;
+    };
+    using DreamerBlock = ModeledAmpBlock<Dreamer>;
+
+    // O Vocare tem mais um knob do original, o Cut, entre o Bass e o Output, e a chave Mode, que é do Timbrex: onde vai um capacitor em que as folhas de fábrica discordam.
+    class VocareBlock final : public ModeledAmpBlock<Vocare>
+    {
+    public:
+        VocareBlock (AudioProcessorValueTreeState& s, const String& id) : ModeledAmpBlock (s, id), cut (param (*this, s, id, "cut")), mode (param (*this, s, id, "mode")) {}
+
+        static void addParameters (AudioProcessorParameterGroup& g, const String& prefix, const String& name)
+        {
+            addKnobs (g, prefix, name, { { "volume", "Volume" }, { "treble", "Treble" }, { "bass", "Bass" } }, 7);
+            g.addChild (std::make_unique<Float> (pid (prefix, "cut", 7), pname (name, "Cut"), NormalisableRange<float> (0.0f, 1.0f, 0.01f), 0.3f, pctAttributes()));   // no meio já corta uns 8 dB em 3 kHz
+            g.addChild (OutputGain::makeParameter (prefix, name, "Output", 7));
+            g.addChild (std::make_unique<AudioParameterChoice> (pid (prefix, "mode", 7), pname (name, "Mode"), StringArray { "Bright", "Dark" }, 0));
+        }
+
+        void process (dsp::ProcessContextReplacing<float>& ctx, const BlockContext& context) noexcept override
+        {
+            pedal.setCut (cut.load());
+            pedal.setMode (choiceIndex (mode, 1) == 1 ? Vocare::Mode::dark : Vocare::Mode::bright);
+            ModeledAmpBlock::process (ctx, context);
+        }
+
+    private:
+        BlockParam cut, mode;
+    };
+
+    // O Albus: os oito knobs do original, o Output do Timbrex e as quatro chaves do original (Voice, Deep, Bright e o canal overdrive). "Overdrive" é o ganho entre os dois
+    // triodos do canal (o "Level" da folha); "Overdrive On" liga o canal. O padrão não é tudo no meio: com o Volume e o Master em 50 %, o limpo sai uns 15 dB abaixo do Dreamer,
+    // e o overdrive, uns 20 acima do limpo. Assim os amps entram em nível parecido, e os dois canais também (medido com guitarra gravada).
+    class AlbusBlock final : public ModeledAmpBlock<Albus>
+    {
+    public:
+        AlbusBlock (AudioProcessorValueTreeState& s, const String& id)
+            : ModeledAmpBlock (s, id), middle (param (*this, s, id, "middle")), overdrive (param (*this, s, id, "overdrive")), ratio (param (*this, s, id, "ratio")),
+              master (param (*this, s, id, "master")), presence (param (*this, s, id, "presence")), voice (param (*this, s, id, "voice")), deep (param (*this, s, id, "deep")),
+              bright (param (*this, s, id, "bright")), channel (param (*this, s, id, "odon")) {}
+
+        static void addParameters (AudioProcessorParameterGroup& g, const String& prefix, const String& name)
+        {
+            struct KnobInfo { const char* id; const char* label; float start; };
+            const auto pct = pctAttributes();
+            for (const auto& k : { KnobInfo { "volume", "Volume", 0.6f }, { "treble", "Treble", 0.5f }, { "middle", "Middle", 0.6f }, { "bass", "Bass", 0.45f }, { "overdrive", "Overdrive", 0.6f },
+                                   { "ratio", "Ratio", 0.12f }, { "master", "Master", 0.7f }, { "presence", "Presence", 0.4f } })
+                g.addChild (std::make_unique<Float> (pid (prefix, k.id, 7), pname (name, k.label), NormalisableRange<float> (0.0f, 1.0f, 0.01f), k.start, pct));
+            g.addChild (OutputGain::makeParameter (prefix, name, "Output", 7),
+                        std::make_unique<AudioParameterChoice> (pid (prefix, "voice", 7), pname (name, "Voice"), StringArray { "Rock", "Jazz", "PAB" }, 0),
+                        std::make_unique<AudioParameterBool> (pid (prefix, "deep", 7), pname (name, "Deep"), false),
+                        std::make_unique<AudioParameterBool> (pid (prefix, "bright", 7), pname (name, "Bright"), false),
+                        std::make_unique<AudioParameterBool> (pid (prefix, "odon", 7), pname (name, "Overdrive On"), false));
+        }
+
+        void process (dsp::ProcessContextReplacing<float>& ctx, const BlockContext& context) noexcept override
+        {
+            pedal.setMiddle (middle.load());
+            pedal.setOverdrive (overdrive.load());
+            pedal.setRatio (ratio.load());
+            pedal.setMaster (master.load());
+            pedal.setPresence (presence.load());
+            pedal.setVoice ((Albus::Voice) choiceIndex (voice, 2));
+            pedal.setDeep (deep.load() > 0.5f);
+            pedal.setBright (bright.load() > 0.5f);
+            pedal.setOverdriveOn (channel.load() > 0.5f);
+            ModeledAmpBlock::process (ctx, context);
+        }
+
+    private:
+        BlockParam middle, overdrive, ratio, master, presence, voice, deep, bright, channel;
+    };
+
+    // --- Dreamer Cab (TBX-751): o gabinete de referência do Dreamer, com microfone e posição ----------
+    // Medida -> Low Cut -> High Cut -> Volume, como no Cab. Microfone e posição são um parâmetro só: a DAW não consegue pedir uma combinação que não foi medida.
+    // "setup" é para sempre estas 28, nesta ordem: a DAW guarda a automação como fração da lista, e crescer ou reordenar mudaria a já gravada. Medidas novas do mesmo
+    // gabinete entram num parâmetro novo, com "Off" de padrão, que ligado substitui este.
+    // O Albus Cab (TBX-754) é o mesmo bloco com as quatro opções dele: falante e microfone num parâmetro só.
+    StringArray setupNames (const DreamerCab*)
+    {
+        StringArray names;
+        for (const auto& m : DreamerCab::setups()) names.add (String (m.mic) + " - " + m.position);
+        return names;
+    }
+    StringArray setupNames (const AlbusCab*)
+    {
+        StringArray names;
+        for (const auto& m : AlbusCab::setups) names.add (String (m.speaker) + " - " + m.mic);
+        return names;
+    }
+
+    template <class Cab>
+    class SetupCabBlock final : public Block
+    {
+    public:
+        SetupCabBlock (AudioProcessorValueTreeState& s, const String& instanceId)
+            : Block (instanceId, raw (s, instanceId, "bypass")), setup (param (*this, s, instanceId, "setup")), lowCutHz (param (*this, s, instanceId, "lowcut")),
+              highCutHz (param (*this, s, instanceId, "highcut")), gain (param (*this, s, instanceId, "gain")) {}
+
+        static void addParameters (AudioProcessorParameterGroup& g, const String& prefix, const String& name)
+        {
+            g.addChild (std::make_unique<AudioParameterChoice> (pid (prefix, "setup", 7), pname (name, "Mic Setup"), setupNames ((const Cab*) nullptr), Cab::defaultSetup),
+                        makeCutParameter (prefix, name, "lowcut", "Low Cut", CutFilter::Type::lowCut, 7),
+                        makeCutParameter (prefix, name, "highcut", "High Cut", CutFilter::Type::highCut, 7),
+                        OutputGain::makeParameter (prefix, name, "Volume", 7));
+        }
+
+        void prepare (const dsp::ProcessSpec& spec) override
+        {
+            cab.prepare (spec.sampleRate);
+            lowCut.setCutoffHz (lowCutHz.load());
+            highCut.setCutoffHz (highCutHz.load());
+            lowCut.prepare (spec.sampleRate);
+            highCut.prepare (spec.sampleRate);
+            gain.prepare (spec.sampleRate);
+        }
+
+        void process (dsp::ProcessContextReplacing<float>& ctx, const BlockContext&) noexcept override
+        {
+            auto& block = ctx.getOutputBlock();
+            float* x = block.getChannelPointer (0);
+            const int n = (int) block.getNumSamples();
+            cab.setSetup (choiceIndex (setup, Cab::numIrs - 1));
+            cab.process (x, n);
+            lowCut.setCutoffHz (lowCutHz.load());
+            highCut.setCutoffHz (highCutHz.load());
+            lowCut.process (x, n);
+            highCut.process (x, n);
+            gain.process (x, n);
+        }
+
+        void reset() noexcept override { cab.reset(); lowCut.reset(); highCut.reset(); }
+        bool isMono() const noexcept override { return true; }
+
+    private:
+        BlockParam setup, lowCutHz, highCutHz;
+        Cab cab;
+        CutFilter lowCut { CutFilter::Type::lowCut }, highCut { CutFilter::Type::highCut };
+        OutputGain gain;
+    };
+    using DreamerCabBlock = SetupCabBlock<DreamerCab>;
+    using AlbusCabBlock = SetupCabBlock<AlbusCab>;
+
+    // --- Vocare Cab (TBX-753): 11 captações, cada uma em Regular e EQ ------------------------------
+    class VocareCabBlock final : public Block
+    {
+    public:
+        VocareCabBlock (AudioProcessorValueTreeState& s, const String& instanceId)
+            : Block (instanceId, raw (s, instanceId, "bypass")), setup (param (*this, s, instanceId, "setup")), voicing (param (*this, s, instanceId, "voicing")),
+              lowCutHz (param (*this, s, instanceId, "lowcut")), highCutHz (param (*this, s, instanceId, "highcut")), gain (param (*this, s, instanceId, "gain")) {}
+
+        static void addParameters (AudioProcessorParameterGroup& g, const String& prefix, const String& name)
+        {
+            g.addChild (std::make_unique<AudioParameterChoice> (pid (prefix, "setup", 7), pname (name, "Mic Setup"),
+                                                                StringArray { "SM57", "121", "160", "SR25", "TF51", "121 + 57", "121 + SR25", "121 + TF51", "160 + 57", "160 + SR25", "160 + TF51" }, 0),
+                        std::make_unique<AudioParameterChoice> (pid (prefix, "voicing", 7), pname (name, "Voicing"), StringArray { "Regular", "EQ" }, 0),
+                        makeCutParameter (prefix, name, "lowcut", "Low Cut", CutFilter::Type::lowCut, 7),
+                        makeCutParameter (prefix, name, "highcut", "High Cut", CutFilter::Type::highCut, 7),
+                        OutputGain::makeParameter (prefix, name, "Volume", 7));
+        }
+
+        void prepare (const dsp::ProcessSpec& spec) override
+        {
+            cab.prepare (spec.sampleRate);
+            lowCut.setCutoffHz (lowCutHz.load());
+            highCut.setCutoffHz (highCutHz.load());
+            lowCut.prepare (spec.sampleRate);
+            highCut.prepare (spec.sampleRate);
+            gain.prepare (spec.sampleRate);
+        }
+
+        void process (dsp::ProcessContextReplacing<float>& ctx, const BlockContext&) noexcept override
+        {
+            auto& block = ctx.getOutputBlock();
+            float* x = block.getChannelPointer (0);
+            const int n = (int) block.getNumSamples();
+            cab.setSetup (VocareCab::flattened (choiceIndex (setup, VocareCab::numSetups - 1), choiceIndex (voicing, VocareCab::numVoicings - 1)));
+            cab.process (x, n);
+            lowCut.setCutoffHz (lowCutHz.load());
+            highCut.setCutoffHz (highCutHz.load());
+            lowCut.process (x, n);
+            highCut.process (x, n);
+            gain.process (x, n);
+        }
+
+        void reset() noexcept override { cab.reset(); lowCut.reset(); highCut.reset(); }
+        bool isMono() const noexcept override { return true; }
+
+    private:
+        BlockParam setup, voicing, lowCutHz, highCutHz;
+        VocareCab cab;
+        CutFilter lowCut { CutFilter::Type::lowCut }, highCut { CutFilter::Type::highCut };
+        OutputGain gain;
+    };
+
     template <typename T>
     std::unique_ptr<Block> make (AudioProcessorValueTreeState& s, const String& id) { return std::make_unique<T> (s, id); }
 
-    const std::array<BlockTypeInfo, 29> types {{
+    const std::array<BlockTypeInfo, 34> types {{
         { BlockType::gate,   "gate",   "Gate",     4, GateBlock::addParameters,   make<GateBlock>, StereoRole::sum },
         { BlockType::amp,    "amp",    "Amp",      4, AmpBlock::addParameters,    make<AmpBlock>, StereoRole::sum },
         { BlockType::cab,    "cab",    "Cab", 4, CabBlock::addParameters,    make<CabBlock>, StereoRole::sum },
@@ -1328,7 +1600,6 @@ namespace
         { BlockType::tremolo,    "tremolo",    "Tremolo",       4, TremoloBlock::addParameters,    make<TremoloBlock>, StereoRole::keep },
         { BlockType::wah,        "wah",        "Wah",           4, WahBlock::addParameters,        make<WahBlock>, StereoRole::keep },
         { BlockType::pitch,      "pitch",      "Pitch",         4, PitchBlock::addParameters,      make<PitchBlock>, StereoRole::sumEffect },
-        { BlockType::harmonizer, "harmonizer", "Harmonizer",    4, HarmonizerBlock::addParameters, make<HarmonizerBlock>, StereoRole::sumEffect },
         { BlockType::octaver,    "octaver",    "Octaver",       4, OctaverBlock::addParameters,    make<OctaverBlock>, StereoRole::sumEffect },
         { BlockType::greenDrive, "greendrive", "Green Drive",   4, GreenDriveBlock::addParameters, make<GreenDriveBlock>, StereoRole::keep },   // no fim: não muda a ordem dos parâmetros
         { BlockType::bbDrive,    "bbdrive",    "BB Drive",      4, BBDriveBlock::addParameters,    make<BBDriveBlock>, StereoRole::keep },
@@ -1341,6 +1612,12 @@ namespace
         { BlockType::bigFuzz,    "bigfuzz",    "Big Fuzz",      4, BigFuzzBlock::addParameters,    make<BigFuzzBlock>, StereoRole::keep },
         { BlockType::boost,      "boost",      "Boost",         4, BoostBlock::addParameters,      make<BoostBlock>, StereoRole::keep },
         { BlockType::dualDelay,  "dualdelay",  "Dual Delay",    4, DualDelayBlock::addParameters,  make<DualDelayBlock>, StereoRole::widen },
+        { BlockType::dreamer,    "dreamer",    "Dreamer",       4, DreamerBlock::addParameters,    make<DreamerBlock>, StereoRole::sum },
+        { BlockType::dreamerCab, "dreamercab", "Dreamer Cab",   4, DreamerCabBlock::addParameters, make<DreamerCabBlock>, StereoRole::sum },
+        { BlockType::vocare,     "vocare",     "Vocare",        4, VocareBlock::addParameters,     make<VocareBlock>, StereoRole::sum },
+        { BlockType::vocareCab,  "vocarecab",  "Vocare Cab",    4, VocareCabBlock::addParameters,  make<VocareCabBlock>, StereoRole::sum },
+        { BlockType::albus,      "albus",      "Albus",         4, AlbusBlock::addParameters,      make<AlbusBlock>, StereoRole::sum },
+        { BlockType::albusCab,   "albuscab",   "Albus Cab",     4, AlbusCabBlock::addParameters,   make<AlbusCabBlock>, StereoRole::sum },
     }};
 }
 
@@ -1348,12 +1625,14 @@ std::span<const BlockTypeInfo> blockTypes() { return types; }
 
 juce::StringArray carriedParameters (const juce::String& fromType, const juce::String& toType)
 {
-    static const juce::StringArray reverbs { "room", "hall", "plate", "spring", "cloud" }, delays { "delay", "dualdelay" };
+    static const juce::StringArray reverbs { "room", "hall", "plate", "spring", "cloud" }, delays { "delay", "dualdelay" }, cabs { "cab", "dreamercab", "vocarecab", "albuscab" };
     juce::StringArray carried { "bypass" };
     if (reverbs.contains (fromType) && reverbs.contains (toType))
         carried.add ("mix");
     if (delays.contains (fromType) && delays.contains (toType))
         carried.addArray ({ "mix", "feedback", "lowpass", "highpass" });
+    if (cabs.contains (fromType) && cabs.contains (toType))
+        carried.addArray ({ "lowcut", "highcut", "gain" });
     return carried;
 }
 

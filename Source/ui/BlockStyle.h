@@ -36,7 +36,9 @@ inline BlockStyle blockStyle (const juce::String& instanceOrTypeId)
     if (t == "cab")                                         return { C::cabinet, "Impulse response", "*.wav;*.aif;*.aiff", "IR" };
     if (t == "dreamer")                                     return { C::amp, "Modeled American combo", {}, {}, "gain", "Add a Cab after it" };
     if (t == "vocare")                                      return { C::amp, "Modeled British combo", {}, {}, "gain", "Add a Cab after it" };
+    if (t == "albus")                                       return { C::amp, "Modeled boutique head", {}, {}, "gain", "Add a Cab after it" };
     if (t == "dreamercab")                                  return { C::cabinet, "1x12 open back, Jensen C12Q" };
+    if (t == "albuscab")                                    return { C::cabinet, "Celestion G12-65 or EV EVM12L" };
     if (t == "vocarecab")                                   return { C::cabinet, "2x12 · Celestion Alnico Blue"_u };
     if (t == "gate")                                        return { C::dynamics, "Noise gate" };
     if (t.contains ("comp"))                                return { C::dynamics, "Compressor" };

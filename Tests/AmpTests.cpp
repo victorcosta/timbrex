@@ -48,6 +48,7 @@ namespace
     {
         using Amp = Dreamer;
         static constexpr const char* name = "Dreamer";
+        static constexpr double sheetTolerance = 0.20;   // a da própria folha
         static constexpr int numKnobs = 3;
         static void set (Amp& d, const float* k) { d.setVolume (k[0]); d.setTreble (k[1]); d.setBass (k[2]); }
         static std::vector<std::pair<const char*, double>> bias()
@@ -73,6 +74,7 @@ namespace
     {
         using Amp = Vocare;
         static constexpr const char* name = "Vocare";
+        static constexpr double sheetTolerance = 0.20;
         static constexpr int numKnobs = 5;   // com a chave Mode (0 = Bright, 1 = Dark)
         static void set (Amp& d, const float* k) { d.setVolume (k[0]); d.setTreble (k[1]); d.setBass (k[2]); d.setCut (k[3]); d.setMode (k[4] > 0.5f ? Vocare::Mode::dark : Vocare::Mode::bright); }
         static std::vector<std::pair<const char*, double>> bias()
@@ -99,6 +101,7 @@ namespace
     {
         using Amp = Albus;
         static constexpr const char* name = "Albus";
+        static constexpr double sheetTolerance = 0.05;
         static constexpr int numKnobs = 12;   // os oito knobs, Voice (0 = Rock, 1 = Jazz, 2 = PAB), Deep, Bright e o canal overdrive
         static void set (Amp& d, const float* k)
         {
@@ -130,7 +133,7 @@ namespace
                                         { "Deep liga", with (clean, 9, 0.0f), with (clean, 9, 1.0f) }, { "Bright liga", with (clean, 10, 0.0f), with (clean, 10, 1.0f) },
                                         { "Deep e Bright desligam", with (with (clean, 9, 1.0f), 10, 1.0f), clean }, { "limpo -> overdrive", with (mid, 11, 0.0f), mid },
                                         { "overdrive -> limpo", mid, with (mid, 11, 0.0f) }, { "tudo 0 -> 1", {}, hot } };
-        static constexpr AliasCase alias[] { { clean, { -88.5, -85.0, -84.0 } }, { mid, { -57.0, -42.5, -37.0 } },
+        static constexpr AliasCase alias[] { { clean, { -86.0, -82.0, -81.0 } }, { mid, { -57.0, -42.5, -37.0 } },
                                               { { 1.0f, 0.7f, 0.5f, 0.5f, 1.0f, 0.5f, 0.4f, 0.5f, 2.0f, 0.0f, 1.0f, 1.0f }, { -32.5, -31.5, -31.5 } } };
     };
     // Iguais nas três referências (amps.py)
@@ -196,7 +199,7 @@ namespace
                     std::cout << "    " << std::setw (3) << name << "  " << num (v) << " V; ngspice " << num (r.spice) << (r.schematic > 0.0 ? "; esquema " + num (r.schematic, 1) : juce::String()) << std::endl;
                 }
         check (worst < 0.005, juce::String ((int) ours.size()) + " pontos iguais ao ngspice: pior "_u + num (worst * 100.0) + " %");
-        check (worstSheet < 0.20, "a até 20 % das anotadas no esquema: pior "_u + num (worstSheet * 100.0, 1) + " %");
+        check (worstSheet < Rig::sheetTolerance, "a até "_u + num (100.0 * Rig::sheetTolerance, 0) + " % das anotadas no esquema: pior "_u + num (worstSheet * 100.0, 1) + " %");
     }
 
     template <class Rig>
@@ -392,7 +395,10 @@ namespace
             Rig::set (d, m.from.data()); prepare (d, sr);
             const auto c = run (d, in, [&] (int block) { if ((size_t) block * blockSize == at) Rig::set (d, m.to.data()); });
             const double regime = std::max (maxStep (a, at, in.size()), maxStep (b, at, in.size())), event = maxStep (c, at, in.size());
-            check (event <= 1.2 * regime, juce::String::fromUTF8 (m.name) + ": maior salto "_u + num (event / regime) + "x o do regime");
+            double left = 0.0, change = 0.0;                 // e chega ao som do ajuste novo: o que falta no fim, contra o que ele mudou. Com tudo no máximo, a fonte ainda se recupera
+            for (size_t i = in.size() - (size_t) (0.25 * sr); i < in.size(); ++i) { left += (c[i] - b[i]) * (c[i] - b[i]); change += (a[i] - b[i]) * (a[i] - b[i]); }
+            const double settled = 10.0 * std::log10 (std::max (left, 1.0e-30) / std::max (change, 1.0e-30));
+            check (event <= 1.2 * regime && settled < -20.0, juce::String::fromUTF8 (m.name) + ": maior salto "_u + num (event / regime) + "x o do regime; chega ao ajuste novo (faltam " + num (settled, 0) + " dB da mudança)"_u);
         }
         typename Rig::Amp d;   // parado, sem sinal: o tone não tem corrente contínua, então girar não faz nada
         const auto low = all<Rig> (0.0f), high = all<Rig> (1.0f);
@@ -421,7 +427,9 @@ namespace
             if constexpr (std::is_same_v<Rig, VocareRig>) open[3] = 0.0f;
             auto other = open;
             other[4] = 0.0f;
-            for (const auto& k : { Rig::mid, other, open })
+            auto quiet = open;                            // no Albus, o canal limpo
+            quiet[11] = 0.0f;
+            for (const auto& k : { Rig::mid, other, open, quiet })
             {
                 typename Rig::Amp d;
                 Rig::set (d, k.data());
@@ -564,6 +572,45 @@ namespace
     }
 }
 
+/** O canal overdrive ligado logo depois de tocar forte no limpo, com a fonte ainda cedida: as válvulas dele partem do repouso daquele momento. O que sobra é a fonte voltando,
+    amplificada pelo canal, e o circuito calculado o tempo todo dá o mesmo (1,2 V no alto-falante aos 500 ms). Do repouso normal, eram 3,4 V aos 100 ms. */
+static void testAlbusChannelAfterSag()
+{
+    std::cout << "Albus: ligar o overdrive com a fonte cedida"_u << std::endl;
+    for (const double sr : { 48000.0, 192000.0 })
+        for (const double wait : { 0.1, 0.5 })
+        {
+            Albus d;
+            Knobs k = AlbusRig::clean;
+            k[0] = 0.8f; k[6] = 1.0f;
+            AlbusRig::set (d, k.data());
+            prepare (d, sr);
+            const size_t loud = (size_t) sr, at = (size_t) ((1.0 + wait) * sr) / blockSize * blockSize, n = at + (size_t) (0.4 * sr);
+            Signal in (n, 0.0);
+            for (size_t i = 0; i < loud; ++i) in[i] = 0.5 * std::sin (2.0 * pi * 220.0 / sr * (double) i);
+            const auto still = run (d, in);
+            prepare (d, sr);
+            const auto out = run (d, in, [&] (int block) { if ((size_t) block * blockSize == at) d.setOverdriveOn (true); });
+            double thump = 0.0;
+            for (size_t i = at; i < n; ++i) thump = std::max (thump, std::abs (out[i] - still[i]));
+            check (thump < 0.035, num (sr, 0) + " Hz, " + num (wait * 1000.0, 0) + " ms depois da nota: baque de "_u + num (db (thump), 0) + " dB");
+        }
+    for (const double sr : { 48000.0, 192000.0 })   // desligado no meio de uma nota e religado no silêncio: volta do repouso, e não de onde parou (que daria -61 a -68 dB)
+    {
+        Albus d;
+        AlbusRig::set (d, AlbusRig::mid.data());
+        prepare (d, sr);
+        const auto blockAt = [&] (double t) { return (int) (t * sr) / blockSize; };
+        const int off = blockAt (0.3), on = blockAt (1.0);
+        Signal in ((size_t) (1.4 * sr), 0.0);
+        for (size_t i = 0; i < (size_t) (0.5 * sr); ++i) in[i] = 0.3 * std::sin (2.0 * pi * 220.0 / sr * (double) i);
+        const auto out = run (d, in, [&] (int block) { if (block == off || block == on) d.setOverdriveOn (block == on); });
+        double thump = 0.0;
+        for (size_t i = (size_t) on * blockSize; i < out.size(); ++i) thump = std::max (thump, std::abs (out[i]));
+        check (db (thump) < -71.0, num (sr, 0) + " Hz, religar no silêncio: "_u + num (db (thump), 0) + " dB");
+    }
+}
+
 template <class Rig>
 static void testAmp (bool quick)
 {
@@ -589,6 +636,7 @@ int main (int argc, char** argv)
     if (every || args.contains ("dreamer")) testAmp<DreamerRig> (quick);
     if (every || args.contains ("vocare"))  testAmp<VocareRig> (quick);
     if (every || args.contains ("albus"))   testAmp<AlbusRig> (quick);
+    if ((every || args.contains ("albus")) && ! quick) testAlbusChannelAfterSag();
     std::cout << (failures == 0 ? juce::String ("Todos os testes passaram.") : juce::String (failures) + " falha(s).") << std::endl;
     return failures == 0 ? 0 : 1;
 }

@@ -224,6 +224,7 @@ namespace
         AlbusChannel s;
         std::array<double, 16> v1; std::array<double, 10> v2; std::array<double, 17> v3;   // Network::restValues
         Albus::Bias bias;
+        std::array<double, 10> x2 {}; std::array<double, 4> p2 {}; std::array<double, 3> o2 {};   // quanto o repouso do canal overdrive anda por volt da fonte dele
     };
 
     Rest findRest()
@@ -268,6 +269,15 @@ namespace
         }
         s.q1 = s.p1; s.q2 = s.p2; s.q3 = s.p3;
         r.v1 = n1.restValues (u1, i1); r.v2 = n2.restValues (u2, i2);
+        {   // o mesmo repouso com a fonte 30 V abaixo: entre os dois ele anda quase em reta
+            auto p = s.p2; auto o = o2; std::array<double, 10> x {};
+            const std::array<double, 2> u { 0.0, s.vd - 30.0 };
+            for (int n = 0; n < 50; ++n) { x = {}; i2 = tube::step (m2, u, x, p, o, twoTriodes (t), 200); }
+            const auto v = n2.restValues (u, i2);
+            for (size_t n = 0; n < v.size(); ++n) r.x2[n] = (r.v2[n] - v[n]) / 30.0;
+            for (size_t n = 0; n < p.size(); ++n) r.p2[n] = (s.p2[n] - p[n]) / 30.0;
+            for (size_t n = 0; n < o.size(); ++n) r.o2[n] = (o2[n] - o[n]) / 30.0;
+        }
         std::array<double, 10> i10 {};
         std::copy (i3.begin(), i3.end(), i10.begin());
         r.v3 = n3.restValues (u3, i10);
@@ -293,7 +303,7 @@ void Albus::prepareFilters()
     setKnobs();
     const auto& r = theRest();
     rest = r.s;
-    n1.charge (r.v1, rest.x1); n2.charge (r.v2, rest.x2); n3.charge (r.v3, rest.x3);
+    n1.charge (r.v1, rest.x1); n2.charge (r.v2, rest.x2); n2.charge (r.x2, restSlope); n3.charge (r.v3, rest.x3);
 }
 
 void Albus::snap() noexcept
@@ -354,19 +364,24 @@ double Albus::tickOs (Channel& s, double in) noexcept
 #ifdef TIMBREX_TESTING
     if (std::exchange (poisonNext, false)) s.x3[0] = std::numeric_limits<double>::quiet_NaN();
 #endif
-    std::array<double, 4> o1, o3; std::array<double, 3> o2 { 0.0, r.bias.p3, r.bias.p4 };
+    const double sag = s.vd - rest.vd;
+    std::array<double, 4> o1, o3; std::array<double, 3> o2 { 0.0, r.bias.p3 + r.o2[1] * sag, r.bias.p4 + r.o2[2] * sag };   // com o canal parado
     tube::predict (s.p1, s.q1); tube::predict (s.p3, s.q3);
     tube::step (net1, { in, s.ve }, s.x1, s.p1, o1, twoTriodes (t));
     const double clean = o1[0];
     if (driven > 0.0)
     {
+        if (s.resting > 0.0)   // o canal volta de onde o amp o deixou: em repouso, mas com a fonte de agora, que pode estar cedida. Do repouso normal, a diferença soaria
+        {
+            for (size_t n = 0; n < s.x2.size(); ++n) s.x2[n] = rest.x2[n] + restSlope[n] * sag;
+            for (size_t n = 0; n < s.p2.size(); ++n) s.p2[n] = s.q2[n] = rest.p2[n] + r.p2[n] * sag;
+            s.resting = 0.0;
+        }
         tube::predict (s.p2, s.q2);
         tube::step (net2, { driven * clean * driveTrim, s.vd }, s.x2, s.p2, o2, twoTriodes (t));
     }
-    else if (! juce::exactlyEqual (s.x2[0], rest.x2[0]))   // o canal acabou de ser desligado: volta ao repouso, onde o original também o deixa
-    {
-        s.x2 = rest.x2; s.p2 = rest.p2; s.q2 = rest.q2;
-    }
+    else
+        s.resting = 1.0;
     const double mix = (1.0 - driven) * clean + driven * o2[0];
     const auto i3 = tube::step (net3, { mix * masterDrive, s.va, s.vc, biasVolts, mix }, s.x3, s.p3, o3, power (t, s.vb, s.vs, s.is));
 

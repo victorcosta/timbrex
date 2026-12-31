@@ -15,6 +15,8 @@
 #include "dsp/NamAmp.h"
 #include "dsp/Tuner.h"
 #include "dsp/Resampler.h"
+#include "dsp/Albus.h"
+#include "dsp/AlbusCab.h"
 #include "dsp/VocareCab.h"
 #include "PluginProcessor.h"
 #include "app/UpdateCheck.h"
@@ -1157,8 +1159,8 @@ namespace
         for (auto* p : proc.getParameters())
             if (auto* r = dynamic_cast<juce::RangedAudioParameter*> (p))
                 ids.addIfNotAlreadyThere (r->paramID);
-        check (ids.size() == proc.getParameters().size() && ids.size() == 821,   // + 24 do Vocare Cab (TBX-753: 4 x (bypass + setup, voicing, cortes e Volume)) + 797 anteriores
-               juce::String (ids.size()) + " parâmetros com id único (5 globais + 4 instâncias de 32 tipos + 7 da união + 41 do tempo)"_u);
+        check (ids.size() == proc.getParameters().size() && ids.size() == 897,   // + 20 do Albus Cab (TBX-754: 4 x (bypass + Mic Setup, cortes e Volume)) + 56 do Albus (TBX-713: 4 x (bypass + 8 knobs, Output, Voice, Deep, Bright e Overdrive On)) + 821 anteriores
+               juce::String (ids.size()) + " parâmetros com id único (5 globais + 4 instâncias de 34 tipos + 7 da união + 41 do tempo)"_u);
 
         // TBX-702: as instâncias 3 e 4 entram depois de tudo o que já existia (o índice dos antigos não muda) e com versionHint 3 (ordem do AU)
         bool order = true;
@@ -1171,7 +1173,7 @@ namespace
         }
         check (order && ids[321] == ParamIDs::limiter && ids[322] == ParamIDs::limiterMode && ids[323] == "gate3.bypass" && ids[640] == "boost4.gain",
                "instâncias 3 e 4 no fim da lista, versionHint 3; os 323 de antes no mesmo índice (sem o Harmonizer, TBX-744)"_u);
-        bool later = ids[641] == "dualdelay1.bypass" && ids[680] == "dualdelay4.highpass" && ids[681] == "mix1.levela" && ids[685] == "mix1.invertb" && ids[686] == "mix1.delaya" && ids[687] == "mix1.delayb" && ids[688] == ParamIDs::tempo && ids[689] == "delay1.sync" && ids[692] == "delay4.sync" && ids[693] == "tremolo1.sync" && ids[694] == "tremolo1.division" && ids[728] == "rotary4.fastdiv" && ids[729] == "dreamer1.bypass" && ids[748] == "dreamer4.gain" && ids[749] == "dreamercab1.bypass" && ids[768] == "dreamercab4.gain" && ids[769] == "vocare1.bypass" && ids[796] == "vocare4.mode" && ids[797] == "vocarecab1.bypass" && ids[820] == "vocarecab4.gain";   // novos parâmetros só entram no fim
+        bool later = ids[641] == "dualdelay1.bypass" && ids[680] == "dualdelay4.highpass" && ids[681] == "mix1.levela" && ids[685] == "mix1.invertb" && ids[686] == "mix1.delaya" && ids[687] == "mix1.delayb" && ids[688] == ParamIDs::tempo && ids[689] == "delay1.sync" && ids[692] == "delay4.sync" && ids[693] == "tremolo1.sync" && ids[694] == "tremolo1.division" && ids[728] == "rotary4.fastdiv" && ids[729] == "dreamer1.bypass" && ids[748] == "dreamer4.gain" && ids[749] == "dreamercab1.bypass" && ids[768] == "dreamercab4.gain" && ids[769] == "vocare1.bypass" && ids[796] == "vocare4.mode" && ids[797] == "vocarecab1.bypass" && ids[820] == "vocarecab4.gain" && ids[821] == "albus1.bypass" && ids[876] == "albus4.odon" && ids[877] == "albuscab1.bypass" && ids[896] == "albuscab4.gain";   // novos parâmetros só entram no fim
         std::set<int> hashes;
         for (int i = 0; i < ids.size(); ++i)
         {
@@ -2532,7 +2534,9 @@ namespace
             { "boost",      "boost1.gain",         "Boost 1: Gain",               { { "boost1.gain", 12.0f } } },
             { "dreamer",    "dreamer1.gain",       "Dreamer 1: Output",           {} },
             { "vocare",     "vocare1.cut",         "Vocare 1: Cut",               {} },
+            { "albus",      "albus1.odon",         "Albus 1: Overdrive On",       {} },
             { "dreamercab", "dreamercab1.setup",   "Dreamer Cab 1: Mic Setup",    {} },
+            { "albuscab",   "albuscab1.setup",     "Albus Cab 1: Mic Setup",      {} },
         };
 
         const auto input = makeRichSignal ((int) sr, sr, 0.3, 0.0);
@@ -2569,7 +2573,7 @@ namespace
 
             juce::MessageManager::getInstance()->runDispatchLoopUntil (300);   // timer repassa a latência
             const int latency = proc.getLatencySamples();
-            check ((latency > 0) == juce::StringArray { "greendrive", "bbdrive", "centauro", "odc", "rato", "yellowdist", "cruncher", "bigfuzz", "boost", "dreamer", "vocare" }.contains (c.type), id + ": latência informada "_u + juce::String (latency));   // os drives têm o oversampling
+            check ((latency > 0) == juce::StringArray { "greendrive", "bbdrive", "centauro", "odc", "rato", "yellowdist", "cruncher", "bigfuzz", "boost", "dreamer", "vocare", "albus" }.contains (c.type), id + ": latência informada "_u + juce::String (latency));   // os drives têm o oversampling
 
             proc.setBlockEnabled (id, false);
             renderProcessor (proc, input, block);   // rampa de 10 ms
@@ -4436,7 +4440,7 @@ namespace
                         if (! near (Access::heard (*p, ranged->paramID), ranged->convertFrom0to1 (up ? 1.0f : 0.0f)))
                             clicks.add (ranged->paramID + " não mudou"_u);
                         float click = clicksOverRegime (y, at * size - 4, at * size + 24000, at * size - 8, total - 8);
-                        if (click > 1.2f && (name == "dreamer" || name == "vocare"))
+                        if (click > 1.2f && (name == "dreamer" || name == "vocare" || name == "albus"))
                         {   // amp com fonte que cede: saturado, as bordas são mais íngremes até ela ceder. A régua é a mesma nota entrando em 50 ms com o knob já no lugar
                             auto fixed = sceneProcessor ({ sceneBlock (type.id, "") });
                             setParam (*fixed, ranged->paramID, ranged->convertFrom0to1 (up ? 1.0f : 0.0f));
@@ -7219,8 +7223,8 @@ namespace
     }
 
     // TBX-713: o primeiro amp modelado, no bloco, no preset, nas cenas e no desfazer. O circuito em si é do TimbrexAmpTests.
-    /** Um amp modelado no bloco. `knobs` = os do amp original, na ordem dele. */
-    void testModeledAmp (const juce::String& type, const juce::String& label, const juce::StringArray& knobs, const juce::StringArray& extras = {})
+    /** Um amp modelado no bloco. `knobs` = os do amp original, na ordem dele; `extras` = as chaves; `base` = o que precisa estar ligado para todo knob ter efeito. */
+    void testModeledAmp (const juce::String& type, const juce::String& label, const juce::StringArray& knobs, const juce::StringArray& extras = {}, const char* base = "")
     {
         const auto id = type + "1";
         std::cout << label << " no bloco: Output, preset, cenas, desfazer (TBX-713)" << std::endl;
@@ -7272,7 +7276,7 @@ namespace
                 std::array<std::vector<float>, 2> y;
                 for (size_t n = 0; n < 2; ++n)
                 {
-                    auto p = sceneProcessor ({ params ("") });
+                    auto p = sceneProcessor ({ params (base) });
                     setParam (*p, knob, n == 0 ? 0.1f : 0.9f);
                     TimbrexProcessor q;
                     useTempSettings (q, tmp);
@@ -7309,14 +7313,110 @@ namespace
             u.addBlock (type);
             u.getUndoManager().clearUndoHistory();
             auto* volume = u.apvts.getParameter (id + ".volume");
+            const float start = param (u, id + ".volume");
             volume->beginChangeGesture();
             volume->setValueNotifyingHost (0.9f);
             volume->endChangeGesture();
             u.undo();
-            check (near (param (u, id + ".volume"), 0.5f) && u.canRedo(), "desfazer devolve o Volume"_u);
+            check (near (param (u, id + ".volume"), start) && u.canRedo(), "desfazer devolve o Volume"_u);
             automate (u, id + ".treble", 0.8f);
             check (near (param (u, id + ".treble"), 0.8f), "automação do host pelo id"_u);
             check (u.replaceBlock (id, "amp") == "amp2" && u.replaceBlock ("amp2", type) == id, "Change Model entre o Amp de captura e o "_u + label);
+        }
+    }
+
+    // As quatro chaves do Albus: cada uma muda o som, volta do preset e da sessão, é da cena, e trocar tocando não estala nem muda a latência
+    void testAlbusSwitches()
+    {
+        std::cout << "Albus: Voice, Deep, Bright e o canal overdrive no preset, nas cenas e na automação (TBX-713)"_u << std::endl;
+        TempDir tmp;
+        const auto input = makeRichSignal (48000, 48000.0, 0.1, 0.0);
+        const auto settled = [&] (TimbrexProcessor& q) { renderProcessor (q, input, 128); return renderProcessor (q, input, 128)[0]; };
+        const auto difference = [] (const std::vector<float>& x, const std::vector<float>& y)
+        {
+            float d = 0.0f, peak = 0.0f;
+            for (size_t n = 0; n < x.size(); ++n) { d = juce::jmax (d, std::abs (x[n] - y[n])); peak = juce::jmax (peak, std::abs (x[n])); }
+            return d / peak;
+        };
+        const auto amp = [&] (const juce::String& values) { return sceneProcessor ({ sceneBlock ("albus", values.toRawUTF8()) }); };
+        auto plain = amp ("");
+        const auto clean = settled (*plain);
+        const int latency = plain->getLatencySamples();
+        auto* voice = dynamic_cast<juce::AudioParameterChoice*> (findParam (*plain, "albus1.voice"));
+        check (voice != nullptr && voice->choices == juce::StringArray { "Rock", "Jazz", "PAB" } && voice->getIndex() == 0 && near (param (*plain, "albus1.odon"), 0.0f),
+               "Rock, Jazz e PAB; começa em Rock, no canal limpo"_u);
+        {   // o padrão põe os dois canais e os três amps em nível parecido
+            auto driven = amp (R"("odon": 1)");
+            auto dreamer = sceneProcessor ({ sceneBlock ("dreamer", "") });
+            const float od = juce::Decibels::gainToDecibels (rms (settled (*driven)) / rms (clean)), other = juce::Decibels::gainToDecibels (rms (clean) / rms (settled (*dreamer)));
+            check (std::abs (od) < 6.0f && std::abs (other) < 6.0f, "nível de saída no padrão: overdrive a "_u + juce::String (od, 1) + " dB do limpo; limpo a " + juce::String (other, 1) + " dB do Dreamer");
+        }
+        {   // cada parâmetro chega ao controle dele: o bloco soa como o circuito com os mesmos ajustes, todos diferentes entre si
+            juce::StringArray wrong;
+            for (int voiceIndex = 0; voiceIndex < 3; ++voiceIndex)
+                for (const bool deep : { false, true })
+                {
+                    auto p = amp (R"("volume": 0.55, "treble": 0.7, "middle": 0.35, "bass": 0.8, "overdrive": 0.45, "ratio": 0.25, "master": 0.5, "presence": 0.9, "odon": 1, "voice": )" + juce::String (voiceIndex)
+                                  + R"(, "deep": )" + juce::String ((int) deep) + R"(, "bright": )" + juce::String ((int) ! deep));
+                    const auto y = settled (*p);
+                    Albus direct;
+                    direct.setVolume (0.55f); direct.setTreble (0.7f); direct.setMiddle (0.35f); direct.setBass (0.8f); direct.setOverdrive (0.45f); direct.setRatio (0.25f); direct.setMaster (0.5f);
+                    direct.setPresence (0.9f); direct.setOverdriveOn (true); direct.setVoice ((Albus::Voice) voiceIndex); direct.setDeep (deep); direct.setBright (! deep);
+                    direct.prepare ({ 48000.0, 128, 1 });
+                    std::vector<float> x;
+                    for (int pass = 0; pass < 2; ++pass)
+                    {
+                        x = input;
+                        for (size_t at = 0; at + 128 <= x.size(); at += 128)
+                        {
+                            float* channel[] { x.data() + at };
+                            juce::dsp::AudioBlock<float> audio (channel, 1, 128);
+                            direct.process (juce::dsp::ProcessContextReplacing<float> (audio));
+                        }
+                    }
+                    const size_t n = x.size() / 128 * 128;
+                    double xy = 0.0, xx = 0.0, d = 0.0, e = 0.0;   // o ganho de saída não importa aqui
+                    for (size_t k = 0; k < n; ++k) { xy += (double) x[k] * y[k]; xx += (double) x[k] * x[k]; }
+                    for (size_t k = 0; k < n; ++k) { d += juce::square (x[k] * xy / xx - y[k]); e += juce::square ((double) y[k]); }
+                    if (d > 1.0e-4 * e) wrong.add (juce::String (voiceIndex) + (deep ? " Deep " : " Bright ") + juce::String (10.0 * std::log10 (d / e), 0) + " dB");
+                }
+            check (wrong.isEmpty(), "cada parâmetro chega ao controle dele: o bloco soa como o circuito com os mesmos ajustes "_u + wrong.joinIntoString (", "));
+        }
+        struct Turn { const char* knob; float value; const char* name; };
+        for (const auto& t : { Turn { "voice", 1.0f, "Jazz" }, { "voice", 2.0f, "PAB" }, { "deep", 1.0f, "Deep" }, { "bright", 1.0f, "Bright" }, { "odon", 1.0f, "Overdrive" } })
+        {
+            const auto knob = juce::String ("albus1.") + t.knob;
+            auto p = amp (juce::String ("\"") + t.knob + "\": " + juce::String (t.value));
+            const auto changed = settled (*p);
+            TimbrexProcessor q;
+            useTempSettings (q, tmp);
+            juce::MemoryBlock saved;
+            p->getStateInformation (saved);
+            TimbrexProcessor host;
+            host.setStateInformation (saved.getData(), (int) saved.getSize());
+            const bool stored = q.loadPresetJson (p->getPresetJson()).ok && near (param (q, knob), t.value) && near (param (host, knob), t.value);
+
+            auto s = amp ("");   // na cena B, por gesto; a A continua no limpo
+            s->selectScene (1);
+            auto* ranged = s->apvts.getParameter (knob);
+            ranged->beginChangeGesture();
+            ranged->setValueNotifyingHost (ranged->convertTo0to1 (t.value));
+            ranged->endChangeGesture();
+            s->selectScene (0);
+            const bool a = near (param (*s, knob), 0.0f);
+            s->selectScene (1);
+            const bool scenes = a && near (param (*s, knob), t.value) && s->getLatencySamples() == latency;
+
+            auto live = amp ("");   // tocando, pela automação
+            renderProcessor (*live, input, 128);
+            const int half = 24000 / 128 * 128;
+            auto y = renderProcessor (*live, { input.begin(), input.begin() + half }, 128)[0];
+            automate (*live, knob, t.value);
+            const auto after = renderProcessor (*live, { input.begin() + half, input.end() }, 128)[0];
+            y.insert (y.end(), after.begin(), after.end());
+            const float step = maxStep (y, half - 4, half + 9600) / juce::jmax (maxStep (clean, half - 4, half + 9600), maxStep (changed, half - 4, half + 9600));
+            check (difference (clean, changed) > 0.05f && stored && scenes && near (param (*live, knob), t.value) && step < 1.2f,
+                   juce::String (t.name) + ": muda o som, volta do preset e da sessão, é da cena; tocando, maior salto "_u + juce::String (step, 2) + "x o do regime");
         }
     }
 
@@ -7583,6 +7683,62 @@ namespace
         const auto changed = swap.replaceBlock (id, "dreamercab");
         check (near (param (swap, changed + ".lowcut"), 90.0f) && near (param (swap, changed + ".highcut"), 6000.0f) && near (param (swap, changed + ".gain"), 2.0f),
                "Change Model para o Dreamer Cab leva os cortes e o Volume"_u);
+    }
+
+    void testAlbusCab()
+    {
+        std::cout << "Albus Cab no bloco: quatro opções, preset, cenas, automação e desfazer (TBX-754)"_u << std::endl;
+        TimbrexProcessor plain;
+        auto* setup = dynamic_cast<juce::AudioParameterChoice*> (findParam (plain, "albuscab1.setup"));
+        check (setup != nullptr && setup->choices.joinIntoString ("|") == "G12-65 - e906|EVM12L - SM57|EVM12L - N22|EVM12L - Both mics" && setup->getIndex() == 0,
+               "as quatro na ordem congelada, com o G12-65 de padrão"_u);
+        const auto input = makeRichSignal (24000, 48000.0, 0.3, 0.0);
+        const auto heard = [&] (TimbrexProcessor& p) { renderProcessor (p, input, 128); return renderProcessor (p, input, 128)[0]; };
+        juce::StringArray wrong;   // cada valor soa como a IR dele, e volta do preset e da sessão
+        for (int i = 0; i < 4; ++i)
+        {
+            auto p = sceneProcessor ({ sceneBlock ("albuscab", (juce::String (R"("setup": )") + juce::String (i)).toRawUTF8()) });
+            const auto y = heard (*p);
+            AlbusCab direct;
+            direct.prepare (48000.0);
+            direct.setSetup (i);
+            auto x = input;
+            direct.process (x.data(), (int) x.size());
+            x = input;
+            direct.process (x.data(), (int) x.size());
+            double xy = 0.0, xx = 0.0, d = 0.0, e = 0.0;   // o ganho de saída não importa aqui
+            for (size_t k = 0; k < x.size(); ++k) { xy += (double) x[k] * y[k]; xx += (double) x[k] * x[k]; }
+            for (size_t k = 0; k < x.size(); ++k) { d += juce::square (x[k] * xy / xx - y[k]); e += juce::square ((double) y[k]); }
+            TimbrexProcessor fromPreset, fromHost;
+            juce::MemoryBlock state;
+            p->getStateInformation (state);
+            fromHost.setStateInformation (state.getData(), (int) state.getSize());
+            if (d > 1.0e-6 * e || ! fromPreset.loadPresetJson (p->getPresetJson()).ok || ! near (param (fromPreset, "albuscab1.setup"), (float) i) || ! near (param (fromHost, "albuscab1.setup"), (float) i))
+                wrong.add (juce::String (i));
+        }
+        check (wrong.isEmpty(), "cada opção toca a sua IR e volta do preset e da sessão "_u + wrong.joinIntoString (", "));
+
+        auto s = sceneProcessor ({ sceneBlock ("albuscab", "") });
+        s->selectScene (1);
+        auto* ranged = s->apvts.getParameter ("albuscab1.setup");
+        ranged->beginChangeGesture();
+        ranged->setValueNotifyingHost (1.0f);
+        ranged->endChangeGesture();
+        s->selectScene (0);
+        const bool a = near (param (*s, "albuscab1.setup"), 0.0f);
+        s->selectScene (1);
+        check (a && near (param (*s, "albuscab1.setup"), 3.0f), "cada cena com o seu gabinete"_u);
+        s->undo();
+        const bool undone = near (param (*s, "albuscab1.setup"), 0.0f) && s->canRedo();
+        automate (*s, "albuscab1.setup", 1.0f);
+        check (undone && near (param (*s, "albuscab1.setup"), 1.0f), "desfazer devolve o gabinete, e a automação troca pelo id"_u);
+
+        TimbrexProcessor swap;
+        const auto id = swap.addBlock ("albuscab");
+        setParam (swap, id + ".lowcut", 90.0f); setParam (swap, id + ".highcut", 6000.0f); setParam (swap, id + ".gain", 2.0f);
+        const auto changed = swap.replaceBlock (id, "vocarecab");
+        check (near (param (swap, changed + ".lowcut"), 90.0f) && near (param (swap, changed + ".highcut"), 6000.0f) && near (param (swap, changed + ".gain"), 2.0f),
+               "Change Model para o Vocare Cab leva os cortes e o Volume"_u);
     }
 
     // TBX-735: o que cada tipo declara fazer com L e R é o que sai dele -----------------------
@@ -9896,9 +10052,12 @@ int main (int argc, char** argv)
         ui::Preferences::set ("outputLimiter", "00");   // como na suíte: o limitador atrasa 47 amostras ao ligar, e a comparação é amostra a amostra
         testModeledAmp ("dreamer", "Dreamer", { "Volume", "Treble", "Bass" });
         testModeledAmp ("vocare", "Vocare", { "Volume", "Treble", "Bass", "Cut" }, { "Mode" });
+        testModeledAmp ("albus", "Albus", { "Volume", "Treble", "Middle", "Bass", "Overdrive", "Ratio", "Master", "Presence" }, { "Voice", "Deep", "Bright", "Overdrive On" }, R"("odon": 1)");
+        testAlbusSwitches();
         testVocareMode();
         testDreamerCab();
         testVocareCab();
+        testAlbusCab();
         return failures == 0 ? 0 : 1;
     }
     if (argc > 1 && juce::String (argv[1]) == "--updates")
@@ -9984,9 +10143,12 @@ int main (int argc, char** argv)
     testBigFuzzVersionParameter();
     testModeledAmp ("dreamer", "Dreamer", { "Volume", "Treble", "Bass" });
     testModeledAmp ("vocare", "Vocare", { "Volume", "Treble", "Bass", "Cut" }, { "Mode" });
+    testModeledAmp ("albus", "Albus", { "Volume", "Treble", "Middle", "Bass", "Overdrive", "Ratio", "Master", "Presence" }, { "Voice", "Deep", "Bright", "Overdrive On" }, R"("odon": 1)");
+    testAlbusSwitches();
     testVocareMode();
     testDreamerCab();
     testVocareCab();
+    testAlbusCab();
     testSignalFlow (wavenet);
     testSignalFlowInChain();
     testReplaceBlock (wavenet);

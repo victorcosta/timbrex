@@ -1,6 +1,7 @@
 #include "CabView.h"
 
 #include "Text.h"
+#include "dsp/AlbusCab.h"
 #include "dsp/DreamerCab.h"
 
 using namespace Theme;
@@ -335,83 +336,6 @@ namespace
     }
 }
 
-class VocareCabView::Pick final : public juce::Button
-{
-public:
-    Pick (const juce::String& title, const juce::String& faceText, const juce::String& kindToShow)
-        : juce::Button (title), face (faceText), kind (kindToShow)
-    {
-        setTitle (title);
-        setWantsKeyboardFocus (true);
-        setMouseClickGrabsKeyboardFocus (false);   // tocando, Espaço segue ligando e desligando o bloco
-    }
-
-    const juce::String face, kind;
-    std::function<void (int)> onArrow;
-
-    bool keyPressed (const juce::KeyPress& k) override
-    {
-        if (k == juce::KeyPress::spaceKey)
-        {
-            triggerClick();
-            return true;
-        }
-        const bool back = k == juce::KeyPress::upKey || k == juce::KeyPress::leftKey, on = k == juce::KeyPress::downKey || k == juce::KeyPress::rightKey;
-        if (back || on)
-        {
-            if (onArrow) onArrow (back ? -1 : 1);
-            return true;
-        }
-        return juce::Button::keyPressed (k);
-    }
-
-    void focusGained (FocusChangeType cause) override { focusVisible = cause != focusChangedByMouseClick; repaint(); }
-    void focusLost (FocusChangeType) override         { focusVisible = false; repaint(); }
-
-    std::unique_ptr<juce::AccessibilityHandler> createAccessibilityHandler() override
-    {
-        struct Handler final : juce::AccessibilityHandler
-        {
-            explicit Handler (Pick& c)
-                : juce::AccessibilityHandler (c, juce::AccessibilityRole::radioButton, juce::AccessibilityActions().addAction (juce::AccessibilityActionType::press, [&c] { c.triggerClick(); })), button (c) {}
-            juce::AccessibleState getCurrentState() const override
-            {
-                const auto state = juce::AccessibilityHandler::getCurrentState().withCheckable();
-                return button.getToggleState() ? state.withChecked() : state;
-            }
-            juce::String getTitle() const override { return button.getTitle(); }
-            juce::String getHelp() const override  { return button.getTooltip(); }
-            Pick& button;
-        };
-        return std::make_unique<Handler> (*this);
-    }
-
-    void paintButton (juce::Graphics& g, bool over, bool down) override
-    {
-        const bool on = getToggleState();
-        const auto r = getLocalBounds().toFloat().reduced (0.5f);
-        g.setColour (down ? Colours::bgSunken : over || on ? Colours::bgHover : Colours::bgPanel);
-        g.fillRoundedRectangle (r, Radius::control);
-        g.setColour (on ? cabColour() : Colours::lineStrong);
-        g.drawRoundedRectangle (r, Radius::control, 1.0f);
-        auto text = getLocalBounds().reduced (10, 0);
-        g.setFont (font (Type::bodyStrong));
-        g.setColour (on ? cabColour() : Colours::textPrimary);
-        g.drawText (face, text, juce::Justification::centredLeft, false);
-        if (kind.isNotEmpty() && getWidth() >= 120)
-        {
-            g.setFont (font (Type::small));
-            g.setColour (Colours::textSecondary);
-            g.drawText (kind, text, juce::Justification::centredRight, false);
-        }
-        if (focusVisible)
-            drawFocusRing (g, getLocalBounds().toFloat(), Radius::control);
-    }
-
-private:
-    bool focusVisible = false;
-};
-
 VocareCabView::VocareCabView (juce::RangedAudioParameter& setup, juce::RangedAudioParameter& voicing)
     : setupNames (choiceNames (setup)), voicingNames (choiceNames (voicing))
 {
@@ -424,19 +348,19 @@ VocareCabView::VocareCabView (juce::RangedAudioParameter& setup, juce::RangedAud
         const auto kind = blend ? juce::String() : micKind (name);
         const auto title = blend ? "Blend " + name
                                  : "Microphone " + name + (kind.isEmpty() ? juce::String() : ", " + kind.toLowerCase());
-        auto* b = (blend ? blends : mics).add (new Pick (title, name, kind));
+        auto* b = (blend ? blends : mics).add (new OptionButton (title, name, kind, cabColour()));
         b->onClick = [this, i] { pickSetup (i); };
-        b->onArrow = [this, blend] (int by) { step (blend ? blends : mics, by); };
+        b->onArrow = [this, blend] (int by) { OptionButton::step (blend ? blends : mics, by); };
         addAndMakeVisible (b);
     }
     for (int i = 0; i < voicingNames.size(); ++i)
     {
         const auto& name = voicingNames[i];
-        auto* b = voices.add (new Pick ("Voicing " + name, name, {}));
+        auto* b = voices.add (new OptionButton ("Voicing " + name, name, {}, cabColour()));
         if (name == "EQ")
             b->setTooltip ("EQ is brighter and more polished.");
         b->onClick = [this, i] { pickVoicing (i); };
-        b->onArrow = [this] (int by) { step (voices, by); };
+        b->onArrow = [this] (int by) { OptionButton::step (voices, by); };
         addAndMakeVisible (b);
     }
     note.setText ("EQ is brighter and more polished.", juce::dontSendNotification);
@@ -506,17 +430,6 @@ void VocareCabView::pickVoicing (int index)
         voicingAttachment->setValueAsCompleteGesture ((float) index);
 }
 
-void VocareCabView::step (juce::OwnedArray<Pick>& group, int by)
-{
-    if (group.isEmpty())
-        return;
-    const auto now = std::find_if (group.begin(), group.end(), [] (auto* b) { return b->getToggleState(); });
-    const int from = now == group.end() ? 0 : (int) (now - group.begin());
-    auto* target = group[juce::jlimit (0, group.size() - 1, from + by)];
-    target->triggerClick();
-    target->grabKeyboardFocus();
-}
-
 void VocareCabView::resized()
 {
     auto r = getLocalBounds();
@@ -581,6 +494,151 @@ void VocareCabView::paint (juce::Graphics& g)
     heading ("Microphone", mics.isEmpty() ? nullptr : mics.getFirst());
     heading ("Blend", blends.isEmpty() ? nullptr : blends.getFirst());
     heading ("Voicing", voices.isEmpty() ? nullptr : voices.getFirst());
+}
+
+// ---------------------------------------------------------------------------
+// Albus Cab (TBX-754)
+
+const std::array<AlbusCabView::Card, 2> AlbusCabView::cards { { { "G12-65", "4x12 closed back", "Celestion", 4, 0, 1 }, { "EVM12L", "1x12 ported", "Electro-Voice", 1, 1, 3 } } };
+
+namespace
+{
+    constexpr int albusCardGap = 16, albusPad = 14, albusMicH = 32, albusMicGap = 5;
+
+    struct CardAreas { juce::Rectangle<int> picture, name, kind, label, mics; };
+    CardAreas areasOf (juce::Rectangle<int> card)
+    {
+        CardAreas a;
+        auto r = card.reduced (albusPad);
+        const int side = juce::jmin (r.getHeight(), r.getWidth() * 178 / 364);
+        a.picture = r.removeFromLeft (side).withSizeKeepingCentre (side, side);
+        r.removeFromLeft (albusPad);
+        a.name = r.removeFromTop (20);
+        a.kind = r.removeFromTop (18);
+        r.removeFromTop (12);
+        a.label = r.removeFromTop (16);
+        r.removeFromTop (6);
+        a.mics = r;
+        return a;
+    }
+}
+
+AlbusCabView::AlbusCabView (juce::RangedAudioParameter& setup)
+{
+    setTitle ("Speaker and microphone");
+    jassert (choiceNames (setup).size() == AlbusCab::numIrs);
+    for (int i = 0; i < AlbusCab::numIrs; ++i)
+    {
+        const auto& s = AlbusCab::setups[(size_t) i];
+        const juce::String mic (s.mic), kind (mic == "N22" ? "Ribbon" : mic == "Both mics" ? "SM57 + N22" : "Dynamic");
+        auto* b = options.add (new OptionButton (juce::String (s.speaker) + ", " + mic + ", " + kind, mic, kind, cabColour()));
+        b->onClick = [this, i] { pick (i); };
+        b->onArrow = [this] (int by) { OptionButton::step (options, by); };
+        addAndMakeVisible (b);
+    }
+    attachment = std::make_unique<juce::ParameterAttachment> (setup, [this] (float v)
+    {
+        index = juce::jlimit (0, AlbusCab::numIrs - 1, juce::roundToInt (v));
+        lastMic[(size_t) card()] = index;
+        for (int i = 0; i < options.size(); ++i)
+            options[i]->setToggleState (i == index, juce::dontSendNotification);
+        repaint();
+        if (onChange) onChange();
+    });
+    attachment->sendInitialUpdate();
+}
+
+AlbusCabView::~AlbusCabView() = default;
+
+juce::String AlbusCabView::getMic() const { return AlbusCab::setups[(size_t) index].mic; }
+
+void AlbusCabView::pick (int setup)
+{
+    if (setup != index)
+        attachment->setValueAsCompleteGesture ((float) setup);
+}
+
+void AlbusCabView::pickSpeaker (int which)
+{
+    if (which != card())
+        pick (lastMic[(size_t) which]);
+}
+
+void AlbusCabView::mouseUp (const juce::MouseEvent& e)
+{
+    for (size_t c = 0; c < cards.size(); ++c)
+        if (cardBounds[c].contains (e.getPosition()) && e.mouseWasClicked() && ! e.mods.isPopupMenu())
+            pickSpeaker ((int) c);
+}
+
+void AlbusCabView::resized()
+{
+    const int width = juce::jmin (392, (getWidth() - albusCardGap) / 2), height = juce::jmin (276, getHeight());
+    juce::Rectangle<int> row (0, (getHeight() - height) / 2, 2 * width + albusCardGap, height);
+    for (size_t c = 0; c < cards.size(); ++c)
+    {
+        cardBounds[c] = row.removeFromLeft (width);
+        row.removeFromLeft (albusCardGap);
+        auto mics = areasOf (cardBounds[c]).mics;
+        for (int i = 0; i < cards[c].count; ++i)
+        {
+            options[cards[c].first + i]->setBounds (mics.removeFromTop (albusMicH));
+            mics.removeFromTop (albusMicGap);
+        }
+    }
+}
+
+void AlbusCabView::paint (juce::Graphics& g)
+{
+    const auto cone = cabColour().withMultipliedBrightness (0.42f).withMultipliedSaturation (0.8f), cap = cabColour().withMultipliedBrightness (0.58f).withMultipliedSaturation (0.8f);
+    for (size_t c = 0; c < cards.size(); ++c)
+    {
+        const bool on = (int) c == card();
+        const auto box = cardBounds[c].toFloat().reduced (0.5f);
+        g.setColour (Colours::bgRaised);
+        g.fillRoundedRectangle (box, Radius::card);
+        g.setColour (on ? cabColour() : Colours::line);
+        g.drawRoundedRectangle (box, Radius::card, 1.0f);
+
+        const auto a = areasOf (cardBounds[c]);
+        {   // a caixa de frente, na escala do desenho da maquete (178 x 178); apagada quando não é a que soa
+            const juce::Graphics::ScopedSaveState saved (g);
+            g.addTransform (juce::AffineTransform::scale ((float) a.picture.getWidth() / 178.0f).translated (a.picture.getTopLeft().toFloat()));
+            g.setOpacity (1.0f);
+            const float alpha = on ? 1.0f : 0.55f;
+            const auto ink = [&] (juce::Colour colour) { g.setColour (colour.withMultipliedAlpha (alpha)); };
+            ink (Colours::bgPanel);    g.fillRoundedRectangle (2.0f, 2.0f, 174.0f, 174.0f, 9.0f);
+            ink (Colours::lineStrong); g.drawRoundedRectangle (2.0f, 2.0f, 174.0f, 174.0f, 9.0f, 2.0f);
+            ink (Colours::bgBase);     g.fillRoundedRectangle (10.0f, 10.0f, 158.0f, 158.0f, 4.0f);
+            const auto speaker = [&] (juce::Point<float> at, float radius)
+            {
+                const auto disc = [&] (float k) { return juce::Rectangle<float> (2.0f * k * radius, 2.0f * k * radius).withCentre (at); };
+                ink (Colours::bgRaised);   g.fillEllipse (disc (1.0f));
+                ink (Colours::lineStrong); g.drawEllipse (disc (1.0f), 2.0f);
+                ink (cone);                g.fillEllipse (disc (0.88f));
+                ink (cap.withAlpha (0.6f));
+                for (const float k : { 0.74f, 0.6f, 0.46f }) g.drawEllipse (disc (k), 1.0f);
+                ink (cap);                 g.fillEllipse (disc (0.3f));
+            };
+            if (cards[c].speakers == 4)
+                for (const auto at : { juce::Point<float> (50.0f, 50.0f), { 128.0f, 50.0f }, { 50.0f, 128.0f }, { 128.0f, 128.0f } }) speaker (at, 35.0f);
+            else
+            {
+                speaker ({ 89.0f, 75.0f }, 58.0f);
+                ink (Colours::bgSunken); g.fillRoundedRectangle (24.0f, 142.0f, 130.0f, 16.0f, 3.0f);
+                ink (Colours::line);     g.drawRoundedRectangle (24.0f, 142.0f, 130.0f, 16.0f, 3.0f, 1.0f);
+            }
+        }
+        g.setFont (font (Type::bodyStrong));
+        g.setColour (Colours::textPrimary);
+        g.drawText (cards[c].name, a.name, juce::Justification::centredLeft, false);
+        g.setFont (font (Type::small));
+        g.setColour (Colours::textSecondary);
+        const auto full = juce::String (cards[c].cabinet) + " · "_u + cards[c].maker;
+        g.drawText (juce::GlyphArrangement::getStringWidthInt (font (Type::small), full) <= a.kind.getWidth() ? full : juce::String (cards[c].cabinet), a.kind, juce::Justification::centredLeft, false);
+        g.setFont (font (Type::label));
+        g.drawText (labelText ("Microphone"), a.label, juce::Justification::centredLeft, false);
+    }
 }
 
 } // namespace ui

@@ -6,6 +6,7 @@
 #include "Text.h"
 #include "TimeLimit.h"
 #include "dsp/DreamerCab.h"
+#include "dsp/AlbusCab.h"
 #include "dsp/VocareCab.h"
 
 #include <chrono>
@@ -87,6 +88,23 @@ namespace
         for (int s = 0; s < VocareCab::numSetups; ++s)
             pairsDiffer = pairsDiffer && difference (cab.getIr (VocareCab::flattened (s, 0)), cab.getIr (VocareCab::flattened (s, 1))) > -40.0;
         check (pairsDiffer, "Regular e EQ da mesma captação soam diferente"_u);
+    }
+
+    void testAlbusSetups()
+    {
+        std::cout << "As 4 opções do Albus Cab"_u << std::endl;
+        AlbusCab cab;
+        cab.prepare (48000.0);
+        check (irsSaneAndDistinct (cab), "cada uma aponta para ac00–ac03, com som, e nenhuma repete outra"_u);
+        DreamerCab dreamer;
+        dreamer.prepare (48000.0);
+        dreamer.setSetup (DreamerCab::defaultSetup);
+        const auto x = plucks (48000.0, 1.0);
+        const auto level = [&] (auto& c) { double e = 0.0; for (const float v : run (c, x, 128)) e += v * (double) v; return 10.0 * std::log10 (e); };
+        const double reference = level (dreamer);
+        double worst = 0.0;
+        for (int i = 0; i < AlbusCab::numIrs; ++i) { cab.reset(); cab.setSetup (i); worst = std::max (worst, std::abs (level (cab) - reference)); }
+        check (worst < 6.0, "trocar de gabinete não assusta: até "_u + num (worst, 1) + " dB do Dreamer Cab, com um sinal de teste (com guitarra foram igualados)");
     }
 
     template <class Cab>
@@ -294,6 +312,10 @@ int main (int argc, char** argv)
     testVocareConvolution();
     testVocareChange();
     testVocareRealtime();
+    testAlbusSetups();
+    testConvolutionOf<AlbusCab> ("Convolução do Albus Cab contra a conta direta"_u, 3, { 0, 1, 2, 3 });
+    testChangeOf<AlbusCab> ("Trocar de falante e microfone no Albus Cab"_u);
+    testRealtimeOf<AlbusCab> ("Tempo real, CPU e memória do Albus Cab"_u, 0);
     testCache();
     std::cout << (failures == 0 ? juce::String ("Todos os testes passaram.") : juce::String (failures) + " falha(s).") << std::endl;
     return failures == 0 ? 0 : 1;

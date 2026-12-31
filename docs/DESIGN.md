@@ -123,6 +123,15 @@ Fonte **Inter** (licença OFL), embutida no binário via `juce_add_binary_data`.
 - Uma chave que o original não tem (o Mode do Vocare) fica na linha das chaves, embaixo, e a dica e o leitor de tela também dizem que é do Timbrex.
 - Sem biblioteca de arquivos. Se o amp não traz gabinete, o subtítulo diz "Add a Cab after it".
 
+### Painel do Albus (TBX-713, ADR-013, `docs/design/albus.html`)
+- Uma linha de knobs grandes em quatro grupos, com a legenda em cima e uma linha vertical entre eles: Clean, Overdrive, Power e Timbrex. As chaves ficam embaixo do grupo que mudam, e não no rodapé.
+- Voice (Rock, Jazz, PAB) são botões encostados, sempre à vista; Deep, Bright e o canal overdrive ("On") são interruptores.
+- O que não tem efeito fica com 50 % de opacidade, mas continua girando: o Bass no PAB, e Overdrive e Ratio com o canal desligado. A dica diz o motivo.
+
+### Painel do Albus Cab (TBX-754, `docs/design/albus-cab.html`)
+- Um cartão por falante, com o desenho da caixa e os microfones dele. O cartão que soa tem a borda em `cabinet`; o desenho do outro fica apagado. O cabeçalho diz o falante, o microfone e a caixa.
+- Clicar no cartão escolhe o falante e volta ao último microfone usado nele. Cada microfone é um botão de opção com foco, setas e Espaço.
+
 ### Painel do Dreamer Cab (TBX-751, `docs/design/dreamer-cab.html`)
 - Lista dos 7 microfones à esquerda; falante centralizado, de frente, com os quatro pontos; Low Cut, High Cut e Volume à direita (em coluna na janela estreita). O cabeçalho diz o que soa ("SM57 · Cap Edge" e "Close mic").
 - Só aparecem as posições que o microfone tem. Ponto escolhido em `cabinet`, maior; os outros com contorno em `text.secondary`. Cada opção tem foco, setas dentro do grupo e Espaço; para o leitor de tela, é um botão de opção com estado.

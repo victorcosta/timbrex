@@ -15,6 +15,7 @@ namespace
     constexpr int irLength = 4096;
     // Põe a IR no nível do Cab de IRs, que normaliza pela energia (média das 28, com guitarra gravada). Ver prepare.py.
     // O Vocare Cab usa o mesmo ganho, sem calibração própria: as IRs dele têm em média 3,8 dB a mais de energia que as do Dreamer Cab.
+    // As do Albus Cab já vêm no volume do Dreamer Cab (prepare.py).
     constexpr double levelDb = -22.92;
 
     /** PCM de 24 bits, 48 kHz, mono: o formato que o prepare.py grava. */
@@ -50,6 +51,7 @@ namespace
         "vc08_wav", "vc09_wav", "vc10_wav", "vc11_wav", "vc12_wav", "vc13_wav", "vc14_wav", "vc15_wav",
         "vc16_wav", "vc17_wav", "vc18_wav", "vc19_wav", "vc20_wav", "vc21_wav"
     };
+    constexpr const char* albusFiles[4] { "ac00_wav", "ac01_wav", "ac02_wav", "ac03_wav" };
 }
 
 const std::array<DreamerCab::Setup, DreamerCab::numIrs>& DreamerCab::setups()
@@ -69,12 +71,12 @@ const std::array<DreamerCab::Setup, DreamerCab::numIrs>& DreamerCab::setups()
 
 int DreamerCab::count (Bank bank)
 {
-    return bank == Bank::vocare ? 22 : numIrs;
+    return bank == Bank::vocare ? 22 : bank == Bank::albus ? 4 : numIrs;
 }
 
 const char* DreamerCab::resource (Bank bank, int index)
 {
-    return bank == Bank::vocare ? vocareFiles[index] : setups()[(size_t) index].file;
+    return bank == Bank::vocare ? vocareFiles[index] : bank == Bank::albus ? albusFiles[index] : setups()[(size_t) index].file;
 }
 
 size_t DreamerCab::getSharedBytes() const

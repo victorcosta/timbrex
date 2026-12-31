@@ -4,6 +4,7 @@
 #include "../components/Footswitch.h"
 #include "../components/CabView.h"
 #include "../components/Knob.h"
+#include "../components/OptionButton.h"
 #include "LibraryBrowser.h"
 #include "PluginProcessor.h"
 #include "dsp/TapTempo.h"
@@ -53,6 +54,9 @@ private:
     void locateFile();
     void applyChorusMode (bool flanger);
     void layoutKnobs();
+    void setUpAlbus();
+    void layoutAlbus();
+    void refreshAlbus();   // o que a chave Voice e o canal overdrive deixam sem efeito se apaga, mas continua girando
     static constexpr int knobRowGap = 8;   // folga em cima e embaixo de cada linha de knobs
     void focusOfChildComponentChanged (FocusChangeType) override { repaint(); }   // anel do link do TONE3000, desenhado aqui
     void tapTempo();
@@ -82,18 +86,24 @@ private:
     Knob* delayKnob = nullptr;      // só no chorus: a faixa do atraso e a realimentação dependem do modo
     Knob* feedbackKnob = nullptr;
 
-    /** Separa o knob que é do Timbrex dos que o amp original tem (BlockStyle::ownParam). */
+    /** Separa o knob que é do Timbrex dos que o amp original tem (BlockStyle::ownParam); no Albus, também os grupos do amp. */
     struct OwnMark final : juce::Component
     {
+        explicit OwnMark (const juce::String& text = "Timbrex") : caption (text) { setInterceptsMouseClicks (false, false); }
         void paint (juce::Graphics&) override;
+        const juce::String caption;
         static constexpr int height = 16;
         bool showsLine = true;
         int knobWidth = 0;
     };
     OwnMark ownMark;
     Knob* ownKnob = nullptr;
+    juce::OwnedArray<OwnMark> groupMarks;   // só no Albus: Clean, Overdrive, Power e Timbrex
+    std::unique_ptr<SegmentedChoice> voiceChoice;
+    std::unique_ptr<juce::ParameterAttachment> channelAttachment;
     std::unique_ptr<CabView> cabView;   // só no Dreamer Cab, no lugar do combo de microfone e posição
     std::unique_ptr<VocareCabView> vocareView;   // só no Vocare Cab: duas colunas e Regular/EQ
+    std::unique_ptr<AlbusCabView> albusCabView;   // só no Albus Cab: um cartão por falante
     std::unique_ptr<juce::ParameterAttachment> modeAttachment;
     double delayLo = 0.0, delayHi = 0.0;
     juce::TextButton tapButton { "Tap" };   // só nos delays: escreve o Time ou o Tempo (desfazer inclui)

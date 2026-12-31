@@ -9,7 +9,7 @@
 #include <span>
 #include <vector>
 
-enum class BlockType { gate, amp, cab, delay, room, hall, plate, spring, cloud, compressor, eq, chorus, phaser, tremolo, wah, pitch, octaver, greenDrive, bbDrive, centauro, odc, rato, yellowDist, cruncher, rotary, bigFuzz, boost, dualDelay, dreamer, dreamerCab, vocare, vocareCab /* acrescentar no fim */ };
+enum class BlockType { gate, amp, cab, delay, room, hall, plate, spring, cloud, compressor, eq, chorus, phaser, tremolo, wah, pitch, octaver, greenDrive, bbDrive, centauro, odc, rato, yellowDist, cruncher, rotary, bigFuzz, boost, dualDelay, dreamer, dreamerCab, vocare, vocareCab, albus, albusCab /* acrescentar no fim */ };
 
 /** O que o bloco faz com L e R, como sai do DSP (TBX-735). testSignalFlow mede cada tipo e confere. */
 enum class StereoRole

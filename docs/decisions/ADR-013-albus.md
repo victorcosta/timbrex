@@ -1,6 +1,6 @@
 # ADR-013: Albus, o amp modelado do Dumble Overdrive Special
 
-- Status: **accepted** em 2026-12-30, pelo usuário: o nº 124 de 1988, os controles e o knob Overdrive linear. O layout do painel, por grupo, foi escolhido na maquete no mesmo dia. O circuito em DSP está pronto e comparado com o ngspice; faltam o bloco, a tela e a audição.
+- Status: **accepted** em 2026-12-30, pelo usuário: o nº 124 de 1988, os controles e o knob Overdrive linear. O layout do painel, por grupo, foi escolhido na maquete no mesmo dia. Circuito, bloco e painel implementados em 2026-12-31; falta o usuário aprovar de ouvido.
 - Tarefa: TBX-713 (amps modelados)
 - Maquete: `docs/design/albus.html`
 - Relaciona: ADR-004 (blocos e parâmetros), ADR-005 (formato de preset, que não muda), ADR-008 (orçamento de CPU), ADR-010 (cenas)
@@ -65,7 +65,7 @@ O quarto triodo faz quase todo o trabalho, e a potência fica limpa: com o Maste
 
 **Com guitarra real** (Volume 50 %, Overdrive 60 %, Master 35 %, voz Rock), a potência muda a forma de onda em 2 %. Nos ataques fortes com o PAB, ela já satura.
 
-**O Overdrive sai muito mais alto que o limpo:** 16 a 22 dB, com o Ratio no meio. O padrão do Ratio tem de sair de uma medida que aproxime os dois canais.
+**O Overdrive sai muito mais alto que o limpo:** 16 a 22 dB, com o Ratio no meio. Por isso os knobs não começam todos no meio: Volume 60 %, Middle 60 %, Bass 45 %, Overdrive 60 %, Ratio 12 %, Master 70 % e Presence 40 %. Com guitarra gravada, o limpo fica a uns 3 dB do Dreamer, e o Overdrive, de 3 a 6 dB acima do limpo.
 
 **O modelo de 6L6 daquela simulação não serve para a potência saturada.** Com ele, o amp dá cerca de 51 W com 26 % de distorção, metade do esperado para quatro 6L6GC. No Vocare, a primeira EL84 teve um problema parecido, corrigido com as curvas do fabricante.
 
@@ -134,7 +134,7 @@ A proposta previa quatro. No código, o Master entrou na rede da potência, o qu
 
 Com o canal limpo, o amp real liga a entrada do Overdrive ao terra, e os dois triodos ficam em repouso. O Albus faz igual e **não os calcula** enquanto estão parados, o que poupa CPU.
 
-Na troca, os contatos do relé viram uma rampa curta, como a chave Mode do Vocare. O protótipo compara 10 ms, o tempo das cenas, com os 50 ms das chaves dos pedais. A latência é a mesma nos dois canais.
+Na troca, os contatos do relé viram uma rampa de 50 ms, como a chave Mode do Vocare: sem estalo, também por cena. A latência é a mesma nos dois canais. Ao voltar, o canal parte do repouso com a fonte daquele momento, que pode estar cedida.
 
 ### 5. Gabinete
 
@@ -163,6 +163,7 @@ Conta: ~13 µs por triodo do pré e ~125 µs pela potência, medidos no Dreamer,
 - É um exemplar de 1988, reconstruído por engenharia reversa. Não é "o" Dumble, nem o de 1982.
 - O transformador e o alto-falante são peças de reposição ou parecidas.
 - A polarização das 6L6 e a resistência da fonte do nº 124 não foram encontradas. A primeira é −45 V, que dá um repouso típico de 40 mA por válvula; a segunda, 50 Ω, dá os 440 V medidos.
+- Suposições sem prova na folha: Treble linear e filtros de 22 µF depois do choke (o valor original está ilegível).
 - Não há curva de impedância publicada do EVM12L. A ressonância é a da folha dele; a bobina, a do Celestion Blue.
 - Capturas do TONE3000 servem só de comparação. As achadas não dizem se são de um amp original, e várias são de réplicas do nº 102.
 

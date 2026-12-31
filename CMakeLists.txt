@@ -196,12 +196,18 @@ list(LENGTH TIMBREX_VOCARE_CAB_IRS TIMBREX_VOCARE_CAB_IR_COUNT)
 if(NOT TIMBREX_VOCARE_CAB_IR_COUNT EQUAL 22)
     message(FATAL_ERROR "Vocare Cab: esperava 22 IRs em Resources/cabs/vocare-blue-ac-2x12, achei ${TIMBREX_VOCARE_CAB_IR_COUNT}")
 endif()
-juce_add_binary_data(TimbrexCabs NAMESPACE CabData HEADER_NAME CabData.h SOURCES ${TIMBREX_DREAMER_CAB_IRS} ${TIMBREX_VOCARE_CAB_IRS})
+file(GLOB TIMBREX_ALBUS_CAB_IRS CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/Resources/cabs/albus-g12-65-evm12l/*.wav)
+list(LENGTH TIMBREX_ALBUS_CAB_IRS TIMBREX_ALBUS_CAB_IR_COUNT)
+if(NOT TIMBREX_ALBUS_CAB_IR_COUNT EQUAL 4)
+    message(FATAL_ERROR "Albus Cab: esperava 4 IRs em Resources/cabs/albus-g12-65-evm12l, achei ${TIMBREX_ALBUS_CAB_IR_COUNT}")
+endif()
+juce_add_binary_data(TimbrexCabs NAMESPACE CabData HEADER_NAME CabData.h SOURCES ${TIMBREX_DREAMER_CAB_IRS} ${TIMBREX_VOCARE_CAB_IRS} ${TIMBREX_ALBUS_CAB_IRS})
 set_target_properties(TimbrexCabs PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 # Compilado direto em cada alvo (e não numa biblioteca): os módulos JUCE são compilados por alvo.
 set(TIMBREX_UI_SOURCES
     Source/ui/components/CabView.cpp
+    Source/ui/components/OptionButton.cpp
     Source/ui/Theme.cpp
     Source/ui/Preferences.cpp
     Source/app/UpdateCheck.cpp

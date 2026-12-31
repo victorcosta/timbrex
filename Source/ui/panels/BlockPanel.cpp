@@ -50,6 +50,12 @@ BlockPanel::BlockPanel (TimbrexProcessor& p, const juce::String& instanceId, Lib
             cabView->onChange = [this] { repaint (headerArea); };
             addAndMakeVisible (*cabView);
         }
+        else if (typeIdOf (id) == "albuscab" && param->paramID == id + ".setup")
+        {
+            albusCabView = std::make_unique<AlbusCabView> (*param);
+            albusCabView->onChange = [this] { repaint (headerArea); };
+            addAndMakeVisible (*albusCabView);
+        }
         else if (typeIdOf (id) == "vocarecab" && (param->paramID == id + ".setup" || param->paramID == id + ".voicing"))
         {
             if (vocareView == nullptr)
@@ -59,6 +65,12 @@ BlockPanel::BlockPanel (TimbrexProcessor& p, const juce::String& instanceId, Lib
                     vocareView->onChange = [this] { repaint (headerArea); };
                     addAndMakeVisible (*vocareView);
                 }
+        }
+        else if (typeIdOf (id) == "albus" && param->paramID == id + ".voice")
+        {
+            voiceChoice = std::make_unique<SegmentedChoice> (*param, label, juce::StringArray { "Full tone stack, with the most low end.", "Leaner lows and less gain, with more independent bands.",
+                                                                                             "Preamp boost: lifts the tone stack for more gain and mids." }, categoryColour (style.category));
+            knobHolder.addAndMakeVisible (*voiceChoice);
         }
         else if (auto* choice = dynamic_cast<juce::AudioParameterChoice*> (param))
         {
@@ -104,7 +116,6 @@ BlockPanel::BlockPanel (TimbrexProcessor& p, const juce::String& instanceId, Lib
                 k->setTooltip (note);
                 k->setDescription (note);
                 ownKnob = k;
-                ownMark.setInterceptsMouseClicks (false, false);
                 knobHolder.addAndMakeVisible (ownMark);
             }
             if (isMix && param->paramID.contains (".delay"))
@@ -118,6 +129,9 @@ BlockPanel::BlockPanel (TimbrexProcessor& p, const juce::String& instanceId, Lib
             if (param->paramID == id + ".tempo" || param->paramID == id + ".time" || param->paramID == id + ".rate") ownSpeedKnob = k;
         }
     }
+
+    if (typeIdOf (id) == "albus")
+        setUpAlbus();
 
     // shortcut: regra do chorus escrita à mão (BlockTypeInfo não descreve dependências entre parâmetros);
     // generalizar quando o segundo bloco precisar.
@@ -433,7 +447,7 @@ void BlockPanel::resized()
         echoLabel.setBounds (headerArea.withTrimmedRight (powerSize + Space::l).removeFromRight (280));
 
     footerArea = {};
-    if (! toggles.isEmpty() || ! combos.isEmpty())
+    if (groupMarks.isEmpty() && (! toggles.isEmpty() || ! combos.isEmpty()))   // no Albus as chaves ficam junto dos knobs
     {
         footerArea = c.removeFromBottom (14 + footerRow);
         auto row = footerArea.withTrimmedTop (14);
@@ -468,7 +482,7 @@ void BlockPanel::resized()
         emptyHintArea = c.removeFromTop ((tight ? Space::xs : Space::l) + textH).withTrimmedTop (tight ? Space::xs : Space::l);
         c.removeFromTop (tight ? 0 : Space::s);
     }
-    if (cabView != nullptr || vocareView != nullptr)   // os três knobs numa linha; na janela estreita, numa coluna
+    if (cabView != nullptr || vocareView != nullptr || albusCabView != nullptr)   // os três knobs numa linha; na janela estreita, numa coluna
     {
         c.removeFromTop (Space::m);
         const auto full = c;
@@ -486,6 +500,8 @@ void BlockPanel::resized()
                 vocareView->toFront (false);
             }
         }
+        else if (albusCabView != nullptr)
+            albusCabView->setBounds (full.withTrimmedRight (c.getWidth() + Space::l));
         else
             cabView->setBounds (full.withTrimmedRight (c.getWidth() + Space::l));
     }
@@ -536,6 +552,8 @@ void BlockPanel::layoutKnobs()
     knobView.setBounds (knobsArea);
     if (knobs.isEmpty())
         return;
+    if (! groupMarks.isEmpty())
+        return layoutAlbus();
     const int n = knobs.size();
     constexpr int minGap = 6, maxGap = 22, rowGap = knobRowGap;
     auto plan = [&] (Knob::Size s, bool force)
@@ -585,6 +603,82 @@ void BlockPanel::layoutKnobs()
     }
 }
 
+/** O painel do Albus (DESIGN.md §4, maquete albus.html): os knobs em quatro grupos, cada um com a legenda em cima e as chaves que o mudam embaixo. */
+void BlockPanel::setUpAlbus()
+{
+    ownMark.setVisible (false);
+    for (const auto* caption : { "Clean", "Overdrive", "Power", "Timbrex" })
+        knobHolder.addAndMakeVisible (groupMarks.add (new OwnMark (caption)));
+    const auto tell = [] (auto& c, const juce::String& text) { c.setTooltip (text); c.setDescription (text); };
+    tell (*toggles[0], "Boosts the mids. The original panel calls it Deep.");
+    tell (*toggles[1], "Adds treble at low Volume. No effect with Volume at maximum.");
+    tell (*toggles[2], "Switches between the clean and overdrive channels.");
+    toggles[2]->setButtonText ("On");
+    toggles[2]->setTitle ("Overdrive channel");
+    for (auto* t : toggles)
+        knobHolder.addAndMakeVisible (t);
+    voiceChoice->onChange = [this] { refreshAlbus(); };
+    channelAttachment = std::make_unique<juce::ParameterAttachment> (*processor.apvts.getParameter (id + ".odon"), [this] (float) { refreshAlbus(); });
+    refreshAlbus();
+}
+
+void BlockPanel::refreshAlbus()
+{
+    const bool pab = voiceChoice->getIndex() == 2;
+    const auto* channel = processor.apvts.getParameter (id + ".odon");   // o parâmetro, não o interruptor: o anexo dele pode ainda não ter sido avisado
+    const bool overdriven = channel != nullptr && channel->getValue() > 0.5f;
+    const auto show = [] (Knob& k, bool works, const juce::String& normal, const juce::String& why)
+    {
+        k.setAlpha (works ? 1.0f : 0.5f);
+        k.setTooltip (works ? normal : why);
+        k.setDescription (k.getTooltip());
+    };
+    show (*knobs[3], ! pab, {}, "With PAB, Bass has no effect, as in the original circuit.");
+    show (*knobs[4], overdriven, "Gain between the two overdrive stages.", "The overdrive channel is off.");
+    show (*knobs[5], overdriven, "Level of the overdrive channel against the clean one.", "The overdrive channel is off.");
+}
+
+void BlockPanel::layoutAlbus()
+{
+    constexpr std::array<int, 4> counts { 4, 2, 2, 1 };
+    constexpr int captionGap = 10, switchGap = 14, switchHeight = 30, knobCount = 9;
+    const bool wide = knobsArea.getWidth() >= 1100;
+    const int side = wide ? 20 : 8, cell = juce::jlimit (80, 114, (knobsArea.getWidth() - (int) (2 * counts.size()) * side) / knobCount);
+    const int knobH = Knob::preferredHeight (Knob::Size::large), total = OwnMark::height + captionGap + knobH + switchGap + switchHeight;
+    knobHolder.setSize (knobsArea.getWidth(), knobsArea.getHeight());
+    int x = (knobHolder.getWidth() - knobCount * cell - (int) (2 * counts.size()) * side) / 2;
+    const int top = juce::jmax (0, (knobHolder.getHeight() - total) / 2), knobY = top + OwnMark::height + captionGap, switchY = knobY + knobH + switchGap;
+
+    const auto toggleWidth = [] (const juce::ToggleButton& t) { return 34 + Space::s + 6 + juce::GlyphArrangement::getStringWidthInt (font (Type::value), t.getButtonText()); };
+    for (size_t g = 0, k = 0; g < counts.size(); ++g)
+    {
+        const int width = counts[g] * cell + 2 * side;
+        auto* mark = groupMarks[(int) g];
+        mark->showsLine = g > 0;
+        mark->knobWidth = width;
+        mark->setBounds (x, top, width, total);
+        mark->toBack();
+        for (int n = 0; n < counts[g]; ++n, ++k)
+        {
+            knobs[(int) k]->setKnobSize (Knob::Size::large);
+            knobs[(int) k]->setBounds (x + side + n * cell, knobY, cell, knobH);
+        }
+        if (g == 0)
+        {
+            const int gap = wide ? 16 : 10, v = voiceChoice->getPreferredWidth(), d = toggleWidth (*toggles[0]), b = toggleWidth (*toggles[1]);
+            juce::Rectangle<int> row (x + (width - v - d - b - 2 * gap) / 2, switchY, v + d + b + 2 * gap, switchHeight);
+            voiceChoice->setBounds (row.removeFromLeft (v));
+            row.removeFromLeft (gap);
+            toggles[0]->setBounds (row.removeFromLeft (d));
+            row.removeFromLeft (gap);
+            toggles[1]->setBounds (row);
+        }
+        if (g == 1)
+            toggles[2]->setBounds (juce::Rectangle<int> (x, switchY, width, switchHeight).withSizeKeepingCentre (toggleWidth (*toggles[2]), switchHeight));
+        x += width;
+    }
+}
+
 void BlockPanel::OwnMark::paint (juce::Graphics& g)
 {
     if (showsLine)
@@ -594,7 +688,7 @@ void BlockPanel::OwnMark::paint (juce::Graphics& g)
     }
     g.setColour (Colours::textMuted);
     g.setFont (font (Type::label));
-    g.drawText (labelText ("Timbrex"), getLocalBounds().removeFromRight (knobWidth).removeFromTop (height), juce::Justification::centredTop, false);
+    g.drawText (labelText (caption), getLocalBounds().removeFromRight (knobWidth).removeFromTop (height), juce::Justification::centredTop, false);
 }
 
 void BlockPanel::paint (juce::Graphics& g)
@@ -637,17 +731,18 @@ void BlockPanel::paint (juce::Graphics& g)
     g.drawText (joined ? style.subtitle + (style.hint.isEmpty() ? juce::String() : " · "_u + style.hint) : juce::String ("No Mix: path A goes to L and path B to R. A stereo path is summed to mono, and out-of-phase sound can cancel."),
                 h.removeFromTop (18), juce::Justification::centredLeft, true);
 
-    if (cabView != nullptr || vocareView != nullptr)   // o que está soando, à esquerda do liga/desliga
+    if (cabView != nullptr || vocareView != nullptr || albusCabView != nullptr)   // o que está soando, à esquerda do liga/desliga
     {
         auto now = headerArea.withTrimmedRight (powerSize + Space::l).removeFromRight (260);
         g.setFont (font (Type::title));
         g.setColour (cat);
         g.drawText (cabView != nullptr ? cabView->getMic() + " · "_u + cabView->getPosition()
+                    : albusCabView != nullptr ? albusCabView->getSpeaker() + " · "_u + albusCabView->getMic()
                                        : vocareView->getSetup() + " · "_u + vocareView->getVoicing(),
                     now.removeFromTop (28), juce::Justification::centredRight, false);
         g.setFont (font (Type::value));
         g.setColour (textSecondary);
-        g.drawText (cabView != nullptr ? cabView->getPlacement() : vocareView->getPlacement(), now.removeFromTop (18), juce::Justification::centredRight, false);
+        g.drawText (cabView != nullptr ? cabView->getPlacement() : albusCabView != nullptr ? albusCabView->getCabinet() : vocareView->getPlacement(), now.removeFromTop (18), juce::Justification::centredRight, false);
     }
 
     if (! emptyHintArea.isEmpty())

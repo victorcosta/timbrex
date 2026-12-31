@@ -4429,6 +4429,126 @@ namespace
             editor.removeFromDesktop();
     }
 
+    /** O painel do Albus (TBX-713, maquete albus.html): quatro grupos, com as chaves junto dos knobs que elas mudam. */
+    void checkAlbusPanel (TimbrexProcessor& proc, ui::BlockPanel& panel, const juce::String& tag, const juce::File& dir, TimbrexEditor& editor, const juce::String& size)
+    {
+        const auto knobs = findAll<ui::Knob> (panel);
+        juce::StringArray names;
+        for (auto* k : knobs) names.add (k->getTitle());
+        check (names == juce::StringArray { "Volume", "Treble", "Middle", "Bass", "Overdrive", "Ratio", "Master", "Presence", "Output" } && findAll<ui::LibraryBrowser> (panel).empty()
+                   && findAll<juce::ComboBox> (panel).empty(), tag + ": os oito knobs do original e o Output, sem biblioteca de arquivos"_u);
+        bool oneRow = true;
+        for (auto* k : knobs) oneRow = oneRow && k->getY() == knobs[0]->getY() && k->getKnobSize() == ui::Knob::Size::large;
+        const auto toggles = findAll<juce::ToggleButton> (panel);
+        auto options = findAll<ui::OptionButton> (panel);
+        std::sort (options.begin(), options.end(), [] (auto* l, auto* r) { return l->getX() < r->getX(); });   // a escolhida é a última dos filhos, para a borda dela ficar por cima
+        auto* holder = knobs[0]->getParentComponent();
+        bool below = toggles.size() == 3 && options.size() == 3, apart = true;
+        std::vector<juce::Rectangle<int>> boxes;
+        for (auto* o : options) boxes.push_back (holder->getLocalArea (o->getParentComponent(), o->getBounds()).reduced (1, 0));   // as opções se tocam na borda
+        for (auto* t : toggles) boxes.push_back (t->getBounds());
+        for (size_t i = 0; i < boxes.size(); ++i)
+        {
+            below = below && boxes[i].getY() >= knobs[0]->getBottom() && holder->getLocalBounds().contains (boxes[i]);
+            for (size_t j = i + 1; j < boxes.size(); ++j) apart = apart && ! boxes[i].intersects (boxes[j]);
+        }
+        const auto centre = [] (const juce::Component& c) { return c.getBounds().getCentreX(); };
+        check (oneRow && below && apart && toggles[1]->getRight() <= knobs[4]->getX() && centre (*toggles[2]) > knobs[4]->getX() && centre (*toggles[2]) < knobs[5]->getRight(),
+               tag + ": uma linha de knobs grandes, com as chaves embaixo do grupo delas"_u);
+        const bool wasOnDesktop = editor.isOnDesktop();   // sem janela não há handler de acessibilidade
+        if (! wasOnDesktop) { editor.addToDesktop (0); editor.setVisible (true); }
+        juce::StringArray voices;
+        bool said = true;
+        for (auto* o : options)
+        {
+            voices.add (o->getTitle());
+            auto* handler = o->getAccessibilityHandler();
+            said = said && handler != nullptr && handler->getRole() == juce::AccessibilityRole::radioButton && handler->getCurrentState().isChecked() == o->getToggleState() && o->getTooltip().isNotEmpty()
+                   && o->getWantsKeyboardFocus();
+        }
+        check (voices == juce::StringArray { "Voice Rock", "Voice Jazz", "Voice PAB" } && said && toggles[2]->getTitle() == "Overdrive channel" && toggles[2]->getButtonText() == "On",
+               tag + ": Voice como botões de opção com estado, e nomes para o leitor de tela"_u);
+        check (knobs[8]->getTooltip().contains ("Added by Timbrex") && knobs[8]->getDescription() == knobs[8]->getTooltip(), tag + ": a dica e o leitor de tela dizem que o Output é do Timbrex"_u);
+
+        const auto value = [&] (const char* p) { auto* q = proc.apvts.getParameter (juce::String ("albus1.") + p); return q->convertFrom0to1 (q->getValue()); };
+        const auto dim = [&] (int k) { return knobs[(size_t) k]->getAlpha() < 0.9f && knobs[(size_t) k]->isEnabled(); };
+        const bool start = ! dim (3) && dim (4) && dim (5);
+        options[2]->triggerClick();
+        toggles[2]->triggerClick();
+        settleUi();
+        check (start && value ("voice") == 2.0f && value ("odon") == 1.0f && dim (3) && ! dim (4) && ! dim (5) && knobs[3]->getTooltip().contains ("PAB"),
+               tag + ": PAB apaga o Bass e o canal overdrive acende os dois knobs dele; os apagados continuam girando"_u);
+        savePng (editor, dir.getChildFile ("painel-albus1-overdrive-" + size + ".png"), 1.0f);
+        options[2]->keyPressed (juce::KeyPress (juce::KeyPress::leftKey));
+        settleUi();
+        const bool arrow = value ("voice") == 1.0f && options[1]->getToggleState();
+        auto* voice = proc.apvts.getParameter ("albus1.voice");   // e a troca que vem de fora (host, preset, cena) chega ao painel
+        voice->setValueNotifyingHost (0.0f);
+        toggles[2]->triggerClick();
+        settleUi();
+        check (arrow && options[0]->getToggleState() && ! options[1]->getToggleState() && ! dim (3) && dim (4), tag + ": as setas andam na Voice, e a troca vinda do host aparece"_u);
+        if (! wasOnDesktop)
+            editor.removeFromDesktop();
+    }
+
+    /** O painel do Albus Cab (TBX-754, maquete albus-cab.html): um cartão por falante, com os microfones dele. */
+    void checkAlbusCabView (TimbrexProcessor& proc, TimbrexEditor& editor, ui::BlockPanel& panel, const juce::String& tag, const juce::File& dir, const juce::String& size)
+    {
+        const bool wasOnDesktop = editor.isOnDesktop();
+        if (! wasOnDesktop)
+        {
+            editor.setAlwaysOnTop (true);
+            editor.addToDesktop (0);
+            editor.setVisible (true);
+            juce::Process::makeForegroundProcess();
+            settleUi();
+        }
+        const auto views = findAll<ui::AlbusCabView> (panel);
+        check (views.size() == 1 && findAll<juce::ComboBox> (panel).empty(), tag + ": os cartões no lugar da lista"_u);
+        if (views.empty()) return;
+        auto* view = views[0];
+        const auto options = findAll<ui::OptionButton> (*view);
+        const auto setup = [&] { return juce::roundToInt (proc.apvts.getRawParameterValue ("albuscab1.setup")->load()); };
+        juce::StringArray titles;
+        bool said = true, fits = true;
+        for (auto* o : options)
+        {
+            titles.add (o->getTitle());
+            auto* h = o->getAccessibilityHandler();
+            said = said && h != nullptr && h->getRole() == juce::AccessibilityRole::radioButton && h->getCurrentState().isChecked() == o->getToggleState() && o->getWantsKeyboardFocus();
+            fits = fits && view->getLocalBounds().contains (o->getBounds());
+            for (auto* k : findAll<ui::Knob> (panel)) fits = fits && ! panel.getLocalArea (o, o->getLocalBounds()).intersects (panel.getLocalArea (k, k->getLocalBounds()));
+        }
+        check (titles.joinIntoString ("|") == "G12-65, e906, Dynamic|EVM12L, SM57, Dynamic|EVM12L, N22, Ribbon|EVM12L, Both mics, SM57 + N22" && said && fits,
+               tag + ": os quatro com nome, papel e estado para o leitor de tela, sem cobrir os knobs"_u);
+        check (setup() == 0 && view->getSpeaker() == "G12-65" && view->getMic() == "e906" && view->getCabinet() == "4x12 closed back", tag + ": começa no G12-65"_u);
+
+        realClick (editor, *options[3], { 12, 12 });
+        settleUi();
+        const bool both = setup() == 3 && view->getMic() == "Both mics";
+        const int left = view->getLocalBounds().getX() + 30, right = options[1]->getX() - 40, y = view->getHeight() / 2;
+        realClick (editor, *view, { left, y });   // no desenho da caixa
+        settleUi();
+        const bool first = setup() == 0;
+        realClick (editor, *view, { right, y });
+        settleUi();
+        check (both && first && setup() == 3, tag + ": clicar no cartão escolhe o falante e volta ao último microfone dele"_u);
+        savePng (editor, dir.getChildFile ("painel-albuscab1-evm-" + size + ".png"), 1.0f);
+
+        const auto presetBefore = proc.getPresetName();
+        static_cast<juce::Component*> (options[3])->keyPressed (key (juce::KeyPress::upKey));
+        settleUi();
+        const bool arrow = setup() == 2;
+        static_cast<juce::Component*> (options[1])->keyPressed (key (juce::KeyPress::spaceKey));
+        settleUi();
+        check (arrow && setup() == 1 && proc.getPresetName() == presetBefore && proc.apvts.getRawParameterValue ("albuscab1.bypass")->load() < 0.5f, tag + ": setas e Espaço ficam no gabinete"_u);
+        proc.apvts.getParameter ("albuscab1.setup")->setValueNotifyingHost (0.0f);
+        settleUi();
+        check (options[0]->getToggleState() && view->getSpeaker() == "G12-65", tag + ": a troca vinda do host aparece"_u);
+        if (! wasOnDesktop)
+            editor.removeFromDesktop();
+    }
+
     void testDensePanels (const juce::File& dir)
     {
         std::cout << "Painéis com muitos knobs (TBX-311)\n"_u;
@@ -4436,9 +4556,9 @@ namespace
         Rig rig;
         auto& proc = rig.proc;
         const auto eq = proc.addBlock ("eq");
-        const juce::StringArray added { eq, proc.addBlock ("pitch"), proc.addBlock ("octaver"), proc.addBlock ("dreamer"), proc.addBlock ("dreamercab"), proc.addBlock ("vocare"), proc.addBlock ("vocarecab") };   // TBX-409, TBX-713, TBX-753
+        const juce::StringArray added { eq, proc.addBlock ("pitch"), proc.addBlock ("octaver"), proc.addBlock ("dreamer"), proc.addBlock ("dreamercab"), proc.addBlock ("vocare"), proc.addBlock ("vocarecab"), proc.addBlock ("albus"), proc.addBlock ("albuscab") };   // TBX-409, TBX-713, TBX-753
         auto editor = makeEditor (proc);
-        for (const auto& blockId : juce::StringArray { added[0], "delay1", added[1], added[2], added[3], added[4], added[5], added[6], "amp1", "cab1" })   // amp e gabinete: TBX-417
+        for (const auto& blockId : juce::StringArray { added[0], "delay1", added[1], added[2], added[3], added[4], added[5], added[6], added[7], added[8], "amp1", "cab1" })   // amp e gabinete: TBX-417
             for (const auto size : { juce::Point<int> (1280, 800), juce::Point<int> (960, 600) })
             {
                 editor->setSize (size.x, size.y);
@@ -4485,6 +4605,10 @@ namespace
                 savePng (*editor, dir.getChildFile ("painel-" + blockId + "-" + juce::String (size.x) + ".png"), 1.0f);
                 if (blockId == "dreamercab1")
                     checkCabView (proc, *editor, *panel, tag, dir, juce::String (size.x));
+                if (blockId == "albus1")
+                    checkAlbusPanel (proc, *panel, tag, dir, *editor, juce::String (size.x));
+                if (blockId == "albuscab1")
+                    checkAlbusCabView (proc, *editor, *panel, tag, dir, juce::String (size.x));
                 if (blockId == "vocarecab1")
                     checkVocareCabView (proc, *editor, *panel, tag, dir, juce::String (size.x));
                 if (blockId == "dreamer1" || blockId == "vocare1")   // TBX-713: modelado, sem biblioteca de capturas; o Output é do Timbrex, e o painel diz isso

@@ -13,6 +13,8 @@
 #include "dsp/Delay.h"
 #include "dsp/Dreamer.h"
 #include "dsp/DreamerCab.h"
+#include "dsp/Albus.h"
+#include "dsp/AlbusCab.h"
 #include "dsp/Vocare.h"
 #include "dsp/VocareCab.h"
 #include "dsp/DualDelay.h"
@@ -55,7 +57,7 @@ namespace
     }
     Attr pctAttributes() { return Attr().withStringFromValueFunction (formatPct).withValueFromStringFunction (parsePct); }
 
-    // versionHint: 2 nos parâmetros que já existiam; os que entram depois sobem (TBX-417: 3; as instâncias 3 e 4 inteiras, TBX-702: 3; Dual Delay, TBX-703: 4; Dreamer, Vocare e Dreamer Cab, TBX-713 e TBX-751: 7).
+    // versionHint: 2 nos parâmetros que já existiam; os que entram depois sobem (TBX-417: 3; as instâncias 3 e 4 inteiras, TBX-702: 3; Dual Delay, TBX-703: 4; os amps e gabinetes modelados, TBX-713, TBX-751, TBX-753 e TBX-754: 7).
     // Os antigos nunca mudam.
     ParameterID pid (const String& prefix, const char* param, int version = 2)
     {
@@ -1413,23 +1415,78 @@ namespace
         BlockParam cut, mode;
     };
 
+    // O Albus: os oito knobs do original, o Output do Timbrex e as quatro chaves do original (Voice, Deep, Bright e o canal overdrive). "Overdrive" é o ganho entre os dois
+    // triodos do canal (o "Level" da folha); "Overdrive On" liga o canal. O padrão não é tudo no meio: com o Volume e o Master em 50 %, o limpo sai uns 15 dB abaixo do Dreamer,
+    // e o overdrive, uns 20 acima do limpo. Assim os amps entram em nível parecido, e os dois canais também (medido com guitarra gravada).
+    class AlbusBlock final : public ModeledAmpBlock<Albus>
+    {
+    public:
+        AlbusBlock (AudioProcessorValueTreeState& s, const String& id)
+            : ModeledAmpBlock (s, id), middle (param (*this, s, id, "middle")), overdrive (param (*this, s, id, "overdrive")), ratio (param (*this, s, id, "ratio")),
+              master (param (*this, s, id, "master")), presence (param (*this, s, id, "presence")), voice (param (*this, s, id, "voice")), deep (param (*this, s, id, "deep")),
+              bright (param (*this, s, id, "bright")), channel (param (*this, s, id, "odon")) {}
+
+        static void addParameters (AudioProcessorParameterGroup& g, const String& prefix, const String& name)
+        {
+            struct KnobInfo { const char* id; const char* label; float start; };
+            const auto pct = pctAttributes();
+            for (const auto& k : { KnobInfo { "volume", "Volume", 0.6f }, { "treble", "Treble", 0.5f }, { "middle", "Middle", 0.6f }, { "bass", "Bass", 0.45f }, { "overdrive", "Overdrive", 0.6f },
+                                   { "ratio", "Ratio", 0.12f }, { "master", "Master", 0.7f }, { "presence", "Presence", 0.4f } })
+                g.addChild (std::make_unique<Float> (pid (prefix, k.id, 7), pname (name, k.label), NormalisableRange<float> (0.0f, 1.0f, 0.01f), k.start, pct));
+            g.addChild (OutputGain::makeParameter (prefix, name, "Output", 7),
+                        std::make_unique<AudioParameterChoice> (pid (prefix, "voice", 7), pname (name, "Voice"), StringArray { "Rock", "Jazz", "PAB" }, 0),
+                        std::make_unique<AudioParameterBool> (pid (prefix, "deep", 7), pname (name, "Deep"), false),
+                        std::make_unique<AudioParameterBool> (pid (prefix, "bright", 7), pname (name, "Bright"), false),
+                        std::make_unique<AudioParameterBool> (pid (prefix, "odon", 7), pname (name, "Overdrive On"), false));
+        }
+
+        void process (dsp::ProcessContextReplacing<float>& ctx, const BlockContext& context) noexcept override
+        {
+            pedal.setMiddle (middle.load());
+            pedal.setOverdrive (overdrive.load());
+            pedal.setRatio (ratio.load());
+            pedal.setMaster (master.load());
+            pedal.setPresence (presence.load());
+            pedal.setVoice ((Albus::Voice) choiceIndex (voice, 2));
+            pedal.setDeep (deep.load() > 0.5f);
+            pedal.setBright (bright.load() > 0.5f);
+            pedal.setOverdriveOn (channel.load() > 0.5f);
+            ModeledAmpBlock::process (ctx, context);
+        }
+
+    private:
+        BlockParam middle, overdrive, ratio, master, presence, voice, deep, bright, channel;
+    };
+
     // --- Dreamer Cab (TBX-751): o gabinete de referência do Dreamer, com microfone e posição ----------
     // Medida -> Low Cut -> High Cut -> Volume, como no Cab. Microfone e posição são um parâmetro só: a DAW não consegue pedir uma combinação que não foi medida.
     // "setup" é para sempre estas 28, nesta ordem: a DAW guarda a automação como fração da lista, e crescer ou reordenar mudaria a já gravada. Medidas novas do mesmo
     // gabinete entram num parâmetro novo, com "Off" de padrão, que ligado substitui este.
-    class DreamerCabBlock final : public Block
+    // O Albus Cab (TBX-754) é o mesmo bloco com as quatro opções dele: falante e microfone num parâmetro só.
+    StringArray setupNames (const DreamerCab*)
+    {
+        StringArray names;
+        for (const auto& m : DreamerCab::setups()) names.add (String (m.mic) + " - " + m.position);
+        return names;
+    }
+    StringArray setupNames (const AlbusCab*)
+    {
+        StringArray names;
+        for (const auto& m : AlbusCab::setups) names.add (String (m.speaker) + " - " + m.mic);
+        return names;
+    }
+
+    template <class Cab>
+    class SetupCabBlock final : public Block
     {
     public:
-        DreamerCabBlock (AudioProcessorValueTreeState& s, const String& instanceId)
+        SetupCabBlock (AudioProcessorValueTreeState& s, const String& instanceId)
             : Block (instanceId, raw (s, instanceId, "bypass")), setup (param (*this, s, instanceId, "setup")), lowCutHz (param (*this, s, instanceId, "lowcut")),
               highCutHz (param (*this, s, instanceId, "highcut")), gain (param (*this, s, instanceId, "gain")) {}
 
         static void addParameters (AudioProcessorParameterGroup& g, const String& prefix, const String& name)
         {
-            StringArray names;
-            for (const auto& m : DreamerCab::setups())
-                names.add (String (m.mic) + " - " + m.position);
-            g.addChild (std::make_unique<AudioParameterChoice> (pid (prefix, "setup", 7), pname (name, "Mic Setup"), names, DreamerCab::defaultSetup),
+            g.addChild (std::make_unique<AudioParameterChoice> (pid (prefix, "setup", 7), pname (name, "Mic Setup"), setupNames ((const Cab*) nullptr), Cab::defaultSetup),
                         makeCutParameter (prefix, name, "lowcut", "Low Cut", CutFilter::Type::lowCut, 7),
                         makeCutParameter (prefix, name, "highcut", "High Cut", CutFilter::Type::highCut, 7),
                         OutputGain::makeParameter (prefix, name, "Volume", 7));
@@ -1450,7 +1507,7 @@ namespace
             auto& block = ctx.getOutputBlock();
             float* x = block.getChannelPointer (0);
             const int n = (int) block.getNumSamples();
-            cab.setSetup (choiceIndex (setup, DreamerCab::numIrs - 1));
+            cab.setSetup (choiceIndex (setup, Cab::numIrs - 1));
             cab.process (x, n);
             lowCut.setCutoffHz (lowCutHz.load());
             highCut.setCutoffHz (highCutHz.load());
@@ -1464,10 +1521,12 @@ namespace
 
     private:
         BlockParam setup, lowCutHz, highCutHz;
-        DreamerCab cab;
+        Cab cab;
         CutFilter lowCut { CutFilter::Type::lowCut }, highCut { CutFilter::Type::highCut };
         OutputGain gain;
     };
+    using DreamerCabBlock = SetupCabBlock<DreamerCab>;
+    using AlbusCabBlock = SetupCabBlock<AlbusCab>;
 
     // --- Vocare Cab (TBX-753): 11 captações, cada uma em Regular e EQ ------------------------------
     class VocareCabBlock final : public Block
@@ -1524,7 +1583,7 @@ namespace
     template <typename T>
     std::unique_ptr<Block> make (AudioProcessorValueTreeState& s, const String& id) { return std::make_unique<T> (s, id); }
 
-    const std::array<BlockTypeInfo, 32> types {{
+    const std::array<BlockTypeInfo, 34> types {{
         { BlockType::gate,   "gate",   "Gate",     4, GateBlock::addParameters,   make<GateBlock>, StereoRole::sum },
         { BlockType::amp,    "amp",    "Amp",      4, AmpBlock::addParameters,    make<AmpBlock>, StereoRole::sum },
         { BlockType::cab,    "cab",    "Cab", 4, CabBlock::addParameters,    make<CabBlock>, StereoRole::sum },
@@ -1557,6 +1616,8 @@ namespace
         { BlockType::dreamerCab, "dreamercab", "Dreamer Cab",   4, DreamerCabBlock::addParameters, make<DreamerCabBlock>, StereoRole::sum },
         { BlockType::vocare,     "vocare",     "Vocare",        4, VocareBlock::addParameters,     make<VocareBlock>, StereoRole::sum },
         { BlockType::vocareCab,  "vocarecab",  "Vocare Cab",    4, VocareCabBlock::addParameters,  make<VocareCabBlock>, StereoRole::sum },
+        { BlockType::albus,      "albus",      "Albus",         4, AlbusBlock::addParameters,      make<AlbusBlock>, StereoRole::sum },
+        { BlockType::albusCab,   "albuscab",   "Albus Cab",     4, AlbusCabBlock::addParameters,   make<AlbusCabBlock>, StereoRole::sum },
     }};
 }
 
@@ -1564,7 +1625,7 @@ std::span<const BlockTypeInfo> blockTypes() { return types; }
 
 juce::StringArray carriedParameters (const juce::String& fromType, const juce::String& toType)
 {
-    static const juce::StringArray reverbs { "room", "hall", "plate", "spring", "cloud" }, delays { "delay", "dualdelay" }, cabs { "cab", "dreamercab", "vocarecab" };
+    static const juce::StringArray reverbs { "room", "hall", "plate", "spring", "cloud" }, delays { "delay", "dualdelay" }, cabs { "cab", "dreamercab", "vocarecab", "albuscab" };
     juce::StringArray carried { "bypass" };
     if (reverbs.contains (fromType) && reverbs.contains (toType))
         carried.add ("mix");

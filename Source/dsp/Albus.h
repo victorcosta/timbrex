@@ -17,6 +17,7 @@ struct AlbusChannel
     std::array<double, 2> vs {}, is {};                        // telas: tensão e corrente de cada par
     double va = 0.0, vb = 0.0, vc = 0.0, vd = 0.0, ve = 0.0;   // fonte: placas da potência, telas, inversor, overdrive, pré limpo
     double iChoke = 0.0;
+    double resting = 1.0;           // 1 = o canal overdrive está parado, e x2 e p2 não são calculados
 };
 
 /** Albus: o Dumble Overdrive Special no 124 na versão de 1988 (TBX-713, ADR-013), da entrada Normal ao alto-falante.
@@ -91,6 +92,7 @@ private:
     tube::Matrices<9, 17, 5, 4> net3Master;  // com o Master fechado
     tube::Matrices<8, 17, 5, 4> net3;
     Channel rest {};
+    std::array<double, 10> restSlope {};   // quanto x2 em repouso anda por volt da fonte
     Smoothed volume { 0.5f }, treble { 0.5f }, middle { 0.5f }, bass { 0.5f }, rock { 1.0f }, jazz { 0.0f }, deep { 0.0f }, bright { 0.0f },
              overdrive { 0.5f }, ratio { 0.5f }, master { 0.5f }, presence { 0.5f }, channel { 0.0f };
     std::array<double, 13> last {};

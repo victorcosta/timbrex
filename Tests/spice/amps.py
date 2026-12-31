@@ -38,7 +38,9 @@ Albus (Dumble Overdrive Special no 124, versão de 1988; ADR-013): engenharia re
   transformador de saída   Hammond 1750W, substituta direta da 022889 (hammfg.com/files/parts/pdf/1750W.pdf): 2000:4, 22,8 e 0,41 ohm, 2,5 H a 1 V, fuga 1,31 mH
   fonte        transformador 022756 com 348-0-348 V; a resistência dele é calibrada para dar os 440 V medidos
   alto-falante dois Electro-Voice EVM12L de 8 ohm em paralelo: ressonância da folha do fabricante (55 Hz, Qes 0,245, Qms 4,37); não há curva de impedância publicada, então a
-               bobina é a do Celestion Blue
+               bobina é a do Celestion Blue, com 5,4 ohm de resistência (valor de um revendedor, não da folha)
+  suposições   a folha não diz a curva do Treble: linear. Os filtros da fonte depois do choke são os 22 uF da lista moderna: o valor original está ilegível. O C7 da chave Jazz é
+               0,005 uF: quem viu o amp relata dois de 0,01 em série
 """
 import os, sys
 import numpy as np
@@ -344,7 +346,8 @@ Ce ve 0 32u
 
 # 6L6GC: a forma da EL84, com a corrente de grade própria (a folha a traz até +20 V). Ajuste às curvas da GE com 400 V de tela, e com menos peso às de 250 e 300 V: placa 9 mA rms
 # (até 660 mA), tela 3 mA rms. O joelho de corrente baixa (menos de 50 V de placa com a grade abaixo de -10 V) fica até 30 mA abaixo: a linha de carga não passa ali.
-# Prova à parte, que não entrou no ajuste (--6l6): o par nominal da GE em 450/400 V e 5600 ohm dá 57 W a 2,2 %; a folha, 55 W a 1,8 %.
+# Prova à parte, que não entrou no ajuste (--6l6): o par nominal da GE em 450/400 V e 5600 ohm dá 57 W a 2,2 %; a folha, 55 W a 1,8 %. Com 270 V de tela, longe de onde o
+# Albus trabalha, sai de 14 a 19 % menos potência que na folha; e a tela em repouso puxa 8 mA, contra 5,6.
 L6GC = dict(G=4.1089e-4, C=0.089514, mu=8.4324, g=1.7273, muA=122.15, k=64.774, n=6.5113, a=0.4523, b=0.38538, k2=61.123, n2=1.7303)
 GRIDL6 = (1.3364e-3, 9.901, 0.9944)         # 5,3 mA a +4 V e 26 mA a +20 V
 def l6gc_def():

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../Theme.h"
+#include "OptionButton.h"
 
 #include <juce_audio_processors/juce_audio_processors.h>
 
@@ -69,19 +69,52 @@ public:
     void resized() override;
 
 private:
-    class Pick;
-
     void showSetup (int newIndex);
     void showVoicing (int newIndex);
-    void step (juce::OwnedArray<Pick>& group, int by);
 
     int setupIndex = 0, voicingIndex = 0, compactRightWidth = 0;
     juce::StringArray setupNames, voicingNames;
-    juce::OwnedArray<Pick> mics, blends, voices;
+    juce::OwnedArray<OptionButton> mics, blends, voices;
     juce::Label note;
     std::unique_ptr<juce::ParameterAttachment> setupAttachment, voicingAttachment;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (VocareCabView)
+};
+
+/** Painel do Albus Cab (TBX-754, maquete albus-cab.html): um cartão por falante, com o desenho da caixa e os microfones dele. Tudo é um parâmetro só ("setup"), com as opções
+    "falante - microfone". */
+class AlbusCabView final : public juce::Component
+{
+public:
+    explicit AlbusCabView (juce::RangedAudioParameter&);
+    ~AlbusCabView() override;
+
+    juce::String getSpeaker() const { return cards[(size_t) card()].name; }
+    juce::String getMic() const;
+    /** "4x12 closed back" ou "1x12 ported". */
+    juce::String getCabinet() const { return cards[(size_t) card()].cabinet; }
+    std::function<void()> onChange;
+
+    /** Escolhe o falante e volta ao último microfone usado nele. */
+    void pickSpeaker (int index);
+
+    void paint (juce::Graphics&) override;
+    void resized() override;
+    void mouseUp (const juce::MouseEvent&) override;
+
+private:
+    struct Card { const char* name; const char* cabinet; const char* maker; int speakers; int first, count; };   // first e count: as opções dele no parâmetro
+    static const std::array<Card, 2> cards;
+    int card() const { return index >= cards[1].first ? 1 : 0; }
+    void pick (int setup);
+
+    int index = 0;
+    std::array<int, 2> lastMic { 0, 3 };
+    std::array<juce::Rectangle<int>, 2> cardBounds;
+    juce::OwnedArray<OptionButton> options;
+    std::unique_ptr<juce::ParameterAttachment> attachment;
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (AlbusCabView)
 };
 
 } // namespace ui

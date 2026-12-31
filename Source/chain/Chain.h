@@ -11,7 +11,7 @@
 #include <vector>
 
 /** Máximo de blocos numa cadeia; precisa ser >= a soma de maxInstances de blockTypes() (testParameters confere). */
-inline constexpr int kPoolSize = 128;   // 32 tipos x 4 instâncias
+inline constexpr int kPoolSize = 136;   // 34 tipos x 4 instâncias
 
 /** Caudas guardadas ao mesmo tempo, contando as que já estão no fade final (as que soam inteiras são até maxTails). */
 inline constexpr int kTailSlots = 16;

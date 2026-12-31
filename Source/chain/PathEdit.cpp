@@ -180,7 +180,7 @@ namespace
                || (type == "wah" && inEveryScene (scenes, [&] (const SceneValues& s) { return valueOf (s, id + ".mode") < 0.25f; }));   // o Wah automático segue o volume da entrada
     }
     /** Linear, mas soma ou mistura L e R: só com os dois Pans no centro. */
-    bool isLinearAcrossSides (const juce::String& type) { return isAny (type, { "cab", "dreamercab", "vocarecab", "dualdelay", "room", "hall", "plate", "spring", "cloud", "chorus", "phaser", "rotary" }); }
+    bool isLinearAcrossSides (const juce::String& type) { return isAny (type, { "cab", "dreamercab", "vocarecab", "albuscab", "dualdelay", "room", "hall", "plate", "spring", "cloud", "chorus", "phaser", "rotary" }); }
     bool tracksPitch (const juce::String& type)         { return isAny (type, { "pitch", "octaver" }); }
 
     /** Sem oscilação nem sorteio próprios: o estado antigo se perde, e dois blocos iguais acabam iguais. */
@@ -189,7 +189,7 @@ namespace
         const auto type = preset::typeOf (id);
         if (type == "delay")   // a modulação tem fase própria
             return inEveryScene (scenes, [&] (const SceneValues& s) { return valueOf (s, id + ".moddepth") <= 0.0f; });
-        return isAny (type, { "gate", "amp", "cab", "compressor", "eq", "wah", "greendrive", "bbdrive", "centauro", "odc", "rato", "yellowdist", "cruncher", "bigfuzz", "boost", "dreamer", "dreamercab", "vocare", "vocarecab",
+        return isAny (type, { "gate", "amp", "cab", "compressor", "eq", "wah", "greendrive", "bbdrive", "centauro", "odc", "rato", "yellowdist", "cruncher", "bigfuzz", "boost", "dreamer", "dreamercab", "vocare", "vocarecab", "albus", "albuscab",
                               "dualdelay", "spring" });
     }
     /** A cópia continua de onde o original está, ou os dois recomeçam juntos. Room e Cloud têm sorteio próprio; Pitch e Octaver não se copiam no áudio. */

@@ -12,7 +12,7 @@ Plano mestre do projeto. Este topo diz onde cada tarefa está; o detalhe, com ac
 
 **Ao trabalhar aqui:** pegue a primeira tarefa da seção 2. Ao concluir, marque `[x]` no detalhe, preencha as **Evidências** e mude a tarefa de seção neste topo: para a 1 se falta o usuário testar, para a 3 depois que ele aprovar.
 
-Atualizado em 2026-12-30.
+Atualizado em 2026-12-31.
 
 ---
 
@@ -66,7 +66,7 @@ Testes que falharam uma vez e passaram ao repetir, sem mudança no código. **A 
 | | Tarefa | Observação |
 |---|---|---|
 | **Versão atual** | | |
-| 1 | TBX-713 (amps modelados) e TBX-754 (Albus Cab) | Dreamer aprovado (2026-12-29); Vocare aprovado, com a chave Bright / Dark (2026-12-30); Albus: circuito em DSP pronto e comparado com o ngspice, faltam o bloco, a tela e a audição; Albus Cab com os IRs escolhidos; falta o ADR do Dreamer e do Vocare |
+| 1 | TBX-713 (amps modelados) e TBX-754 (Albus Cab) | Dreamer aprovado (2026-12-29); Vocare aprovado, com a chave Bright / Dark (2026-12-30); Albus e Albus Cab no app (2026-12-31), à espera do usuário tocar; falta o ADR do Dreamer e do Vocare |
 | 2 | TBX-746 (Brit 800) e TBX-747 (Brit 2000) | 2203 e DSL100, escolhidos pelo usuário (2026-12-29); depois do Dreamer, que define a solução |
 | 4 | TBX-749 (Meridian) e TBX-748 (Elation) | 5150 e Ecstasy 101B, logo depois dos Marshalls (usuário, 2026-12-29); só pesquisa e planejamento por enquanto |
 | 5 | TBX-709 (acoplamento da UI) | atualizar o graphify antes de iniciar |
@@ -1422,7 +1422,7 @@ Tarefas criadas durante o uso do app. O número só identifica a tarefa; a ordem
   - **Conferido no ngspice:** com a fonte ajustada para os 440 V medidos na placa das 6L6, as outras tensões anotadas no amp real saem a até 4 %.
   - **Knob Overdrive:** curva linear.
   - **Maquete** (`docs/design/albus.html`): layout por grupo, escolhido pelo usuário (2026-12-30). A cópia com som fica em `~/Documents/Timbrex/Escuta/albus-2026-12-30/index.html`: guitarra real pelo circuito no ngspice, em todas as combinações de chaves.
-  - **A seguir:** bloco com os 14 parâmetros, painel, medida no callback do app e audição. O circuito em DSP está pronto (evidências abaixo).
+  - **A seguir:** o usuário tocar e aprovar; comparar com captura.
 - **Referências levantadas em 2026-12-22** (confirmar ao começar cada amp):
 
   | Amp | Esquema | Outras referências | Controles a confirmar |
@@ -1456,7 +1456,8 @@ Tarefas criadas durante o uso do app. O número só identifica a tarefa; a ordem
   - [x] Albus: circuito e controles aprovados pelo usuário (ADR-013, 2026-12-30)
   - [x] Albus: layout do painel escolhido na maquete (2026-12-30)
   - [x] Albus: cada estágio comparado com a simulação; CPU e latência medidas; aproximações documentadas (2026-12-30)
-  - [ ] Albus: bloco e painel no app; comparação com captura; aprovado de ouvido pelo usuário
+  - [x] Albus: bloco e painel no app, com preset, cenas, automação e desfazer (2026-12-31)
+  - [ ] Albus: comparado com captura; aprovado de ouvido pelo usuário, tocando
 - **Evidências, primeira versão do Dreamer (2026-12-29):**
   - **Solução:** quatro redes lineares ligadas às válvulas por poucas portas não lineares (`Source/dsp/TubeCircuit.h`, método K), resolvidas por Newton a cada amostra. Inversor, potência, transformador, alto-falante e realimentação formam uma rede só, sem atraso no laço. A peça comum serve aos próximos amps. Sem dependência nova.
   - **Peças, com fonte** (`Tests/spice/amps.py`): válvulas ajustadas às curvas da RCA (grade da 12AX7: medida por Dempwolf e Zoelzer, DAFx-11); [Hammond 1750H](https://www.hammfg.com/files/parts/pdf/1750H.pdf), substituta direta do transformador original; impedância do [Jensen C12K-2](https://www.jensentone.com/specification-sheet/481), medida pelo fabricante; GZ34 pela folha da Philips.
@@ -1540,7 +1541,7 @@ Tarefas criadas durante o uso do app. O número só identifica a tarefa; a ordem
   - **Não testado:** DAW e Windows.
   - **Escuta:** `~/Documents/Timbrex/Escuta/vocare-2026-12-30/index.html`, com a comparação do capacitor de 100 pF.
 
-- **Evidências, circuito do Albus em DSP (2026-12-30):** ainda sem bloco, tela nem audição.
+- **Evidências, Albus (2026-12-30 e 31):** ainda sem o usuário tocar.
   - **Solução:** a do Dreamer e do Vocare, com três redes (`Source/dsp/Albus.*`). Com o canal limpo, a rede do overdrive não é calculada.
   - **Contra o amp medido:** as sete tensões anotadas no nº 124 saem a até 4 %; só os 440 V da placa foram usados para calibrar. A potência saturada dá uns 100 W, o que o amp declara.
   - **6L6GC, nova:** ajustada às curvas da GE de 1959, com corrente de grade própria. O push-pull nominal da folha, que não entrou no ajuste, dá 57 W a 2,2 % no modelo e 55 W a 1,8 % na folha. Nos outros dois pontos, com 270 V de tela, o modelo dá 14 a 19 % menos potência: o Albus não trabalha ali.
@@ -1558,7 +1559,10 @@ Tarefas criadas durante o uso do app. O número só identifica a tarefa; a ordem
   - **Trocas tocando:** 18 trocas de knob, chave e canal, a 48 e 192 kHz, até 1,14x o regime. Nenhuma alocação.
   - **Aliasing** (0,25 V a 1,23 / 2,21 / 3,31 kHz): −91 / −87 / −86 dB no limpo; −59 / −45 / −39 com overdrive; −35 / −34 / −34 com tudo no máximo.
   - **Achados no caminho:** a carga do overdrive sobre o pré girava a fase dos graves e deixava a nota a −25 dB; entrou na rede. O capacitor do Jazz, encolhido aos poucos, saltava 1,9x a 192 kHz; agora quem abre é o contato.
-  - **Para os valores iniciais dos knobs:** com Volume e Master em 50 %, o limpo sai uns 15 dB abaixo do Dreamer, e o Ratio que iguala os canais fica abaixo de 10 %. Subir o Volume aproxima os dois. Definir no bloco.
+  - **Valores iniciais dos knobs:** com tudo no meio, o limpo sai uns 15 dB abaixo do Dreamer, e o overdrive, uns 20 acima do limpo. Começam em Volume 60, Treble 50, Middle 60, Bass 45, Overdrive 60, Ratio 12, Master 70 e Presence 40 %: o limpo fica a uns 3 dB do Dreamer, e o overdrive, de 3 a 6 dB acima do limpo.
+  - **Bloco:** 14 parâmetros por instância, 56 no total, no fim da lista; os 821 anteriores não mudam de lugar. No callback do app, em 44,1k/128, 226 µs no limpo (o Dreamer, 252).
+  - **Revisão independente do circuito:** nenhum bloqueante; a leitura do esquema foi refeita peça a peça e conferiu. Corrigidos: ligar o overdrive 100 ms depois de tocar forte dava um baque de 3,4 V no alto-falante, hoje de 0,4 V; e o teste de girar knobs, que só media estalo, agora confere que o som chega ao ajuste novo.
+  - **Revisão independente dos blocos (2026-12-31):** nenhum bloqueante para commit. Trocar de propósito dois parâmetros de lugar passava nos testes; agora o bloco é comparado com o circuito nos mesmos ajustes, e o teste pega. O botão direito deixou de trocar o falante no cartão do Albus Cab.
 
 ### TBX-714: Chave 808 / TS9 no Green Drive
 - **Papel:** dsp-engineer · **Depende de:** TBX-712 (Green Drive)
@@ -2592,6 +2596,7 @@ Comum aos pedais novos (TBX-716 a TBX-720): pedido do usuário (2026-12-21). Cad
   - [ ] arquivo e mudança no workflow aprovados pelo usuário
   - [ ] arquivo nos pacotes do Mac e do Windows, conferido nos zips do CI
   - [x] o aviso das IRs do Dreamer Cab incluído, com licença e adaptações
+  - **Albus Cab:** o crédito a Zach Weeks e a CC BY-SA 4.0 **precisam** ir nos pacotes: a licença exige, e os IRs são de terceiro (TBX-754). **Antes de qualquer merge na `main`**, e não só da próxima versão: cada push na `main` atualiza os pacotes públicos de teste (`ci.yml`, job `publish`), que hoje levam só o `LICENSE`. Correção mínima: copiar o `LICENSE.md` dos IRs para os dois pacotes. Espera a aprovação do usuário, por mexer no workflow.
   - **Vocare Cab:** sem crédito nos pacotes, por decisão do usuário (2026-12-30), que é o titular das IRs. A licença e o crédito pedido a terceiros continuam em `Resources/cabs/vocare-blue-ac-2x12/LICENSE.md`.
   - [ ] README (Créditos) apontando para o arquivo e regra de dependência nova no `AGENTS.md` §4
   - [ ] decidido o que fazer com a 0.2.0 já publicada
@@ -2628,7 +2633,7 @@ Comum aos pedais novos (TBX-716 a TBX-720): pedido do usuário (2026-12-21). Cad
 
 ### TBX-754: Albus Cab
 - **Papel:** dsp-engineer + designer-ui · **Depende de:** TBX-713 (Albus) para a audição · **Relacionado a:** TBX-751 (Dreamer Cab), TBX-753 (Vocare Cab), TBX-752 (Third-Party Notices)
-- **Situação (2026-12-30):** IRs escolhidos de ouvido pelo usuário; falta a maquete da interface e o bloco.
+- **Situação (2026-12-31):** no app; à espera do usuário tocar.
 - **Escolha do usuário (2026-12-30):** o padrão é o **G12-65**. O que ele mais gostou foi o **EVM12L com os dois microfones**. Ficam os quatro.
 - **Pedido do usuário:** o gabinete usado no nº 124; se não houver registro, o de John Mayer ou o do Enigmatic da UAD. Quer um som com essa cara.
 - **Pesquisa:**
@@ -2644,7 +2649,7 @@ Comum aos pedais novos (TBX-716 a TBX-720): pedido do usuário (2026-12-21). Cad
 
 - **Conclusão:** dois falantes cobrem as três referências. O **G12-65** é o de Mayer e de Ford; o **EVM12L** é o da própria Dumble. A UAD tem o EVM12L e, pela potência, provavelmente o G12-65.
 - **Proposta:** um bloco com a escolha do falante e do microfone, no motor do Dreamer Cab.
-- **IRs candidatos:** [TL806 e 1960B, de Zach Weeks](https://zachweeks.gumroad.com/l/tl806cabir), gratuitos, quatro WAVs mono de 24 bits a 96 kHz. Baixados pelo usuário; cópia em `~/Documents/Timbrex/Licencas/tl806-1960b-zach-weeks/`, fora do Git.
+- **IRs:** [TL806 e 1960B, de Zach Weeks](https://zachweeks.gumroad.com/l/tl806cabir), gratuitos, quatro WAVs mono de 24 bits a 96 kHz. Baixados pelo usuário; cópia em `~/Documents/Timbrex/Licencas/tl806-1960b-zach-weeks/`, fora do Git.
 
   | Falante | Caixa | Captação |
   |---|---|---|
@@ -2653,14 +2658,21 @@ Comum aos pedais novos (TBX-716 a TBX-720): pedido do usuário (2026-12-21). Cad
 
   - **Limite:** o G12-65 está num 4x12, e não num 2x12: o grave deve ser diferente do gabinete de Mayer.
   - **Licença:** CC BY-SA 4.0. Permite embutir, com crédito e com os IRs adaptados na mesma licença. É mais exigente que a CC BY dos outros dois gabinetes. **Só a página da loja a declara**, e não o README do pacote; a página está guardada junto dos arquivos.
-  - **Corte de agudos:** o autor recomenda 10 kHz no SM57 e no e906, e 8 kHz na fita e na soma. Aplicado na escuta; candidato a padrão do High Cut.
+  - **Corte de agudos:** o autor recomenda 10 kHz no SM57 e no e906, e 8 kHz na fita e na soma. Já vai dentro de cada IR: o High Cut do bloco começa em Off e soa como na escuta aprovada.
   - **Medido:** entre 130 e 250 Hz, o G12-65 tem uns 5 dB a mais que em 800 Hz. O EVM12L cai rápido abaixo de 100 Hz e tem menos agudo: de 9 a 12 dB a menos em 3,2 kHz.
   - **Alternativa:** IRs gravados pelo usuário, como nos outros gabinetes.
 - **Descartado:** o pacote G12-65 da Overdriven, porque a página não diz se permite redistribuir.
 - **Aceite:**
   - [x] falantes das três referências pesquisados
   - [x] IRs escolhidos de ouvido pelo usuário, com o circuito do Albus no simulador (2026-12-30); licença lida na página da loja
-  - [ ] interface aprovada antes do código
-  - [ ] bloco no app, com preset, cenas, automação, CPU e troca sem estalo, como na TBX-753 (Vocare Cab)
+  - [x] interface aprovada antes do código (maquete `docs/design/albus-cab.html`, 2026-12-31)
+  - [x] bloco no app, com preset, cenas, automação, CPU e troca sem estalo, como na TBX-753 (Vocare Cab)
+  - [ ] crédito e licença dos IRs nos pacotes (TBX-752): aqui o crédito é obrigatório
   - [ ] aprovado de ouvido pelo usuário, tocando
-- **Evidências:**
+- **Evidências:** (2026-12-31)
+  - **IRs:** quatro WAVs de 48 kHz e 24 bits, 49 KB no app. O corte em 85 ms muda até 1,5 dB abaixo de 80 Hz no G12-65 e até 0,3 dB acima de 100 Hz em todos. Os quatro têm o volume percebido do Dreamer Cab, medido com guitarra gravada pelo Albus.
+  - **Motor:** o do Dreamer Cab, num banco novo. Contra a conta direta, −127 dB ou melhor; 60 trocas ao acaso sem estalo; nenhuma alocação; 2,6 µs em 48k/128.
+  - **Atraso do microfone:** o som chega 0,7 ms depois do início do IR, e os outros gabinetes não têm isso. Cortar tiraria grave de baixo nível; ficou como o usuário ouviu.
+  - **Código comum:** o bloco do Dreamer Cab virou a base dos dois, e o botão de opção do Vocare Cab saiu para `OptionButton`, que a chave Voice do Albus também usa.
+  - **Escuta:** `~/Documents/Timbrex/Escuta/albus-cab-2026-12-31/index.html`, com o Albus do app.
+  - **Não testado:** tocar, DAW, Windows e VoiceOver de verdade.

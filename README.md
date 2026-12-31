@@ -131,4 +131,5 @@ Para começar, peça ao agente:
   - Plate de Dattorro do [Plateau](https://github.com/ValleyAudio/ValleyRackFree), de Dale Johnson / Valley Audio (GPL-3 ou posterior): bloco Plate
   - Spring Reverb do [BYOD](https://github.com/Chowdhury-DSP/BYOD) e [chowdsp_utils](https://github.com/Chowdhury-DSP/chowdsp_utils), de Jatin Chowdhury / ChowDSP (GPL-3; módulos do chowdsp_utils em GPL-3 e BSD-3): bloco Spring
   - [CloudSeedCore](https://github.com/GhostNoteAudio/CloudSeedCore), de Valdemar Erlingsson / Ghost Note Audio (MIT): bloco Cloud
+- IRs do Albus Cab: [TL806 and "Basement" 1960B Guitar Cab Impulse Responses](https://zachweeks.gumroad.com/l/tl806cabir), de Zach Weeks (CC BY-SA 4.0), adaptados; os arquivos adaptados seguem a mesma licença (`Resources/cabs/albus-g12-65-evm12l/LICENSE.md`)
 - [Big-Bubble-Muff-VST3](https://github.com/rations/Big-Bubble-Muff-VST3), de rations (MIT): netlist e dados de referência do ngspice usados nos testes do Big Fuzz (`Tests/BigBubbleMuffSpice.h`, com a licença); nenhum código copiado

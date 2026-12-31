@@ -36,6 +36,7 @@ Source/
   dsp/TubeCircuit.h   peças dos amps modelados: rede linear, válvulas em tabela e o Newton das portas (TBX-713)
   dsp/Dreamer.*       amp modelado (Deluxe Reverb AB763, canal Vibrato), sobre o PedalBase
   dsp/Vocare.*        amp modelado (AC30/6 Top Boost da JMI, 1964, reconstrução), idem
+  dsp/Albus.*         amp modelado (Dumble Overdrive Special nº 124, 1988, engenharia reversa; ADR-013), idem
   dsp/Delay.*         delay estéreo
   dsp/DualDelay.*     delay duplo (Dual e Ping-Pong), uma figura por lado (TBX-703)
   dsp/Tuner.*         afinador (YIN numa thread própria)

@@ -6,11 +6,12 @@
 #include <memory>
 #include <vector>
 
+class AlbusCab;
 class VocareCab;
 
-/** Convolução de gabinete por IR embutida (TBX-751, TBX-753). Mono, sem latência. Convolução própria, e não a do JUCE: aquela carrega a IR em segundo plano, e aqui a troca de microfone precisa cair no callback da cena. As IRs de cada banco ficam prontas
+/** Convolução de gabinete por IR embutida (TBX-751, TBX-753, TBX-754). Mono, sem latência. Convolução própria, e não a do JUCE: aquela carrega a IR em segundo plano, e aqui a troca de microfone precisa cair no callback da cena. As IRs de cada banco ficam prontas
     na memória, uma vez por taxa e divididas por todas as instâncias; trocar é um crossfade de 20 ms entre duas convoluções da mesma entrada.
-    Começo da IR em FIR direta (uma partição), o resto por FFT em partições iguais. DreamerCab e VocareCab são o mesmo motor em bancos diferentes. */
+    Começo da IR em FIR direta (uma partição), o resto por FFT em partições iguais. DreamerCab, VocareCab e AlbusCab são o mesmo motor em bancos diferentes. */
 class DreamerCab
 {
 public:
@@ -32,8 +33,9 @@ public:
     size_t getSharedBytes() const;
 
 private:
+    friend class AlbusCab;
     friend class VocareCab;
-    enum class Bank { dreamer, vocare };
+    enum class Bank { dreamer, vocare, albus };
 
     struct Set   // tudo o que não muda num banco numa taxa
     {

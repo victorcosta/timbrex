@@ -2596,7 +2596,7 @@ Comum aos pedais novos (TBX-716 a TBX-720): pedido do usuário (2026-12-21). Cad
   - [ ] arquivo e mudança no workflow aprovados pelo usuário
   - [ ] arquivo nos pacotes do Mac e do Windows, conferido nos zips do CI
   - [x] o aviso das IRs do Dreamer Cab incluído, com licença e adaptações
-  - **Albus Cab:** o crédito a Zach Weeks e a CC BY-SA 4.0 **precisam** ir nos pacotes: a licença exige, e os IRs são de terceiro (TBX-754). **Antes de qualquer merge na `main`**, e não só da próxima versão: cada push na `main` atualiza os pacotes públicos de teste (`ci.yml`, job `publish`), que hoje levam só o `LICENSE`. Correção mínima: copiar o `LICENSE.md` dos IRs para os dois pacotes. Espera a aprovação do usuário, por mexer no workflow.
+  - **Albus Cab:** a licença dos IRs (CC BY-SA 4.0, de terceiro) exige o crédito, e cada push na `main` publica os pacotes de teste. Desde 2026-12-31 o CI copia o aviso para os dois pacotes, como `LICENSE-Albus-Cab-IRs.md` (aprovado pelo usuário). Quando o `THIRD_PARTY_NOTICES.txt` entrar, pode passar para ele.
   - **Vocare Cab:** sem crédito nos pacotes, por decisão do usuário (2026-12-30), que é o titular das IRs. A licença e o crédito pedido a terceiros continuam em `Resources/cabs/vocare-blue-ac-2x12/LICENSE.md`.
   - [ ] README (Créditos) apontando para o arquivo e regra de dependência nova no `AGENTS.md` §4
   - [ ] decidido o que fazer com a 0.2.0 já publicada
@@ -2667,7 +2667,8 @@ Comum aos pedais novos (TBX-716 a TBX-720): pedido do usuário (2026-12-21). Cad
   - [x] IRs escolhidos de ouvido pelo usuário, com o circuito do Albus no simulador (2026-12-30); licença lida na página da loja
   - [x] interface aprovada antes do código (maquete `docs/design/albus-cab.html`, 2026-12-31)
   - [x] bloco no app, com preset, cenas, automação, CPU e troca sem estalo, como na TBX-753 (Vocare Cab)
-  - [ ] crédito e licença dos IRs nos pacotes (TBX-752): aqui o crédito é obrigatório
+  - [x] CI copia o crédito e a licença dos IRs para os dois pacotes (2026-12-31)
+  - [ ] aviso conferido nos zips do CI
   - [ ] aprovado de ouvido pelo usuário, tocando
 - **Evidências:** (2026-12-31)
   - **IRs:** quatro WAVs de 48 kHz e 24 bits, 49 KB no app. O corte em 85 ms muda até 1,5 dB abaixo de 80 Hz no G12-65 e até 0,3 dB acima de 100 Hz em todos. Os quatro têm o volume percebido do Dreamer Cab, medido com guitarra gravada pelo Albus.

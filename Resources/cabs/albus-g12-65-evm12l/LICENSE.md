@@ -1,6 +1,7 @@
 # Albus Cab impulse responses
 
-The four `.wav` files in this folder are adapted from **TL806 and "Basement" 1960B Guitar Cab Impulse Responses** by **Zach Weeks** (Epicurean Shoppe), captured at God City Studio in Salem, MA, in May 2022:
+The four Albus Cab impulse responses, `ac00.wav` to `ac03.wav`, are embedded in the Timbrex app and plugins. Their source files are in
+<https://github.com/victorcosta/timbrex/tree/main/Resources/cabs/albus-g12-65-evm12l>. They are adapted from **TL806 and "Basement" 1960B Guitar Cab Impulse Responses** by **Zach Weeks** (Epicurean Shoppe), captured at God City Studio in Salem, MA, in May 2022:
 <https://zachweeks.gumroad.com/l/tl806cabir>.
 
 The original work and these adapted files are licensed under the **Creative Commons Attribution-ShareAlike 4.0 International License** (CC BY-SA 4.0):

@@ -1,0 +1,180 @@
+* Albus (Dumble Overdrive Special no 124, 1988), canal limpo, Rock, knobs em 0,5. Gerado por amps.py
+.options reltol=1e-4 abstol=1e-10 vntol=1e-6 method=gear maxord=2
+.nodeset v(va)=440 v(p1)=190 v(p2)=190 v(p3)=200 v(p4)=200 v(p5)=280 v(p6)=290 v(vb)=438 v(vc)=420 v(vd)=293 v(ve)=285 v(k1)=1.5 v(k2)=1.5 v(k3)=1.5 v(k4)=1.5 v(k5)=57 v(tl)=55 v(g5)=55 v(g6)=55 v(ga)=-45.0 v(gb)=-45.0 v(p7)=439 v(p8)=439
+.subckt ax7 p g k
+Be e 0 V=((2.9087*(v(p,k)/96.511+v(g,k)+(0.7117)))>30 ? (2.9087*(v(p,k)/96.511+v(g,k)+(0.7117))) : ln(1+exp(max(min((2.9087*(v(p,k)/96.511+v(g,k)+(0.7117))),30),-60))))
+Bh h 0 V=((9.901*v(g,k))>30 ? (9.901*v(g,k)) : ln(1+exp(max(min((9.901*v(g,k)),30),-60))))
+Bk p k I=v(p,k)>0 ? 0.0007544*pwr(max(v(e),1e-30)/2.9087,1.751)*(1-exp(-max(v(p,k),0)/6.0)) : 0
+Bg g k I=0.0006177*pwr(max(v(h),1e-30)/9.901,1.314)
+.ends
+.subckt l6 p s g k
+Be e 0 V=((0.089514*(v(s,k)/8.4324+v(g,k)+max(v(p,k),0)/122.15))>30 ? (0.089514*(v(s,k)/8.4324+v(g,k)+max(v(p,k),0)/122.15)) : ln(1+exp(max(min((0.089514*(v(s,k)/8.4324+v(g,k)+max(v(p,k),0)/122.15)),30),-60))))
+Bh h 0 V=((9.901*v(g,k))>30 ? (9.901*v(g,k)) : ln(1+exp(max(min((9.901*v(g,k)),30),-60))))
+Bp p k I=v(p,k)<0 ? 10m*v(p,k) : 0.00041089*pwr(max(v(e),1e-30)/0.089514,1.7273)*max(v(p,k),0)/pwr(pwr(max(v(p,k),1e-9),6.5113)+pwr(64.774,6.5113),0.15357916237924837)
+Bs s k I=0.00041089*pwr(max(v(e),1e-30)/0.089514,1.7273)*(0.4523-0.38538*max(v(p,k),0)/pwr(pwr(max(v(p,k),1e-9),1.7303)+pwr(61.123,1.7303),0.5779344622319829))
+Bg g k I=0.0013364*pwr(max(v(h),1e-30)/9.901,0.9944)
+.ends
+Vin in 0 dc 0 ac 1 sin(0 0.1 220.0)
+* entrada Normal (o 1 M da entrada fica na fonte ideal)
+R2 in g1 33k
+X1 p1 g1 k1 ax7
+Cgp1 g1 p1 1.7p
+Cgk1 g1 k1 1.6p
+R4 k1 0 1500
+C1 k1 0 10u
+R3 ve p1 100k
+* equalização "Skyliner". Deep fecha o 300 pF; Rock e Jazz religam o Bass e a ponta de baixo do Treble; no centro (PAB) os dois ficam soltos
+C3 p1 mi 0.002u
+R6 mi 0 4.7meg
+C2 mi tt 300p
+Rdeep mi tt 1000000000000.0
+R5 p1 ts 150k
+C4 ts bt 0.1u
+C5 ts mw 0.01u
+Rmid mw 0 25000.0
+C6 bt bb 0.001u
+R9 bb 0 10k
+Rba bt bw 450000.0
+Rbb bw bb 50000.0
+Rta tt vi 125000.0
+Rtb vi tb 125000.0
+RS3a bw bt 1.0
+RS3b tb bt 1.0
+RS3c bw rj 1000000000000.0
+R7 rj vi 100k
+RS3d tb c7 1000000000000.0
+C7 c7 0 0.005u
+Rva vi vw 900000.0
+Rvb vw 0 100000.0
+Cbr vi vw 1e-16
+* segundo triodo, com a realimentação local de 40 M
+R11 vw g2 220k
+C9 vw g2 500p
+R12 g2 y1 20meg
+C10 y1 y2 0.05u
+R14 y2 p2 20meg
+X2 p2 g2 k2 ax7
+Cgp2 g2 p2 1.7p
+Cgk2 g2 k2 1.6p
+R17 k2 0 1500
+C12 k2 0 10u
+R16 ve p2 100k
+C11 p2 co 0.05u
+* relé do overdrive: no canal limpo, a entrada do overdrive vai ao terra
+RK2a mi2 co 1.0
+RK2b mi2 oo 1000000000000.0
+RK2c oi 0 1.0
+RK2d oi co 1000000000000.0
+* trimmer de entrada de 345,5 k, parado em 100 k ao terra, como medido
+R24 oi ot 220k
+Rtra ot ow 245.5k
+Rtrb ow 0 100k
+R25 ow g3 68k
+X3 p3 g3 k3 ax7
+Cgp3 g3 p3 1.7p
+Cgk3 g3 k3 1.6p
+R26 vd p3 100k
+R27 k3 0 1500
+C20 k3 0 4.7u
+C19 p3 k3 270p
+C18 p3 d1 0.01u
+* Overdrive ("Level" na folha): linear, como quem mediu o amp relata; a folha diz log
+R28 d1 lt 100k
+Rla lt lw 125000.0
+Rlb lw 0 125000.0
+R29 lw g4 180k
+X4 p4 g4 k4 ax7
+Cgp4 g4 p4 1.7p
+Cgk4 g4 k4 1.6p
+R30 vd p4 100k
+R31 k4 0 1500
+C23 k4 0 4.7u
+C22 p4 k4 270p
+C21 p4 d2 0.005u
+R32 d2 rt 150k
+Rra rt oo 50000.0
+Rrb oo 0 50000.0
+Rma mi2 x 900000.0
+Rmb x 0 100000.0
+C17 mi2 x 15p
+* inversor
+C24 x g5 0.02u
+X5 p5 g5 k5 ax7
+X6 p6 g6 k5 ax7
+Cgp5 g5 p5 1.7p
+Cgk5 g5 k5 1.6p
+Cgp6 g6 p6 1.7p
+Cgk6 g6 k5 1.6p
+R35 g5 tl 1meg
+R37 g6 tl 1meg
+R36 k5 tl 820
+R34 tl fb 24k
+C25 fb g6 0.1u
+R38 fb 0 390
+R33 out fb 4.7k
+Rpre fb pw 1000.0
+C26 pw 0 1u
+* trimmer de equilíbrio de 5 k no centro
+R39 vc p5 112.5k
+R40 vc p6 122.5k
+C27 p5 ga 0.1u
+C28 p6 gb 0.1u
+R41 ga bias 220k
+R42 gb bias 220k
+Vb bias 0 -45.0
+Rs0 ga gg0 5.1k
+Rsc0 vb sc0 470
+Xp0 p7 sc0 gg0 0 l6
+Rs1 ga gg1 5.1k
+Rsc1 vb sc1 470
+Xp1 p7 sc1 gg1 0 l6
+Rs2 gb gg2 5.1k
+Rsc2 vb sc2 470
+Xp2 p8 sc2 gg2 0 l6
+Rs3 gb gg3 5.1k
+Rsc3 vb sc3 470
+Xp3 p8 sc3 gg3 0 l6
+* transformador: as metades bem acopladas, como no Dreamer. A fase do secundário é a que torna a realimentação negativa
+V7 a7 p7 0
+V8 a8 p8 0
+R17t va7 a7 11.4
+R18t va8 a8 11.4
+E7 va va7 e 0 0.5
+E8 va8 va e 0 0.5
+F7 0 e V7 0.5
+F8 e 0 V8 0.5
+* indutância: 2,5 H a 1 V na folha; com a corrente de trabalho ela sobe. 12 H guarda a proporção que o AC30 medido pediu no Vocare
+Lm e 0 12
+Cw e 0 100p
+Ll e e2 1.31m
+Rl e2 e3 205.0
+E9 e3 e4 0 out 22.360679774997898
+Vl e4 0 0
+F9 out 0 Vl 22.360679774997898
+Re out sp1 2.7
+Lv1 sp1 sp2 0.000165885
+Lv2 sp2 sp3 0.00035017
+Rv2 sp2 sp3 4.0072
+Rm2 sp3 0 48.15918367346939
+Lm2 sp3 0 0.031890044255889975
+Cm2 sp3 0 0.00026257886234016403
+* fonte: diodos, 2 x 300 uF em série, choke 022699 (4 H, 108 ohm) e as quedas da folha; R18 e R19 alimentam a entrada FET, que não é modelada
+Bch 0 va I=0.0005419083319383015*pwr(max(490.7-v(va),1e-6),1.5)
+Ca va 0 150u
+Lch va lc 4
+Rch lc vb 108
+Cb vb 0 22u
+R65 vb vc 2.2k
+Cc vc 0 22u
+R66 vc vd 22k
+Cd vd 0 22u
+R67 vd ve 2.2k
+Ce ve 0 22u
+R18f ve 0 158.2k
+.control
+op
+print v(va) v(p1) v(p3) v(p5) v(p6) v(k5)
+ac dec 60 20 20k
+plot vdb(out)
+.endc
+.end

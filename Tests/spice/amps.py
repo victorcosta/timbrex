@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Referências do ngspice para os amps modelados (TBX-713). Gera Tests/AmpSpice.h, Tests/VocareSpice.h e os .cir de cir/ (ver README.md).
+"""Referências do ngspice para os amps modelados (TBX-713). Gera Tests/AmpSpice.h, Tests/VocareSpice.h, Tests/AlbusSpice.h e os .cir de cir/ (ver README.md).
 
-    python3 Tests/spice/amps.py [--lib /caminho/libngspice.dylib] [--op] [dreamer|vocare]     # --op: só o ponto de repouso contra o esquema
+    python3 Tests/spice/amps.py [--lib /caminho/libngspice.dylib] [--op] [dreamer|vocare|albus]     # --op: só o ponto de repouso contra o esquema
     python3 Tests/spice/amps.py --physical                                                      # a potência do Vocare contra um AC30 medido
+    python3 Tests/spice/amps.py --6l6                                                           # a 6L6GC do Albus contra os pontos nominais da GE
 
 Cada circuito foi escrito a partir das folhas de fábrica, não do código do Timbrex. Nada aqui lê Source/.
 O que esta referência prova: que o DSP resolve o circuito como o ngspice, com as MESMAS equações de válvula. As equações em si são conferidas
@@ -28,6 +29,16 @@ Vocare (Vox AC30 Top Boost, JMI 1964), uma reconstrução: não há folha de fá
   transformador de saída   Hammond 1750V, substituta da original do AC30 (hammfg.com/files/parts/pdf/1750V.pdf): 4000:8, 2 x 70,3 e 0,72 ohm, 6,3 H a 1 V, fuga 5,14 mH
   alto-falante Celestion Blue 8 ohm, sem gabinete: impedância medida por Zollner (gitec-forum-eng.de, poteg-11-2, fig. 11.6). O AC30 usa dois de 16 ohm em paralelo.
   referência física   Zollner, "Physics of the Electric Guitar", 10.5 (gitec-forum-eng.de, poteg-10-05-12): um AC30 do início dos anos 60 medido em bancada
+
+Albus (Dumble Overdrive Special no 124, versão de 1988; ADR-013): engenharia reversa, não há folha de fábrica.
+  circuito     folha 1.4 do Amp Garage, desenhada por icracer (github.com/mathgeek2/dumble_124_simulation, TAG_124_Schematic.pdf). Ela traz mudanças de um construtor (MP Manning, 2025);
+               aqui ficam os valores originais, que aparecem apagados na folha ou na lista de mudanças dela
+  tensões      as cinco anotadas na folha, medidas no amp real por Ayan Gill (ampgarage.com/forum/viewtopic.php?t=5719)
+  6L6GC        GE ET-T1515A, 3-59 (frank.pocnet.net/sheets/093/6/6L6GC.pdf), com as curvas de tela e de grade
+  transformador de saída   Hammond 1750W, substituta direta da 022889 (hammfg.com/files/parts/pdf/1750W.pdf): 2000:4, 22,8 e 0,41 ohm, 2,5 H a 1 V, fuga 1,31 mH
+  fonte        transformador 022756 com 348-0-348 V; a resistência dele é calibrada para dar os 440 V medidos
+  alto-falante dois Electro-Voice EVM12L de 8 ohm em paralelo: ressonância da folha do fabricante (55 Hz, Qes 0,245, Qms 4,37); não há curva de impedância publicada, então a
+               bobina é a do Celestion Blue
 """
 import os, sys
 import numpy as np
@@ -331,6 +342,177 @@ Ce ve 0 32u
     if drive: net += f"Vxd xd 0 {drive}\n"
     return net
 
+# 6L6GC: a forma da EL84, com a corrente de grade própria (a folha a traz até +20 V). Ajuste às curvas da GE com 400 V de tela, e com menos peso às de 250 e 300 V: placa 9 mA rms
+# (até 660 mA), tela 3 mA rms. O joelho de corrente baixa (menos de 50 V de placa com a grade abaixo de -10 V) fica até 30 mA abaixo: a linha de carga não passa ali.
+# Prova à parte, que não entrou no ajuste (--6l6): o par nominal da GE em 450/400 V e 5600 ohm dá 57 W a 2,2 %; a folha, 55 W a 1,8 %.
+L6GC = dict(G=4.1089e-4, C=0.089514, mu=8.4324, g=1.7273, muA=122.15, k=64.774, n=6.5113, a=0.4523, b=0.38538, k2=61.123, n2=1.7303)
+GRIDL6 = (1.3364e-3, 9.901, 0.9944)         # 5,3 mA a +4 V e 26 mA a +20 V
+def l6gc_def():
+    q = L6GC; Gg, Cg, x = GRIDL6
+    ic = f"{q['G']}*pwr(max(v(e),1e-30)/{q['C']},{q['g']})"
+    knee = lambda k, n: f"max(v(p,k),0)/pwr(pwr(max(v(p,k),1e-9),{n})+pwr({k},{n}),{1/n})"
+    return f""".subckt l6 p s g k
+Be e 0 V={soft(f"({q['C']}*(v(s,k)/{q['mu']}+v(g,k)+max(v(p,k),0)/{q['muA']}))")}
+Bh h 0 V={soft(f'({Cg}*v(g,k))')}
+Bp p k I=v(p,k)<0 ? 10m*v(p,k) : {ic}*{knee(q['k'], q['n'])}
+Bs s k I={ic}*({q['a']}-{q['b']}*{knee(q['k2'], q['n2'])})
+Bg g k I={Gg}*pwr(max(v(h),1e-30)/{Cg},{x})
+.ends
+"""
+
+# as cinco tensões medidas no amp; p1 e p2 = pré limpo, p3 e p4 = overdrive, p5 e p6 = inversor (o lado do sinal e o da realimentação)
+ALB_SCHEMATIC = {"va": 440, "p1": 190, "p2": 190, "p3": 200, "p4": 200, "p5": 280, "p6": 290}
+# Retificador de onda completa com capacitor: carga média = 4 sqrt(2) / (3 pi R sqrt(Vp)) queda^1,5, com a queda pequena diante do pico. Vp = 348 V sqrt(2) menos dois diodos.
+# R não é conhecida: 50 ohm dá os 440 V medidos.
+ALB_PEAK, ALB_RS = 490.7, 50.0
+ALB_LAW = 4 * np.sqrt(2) / (3 * np.pi * ALB_RS * np.sqrt(ALB_PEAK))
+ALB_BIAS = -45.0                            # não medido no 124: escolhido para um repouso típico, 40 mA por válvula (60 % da dissipação)
+EVM = (5.4, BLUE[1], BLUE[2], BLUE[3], 55.0, 4.37, 5.4 * 4.37 / 0.245)
+ROCK, JAZZ, PAB = 0, 1, 2
+def albus(k, src):
+    """Dumble Overdrive Special no 124 (1988). k = Volume, Treble, Middle, Bass, Overdrive, Ratio, Master, Presence, Voice, Deep, Bright, canal overdrive."""
+    v, t, m, b = aud(k[0]), k[1], aud(k[2]), aud(k[3]); lev, rat, mas, pre = k[4], k[5], aud(k[6]), k[7]
+    voice, deep, bright, od = (int(x) for x in k[8:12]); N = np.sqrt(2000 / 4)
+    on = lambda x: 1.0 if x else 1e12
+    caps = lambda n, p, g, c: f"Cgp{n} {g} {p} 1.7p\nCgk{n} {g} {c} 1.6p\n"
+    Re, L1, L2, R2, f0, Q, Rm = EVM; w0 = 2 * np.pi * f0
+    start = ".nodeset " + " ".join(f"v({n})={x}" for n, x in {**ALB_SCHEMATIC, "vb": 438, "vc": 420, "vd": 293, "ve": 285, "k1": 1.5, "k2": 1.5, "k3": 1.5, "k4": 1.5,
+                                                             "k5": 57, "tl": 55, "g5": 55, "g6": 55, "ga": ALB_BIAS, "gb": ALB_BIAS, "p7": 439, "p8": 439}.items()) + "\n"
+    return start + triode_def("ax7") + l6gc_def() + f"""Vin in 0 {src}
+* entrada Normal (o 1 M da entrada fica na fonte ideal)
+R2 in g1 33k
+X1 p1 g1 k1 ax7
+{caps(1, 'p1', 'g1', 'k1')}R4 k1 0 1500
+C1 k1 0 10u
+R3 ve p1 100k
+* equalização "Skyliner". Deep fecha o 300 pF; Rock e Jazz religam o Bass e a ponta de baixo do Treble; no centro (PAB) os dois ficam soltos
+C3 p1 mi 0.002u
+R6 mi 0 4.7meg
+C2 mi tt 300p
+Rdeep mi tt {on(deep)}
+R5 p1 ts 150k
+C4 ts bt 0.1u
+C5 ts mw 0.01u
+Rmid mw 0 {R(m * 250e3)}
+C6 bt bb 0.001u
+R9 bb 0 10k
+Rba bt bw {R((1 - b) * 500e3)}
+Rbb bw bb {R(b * 500e3)}
+Rta tt vi {R((1 - t) * 250e3)}
+Rtb vi tb {R(t * 250e3)}
+RS3a bw bt {on(voice == ROCK)}
+RS3b tb bt {on(voice == ROCK)}
+RS3c bw rj {on(voice == JAZZ)}
+R7 rj vi 100k
+RS3d tb c7 {on(voice == JAZZ)}
+C7 c7 0 0.005u
+Rva vi vw {R((1 - v) * 1e6)}
+Rvb vw 0 {R(v * 1e6)}
+Cbr vi vw {'300p' if bright else '1e-16'}
+* segundo triodo, com a realimentação local de 40 M
+R11 vw g2 220k
+C9 vw g2 500p
+R12 g2 y1 20meg
+C10 y1 y2 0.05u
+R14 y2 p2 20meg
+X2 p2 g2 k2 ax7
+{caps(2, 'p2', 'g2', 'k2')}R17 k2 0 1500
+C12 k2 0 10u
+R16 ve p2 100k
+C11 p2 co 0.05u
+* relé do overdrive: no canal limpo, a entrada do overdrive vai ao terra
+RK2a mi2 co {on(not od)}
+RK2b mi2 oo {on(od)}
+RK2c oi 0 {on(not od)}
+RK2d oi co {on(od)}
+* trimmer de entrada de 345,5 k, parado em 100 k ao terra, como medido
+R24 oi ot 220k
+Rtra ot ow 245.5k
+Rtrb ow 0 100k
+R25 ow g3 68k
+X3 p3 g3 k3 ax7
+{caps(3, 'p3', 'g3', 'k3')}R26 vd p3 100k
+R27 k3 0 1500
+C20 k3 0 4.7u
+C19 p3 k3 270p
+C18 p3 d1 0.01u
+* Overdrive ("Level" na folha): linear, como quem mediu o amp relata; a folha diz log
+R28 d1 lt 100k
+Rla lt lw {R((1 - lev) * 250e3)}
+Rlb lw 0 {R(lev * 250e3)}
+R29 lw g4 180k
+X4 p4 g4 k4 ax7
+{caps(4, 'p4', 'g4', 'k4')}R30 vd p4 100k
+R31 k4 0 1500
+C23 k4 0 4.7u
+C22 p4 k4 270p
+C21 p4 d2 0.005u
+R32 d2 rt 150k
+Rra rt oo {R((1 - rat) * 100e3)}
+Rrb oo 0 {R(rat * 100e3)}
+Rma mi2 x {R((1 - mas) * 1e6)}
+Rmb x 0 {R(mas * 1e6)}
+C17 mi2 x 15p
+* inversor
+C24 x g5 0.02u
+X5 p5 g5 k5 ax7
+X6 p6 g6 k5 ax7
+{caps(5, 'p5', 'g5', 'k5')}{caps(6, 'p6', 'g6', 'k5')}R35 g5 tl 1meg
+R37 g6 tl 1meg
+R36 k5 tl 820
+R34 tl fb 24k
+C25 fb g6 0.1u
+R38 fb 0 390
+R33 out fb 4.7k
+Rpre fb pw {R((1 - pre) * 2e3)}
+C26 pw 0 1u
+* trimmer de equilíbrio de 5 k no centro
+R39 vc p5 112.5k
+R40 vc p6 122.5k
+C27 p5 ga 0.1u
+C28 p6 gb 0.1u
+R41 ga bias 220k
+R42 gb bias 220k
+Vb bias 0 {ALB_BIAS}
+""" + "".join(f"Rs{i} {g} gg{i} 5.1k\nRsc{i} vb sc{i} 470\nXp{i} {p} sc{i} gg{i} 0 l6\n" for i, (g, p) in enumerate((("ga", "p7"), ("ga", "p7"), ("gb", "p8"), ("gb", "p8")))) + f"""* transformador: as metades bem acopladas, como no Dreamer. A fase do secundário é a que torna a realimentação negativa
+V7 a7 p7 0
+V8 a8 p8 0
+R17t va7 a7 11.4
+R18t va8 a8 11.4
+E7 va va7 e 0 0.5
+E8 va8 va e 0 0.5
+F7 0 e V7 0.5
+F8 e 0 V8 0.5
+* indutância: 2,5 H a 1 V na folha; com a corrente de trabalho ela sobe. 12 H guarda a proporção que o AC30 medido pediu no Vocare
+Lm e 0 12
+Cw e 0 100p
+Ll e e2 1.31m
+Rl e2 e3 {0.41 * N * N}
+E9 e3 e4 0 out {N}
+Vl e4 0 0
+F9 out 0 Vl {N}
+Re out sp1 {Re / 2}
+Lv1 sp1 sp2 {L1 / 2}
+Lv2 sp2 sp3 {L2 / 2}
+Rv2 sp2 sp3 {R2 / 2}
+Rm2 sp3 0 {Rm / 2}
+Lm2 sp3 0 {Rm / 2 / (w0 * Q)}
+Cm2 sp3 0 {2 * Q / (w0 * Rm)}
+* fonte: diodos, 2 x 300 uF em série, choke 022699 (4 H, 108 ohm) e as quedas da folha; R18 e R19 alimentam a entrada FET, que não é modelada
+Bch 0 va I={ALB_LAW}*pwr(max({ALB_PEAK}-v(va),1e-6),1.5)
+Ca va 0 150u
+Lch va lc 4
+Rch lc vb 108
+Cb vb 0 22u
+R65 vb vc 2.2k
+Cc vc 0 22u
+R66 vc vd 22k
+Cd vd 0 22u
+R67 vd ve 2.2k
+Ce ve 0 22u
+R18f ve 0 158.2k
+"""
+
 FREQS = [40, 82, 100, 200, 400, 700, 1000, 2000, 3000, 5000, 8000, 12000]
 STAGES = ["g2", "g4", "q", "g7", "out"]       # depois do Volume; grade do estágio extra; saída dele; grade de uma 6V6; alto-falante
 AMPS, F0, NHARM = [0.02, 0.1, 0.4], 220.0, 20
@@ -509,7 +691,101 @@ namespace vocareSpice
        ", ".join("{ { %s }, %.2ff }" % (", ".join("%.2ff" % x for x in k), a) for k, a in notes), len(waves), len(waves[0]),
        ",\n".join("      { " + row([("%.4g" % x if "." in "%.4g" % x or "e" in "%.4g" % x else "%.4g.0" % x) + "f" for x in w]) + " }" for w in waves)))
 
+ALB_STAGES = ["g2", "co", "x", "gg0", "out"]     # grade do 2o triodo; saída do pré limpo; entrada do inversor; grade de uma 6L6; alto-falante
+M_ = (.5, .5, .5, .5, .5, .5, .5, .5)
+ALB_SMALL = [(*M_, v, d, b, 0) for v, d, b in ((0, 0, 0), (1, 0, 0), (2, 0, 0), (0, 1, 0), (0, 0, 1), (1, 1, 1), (2, 1, 1))]
+ALB_SMALL += [(.2, *M_[1:], 0, 0, 1, 0), (1, *M_[1:], 0, 0, 0, 0)] + [(*(x if i == j else .5 for i in range(8)), v, 0, 0, 0) for j in (1, 2, 3, 6, 7) for x, v in ((.1 if j == 6 else 0, 0), (1, 1))]   # Master em 0 é silêncio: nada a comparar
+ALB_SMALL += [(*M_, 0, 0, 0, 1), (*M_, 2, 1, 0, 1), (.5, .5, .5, .5, .1, 1, .5, .5, 0, 0, 0, 1), (.5, .5, .5, .5, 1, .1, .5, .5, 1, 0, 1, 1)]
+ALB_BIG = [(.5, .5, .5, .5, .5, .5, .5, .5, 0, 0, 0, 0), (.7, .5, .5, .5, .5, .5, .7, .5, 0, 0, 0, 0), (.5, .5, .6, .4, .5, .5, 1, .5, 2, 0, 0, 0),
+           (.5, .5, .5, .5, .3, .5, .35, .5, 0, 0, 0, 1), (.5, .5, .6, .45, .7, .3, .4, .4, 0, 1, 0, 1), (.7, .6, .5, .5, 1, .5, .7, .5, 2, 0, 1, 1)]
+ALB_NOTES = [((.6, .5, .5, .5, .5, .5, .6, .5, 0, 0, 0, 0), 0.3), ((.6, .5, .6, .5, .7, .4, .5, .4, 0, 1, 0, 1), 0.2)]
+ALB_NAMES = ["va", "vb", "vc", "vd", "ve", "p1", "k1", "p2", "p3", "k3", "p4", "p5", "p6", "k5", "p7"]
+
+def albus_op(ng): return [x[0] for x in ng.run(albus((*M_, 0, 0, 0, 0), "dc 0"), ".op", ALB_NAMES)]
+def albus_main():
+    ng = Ng(LIB); op = albus_op(ng); small, bigs, waves = [], [], []
+    text = lambda k: ", ".join("%.2ff" % x for x in k)
+    for k in ALB_SMALL:
+        v = ng.run(albus(k, "dc 0 ac 1"), ".ac dec 60 20 20k", ["frequency", *ALB_STAGES]); f = np.log(v[0].real)
+        small.append("        { { %s }, { %s } }," % (text(k), ",\n            ".join("{ " + ", ".join("%.3f" % x for x in np.interp(np.log(FREQS), f, 20 * np.log10(np.abs(s) + 1e-15))) + " }" for s in v[1:])))
+    for k in ALB_BIG:
+        r = []
+        for a in AMPS:
+            T = 0.6 + 8 / F0; fs = 192000.0
+            t, o, va = ng.run(OPTIONS + albus(k, f"dc 0 sin(0 {a} {F0})"), f".tran 5u {T} 0 5u", ["time", "out", "va"])
+            if t[-1] < 0.999 * T: raise RuntimeError(f"transiente parou com {k}")
+            n = int(round(fs / F0 * 8)); u = T - np.arange(n)[::-1] / fs; y = np.interp(u, t, o)
+            h = [abs(2 / n * np.sum(y * np.exp(-2j * np.pi * F0 * q * u))) for q in range(1, NHARM + 1)]
+            r.append((h[0], h[1], h[2], float(np.sqrt(np.sum(np.square(h[1:]))) / h[0]), float(np.mean(np.interp(u, t, va)))))
+        print(k, r, flush=True)
+        bigs.append("        { { %s }, { %s } }," % (text(k), ", ".join("{ %.5g, %.3g, %.3g, %.5f, %.1f }" % b for b in r)))
+    for k, a in ALB_NOTES:
+        net = albus(k, "dc 0").replace("Vin in 0 dc 0", f"Bin in 0 V={a}*exp(-time/0.08)*({PLUCK})")
+        t, o = ng.run(OPTIONS + net, ".tran 2.5u 0.12 0 2.5u", ["time", "out"])
+        if t[-1] < 0.1199: raise RuntimeError("transiente da nota parou")
+        waves.append(np.interp(np.arange(int(0.12 * RATE)) / RATE, t, o))
+    with open(os.path.join(HERE, "cir", "albus.cir"), "w") as f:
+        f.write("* Albus (Dumble Overdrive Special no 124, 1988), canal limpo, Rock, knobs em 0,5. Gerado por amps.py\n" + OPTIONS + albus((*M_, 0, 0, 0, 0), f"dc 0 ac 1 sin(0 0.1 {F0})")
+                + ".control\nop\nprint v(va) v(p1) v(p3) v(p5) v(p6) v(k5)\nac dec 60 20 20k\nplot vdb(out)\n.endc\n.end\n")
+    row = lambda xs, n=16: ",\n        ".join(", ".join(xs[i:i + n]) for i in range(0, len(xs), n))
+    with open(os.path.join(HERE, "..", "AlbusSpice.h"), "w") as f:
+        f.write("""#pragma once
+
+// GERADO por Tests/spice/amps.py (ngspice 47). Não editar à mão: ver Tests/spice/README.md.
+// Conformidade com a SIMULAÇÃO do Overdrive Special no 124 (engenharia reversa), não com um amp físico.
+namespace albusSpice
+{
+    struct Bias { const char* node; double spice, schematic; };   // V; schematic = medida no amp e anotada na folha, 0 = sem medida
+    inline constexpr Bias bias[] { %s };
+    constexpr double freqs[] { %s };   // Hz
+    // knobs: Volume, Treble, Middle, Bass, Overdrive, Ratio, Master, Presence, Voice (0 = Rock, 1 = Jazz, 2 = PAB), Deep, Bright, canal overdrive
+    // nós: grade do 2o triodo, saída do pré limpo, entrada do inversor, grade de uma 6L6, alto-falante
+    struct Small { float knobs[12]; double db[%d][%d]; };   // dB por volt na entrada
+    inline constexpr Small small[] {
+%s
+    };
+    constexpr double amps[] { %s };   // V de pico, seno de %g Hz
+    constexpr double f0 = %g;
+    constexpr int numHarmonics = %d;
+    struct Level { double h1, h2, h3, thd, supply; };   // V no alto-falante (pico) e as placas da potência (V)
+    struct Big { float knobs[12]; Level level[%d]; };
+    inline constexpr Big big[] {
+%s
+    };
+    constexpr double noteRate = %g;
+    inline constexpr struct { float knobs[12]; float amp; } notes[] { %s };
+    inline constexpr float wave[%d][%d] {
+%s
+    };
+}
+""" % (", ".join('{ "%s", %.2f, %g }' % (n, x, ALB_SCHEMATIC.get(n, 0)) for n, x in zip(ALB_NAMES, op)), ", ".join(map(str, FREQS)), len(ALB_STAGES), len(FREQS), "\n".join(small),
+       ", ".join(map(str, AMPS)), F0, F0, NHARM, len(AMPS), "\n".join(bigs), RATE,
+       ", ".join("{ { %s }, %.2ff }" % (text(k), a) for k, a in ALB_NOTES), len(waves), len(waves[0]),
+       ",\n".join("      { " + row([("%.4g" % x if "." in "%.4g" % x or "e" in "%.4g" % x else "%.4g.0" % x) + "f" for x in w]) + " }" for w in waves)))
+
+def check_6l6():
+    """A 6L6GC contra o push-pull nominal da GE (ET-T1515A, página 2), que não entrou no ajuste. Transformador ideal, tensões fixas. Só imprime."""
+    ng = Ng(LIB)
+    def pair(vp, vs, vg, pk, raa):
+        net = OPTIONS + l6gc_def() + f"Vb b 0 {vp}\nVs s 0 {vs}\nVa ga m sin(0 {pk / 2} 400)\nVc gb m sin(0 {-pk / 2} 400)\nVm m 0 {vg}\nX1 p1 s ga 0 l6\nX2 p2 s gb 0 l6\n" \
+            + f"La p1 b 25\nLb b p2 25\nKab La Lb 0.99999\nRL p1 p2 {raa}\n"
+        t, d, i, j = ng.run(net, ".tran 5u 0.06 0.03 5u", ["time", "p1", "vb#branch", "vs#branch"])
+        u = t[-1] - np.arange(4096)[::-1] * (.02 / 4096); y = np.interp(u, t, 2 * (d - vp)); h = [abs(2 / 4096 * np.sum(y * np.exp(-2j * np.pi * 400 * q * u))) for q in range(1, 12)]
+        return h[0] ** 2 / 2 / raa, 100 * np.sqrt(sum(x * x for x in h[1:])) / h[0], -1e3 * np.mean(np.interp(u, t, i)), -1e3 * np.mean(np.interp(u, t, j))
+    for c, sheet in (((450, 400, -37, 70, 5600), "55 W, 1,8 %, placa 116 -> 210, tela 5,6 -> 22"), ((360, 270, -22.5, 45, 6600), "26,5 W, 2 %, placa 88 -> 132, tela 5 -> 15"),
+                     ((360, 270, -22.5, 45, 3800), "18 W, 2 %, placa 88 -> 140, tela 5 -> 11")):
+        idle, full = pair(*c[:3], .02, c[4]), pair(*c)
+        print(f"{c}: {full[0]:.1f} W, {full[1]:.1f} %, placa {idle[2]:.0f} -> {full[2]:.0f} mA, tela {idle[3]:.1f} -> {full[3]:.0f} mA; a folha diz {sheet}")
+
 if __name__ == "__main__":
+    if "--6l6" in sys.argv:
+        check_6l6()
+        sys.exit()
+    if "albus" in sys.argv:
+        if "--op" not in sys.argv: albus_main()
+        for n, x in zip(ALB_NAMES, albus_op(Ng(LIB)) if "--op" in sys.argv else []):
+            s = ALB_SCHEMATIC.get(n); print(f"{n:4s} {x:8.2f}" + (f"   medida {s}   {100 * (x / s - 1):+.0f} %" if s else ""))
+        sys.exit()
     if "--op" in sys.argv and "vocare" in sys.argv:
         for n, x in zip(VNAMES, Ng(LIB).run(vocare((.5, .5, .5, .3), "dc 0"), ".op", VNAMES)):
             s = VOC_SCHEMATIC.get(n); print(f"{n:4s} {x[0]:8.2f}" + (f"   esquema {s}   {100 * (x[0] / s - 1):+.0f} %" if s else ""))
@@ -526,3 +802,4 @@ if __name__ == "__main__":
     else:
         main()
         vocare_main()
+        albus_main()

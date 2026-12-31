@@ -1,13 +1,15 @@
-// Testes dos amps modelados do circuito (TBX-713). Uso: TimbrexAmpTests [--quick] [dreamer|vocare]
+// Testes dos amps modelados do circuito (TBX-713). Uso: TimbrexAmpTests [--quick] [dreamer|vocare|albus]
 // Os mesmos testes para todos: cada amp entra por um "Rig" com os knobs, os nós e as referências dele.
 //   --quick: só o repouso e o circuito contra o ngspice, sem aliasing nem CPU.
 #include <juce_dsp/juce_dsp.h>
 
+#include "AlbusSpice.h"
 #include "AllocCounter.h"
 #include "AmpSpice.h"
 #include "TimeLimit.h"
 #include "Text.h"
 #include "VocareSpice.h"
+#include "dsp/Albus.h"
 #include "dsp/Dreamer.h"
 #include "dsp/Vocare.h"
 
@@ -38,7 +40,7 @@ namespace
         return a * (2.0 / (double) n);
     }
 
-    using Knobs = std::array<float, 5>;
+    using Knobs = std::array<float, 12>;   // cada amp usa os primeiros
     struct Move { const char* name; Knobs from, to; };
     struct AliasCase { Knobs knobs; std::array<double, 3> limit; };   // limite = medido + 2 dB
 
@@ -59,6 +61,7 @@ namespace
         static constexpr const auto& big = ampSpice::big;
         static constexpr const auto& notes = ampSpice::notes;
         static constexpr const auto& wave = ampSpice::wave;
+        static constexpr Knobs mid { 0.6f, 0.5f, 0.5f };
         static constexpr const char* nodes[] { "grade do 2o estágio", "grade do estágio extra", "saída do estágio extra", "grade da 6V6", "alto-falante" };
         static constexpr Move moves[] { { "Volume 0,2 -> 0,8", { 0.2f, 0.5f, 0.5f }, { 0.8f, 0.5f, 0.5f } }, { "Volume 0,8 -> 0,2", { 0.8f, 0.5f, 0.5f }, { 0.2f, 0.5f, 0.5f } },
                                         { "Treble 0 -> 1", { 0.5f, 0.0f, 0.5f }, { 0.5f, 1.0f, 0.5f } }, { "Bass 1 -> 0", { 0.5f, 0.5f, 1.0f }, { 0.5f, 0.5f, 0.0f } },
@@ -83,6 +86,7 @@ namespace
         static constexpr const auto& big = vocareSpice::big;
         static constexpr const auto& notes = vocareSpice::notes;
         static constexpr const auto& wave = vocareSpice::wave;
+        static constexpr Knobs mid { 0.6f, 0.5f, 0.5f, 0.3f };
         static constexpr const char* nodes[] { "grade do Top Boost", "saída do seguidor de catodo", "entrada do inversor", "grade das EL84", "alto-falante" };
         static constexpr Move moves[] { { "Volume 0,2 -> 0,8", { 0.2f, 0.5f, 0.5f, 0.3f }, { 0.8f, 0.5f, 0.5f, 0.3f } }, { "Volume 0,8 -> 0,2", { 0.8f, 0.5f, 0.5f, 0.3f }, { 0.2f, 0.5f, 0.5f, 0.3f } },
                                         { "Treble 0 -> 1", { 0.5f, 0.0f, 0.5f, 0.3f }, { 0.5f, 1.0f, 0.5f, 0.3f } }, { "Bass 1 -> 0", { 0.5f, 0.5f, 1.0f, 0.3f }, { 0.5f, 0.5f, 0.0f, 0.3f } },
@@ -90,9 +94,53 @@ namespace
                                         { "Cut 0 -> 1", { 0.5f, 0.5f, 0.5f, 0.0f }, { 0.5f, 0.5f, 0.5f, 1.0f } }, { "tudo 0 -> 1", { 0.0f, 0.0f, 0.0f, 0.0f }, { 1.0f, 1.0f, 1.0f, 1.0f } } };
         static constexpr AliasCase alias[] { { { 0.5f, 0.5f, 0.5f, 0.3f }, { -78.0, -48.0, -46.5 } }, { { 1.0f, 0.7f, 0.5f, 0.0f }, { -35.0, -35.0, -28.0 } } };
     };
-    // Iguais nas duas referências (amps.py)
+    constexpr Knobs with (Knobs k, size_t at, float v) { k[at] = v; return k; }
+    struct AlbusRig
+    {
+        using Amp = Albus;
+        static constexpr const char* name = "Albus";
+        static constexpr int numKnobs = 12;   // os oito knobs, Voice (0 = Rock, 1 = Jazz, 2 = PAB), Deep, Bright e o canal overdrive
+        static void set (Amp& d, const float* k)
+        {
+            d.setVolume (k[0]); d.setTreble (k[1]); d.setMiddle (k[2]); d.setBass (k[3]); d.setOverdrive (k[4]); d.setRatio (k[5]); d.setMaster (k[6]); d.setPresence (k[7]);
+            d.setVoice (k[8] > 1.5f ? Albus::Voice::pab : k[8] > 0.5f ? Albus::Voice::jazz : Albus::Voice::rock);
+            d.setDeep (k[9] > 0.5f); d.setBright (k[10] > 0.5f); d.setOverdriveOn (k[11] > 0.5f);
+        }
+        static std::vector<std::pair<const char*, double>> bias()
+        {
+            const auto b = Amp::bias();
+            return { { "va", b.va }, { "vb", b.vb }, { "vc", b.vc }, { "vd", b.vd }, { "ve", b.ve }, { "p1", b.p1 }, { "k1", b.k1 }, { "p2", b.p2 }, { "p3", b.p3 }, { "k3", b.k3 },
+                     { "p4", b.p4 }, { "p5", b.p5 }, { "p6", b.p6 }, { "k5", b.k5 } };
+        }
+        static constexpr const auto& spiceBias = albusSpice::bias;
+        static constexpr const auto& small = albusSpice::small;
+        static constexpr const auto& big = albusSpice::big;
+        static constexpr const auto& notes = albusSpice::notes;
+        static constexpr const auto& wave = albusSpice::wave;
+        static constexpr const char* nodes[] { "grade do 2o triodo", "saída do pré limpo", "entrada do inversor", "grade das 6L6", "alto-falante" };
+        static constexpr Knobs mid { 0.6f, 0.5f, 0.5f, 0.5f, 0.6f, 0.5f, 0.4f, 0.5f, 0.0f, 0.0f, 0.0f, 1.0f };   // com o overdrive, que é o caso mais caro
+        static constexpr Knobs clean { 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f };
+        static constexpr Knobs hot { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 2.0f, 1.0f, 1.0f, 1.0f };
+        static constexpr Move moves[] { { "Volume 0,2 -> 0,8", with (clean, 0, 0.2f), with (clean, 0, 0.8f) }, { "Treble 0 -> 1", with (clean, 1, 0.0f), with (clean, 1, 1.0f) },
+                                        { "Middle 0 -> 1", with (clean, 2, 0.0f), with (clean, 2, 1.0f) }, { "Bass 1 -> 0", with (clean, 3, 1.0f), with (clean, 3, 0.0f) },
+                                        { "Overdrive 0,2 -> 0,9", with (mid, 4, 0.2f), with (mid, 4, 0.9f) }, { "Ratio 0 -> 1", with (mid, 5, 0.0f), with (mid, 5, 1.0f) },
+                                        { "Master 0,1 -> 0,8", with (clean, 6, 0.1f), with (clean, 6, 0.8f) }, { "Master 0,8 -> 0,1", with (mid, 6, 0.8f), with (mid, 6, 0.1f) },
+                                        { "Presence 0 -> 1", with (clean, 7, 0.0f), with (clean, 7, 1.0f) }, { "Rock -> Jazz", with (clean, 8, 0.0f), with (clean, 8, 1.0f) },
+                                        { "Jazz -> PAB", with (clean, 8, 1.0f), with (clean, 8, 2.0f) }, { "PAB -> Rock, no overdrive", with (mid, 8, 2.0f), with (mid, 8, 0.0f) },
+                                        { "Deep liga", with (clean, 9, 0.0f), with (clean, 9, 1.0f) }, { "Bright liga", with (clean, 10, 0.0f), with (clean, 10, 1.0f) },
+                                        { "Deep e Bright desligam", with (with (clean, 9, 1.0f), 10, 1.0f), clean }, { "limpo -> overdrive", with (mid, 11, 0.0f), mid },
+                                        { "overdrive -> limpo", mid, with (mid, 11, 0.0f) }, { "tudo 0 -> 1", {}, hot } };
+        static constexpr AliasCase alias[] { { clean, { -88.5, -85.0, -84.0 } }, { mid, { -57.0, -42.5, -37.0 } },
+                                              { { 1.0f, 0.7f, 0.5f, 0.5f, 1.0f, 0.5f, 0.4f, 0.5f, 2.0f, 0.0f, 1.0f, 1.0f }, { -32.5, -31.5, -31.5 } } };
+    };
+    // Iguais nas três referências (amps.py)
     static_assert (std::size (ampSpice::freqs) == std::size (vocareSpice::freqs) && std::size (ampSpice::amps) == std::size (vocareSpice::amps)
                    && ampSpice::numHarmonics == vocareSpice::numHarmonics);
+    static_assert (std::size (ampSpice::freqs) == std::size (albusSpice::freqs) && std::size (ampSpice::amps) == std::size (albusSpice::amps)
+                   && ampSpice::numHarmonics == albusSpice::numHarmonics);
+
+    /** Todos os controles em `v`, de 0 a 1; nas chaves de três posições, 1 é a última. */
+    template <class Rig> Knobs all (float v) { Knobs k; k.fill (v); if constexpr (std::is_same_v<Rig, AlbusRig>) k[8] = 2.0f * v; return k; }
 
     template <class Rig> juce::String knobText (const float* k)
     {
@@ -164,7 +212,9 @@ namespace
             const double rate = d.getCircuitRate();
             const auto n = (size_t) (0.6 * rate);
             Signal impulse (n, 0.0), a (n), z (n);
-            const double height = 1.0 / juce::Decibels::decibelsToGain (*std::max_element (std::begin (k.db[4]), std::end (k.db[4])));   // pequeno em todas as posições dos knobs
+            double loudest = -200.0;                         // pequeno em qualquer estágio e posição dos knobs: com o Master em 0, o alto-falante sozinho não diz quanto o pré amplifica
+            for (const auto& stage : k.db) loudest = std::max (loudest, *std::max_element (std::begin (stage), std::end (stage)));
+            const double height = 0.3 / juce::Decibels::decibelsToGain (loudest);
             for (size_t s = 0; s < 5; ++s)
             {
                 impulse[0] = -height;                        // metade da diferença entre os dois sentidos: tira o repouso e os harmônicos pares
@@ -273,8 +323,7 @@ namespace
             for (const float k : { 0.5f, 1.0f })   // o ganho com tudo no máximo passa de 90 dB
             {
                 typename Rig::Amp d;
-                const float knobs[] { k, k, k, k, k };
-                Rig::set (d, knobs);
+                Rig::set (d, all<Rig> (k).data());
                 prepare (d, sr);
                 const auto out = run (d, Signal ((size_t) sr, 0.0));
                 double start = 0.0, later = 0.0;
@@ -289,12 +338,13 @@ namespace
     void testRates()
     {
         std::cout << Rig::name << ": o mesmo som em qualquer taxa, com a latência informada"_u << std::endl;
-        const float knobs[] { 0.5f, 0.5f, 0.5f, 0.3f, 0.0f };
+        Knobs knobs = Rig::mid;
+        knobs[0] = 0.5f;
         double reference[4] {};
         for (const double sr : { 48000.0, 44100.0, 88200.0, 96000.0, 192000.0 })
         {
             typename Rig::Amp d;
-            Rig::set (d, knobs);
+            Rig::set (d, knobs.data());
             prepare (d, sr);
             double worst = 0.0, worstLatency = 0.0;
             int i = 0;
@@ -345,10 +395,10 @@ namespace
             check (event <= 1.2 * regime, juce::String::fromUTF8 (m.name) + ": maior salto "_u + num (event / regime) + "x o do regime");
         }
         typename Rig::Amp d;   // parado, sem sinal: o tone não tem corrente contínua, então girar não faz nada
-        const float low[] { 0.0f, 0.0f, 0.0f, 0.0f, 0.0f }, high[] { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f };
-        Rig::set (d, low); prepare (d, sr);
+        const auto low = all<Rig> (0.0f), high = all<Rig> (1.0f);
+        Rig::set (d, low.data()); prepare (d, sr);
         double peak = 0.0;
-        for (const double v : run (d, Signal (48000, 0.0), [&] (int block) { Rig::set (d, block % 40 < 20 ? low : high); })) peak = std::max (peak, std::abs (v));
+        for (const double v : run (d, Signal (48000, 0.0), [&] (int block) { Rig::set (d, (block % 40 < 20 ? low : high).data()); })) peak = std::max (peak, std::abs (v));
         check (peak < 1.0e-4, "sem sinal, girar os knobs não faz ruído: "_u + num (db (peak), 0) + " dB");
     }
 
@@ -367,7 +417,11 @@ namespace
                 for (const double v : run (d, in)) { finite = finite && std::isfinite (v); peak = std::max (peak, std::abs (v)); }
             };
             tube::iterations.reset();
-            for (const auto& k : { Knobs { 0.5f, 0.5f, 0.5f, 0.3f }, Knobs { 1.0f, 1.0f, 1.0f, 0.0f }, Knobs { 1.0f, 1.0f, 1.0f, 0.0f, 1.0f } })
+            auto open = all<Rig> (1.0f);                  // no Vocare, com o Cut aberto e nas duas posições do Mode
+            if constexpr (std::is_same_v<Rig, VocareRig>) open[3] = 0.0f;
+            auto other = open;
+            other[4] = 0.0f;
+            for (const auto& k : { Rig::mid, other, open })
             {
                 typename Rig::Amp d;
                 Rig::set (d, k.data());
@@ -390,7 +444,7 @@ namespace
                        + juce::String ((juce::int64) it.solves));
         }
 
-        const float mid[] { 0.6f, 0.5f, 0.5f, 0.3f, 0.0f };
+        const float* mid = Rig::mid.data();
         const auto in = guitarish (48000.0, 1.0, 0.2);
         typename Rig::Amp clean, hurt;
         Rig::set (clean, mid); prepare (clean);
@@ -428,8 +482,9 @@ namespace
         for (int block = 0; block < 60; ++block)
         {
             const float v = (float) (block % 7) / 6.0f;
-            const float turned[] { v, 1.0f - v, v, 1.0f - v, v };
-            Rig::set (hurt, turned);
+            auto turned = all<Rig> (v);
+            turned[1] = turned[3] = 1.0f - v;
+            Rig::set (hurt, turned.data());
             const int n = block % 3 == 0 ? 1 : block % 3 == 1 ? 512 : 77;
             for (int i = 0; i < n; ++i) buffer.setSample (0, i, 0.3f * std::sin (0.05f * (float) i));
             juce::dsp::AudioBlock<float> all (buffer);
@@ -482,8 +537,7 @@ namespace
             for (const bool moving : { false, true })
             {
                 typename Rig::Amp d;
-                const float mid[] { 0.6f, 0.5f, 0.5f, 0.3f, 0.0f };
-                Rig::set (d, mid);
+                Rig::set (d, Rig::mid.data());
                 prepare (d, sr, n);
                 const auto in = guitarish (sr, 3.0, 0.3);
                 juce::AudioBuffer<float> buffer (1, n);
@@ -491,7 +545,7 @@ namespace
                 for (size_t pos = 0; pos + (size_t) n <= in.size(); pos += (size_t) n)
                 {
                     for (int i = 0; i < n; ++i) buffer.setSample (0, i, (float) in[pos + (size_t) i]);
-                    if (moving) { const float v = (pos / (size_t) (0.03 * sr)) % 2 == 0 ? 0.3f : 0.8f; const float turned[] { v, v, v, v, v }; Rig::set (d, turned); }
+                    if (moving) { const float v = (pos / (size_t) (0.03 * sr)) % 2 == 0 ? 0.3f : 0.8f; auto turned = all<Rig> (v); if constexpr (std::is_same_v<Rig, AlbusRig>) turned[11] = 1.0f; Rig::set (d, turned.data()); }
                     juce::dsp::AudioBlock<float> all (buffer);
                     juce::dsp::ProcessContextReplacing<float> ctx (all);
                     const auto t = std::chrono::steady_clock::now();
@@ -531,8 +585,10 @@ int main (int argc, char** argv)
 {
     const juce::StringArray args (argv + 1, argc - 1);
     const bool quick = args.contains ("--quick");
-    if (! args.contains ("vocare"))  testAmp<DreamerRig> (quick);
-    if (! args.contains ("dreamer")) testAmp<VocareRig> (quick);
+    const bool every = ! args.contains ("dreamer") && ! args.contains ("vocare") && ! args.contains ("albus");
+    if (every || args.contains ("dreamer")) testAmp<DreamerRig> (quick);
+    if (every || args.contains ("vocare"))  testAmp<VocareRig> (quick);
+    if (every || args.contains ("albus"))   testAmp<AlbusRig> (quick);
     std::cout << (failures == 0 ? juce::String ("Todos os testes passaram.") : juce::String (failures) + " falha(s).") << std::endl;
     return failures == 0 ? 0 : 1;
 }

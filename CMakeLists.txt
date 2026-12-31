@@ -244,6 +244,7 @@ target_sources(Timbrex PRIVATE
     Source/dsp/Dreamer.cpp
     Source/dsp/DreamerCab.cpp
     Source/dsp/Vocare.cpp
+    Source/dsp/Albus.cpp
     Source/dsp/DualDelay.cpp
     Source/dsp/Tuner.cpp
     ${TIMBREX_UI_SOURCES}
@@ -324,6 +325,7 @@ if(TIMBREX_BUILD_TESTS)
         Source/dsp/Dreamer.cpp
         Source/dsp/DreamerCab.cpp
         Source/dsp/Vocare.cpp
+        Source/dsp/Albus.cpp
         Source/dsp/DualDelay.cpp
         Source/dsp/Tuner.cpp
         Source/dsp/GreenDrive.cpp
@@ -401,6 +403,7 @@ if(TIMBREX_BUILD_TESTS)
         Source/dsp/Dreamer.cpp
         Source/dsp/DreamerCab.cpp
         Source/dsp/Vocare.cpp
+        Source/dsp/Albus.cpp
         Source/dsp/DualDelay.cpp
         Source/dsp/Tuner.cpp
         Source/dsp/GreenDrive.cpp
@@ -476,6 +479,7 @@ if(TIMBREX_BUILD_TESTS)
         Tests/AmpTests.cpp
         Source/dsp/Dreamer.cpp
         Source/dsp/Vocare.cpp
+        Source/dsp/Albus.cpp
     )
     target_include_directories(TimbrexAmpTests PRIVATE Source)
     target_compile_definitions(TimbrexAmpTests PRIVATE

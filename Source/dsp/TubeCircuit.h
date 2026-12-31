@@ -119,7 +119,7 @@ namespace tube
     {
         template <class Plate, class Screen>   // f (v) -> { valor, derivada }, para v >= 0
         Pentode (double G, double C, double muIn, double e, double invMuAIn, Plate&& plateShare, Screen&& screenShare)
-            : mu (muIn), invMuA (invMuAIn), space (-64.0, 64.0, [=] (double x) { return smoothPower (x, G, C, e); }),
+            : mu (muIn), invMuA (invMuAIn), space (-64.0, 96.0, [=] (double x) { return smoothPower (x, G, C, e); }),
               plate (-256.0, 1024.0, [&] (double v) { return v < 0.0 ? std::pair { 0.0, 0.0 } : plateShare (v); }),   // placa negativa: ver `clampG`
               screen (-256.0, 1024.0, screenShare) {}
 
@@ -127,7 +127,7 @@ namespace tube
         // deixar a grade mandar ali punha o Newton em ciclo entre +250 e -300 V.
         static constexpr double clampG = 10.0e-3;
         const double mu, invMuA;
-        const Curve<513> space;
+        const Curve<641> space;   // até 96 V: a 6L6GC com 440 V na tela chega a 80
         const Curve<2561> plate, screen;
     };
 

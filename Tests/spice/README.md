@@ -52,11 +52,14 @@ Fora daqui: o **Yellow Custom** (DS-1W: um único traçado amador, sem referênc
 
 ```bash
 python3 Tests/spice/amps.py --op     # só as tensões de repouso, contra as anotadas no esquema
-python3 Tests/spice/amps.py          # refaz Tests/AmpSpice.h, Tests/VocareSpice.h e os .cir dos amps (ou só um: dreamer, vocare)
+python3 Tests/spice/amps.py          # refaz Tests/AmpSpice.h, Tests/VocareSpice.h e Tests/AlbusSpice.h e os .cir dos amps (ou só um: dreamer, vocare, albus)
 python3 Tests/spice/amps.py --physical   # a potência do Vocare contra um AC30 medido por Zollner; só imprime
+python3 Tests/spice/amps.py --6l6        # a 6L6GC do Albus contra o push-pull nominal da GE; só imprime
 ```
 
 O Vocare é uma reconstrução de duas folhas (JMI OS/065 e OS/010), e a chave Mode dele escolhe entre duas ligações do capacitor de 100 pF do Volume, cada uma de um grupo de folhas: `vocare(..., dark=False)` é Bright, `dark=True` é Dark.
+
+O Albus é engenharia reversa do Overdrive Special nº 124 (ADR-013), com os valores originais no lugar das mudanças de 2025 que a folha publicada traz.
 
 O DSP e a simulação usam as mesmas equações de válvula: a comparação prova que o circuito foi resolvido certo. As equações são conferidas à parte, contra as folhas da RCA e contra as tensões do esquema. As fontes de cada peça estão no começo de `amps.py`.
 

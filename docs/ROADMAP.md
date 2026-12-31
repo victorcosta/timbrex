@@ -66,7 +66,7 @@ Testes que falharam uma vez e passaram ao repetir, sem mudança no código. **A 
 | | Tarefa | Observação |
 |---|---|---|
 | **Versão atual** | | |
-| 1 | TBX-713 (amps modelados) | Dreamer aprovado (2026-12-29); Vocare aprovado, com a chave Bright / Dark (2026-12-30); faltam o ADR e o Albus |
+| 1 | TBX-713 (amps modelados) e TBX-754 (Albus Cab) | Dreamer aprovado (2026-12-29); Vocare aprovado, com a chave Bright / Dark (2026-12-30); Albus: circuito em DSP pronto e comparado com o ngspice, faltam o bloco, a tela e a audição; Albus Cab com os IRs escolhidos; falta o ADR do Dreamer e do Vocare |
 | 2 | TBX-746 (Brit 800) e TBX-747 (Brit 2000) | 2203 e DSL100, escolhidos pelo usuário (2026-12-29); depois do Dreamer, que define a solução |
 | 4 | TBX-749 (Meridian) e TBX-748 (Elation) | 5150 e Ecstasy 101B, logo depois dos Marshalls (usuário, 2026-12-29); só pesquisa e planejamento por enquanto |
 | 5 | TBX-709 (acoplamento da UI) | atualizar o graphify antes de iniciar |
@@ -1416,15 +1416,22 @@ Tarefas criadas durante o uso do app. O número só identifica a tarefa; a ordem
     - **Nenhum dos dois é "o" AC30 de 1964.** Bright segue folhas posteriores ao alvo; Dark, a folha mais próxima dele. Não há folha do Top Boost integrado daquele ano que decida. O resto do circuito, com as aproximações abaixo, é igual nos dois.
     - O modo fica no preset e em cada cena, e a DAW pode automatizá-lo. Trocar move o capacitor em 50 ms.
   - **Cut:** 0 = aberto, e girar para a direita corta mais, como o nome diz. O amp que o Zollner mediu gira ao contrário, com a mesma curva. Começa em 3: no meio já corta uns 8 dB em 3 kHz.
+- **Albus, circuito e controles aprovados pelo usuário (2026-12-30):** decisões, medidas e limites em [ADR-013](decisions/ADR-013-albus.md).
+  - **Circuito:** o nº 124 na versão de 1988, sem HRM, com os valores originais. A folha publicada foi modernizada por um construtor em 2025, e as mudanças dele ficam de fora.
+  - **Controles:** Volume, Treble, Middle, Bass; Voice (Rock / Jazz / PAB), Deep, Bright; Overdrive com liga/desliga, Overdrive e Ratio; Master, Presence; e o Output do Timbrex.
+  - **Conferido no ngspice:** com a fonte ajustada para os 440 V medidos na placa das 6L6, as outras tensões anotadas no amp real saem a até 4 %.
+  - **Knob Overdrive:** curva linear.
+  - **Maquete** (`docs/design/albus.html`): layout por grupo, escolhido pelo usuário (2026-12-30). A cópia com som fica em `~/Documents/Timbrex/Escuta/albus-2026-12-30/index.html`: guitarra real pelo circuito no ngspice, em todas as combinações de chaves.
+  - **A seguir:** bloco com os 14 parâmetros, painel, medida no callback do app e audição. O circuito em DSP está pronto (evidências abaixo).
 - **Referências levantadas em 2026-12-22** (confirmar ao começar cada amp):
 
   | Amp | Esquema | Outras referências | Controles a confirmar |
   |---|---|---|---|
   | Dreamer | [Fender AB763, de fábrica, com tensões](https://www.thetubestore.com/lib/thetubestore/schematics/Fender/Fender-Deluxe-Reverb-AB763-Schematic.pdf) | [transformador Fender medido, Paiva 2011](https://link.springer.com/article/10.1155/2011/347645) | Volume, Treble, Bass; o original não tem Master nem Presence |
   | Vocare | [JMI OS/065](https://www.voxac30.org.uk/images/schematics/closeups/large_os_065.jpg) (1964) e [OS/010, Top Boost](https://www.voxac30.org.uk/images/schematics/thumbs3/top_boost_circuit.jpg) (1965) | [potência do AC30 medida, Zollner](https://www.gitec-forum-eng.de/wp-content/uploads/2019/02/poteg-10-05-12-vox-marshall-fender.pdf) | Volume, Treble, Bass, Cut; sem Master nem Presence |
-  | Albus | [nº 124, engenharia reversa](https://github.com/mathgeek2/dumble_124_simulation), versão de 1988, sem licença declarada | [tensões medidas, Amp Garage](https://ampgarage.com/forum/viewtopic.php?t=5719) | Volume, Overdrive, Bass, Mid, Treble, Presence; confirmar Master e as chaves |
+  | Albus | [nº 124, engenharia reversa](https://github.com/mathgeek2/dumble_124_simulation), versão de 1988, sem licença declarada | [tensões medidas, Amp Garage](https://ampgarage.com/forum/viewtopic.php?t=5719) | confirmados na folha; ver o estudo do Albus acima |
 
-  - **Revisão a decidir:** no Albus não há esquema de 1982, e cada unidade é diferente.
+  - **Revisão a decidir:** no Albus não há esquema de 1982, e cada unidade é diferente. O ADR-013 escolheu a de 1988.
 - **Aproximações a identificar e documentar em cada amp:**
   - **Transformador de saída:** há medida de peças parecidas, não das originais.
   - **Fonte e sag:** a resistência dos enrolamentos originais não foi encontrada.
@@ -1439,13 +1446,17 @@ Tarefas criadas durante o uso do app. O número só identifica a tarefa; a ordem
   - [ ] Dreamer: amp completo comparado com captura de um Deluxe Reverb (até agora, só com amps parecidos)
   - [x] Dreamer: gabinete de referência, na TBX-751 (Dreamer Cab), aprovado pelo usuário
   - [x] Dreamer: aprovado de ouvido pelo usuário, tocando (2026-12-29)
-  - [ ] ADR com a solução e o custo medido, depois do Dreamer
+  - [ ] ADR com a solução e o custo medido, cobrindo o Dreamer e o Vocare (cobrado pelo usuário em 2026-12-30)
   - [x] Vocare: circuito e controles aprovados pelo usuário (2026-12-30)
   - [x] Vocare: cada estágio comparado com a simulação; potência comparada com um AC30 medido; CPU e latência; aproximações documentadas
   - [x] Vocare: aprovado de ouvido pelo usuário, tocando, em Bright (2026-12-30)
   - [x] Vocare: chave Bright / Dark no preset, nas cenas e na automação, sem estalo nem salto de volume
   - [x] Vocare: chave testada pelo usuário, tocando (2026-12-30)
-  - [ ] Albus pelo mesmo plano, com o próprio custo medido
+  - [x] Albus: circuito estudado e conferido na simulação (2026-12-30)
+  - [x] Albus: circuito e controles aprovados pelo usuário (ADR-013, 2026-12-30)
+  - [x] Albus: layout do painel escolhido na maquete (2026-12-30)
+  - [x] Albus: cada estágio comparado com a simulação; CPU e latência medidas; aproximações documentadas (2026-12-30)
+  - [ ] Albus: bloco e painel no app; comparação com captura; aprovado de ouvido pelo usuário
 - **Evidências, primeira versão do Dreamer (2026-12-29):**
   - **Solução:** quatro redes lineares ligadas às válvulas por poucas portas não lineares (`Source/dsp/TubeCircuit.h`, método K), resolvidas por Newton a cada amostra. Inversor, potência, transformador, alto-falante e realimentação formam uma rede só, sem atraso no laço. A peça comum serve aos próximos amps. Sem dependência nova.
   - **Peças, com fonte** (`Tests/spice/amps.py`): válvulas ajustadas às curvas da RCA (grade da 12AX7: medida por Dempwolf e Zoelzer, DAFx-11); [Hammond 1750H](https://www.hammfg.com/files/parts/pdf/1750H.pdf), substituta direta do transformador original; impedância do [Jensen C12K-2](https://www.jensentone.com/specification-sheet/481), medida pelo fabricante; GZ34 pela folha da Philips.
@@ -1528,6 +1539,26 @@ Tarefas criadas durante o uso do app. O número só identifica a tarefa; a ordem
   - **Antes do commit `5d0e65a` (2026-12-30):** build atualizado e nova suíte completa aprovada, 9/9 em 752,56 s. O comando invólucro falhou depois dos testes ao tentar atribuir à variável reservada `status` do zsh; os logs confirmam o build e os nove testes aprovados. As falhas anteriores continuam registradas acima.
   - **Não testado:** DAW e Windows.
   - **Escuta:** `~/Documents/Timbrex/Escuta/vocare-2026-12-30/index.html`, com a comparação do capacitor de 100 pF.
+
+- **Evidências, circuito do Albus em DSP (2026-12-30):** ainda sem bloco, tela nem audição.
+  - **Solução:** a do Dreamer e do Vocare, com três redes (`Source/dsp/Albus.*`). Com o canal limpo, a rede do overdrive não é calculada.
+  - **Contra o amp medido:** as sete tensões anotadas no nº 124 saem a até 4 %; só os 440 V da placa foram usados para calibrar. A potência saturada dá uns 100 W, o que o amp declara.
+  - **6L6GC, nova:** ajustada às curvas da GE de 1959, com corrente de grade própria. O push-pull nominal da folha, que não entrou no ajuste, dá 57 W a 2,2 % no modelo e 55 W a 1,8 % na folha. Nos outros dois pontos, com 270 V de tela, o modelo dá 14 a 19 % menos potência: o Albus não trabalha ali.
+  - **Contra o ngspice:**
+
+    | Medida | Pior caso |
+    |---|---|
+    | 14 tensões de repouso | 0,14 % |
+    | pequeno sinal em cinco pontos, 40 Hz a 12 kHz, 23 posições dos knobs e chaves | 0,3 dB |
+    | nível até 100 W; THD; queda da fonte (de 442 a 388 V) | 0,14 dB; 1,5 ponto; 0,1 V |
+    | forma de onda de uma nota: limpo saturando a potência / overdrive | −63 / −48 dB |
+
+  - **CPU, 48k/128, guitarra gravada:** 150 a 176 µs limpo e 204 a 227 com overdrive (o Dreamer, 195 a 204). Girando knobs sem parar, 12 % do prazo. Memória: 31 KB por instância.
+  - **Latência:** 6 amostras a 48 kHz, 4 a 96 e 0 a 192, igual nos dois canais.
+  - **Trocas tocando:** 18 trocas de knob, chave e canal, a 48 e 192 kHz, até 1,14x o regime. Nenhuma alocação.
+  - **Aliasing** (0,25 V a 1,23 / 2,21 / 3,31 kHz): −91 / −87 / −86 dB no limpo; −59 / −45 / −39 com overdrive; −35 / −34 / −34 com tudo no máximo.
+  - **Achados no caminho:** a carga do overdrive sobre o pré girava a fase dos graves e deixava a nota a −25 dB; entrou na rede. O capacitor do Jazz, encolhido aos poucos, saltava 1,9x a 192 kHz; agora quem abre é o contato.
+  - **Para os valores iniciais dos knobs:** com Volume e Master em 50 %, o limpo sai uns 15 dB abaixo do Dreamer, e o Ratio que iguala os canais fica abaixo de 10 %. Subir o Volume aproxima os dois. Definir no bloco.
 
 ### TBX-714: Chave 808 / TS9 no Green Drive
 - **Papel:** dsp-engineer · **Depende de:** TBX-712 (Green Drive)
@@ -2594,3 +2625,42 @@ Comum aos pedais novos (TBX-716 a TBX-720): pedido do usuário (2026-12-21). Cad
   - **Interface:** galeria completa verde, com nome, papel e estado de cada opção para o leitor de tela; layout conferido nas imagens da galeria em 1280×800 e 960×600, e não por captura do app aberto. Abaixo de 1160 px de largura, Regular/EQ ficam acima dos knobs, conforme ajuste pedido pelo usuário.
   - **Revisão independente:** nenhum bloqueador na thread de áudio. Achou o Voicing espremido entre 980 e 1030 px; corrigido, com teste em seis larguras.
   - **Nível (decisão do usuário, 2026-12-30: não igualar ao Dreamer Cab):** com as guitarras gravadas, o Vocare Cab soa em média 5 LU mais alto que o Dreamer Cab (−34,1 e −39,4 LUFS) e varia 3,9 LU entre as captações. Aprovado de ouvido assim; calibrar depois mudaria o volume de presets salvos.
+
+### TBX-754: Albus Cab
+- **Papel:** dsp-engineer + designer-ui · **Depende de:** TBX-713 (Albus) para a audição · **Relacionado a:** TBX-751 (Dreamer Cab), TBX-753 (Vocare Cab), TBX-752 (Third-Party Notices)
+- **Situação (2026-12-30):** IRs escolhidos de ouvido pelo usuário; falta a maquete da interface e o bloco.
+- **Escolha do usuário (2026-12-30):** o padrão é o **G12-65**. O que ele mais gostou foi o **EVM12L com os dois microfones**. Ficam os quatro.
+- **Pedido do usuário:** o gabinete usado no nº 124; se não houver registro, o de John Mayer ou o do Enigmatic da UAD. Quer um som com essa cara.
+- **Pesquisa:**
+
+  | Referência | Gabinete e falante | Fonte |
+  |---|---|---|
+  | Nº 124 | **sem registro** do gabinete dele | [anúncio de venda do amp](https://lavintagegear.com/product/dumble-overdrive-special-124-the-holy-grail/) |
+  | Nº 125, o vizinho | 1x12 da Dumble com EVM12L | [anúncio](https://www.chicagomusicexchange.com/products/dumble-overdrive-special-head-w-matching-1x12-ev-2328727), lido só pelo resumo da busca |
+  | Dumble, em geral | gabinetes próprios semifechados, com aberturas ovais; o falante preferido era o EV EVM12 | [Guitar World](https://www.guitarworld.com/features/alexander-dumble-amps-legacy) |
+  | Robben Ford | 2x12 da Dumble com dois Celestion G12-65 | [Premier Guitar](https://www.premierguitar.com/rig-rundown-robben-ford) |
+  | John Mayer | 2x12 Alessandro com Celestion, com o Steel String Singer | [Premier Guitar, 2010](https://www.premierguitar.com/gear/rig-rundown-john-mayer); o modelo G12-65 vem do [Equipboard](https://equipboard.com/pros/john-mayer?gear=amplifiers) |
+  | UAD Enigmatic '82 | nove gabinetes; três com EVM12L (dois deles 2x12 da Dumble) e um 2x12 com falantes de 65 W, sem dizer o modelo | [Sound on Sound](https://www.soundonsound.com/reviews/universal-audio-uafx-enigmatic-82) |
+
+- **Conclusão:** dois falantes cobrem as três referências. O **G12-65** é o de Mayer e de Ford; o **EVM12L** é o da própria Dumble. A UAD tem o EVM12L e, pela potência, provavelmente o G12-65.
+- **Proposta:** um bloco com a escolha do falante e do microfone, no motor do Dreamer Cab.
+- **IRs candidatos:** [TL806 e 1960B, de Zach Weeks](https://zachweeks.gumroad.com/l/tl806cabir), gratuitos, quatro WAVs mono de 24 bits a 96 kHz. Baixados pelo usuário; cópia em `~/Documents/Timbrex/Licencas/tl806-1960b-zach-weeks/`, fora do Git.
+
+  | Falante | Caixa | Captação |
+  |---|---|---|
+  | EVM12L | 1x12 "Thiele" dos anos 80 | SM57, fita N22 e os dois somados |
+  | G12-65 | Marshall 4x12 de 1982 | e906 |
+
+  - **Limite:** o G12-65 está num 4x12, e não num 2x12: o grave deve ser diferente do gabinete de Mayer.
+  - **Licença:** CC BY-SA 4.0. Permite embutir, com crédito e com os IRs adaptados na mesma licença. É mais exigente que a CC BY dos outros dois gabinetes. **Só a página da loja a declara**, e não o README do pacote; a página está guardada junto dos arquivos.
+  - **Corte de agudos:** o autor recomenda 10 kHz no SM57 e no e906, e 8 kHz na fita e na soma. Aplicado na escuta; candidato a padrão do High Cut.
+  - **Medido:** entre 130 e 250 Hz, o G12-65 tem uns 5 dB a mais que em 800 Hz. O EVM12L cai rápido abaixo de 100 Hz e tem menos agudo: de 9 a 12 dB a menos em 3,2 kHz.
+  - **Alternativa:** IRs gravados pelo usuário, como nos outros gabinetes.
+- **Descartado:** o pacote G12-65 da Overdriven, porque a página não diz se permite redistribuir.
+- **Aceite:**
+  - [x] falantes das três referências pesquisados
+  - [x] IRs escolhidos de ouvido pelo usuário, com o circuito do Albus no simulador (2026-12-30); licença lida na página da loja
+  - [ ] interface aprovada antes do código
+  - [ ] bloco no app, com preset, cenas, automação, CPU e troca sem estalo, como na TBX-753 (Vocare Cab)
+  - [ ] aprovado de ouvido pelo usuário, tocando
+- **Evidências:**

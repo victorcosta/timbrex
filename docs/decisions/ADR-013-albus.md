@@ -1,6 +1,6 @@
 # ADR-013: Albus, o amp modelado do Dumble Overdrive Special
 
-- Status: **accepted** em 2026-12-30, pelo usuário: o nº 124 de 1988, os controles e o knob Overdrive linear. O layout do painel, por grupo, foi escolhido na maquete no mesmo dia. Circuito, bloco e painel implementados em 2026-12-31; falta o usuário aprovar de ouvido.
+- Status: **accepted** em 2026-12-30, pelo usuário: o nº 124 de 1988, os controles e o knob Overdrive linear. O layout do painel, por grupo, foi escolhido na maquete no mesmo dia. Circuito, bloco e painel implementados e aprovados pelo usuário, tocando, em 2026-12-31.
 - Tarefa: TBX-713 (amps modelados)
 - Maquete: `docs/design/albus.html`
 - Relaciona: ADR-004 (blocos e parâmetros), ADR-005 (formato de preset, que não muda), ADR-008 (orçamento de CPU), ADR-010 (cenas)
